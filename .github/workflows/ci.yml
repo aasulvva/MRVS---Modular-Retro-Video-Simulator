@@ -21,15 +21,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup update --no-self-update stable && rustup component add rustfmt
       - run: cargo fmt --all --check
 
   build:
-    name: build (${{ matrix.os }})
+    name: build (${{ matrix.os }}, ${{ matrix.rust }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - { os: ubuntu-24.04, rust: stable }
+          - { os: windows-latest, rust: stable }
+          # Minimum supported Rust version: keep in sync with `rust-version` in Cargo.toml.
+          - { os: ubuntu-24.04, rust: "1.85", msrv: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,13 +65,26 @@ jobs:
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Join-Path $dir "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Install Rust ${{ matrix.rust }}
+        run: |
+          rustup update --no-self-update stable
+          rustup component add clippy
+          rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.rust }}
 
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: cargo run --locked -p mrvs-cli -- --version
-      - run: cargo run --locked -p mrvs-cli -- info
+      - name: Check (MSRV)
+        if: matrix.msrv
+        run: cargo +${{ matrix.rust }} check --workspace --all-targets --locked
+      - if: ${{ !matrix.msrv }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: ${{ !matrix.msrv }}
+        run: cargo test --workspace --locked
+      - if: ${{ !matrix.msrv }}
+        run: cargo run --locked -p mrvs-cli -- --version
+      - if: ${{ !matrix.msrv }}
+        run: cargo run --locked -p mrvs-cli -- info
 
   deny:
     runs-on: ubuntu-24.04
