@@ -1,0 +1,691 @@
+//! The test-pattern source modules, for the pipeline graph:
+//!
+//! - `input.test_pattern`: a pattern as `[DIGITAL]` frames on a digital raster.
+//! - `input.analog_test_pattern`: a pattern as complete `[ANALOG]` fields (sync, blanking,
+//!   burst and picture) in composite, S-Video, YPbPr or RGB.
+//!
+//! Both draw the same continuous pattern definitions ([`crate::pattern`]), are deterministic and
+//! know how many units they will produce.
+
+use mrvs_core::Rational;
+use mrvs_core::module::{
+    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, Setup, TimeRange,
+    Unit,
+};
+use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType};
+use mrvs_core::standards::{ColorSystem, Levels, LineStandard, SampleRate};
+
+use crate::generate::{DigitalRaster, check_analog, render_field, render_frame};
+use crate::pattern::{Channel, Family, Pattern};
+
+pub const DIGITAL_TYPE_ID: &str = "input.test_pattern";
+pub const ANALOG_TYPE_ID: &str = "input.analog_test_pattern";
+
+/// Registers the module types of this crate.
+pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
+    registry.register(digital_descriptor())?;
+    registry.register(analog_descriptor())?;
+    Ok(())
+}
+
+const fn opt(id: &'static str, label: &'static str) -> EnumOption {
+    EnumOption { id, label }
+}
+
+const PATTERNS: &[EnumOption] = &[
+    opt("smpte_bars", "SMPTE colour bars"),
+    opt("ebu_bars", "EBU 100/0/75/0 bars"),
+    opt("multiburst", "Multiburst (luma)"),
+    opt("chroma_multiburst", "Multiburst (chroma)"),
+    opt("sweep", "Sweep (luma)"),
+    opt("chroma_sweep", "Sweep (chroma)"),
+    opt("pulse_bar", "2T pulse, modulated pulse and bar"),
+    opt("staircase", "Staircase"),
+    opt("ramp", "Ramp"),
+    opt("zone_plate", "Zone plate"),
+    opt("flat", "Flat field"),
+    opt("moving_edges", "Moving edges"),
+];
+
+/// The digital raster options, in [`crate::generate::DIGITAL_RASTERS`] order (a test checks
+/// they match).
+const RASTERS: &[EnumOption] = &[
+    opt("480i", "720×480 59.94i (BFF)"),
+    opt("480p", "720×480 59.94p"),
+    opt("576i", "720×576 50i (TFF)"),
+    opt("576p", "720×576 50p"),
+    opt("720p50", "1280×720 50p"),
+    opt("720p59.94", "1280×720 59.94p"),
+    opt("1080i50", "1920×1080 50i (TFF)"),
+    opt("1080i59.94", "1920×1080 59.94i (TFF)"),
+    opt("1080p23.976", "1920×1080 23.976p"),
+    opt("1080p25", "1920×1080 25p"),
+    opt("1080p29.97", "1920×1080 29.97p"),
+    opt("1080p50", "1920×1080 50p"),
+    opt("1080p59.94", "1920×1080 59.94p"),
+];
+
+const MODELS: &[EnumOption] = &[opt("ycbcr", "Y'CbCr 4:4:4"), opt("rgb", "R'G'B'")];
+
+const STANDARDS: &[EnumOption] = &[
+    opt("525", "525 lines, 59.94 Hz interlaced"),
+    opt("625", "625 lines, 50 Hz interlaced"),
+    opt("240p", "240p (262 lines, no half line)"),
+    opt("288p", "288p (312 lines, no half line)"),
+];
+
+const FORMS: &[EnumOption] = &[
+    opt("composite", "Composite (CVBS)"),
+    opt("svideo", "S-Video (Y/C)"),
+    opt("ypbpr", "Component YPbPr"),
+    opt("rgb", "RGB"),
+];
+
+const SYSTEMS: &[EnumOption] = &[
+    opt("ntsc_m", "NTSC-M (7.5 IRE setup)"),
+    opt("ntsc_j", "NTSC-J (no setup)"),
+    opt("pal", "PAL-B/G/D/K/I"),
+    opt("pal_m", "PAL-M"),
+    opt("pal_n", "PAL-N"),
+];
+
+const SYNCS: &[EnumOption] = &[
+    opt("embedded", "On CVBS / Y / all of RGB"),
+    opt("sync_on_green", "Sync on green (RGB)"),
+    opt("separate", "Separate composite sync channel"),
+];
+
+fn float(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    (min, max, unit): (f64, f64, Unit),
+    default: f64,
+) -> ParamSpec {
+    ParamSpec {
+        id,
+        name,
+        description,
+        group: "Pattern",
+        advanced: false,
+        kind: ParamKind::Float { min, max, unit },
+        default: ParamValue::Float(default),
+    }
+}
+
+fn choice(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    group: &'static str,
+    options: &'static [EnumOption],
+    default: &str,
+) -> ParamSpec {
+    ParamSpec {
+        id,
+        name,
+        description,
+        group,
+        advanced: false,
+        kind: ParamKind::Enum { options },
+        default: ParamValue::Enum(default.into()),
+    }
+}
+
+/// The pattern and its parameters, shared by both sources. Every pattern's parameters are flat
+/// (a pipeline file sets only those it needs); those of other patterns are ignored.
+fn pattern_params() -> Vec<ParamSpec> {
+    vec![
+        choice(
+            "pattern",
+            "Pattern",
+            "The test signal.",
+            "Pattern",
+            PATTERNS,
+            "smpte_bars",
+        ),
+        float(
+            "sweep_max_mhz",
+            "Sweep top",
+            "Sweep: the frequency at the end of the line (0: 6 MHz SD, 30 MHz HD).",
+            (0.0, 100.0, Unit::MHz),
+            0.0,
+        ),
+        ParamSpec {
+            id: "steps",
+            name: "Steps",
+            description: "Staircase: the number of steps from black to white.",
+            group: "Pattern",
+            advanced: false,
+            kind: ParamKind::Int {
+                min: 2,
+                max: 20,
+                unit: Unit::None,
+            },
+            default: ParamValue::Int(5),
+        },
+        ParamSpec {
+            id: "modulated",
+            name: "Modulated",
+            description: "Staircase: add subcarrier (40 IRE p-p / 280 mV) on composite and \
+                          S-Video, for differential gain and phase.",
+            group: "Pattern",
+            advanced: false,
+            kind: ParamKind::Bool,
+            default: ParamValue::Bool(false),
+        },
+        float(
+            "zone_h_mhz",
+            "Zone plate horizontal",
+            "Zone plate: the frequency at the left and right edges (0: the video bandwidth).",
+            (0.0, 100.0, Unit::MHz),
+            0.0,
+        ),
+        float(
+            "zone_v_cph",
+            "Zone plate vertical",
+            "Zone plate: cycles per picture height at the top and bottom (0: half the active \
+             lines).",
+            (0.0, 2000.0, Unit::None),
+            0.0,
+        ),
+        float(
+            "zone_speed",
+            "Zone plate speed",
+            "Zone plate: phase advance per field, in cycles (0: still).",
+            (-1.0, 1.0, Unit::None),
+            0.0,
+        ),
+        float(
+            "flat_y",
+            "Flat Y'",
+            "Flat field: luma, 0 (black) to 1 (white).",
+            (-0.1, 1.1, Unit::None),
+            0.5,
+        ),
+        float(
+            "flat_pb",
+            "Flat Pb",
+            "Flat field: blue colour difference, −0.5 to 0.5.",
+            (-0.5, 0.5, Unit::None),
+            0.0,
+        ),
+        float(
+            "flat_pr",
+            "Flat Pr",
+            "Flat field: red colour difference, −0.5 to 0.5.",
+            (-0.5, 0.5, Unit::None),
+            0.0,
+        ),
+        float(
+            "edge_speed_us",
+            "Edge speed",
+            "Moving edges: how far the edges move each field.",
+            (-10.0, 10.0, Unit::Microseconds),
+            0.5,
+        ),
+    ]
+}
+
+fn duration_param() -> ParamSpec {
+    ParamSpec {
+        id: "duration_s",
+        name: "Duration",
+        description: "How long the pattern runs.",
+        group: "Timing",
+        advanced: false,
+        kind: ParamKind::Float {
+            min: 0.001,
+            max: 86_400.0,
+            unit: Unit::Seconds,
+        },
+        default: ParamValue::Float(10.0),
+    }
+}
+
+/// The pattern `params` select, with automatic values resolved for `family` and `rows`.
+pub fn pattern_from(params: &Params, family: Family, rows: u32) -> Pattern {
+    let auto = |id: &str, default: f64| match params.f64(id) {
+        0.0 => default,
+        v => v,
+    };
+    match params.enum_id("pattern") {
+        "ebu_bars" => Pattern::EbuBars,
+        "multiburst" => Pattern::Multiburst(Channel::Luma),
+        "chroma_multiburst" => Pattern::Multiburst(Channel::Chroma),
+        id @ ("sweep" | "chroma_sweep") => Pattern::Sweep {
+            channel: if id == "sweep" {
+                Channel::Luma
+            } else {
+                Channel::Chroma
+            },
+            max_mhz: auto("sweep_max_mhz", family.sweep_max_mhz()),
+        },
+        "pulse_bar" => Pattern::PulseBar,
+        "staircase" => Pattern::Staircase {
+            steps: params.i64("steps") as u32,
+            modulated: params.bool("modulated"),
+        },
+        "ramp" => Pattern::Ramp,
+        "zone_plate" => Pattern::ZonePlate {
+            h_mhz: auto("zone_h_mhz", family.video_bandwidth_mhz()),
+            v_cph: auto("zone_v_cph", f64::from(rows) / 2.0),
+            speed: params.f64("zone_speed"),
+        },
+        "flat" => Pattern::Flat {
+            y: params.f64("flat_y"),
+            pb: params.f64("flat_pb"),
+            pr: params.f64("flat_pr"),
+        },
+        "moving_edges" => Pattern::MovingEdges {
+            speed_us: params.f64("edge_speed_us"),
+        },
+        _ => Pattern::SmpteBars,
+    }
+}
+
+/// Which units of a pattern `duration_s` long at `rate` units/s a render covers: unit `k` starts
+/// at `k / rate` s and is rendered when that is inside the range (and the duration).
+fn unit_span(
+    duration_s: f64,
+    range: Option<TimeRange>,
+    rate: Rational,
+) -> Result<(u64, u64), ModuleError> {
+    let rate = rate.to_f64();
+    // Tolerance for bounds given in rounded seconds.
+    let unit = |t: f64| (t * rate - 1e-6).ceil().max(0.0) as u64;
+    let total = unit(duration_s).max(1);
+    let (first, end) = match range {
+        None => (0, total),
+        Some(r) => (unit(r.start), r.end.map_or(total, |e| unit(e).min(total))),
+    };
+    if end <= first {
+        return Err(ModuleError::Other(format!(
+            "the render range contains none of the pattern's {duration_s} s"
+        )));
+    }
+    Ok((first, end))
+}
+
+/// Shared state of both sources: which units are left.
+#[derive(Default)]
+struct Run {
+    range: Option<TimeRange>,
+    next: u64,
+    end: u64,
+    first: u64,
+}
+
+impl Run {
+    fn start(&mut self, duration_s: f64, rate: Rational) -> Result<(), ModuleError> {
+        (self.first, self.end) = unit_span(duration_s, self.range, rate)?;
+        self.next = self.first;
+        Ok(())
+    }
+
+    fn take(&mut self, ctx: &Context) -> Option<u64> {
+        if ctx.cancel.is_cancelled() || self.next >= self.end {
+            return None;
+        }
+        self.next += 1;
+        Some(self.next - 1)
+    }
+
+    fn expected(&self) -> Option<u64> {
+        (self.end > 0).then(|| self.end - self.first)
+    }
+}
+
+// --- [DIGITAL] -------------------------------------------------------------------------------
+
+pub fn digital_descriptor() -> ModuleDescriptor {
+    let mut params = pattern_params();
+    params.extend([
+        choice(
+            "raster",
+            "Raster",
+            "The picture raster and rate. SD rasters use BT.601, HD BT.709.",
+            "Format",
+            RASTERS,
+            "1080i59.94",
+        ),
+        choice(
+            "model",
+            "Colour model",
+            "Y'CbCr 4:4:4 (limited range) or R'G'B' (full range).",
+            "Format",
+            MODELS,
+            "ycbcr",
+        ),
+        ParamSpec {
+            id: "bit_depth",
+            name: "Bit depth",
+            description: "The bit depth the frames are labelled with (samples are floats).",
+            group: "Format",
+            advanced: true,
+            kind: ParamKind::Int {
+                min: 8,
+                max: 16,
+                unit: Unit::None,
+            },
+            default: ParamValue::Int(10),
+        },
+        duration_param(),
+    ]);
+    ModuleDescriptor {
+        type_id: DIGITAL_TYPE_ID,
+        name: "Test Pattern",
+        category: Category::Input,
+        description: "Generates test patterns (bars, multiburst, sweep, pulse and bar, \
+                      staircase, zone plate, …) as [DIGITAL] frames, band-limited so nothing \
+                      aliases.",
+        params,
+        presets: vec![],
+        factory: digital_factory,
+    }
+}
+
+fn digital_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    let raster = DigitalRaster::find(params.enum_id("raster"))
+        .ok_or_else(|| ModuleError::Other("unknown raster".into()))?;
+    Ok(Box::new(DigitalPatternSource {
+        pattern: pattern_from(params, raster.family, raster.height),
+        raster,
+        rgb: params.enum_id("model") == "rgb",
+        bit_depth: params.i64("bit_depth") as u8,
+        duration_s: params.f64("duration_s"),
+        run: Run::default(),
+    }))
+}
+
+struct DigitalPatternSource {
+    pattern: Pattern,
+    raster: DigitalRaster,
+    rgb: bool,
+    bit_depth: u8,
+    duration_s: f64,
+    run: Run,
+}
+
+impl Module for DigitalPatternSource {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![],
+            outputs: vec![PortSpec::new("video", SignalKind::Digital)],
+        }
+    }
+
+    fn setup(&mut self, setup: &Setup) {
+        self.run.range = setup.range;
+    }
+
+    fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let format = self.raster.format(self.rgb, self.bit_depth);
+        format.validate()?;
+        self.run.start(self.duration_s, format.frame_rate)?;
+        Ok(vec![SignalFormat::Digital(format)])
+    }
+
+    fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let Some(k) = self.run.take(ctx) else {
+            return Ok(Flow::Done);
+        };
+        let frame = render_frame(&self.pattern, &self.raster, self.rgb, self.bit_depth, k)?;
+        out.push(0, Signal::Digital(frame));
+        Ok(Flow::Continue)
+    }
+
+    fn expected_units(&self) -> Option<u64> {
+        self.run.expected()
+    }
+}
+
+// --- [ANALOG] --------------------------------------------------------------------------------
+
+pub fn analog_descriptor() -> ModuleDescriptor {
+    let mut params = pattern_params();
+    params.extend([
+        choice(
+            "standard",
+            "Line standard",
+            "The scanning standard. 240p and 288p are the console progressive modes.",
+            "Format",
+            STANDARDS,
+            "525",
+        ),
+        choice(
+            "form",
+            "Signal form",
+            "Composite and S-Video carry a colour subcarrier; YPbPr and RGB are component.",
+            "Format",
+            FORMS,
+            "composite",
+        ),
+        choice(
+            "system",
+            "Colour system",
+            "Composite and S-Video: the colour encoding. Must match the line standard \
+             (NTSC-M/J and PAL-M are 525-line, PAL and PAL-N 625-line). SECAM comes with #15.",
+            "Format",
+            SYSTEMS,
+            "ntsc_m",
+        ),
+        choice(
+            "sync",
+            "Sync",
+            "Where sync is carried.",
+            "Format",
+            SYNCS,
+            "embedded",
+        ),
+        ParamSpec {
+            id: "multiplier",
+            name: "Sample rate",
+            description: "The sample rate as a multiple of 13.5 MHz (4: 54 MHz).",
+            group: "Format",
+            advanced: true,
+            kind: ParamKind::Int {
+                min: 1,
+                max: 16,
+                unit: Unit::Multiplier,
+            },
+            default: ParamValue::Int(4),
+        },
+        duration_param(),
+    ]);
+    ModuleDescriptor {
+        type_id: ANALOG_TYPE_ID,
+        name: "Analog Test Pattern",
+        category: Category::Input,
+        description: "Generates test patterns as complete [ANALOG] signals (sync, blanking, \
+                      burst and picture) from an ideal encoder: composite, S-Video, YPbPr or \
+                      RGB, 525/625 lines or 240p/288p.",
+        params,
+        presets: vec![],
+        factory: analog_factory,
+    }
+}
+
+/// The analog format `params` describe.
+pub fn analog_format(params: &Params) -> Result<AnalogFormat, ModuleError> {
+    let line_standard = match params.enum_id("standard") {
+        "625" => LineStandard::Sd625,
+        "240p" => LineStandard::P240 { lines: 262 },
+        "288p" => LineStandard::P288 { lines: 312 },
+        _ => LineStandard::Sd525,
+    };
+    let base = if line_standard.total_lines() > 400 {
+        line_standard
+    } else if matches!(line_standard, LineStandard::P240 { .. }) {
+        LineStandard::Sd525
+    } else {
+        LineStandard::Sd625
+    };
+    let form = match params.enum_id("form") {
+        "svideo" => SignalForm::SVideo,
+        "ypbpr" => SignalForm::YPbPr,
+        "rgb" => SignalForm::Rgb,
+        _ => SignalForm::Composite,
+    };
+    let (color_system, levels) = if form.is_encoded() {
+        let system = match params.enum_id("system") {
+            "ntsc_j" => ColorSystem::NtscJ,
+            "pal" => ColorSystem::Pal,
+            "pal_m" => ColorSystem::PalM,
+            "pal_n" => ColorSystem::PalN,
+            _ => ColorSystem::NtscM,
+        };
+        if system.line_standard() != base {
+            return Err(ModuleError::Other(format!(
+                "{system:?} is a {}-line system: set `standard` to match",
+                system.line_standard().total_lines()
+            )));
+        }
+        (Some(system), Levels::for_system(system))
+    } else {
+        (None, Levels::component())
+    };
+    let sync = match params.enum_id("sync") {
+        "sync_on_green" if form != SignalForm::Rgb => {
+            return Err(ModuleError::Other("sync on green needs `form` rgb".into()));
+        }
+        "sync_on_green" => SyncType::SyncOnGreen,
+        "separate" => SyncType::Separate,
+        _ => SyncType::Embedded,
+    };
+    let format = AnalogFormat {
+        line_standard,
+        color_system,
+        form,
+        sync,
+        sample_rate: SampleRate::for_standard(line_standard, params.i64("multiplier") as u32),
+        levels,
+    };
+    format.validate()?;
+    check_analog(&format)?;
+    Ok(format)
+}
+
+fn analog_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    let format = analog_format(params)?;
+    let family = Family::of(format.line_standard);
+    Ok(Box::new(AnalogPatternSource {
+        pattern: pattern_from(params, family, format.line_standard.active_lines()),
+        format,
+        duration_s: params.f64("duration_s"),
+        run: Run::default(),
+    }))
+}
+
+struct AnalogPatternSource {
+    pattern: Pattern,
+    format: AnalogFormat,
+    duration_s: f64,
+    run: Run,
+}
+
+impl Module for AnalogPatternSource {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![],
+            outputs: vec![PortSpec::new("video", SignalKind::Analog)],
+        }
+    }
+
+    fn setup(&mut self, setup: &Setup) {
+        self.run.range = setup.range;
+    }
+
+    fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        self.run
+            .start(self.duration_s, self.format.line_standard.field_rate())?;
+        Ok(vec![SignalFormat::Analog(self.format)])
+    }
+
+    fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let Some(k) = self.run.take(ctx) else {
+            return Ok(Flow::Done);
+        };
+        out.push(
+            0,
+            Signal::Analog(render_field(&self.pattern, &self.format, k)?),
+        );
+        Ok(Flow::Continue)
+    }
+
+    fn expected_units(&self) -> Option<u64> {
+        self.run.expected()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(descriptor: &ModuleDescriptor, set: &[(&str, ParamValue)]) -> Params {
+        let mut p = Params::defaults(&descriptor.params);
+        for (id, v) in set {
+            p.set(id, v.clone()).unwrap();
+        }
+        p
+    }
+
+    fn e(id: &str) -> ParamValue {
+        ParamValue::Enum(id.into())
+    }
+
+    #[test]
+    fn raster_options_match_the_table() {
+        let ids: Vec<_> = RASTERS.iter().map(|o| o.id).collect();
+        let table: Vec<_> = crate::generate::DIGITAL_RASTERS
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, table);
+    }
+
+    #[test]
+    fn every_pattern_option_maps() {
+        let d = digital_descriptor();
+        for o in PATTERNS {
+            let p = pattern_from(&params(&d, &[("pattern", e(o.id))]), Family::Sd525, 486);
+            assert!(o.id == "smpte_bars" || p != Pattern::SmpteBars, "{}", o.id);
+        }
+    }
+
+    #[test]
+    fn spans() {
+        let pal = Rational::integer(50);
+        assert_eq!(unit_span(1.0, None, pal).unwrap(), (0, 50));
+        let r = |start, end| Some(TimeRange { start, end });
+        assert_eq!(unit_span(1.0, r(0.5, None), pal).unwrap(), (25, 50));
+        assert_eq!(unit_span(1.0, r(0.5, Some(3.0)), pal).unwrap(), (25, 50));
+        assert!(unit_span(1.0, r(2.0, None), pal).is_err());
+    }
+
+    #[test]
+    fn analog_formats() {
+        let d = analog_descriptor();
+        let f = analog_format(&params(&d, &[])).unwrap();
+        assert_eq!(f, AnalogFormat::composite(ColorSystem::NtscM, 4));
+        let pal = params(&d, &[("standard", e("625")), ("system", e("pal"))]);
+        assert_eq!(
+            analog_format(&pal).unwrap(),
+            AnalogFormat::composite(ColorSystem::Pal, 4)
+        );
+        // A 625-line system on 525 lines is refused with a hint.
+        let err = analog_format(&params(&d, &[("system", e("pal"))])).unwrap_err();
+        assert!(err.to_string().contains("625-line"), "{err}");
+        // Component ignores the system.
+        let ypbpr = params(&d, &[("form", e("ypbpr")), ("system", e("pal"))]);
+        assert_eq!(analog_format(&ypbpr).unwrap().color_system, None);
+        let sog = params(&d, &[("sync", e("sync_on_green"))]);
+        assert!(analog_format(&sog).is_err());
+        let p240 = params(&d, &[("standard", e("240p"))]);
+        assert_eq!(
+            analog_format(&p240).unwrap().line_standard,
+            LineStandard::P240 { lines: 262 }
+        );
+    }
+}

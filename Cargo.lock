@@ -510,6 +510,7 @@ dependencies = [
  "indicatif",
  "mrvs-core",
  "mrvs-io",
+ "mrvs-video",
  "serde_json",
 ]
 

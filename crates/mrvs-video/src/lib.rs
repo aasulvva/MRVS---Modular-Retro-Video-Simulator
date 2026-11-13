@@ -9,10 +9,12 @@
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
 //!   `[DIGITAL]` frames or `[ANALOG]` fields.
+//! - [`modules`]: the `input.test_pattern` and `input.analog_test_pattern` source modules.
 
 pub mod colour;
 pub mod encode;
 pub mod generate;
+pub mod modules;
 pub mod pattern;
 pub mod raster;
 pub mod shapes;
