@@ -8,5 +8,15 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+realfft.workspace = true
+libm.workspace = true
+rand_core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+libm.workspace = true
+rand_pcg.workspace = true
+
 [lints]
 workspace = true
