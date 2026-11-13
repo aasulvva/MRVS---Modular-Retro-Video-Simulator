@@ -10,6 +10,7 @@
 //! - [`RawEncoder`] and [`RawDecoder`] give packet access to DV, MPEG-1 and MPEG-2, so format
 //!   modules can damage the real bitstream.
 //! - [`info`] reports the linked FFmpeg and checks for the encoders MRVS needs.
+//! - [`modules`]: the pipeline module types built on these (file source and output).
 //!
 //! FFmpeg is initialised on first use, or explicitly with [`init`].
 
@@ -20,6 +21,7 @@ mod ffi;
 pub mod info;
 mod input;
 pub mod meta;
+pub mod modules;
 mod mux;
 mod pixfmt;
 mod raw;
@@ -35,7 +37,7 @@ pub use info::{
     ENCODER_HINT, FfmpegInfo, REQUIRED_ENCODERS, Version, ffmpeg_info, require_encoder,
 };
 pub use input::{AudioStreamInfo, Input, InputOverrides};
-pub use mux::{Container, VideoTrack, Writer};
+pub use mux::{Container, VideoTrack, Writer, check_encode};
 pub use raw::{RawDecodeOptions, RawDecoder, RawEncoder};
 
 /// Initialises FFmpeg once (later calls return the first result) and limits its logging to

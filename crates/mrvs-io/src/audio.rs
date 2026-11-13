@@ -21,6 +21,10 @@ pub struct AudioSource {
     /// The audio stream to use; `None` picks FFmpeg's best audio stream.
     pub stream: Option<usize>,
     pub mode: AudioMode,
+    /// Where the written video starts, in seconds after the source video's first frame (in
+    /// source time), when the pipeline skipped the frames before it (`mrvs render --range`).
+    /// Audio before it is dropped.
+    pub start: f64,
 }
 
 impl AudioSource {
@@ -31,6 +35,7 @@ impl AudioSource {
             path: path.into(),
             stream: None,
             mode: AudioMode::Copy,
+            start: 0.0,
         }
     }
 
@@ -41,7 +46,15 @@ impl AudioSource {
             path: path.into(),
             stream: None,
             mode: AudioMode::Conform { speed, pitch },
+            start: 0.0,
         }
+    }
+
+    /// Starts the audio `seconds` after the source video's first frame (see
+    /// [`AudioSource::start`]).
+    pub fn starting_at(mut self, seconds: f64) -> Self {
+        self.start = seconds;
+        self
     }
 }
 
@@ -192,11 +205,19 @@ impl AudioTrack {
         let Some(stream) = stream else {
             return Ok(None);
         };
+        if !(source.start.is_finite() && source.start >= 0.0) {
+            return Err(unsupported(format!(
+                "audio start {} isn't a time",
+                source.start
+            )));
+        }
+        // The source time of the output's first frame.
         let video_start = ictx
             .streams()
             .best(media::Type::Video)
             .filter(|v| v.start_time() != ffmpeg::ffi::AV_NOPTS_VALUE)
-            .map_or(0.0, |v| f64::from(v.time_base()) * v.start_time() as f64);
+            .map_or(0.0, |v| f64::from(v.time_base()) * v.start_time() as f64)
+            + source.start;
         let in_index = stream.index();
         let in_tb = stream.time_base();
         let params = stream.parameters();

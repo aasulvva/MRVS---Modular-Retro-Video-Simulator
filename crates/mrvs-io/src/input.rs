@@ -48,7 +48,7 @@ pub struct Input {
     ictx: ffmpeg::format::context::Input,
     stream: usize,
     decoder: ffmpeg::decoder::Video,
-    scaler: Option<scaling::Context>,
+    scaler: Option<crate::ffi::Scaler>,
     planar: Planar,
     format: FrameFormat,
     pending: VecDeque<ffmpeg::frame::Video>,
@@ -188,10 +188,10 @@ impl Input {
         if planar.pix != pix {
             let flags =
                 scaling::Flags::POINT | scaling::Flags::ACCURATE_RND | scaling::Flags::BITEXACT;
-            input.scaler = Some(
+            input.scaler = Some(crate::ffi::Scaler(
                 scaling::Context::get(pix, width, height, planar.pix, width, height, flags)
                     .context(|| format!("converting {pix:?} to {:?}", planar.pix))?,
-            );
+            ));
         }
         let (range, colorimetry, scan, siting) = declared;
         let range = overrides
@@ -289,6 +289,7 @@ impl Input {
             Some(scaler) => {
                 let mut converted = ffmpeg::frame::Video::empty();
                 scaler
+                    .0
                     .run(&decoded, &mut converted)
                     .context(|| "converting the pixel format".into())?;
                 pixfmt::import(&converted, &self.planar, self.format)?
@@ -301,6 +302,16 @@ impl Input {
             }
         };
         Ok(Some(frame))
+    }
+
+    /// Decodes and discards the next frame (cheaper than [`Input::next_frame`]: no pixel
+    /// conversion). Returns false at the end.
+    pub fn skip_frame(&mut self) -> Result<bool> {
+        if self.pending.is_empty() && !self.decode_more()? {
+            return Ok(false);
+        }
+        self.pending.pop_front();
+        Ok(true)
     }
 
     /// Decodes until at least one frame is queued. Returns false at the end of the stream.

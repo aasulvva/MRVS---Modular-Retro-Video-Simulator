@@ -1,7 +1,8 @@
 //! The only `unsafe` code in MRVS: a few fields `ffmpeg-the-third` has no safe accessors for.
 //!
 //! Everything else in `mrvs-io` uses the safe bindings. Each function touches plain data fields
-//! of a structure the safe wrapper already owns and keeps valid.
+//! of a structure the safe wrapper already owns and keeps valid; [`Scaler`] marks an owned
+//! swscale context as movable between threads.
 #![allow(unsafe_code)]
 
 use ffmpeg::ffi;
@@ -185,3 +186,13 @@ pub(crate) fn extradata(ctx: &ffmpeg::codec::Context) -> Vec<u8> {
         }
     }
 }
+
+/// An owned swscale context that can move between threads (modules are `Send`; the executor
+/// may run a source on a worker thread).
+pub(crate) struct Scaler(pub(crate) ffmpeg::software::scaling::Context);
+
+// SAFETY: `scaling::Context` owns its `SwsContext` exclusively (it is not `Clone` and frees the
+// context on drop). swscale contexts have no thread affinity: FFmpeg only forbids using one
+// context from two threads at once, which `&mut` access already rules out. The binding lacks
+// `Send` only because it holds a raw pointer.
+unsafe impl Send for Scaler {}
