@@ -1,0 +1,417 @@
+//! Containers and the file writer.
+
+use std::path::{Path, PathBuf};
+
+use ffmpeg_the_third as ffmpeg;
+use mrvs_core::signal::{CodecId, ContainerHint, Frame, FrameFormat, RawPacket, RawStreamInfo};
+
+use crate::audio::{AudioSource, AudioTrack};
+use crate::encode::{EncoderSettings, VideoCodec, VideoEncoder};
+use crate::error::{Context, Result, unsupported};
+use crate::{ffi, meta, raw};
+
+/// An output container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Container {
+    /// Matroska (`.mkv`).
+    Mkv,
+    /// MPEG-4 (`.mp4`).
+    Mp4,
+    /// QuickTime (`.mov`).
+    Mov,
+    /// MXF OP1a (`.mxf`).
+    Mxf,
+    /// Raw DV DIF stream (`.dv`).
+    Dv,
+    /// DVD MPEG-2 program stream (`.vob`).
+    Vob,
+    /// MPEG transport stream (`.m2t`).
+    MpegTs,
+    /// MPEG-1 system / program stream (`.mpg`).
+    Mpg,
+}
+
+/// The video codecs a container can be asked to carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VideoKind {
+    H264,
+    Hevc,
+    ProRes,
+    Dv,
+    Mpeg1,
+    Mpeg2,
+}
+
+impl VideoKind {
+    fn of_codec(codec: VideoCodec) -> Self {
+        match codec {
+            VideoCodec::X264 => VideoKind::H264,
+            VideoCodec::X265 => VideoKind::Hevc,
+            VideoCodec::ProRes => VideoKind::ProRes,
+        }
+    }
+
+    fn of_raw(codec: CodecId) -> Option<Self> {
+        match codec {
+            CodecId::DvVideo => Some(VideoKind::Dv),
+            CodecId::Mpeg1Video => Some(VideoKind::Mpeg1),
+            CodecId::Mpeg2Video => Some(VideoKind::Mpeg2),
+            CodecId::MrvsIntraDct => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            VideoKind::H264 => "H.264",
+            VideoKind::Hevc => "HEVC",
+            VideoKind::ProRes => "ProRes",
+            VideoKind::Dv => "DV",
+            VideoKind::Mpeg1 => "MPEG-1 video",
+            VideoKind::Mpeg2 => "MPEG-2 video",
+        }
+    }
+
+    /// Where MRVS writes this codec.
+    fn containers(self) -> &'static [Container] {
+        use Container::*;
+        match self {
+            VideoKind::H264 | VideoKind::Hevc => &[Mkv, Mp4, Mov, MpegTs],
+            VideoKind::ProRes => &[Mov, Mkv, Mxf],
+            VideoKind::Dv => &[Dv, Mov, Mkv, Mxf],
+            VideoKind::Mpeg1 => &[Mpg, Mkv],
+            VideoKind::Mpeg2 => &[Vob, Mpg, MpegTs, Mxf, Mkv],
+        }
+    }
+}
+
+impl Container {
+    pub const ALL: [Container; 8] = [
+        Container::Mkv,
+        Container::Mp4,
+        Container::Mov,
+        Container::Mxf,
+        Container::Dv,
+        Container::Vob,
+        Container::MpegTs,
+        Container::Mpg,
+    ];
+
+    /// FFmpeg's muxer.
+    pub const fn muxer(self) -> &'static str {
+        match self {
+            Container::Mkv => "matroska",
+            Container::Mp4 => "mp4",
+            Container::Mov => "mov",
+            Container::Mxf => "mxf",
+            Container::Dv => "dv",
+            Container::Vob => "vob",
+            Container::MpegTs => "mpegts",
+            Container::Mpg => "mpeg",
+        }
+    }
+
+    /// The usual file extension.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Container::Mkv => "mkv",
+            Container::Mp4 => "mp4",
+            Container::Mov => "mov",
+            Container::Mxf => "mxf",
+            Container::Dv => "dv",
+            Container::Vob => "vob",
+            Container::MpegTs => "m2t",
+            Container::Mpg => "mpg",
+        }
+    }
+
+    /// The container for a file extension (`ts`, `m2ts` and `mpeg` included).
+    pub fn from_path(path: impl AsRef<Path>) -> Option<Container> {
+        let ext = path.as_ref().extension()?.to_str()?.to_ascii_lowercase();
+        Container::ALL
+            .into_iter()
+            .find(|c| c.extension() == ext)
+            .or(match ext.as_str() {
+                "ts" | "m2ts" | "mts" => Some(Container::MpegTs),
+                "mpeg" | "m1v" => Some(Container::Mpg),
+                "qt" => Some(Container::Mov),
+                _ => None,
+            })
+    }
+
+    /// The container a raw stream's medium uses, if it has one (elementary streams don't).
+    pub fn for_raw(info: &RawStreamInfo) -> Option<Container> {
+        match (info.container, info.codec) {
+            (ContainerHint::Dv, _) => Some(Container::Dv),
+            (ContainerHint::MpegPs, CodecId::Mpeg1Video) => Some(Container::Mpg),
+            (ContainerHint::MpegPs, _) => Some(Container::Vob),
+            (ContainerHint::MpegTs, _) => Some(Container::MpegTs),
+            (ContainerHint::Mxf, _) => Some(Container::Mxf),
+            (ContainerHint::Es, _) => None,
+        }
+    }
+
+    /// Whether this container can carry `codec`.
+    pub fn accepts_codec(self, codec: VideoCodec) -> bool {
+        VideoKind::of_codec(codec).containers().contains(&self)
+    }
+
+    /// Whether this container can carry raw `codec` packets.
+    pub fn accepts_raw(self, codec: CodecId) -> bool {
+        VideoKind::of_raw(codec).is_some_and(|k| k.containers().contains(&self))
+    }
+
+    fn check(self, kind: VideoKind) -> Result<()> {
+        if kind.containers().contains(&self) {
+            return Ok(());
+        }
+        let names: Vec<&str> = kind.containers().iter().map(|c| c.extension()).collect();
+        Err(unsupported(format!(
+            "{} can't be written to .{}; use {}",
+            kind.name(),
+            self.extension(),
+            names.join(", ")
+        )))
+    }
+}
+
+/// The video a [`Writer`] writes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VideoTrack {
+    /// Frames of `format`, encoded with a delivery codec.
+    Encode {
+        format: FrameFormat,
+        settings: EncoderSettings,
+    },
+    /// Packets of a raw stream (from [`crate::RawEncoder`], possibly damaged).
+    Raw(RawStreamInfo),
+}
+
+enum VideoOut {
+    Encode(Box<VideoEncoder>),
+    Raw {
+        tb: ffmpeg::Rational,
+        frame_duration: f64,
+    },
+}
+
+/// Writes a video file: one video stream and, optionally, audio passed through from a source.
+///
+/// Video timestamps start at zero. Audio is timed from the source video's start, so it stays
+/// in sync whatever the pipeline did to the frames (see [`crate::AudioMode`]); audio packets
+/// starting after the end of the video are dropped. Call [`Writer::finish`] to complete the
+/// file.
+pub struct Writer {
+    path: PathBuf,
+    octx: ffmpeg::format::context::Output,
+    video: VideoOut,
+    video_index: usize,
+    video_tb: ffmpeg::Rational,
+    video_end: f64,
+    frames: u64,
+    frame_rate: f64,
+    audio: Option<AudioTrack>,
+}
+
+impl Writer {
+    pub fn create(
+        path: impl AsRef<Path>,
+        container: Container,
+        video: VideoTrack,
+        audio: Option<AudioSource>,
+    ) -> Result<Writer> {
+        let path = path.as_ref().to_path_buf();
+        crate::init().context(|| "initialising FFmpeg".into())?;
+        match &video {
+            VideoTrack::Encode { settings, .. } => {
+                container.check(VideoKind::of_codec(settings.codec))?
+            }
+            VideoTrack::Raw(info) => container
+                .check(VideoKind::of_raw(info.codec).ok_or_else(|| {
+                    unsupported("MRVS's intra-DCT streams have no container yet")
+                })?)?,
+        }
+        let mut octx = ffmpeg::format::output_as(&path, container.muxer())
+            .context(|| format!("creating {}", path.display()))?;
+        let global_header = octx
+            .format()
+            .flags()
+            .contains(ffmpeg::format::Flags::GLOBAL_HEADER);
+
+        let (out, video_index, frame_rate) = match &video {
+            VideoTrack::Encode { format, settings } => {
+                let encoder = VideoEncoder::open_settings(format, settings, global_header)?;
+                let mut stream = octx
+                    .add_stream(ffmpeg::encoder::find(ffmpeg::codec::Id::None))
+                    .context(|| "adding the video stream".into())?;
+                stream.copy_parameters_from_context(encoder.context());
+                stream.set_time_base(encoder.time_base());
+                set_rates(&mut stream, format);
+                let index = stream.index();
+                (
+                    VideoOut::Encode(Box::new(encoder)),
+                    index,
+                    format.frame_rate,
+                )
+            }
+            VideoTrack::Raw(info) => {
+                let mut stream = octx
+                    .add_stream(ffmpeg::encoder::find(ffmpeg::codec::Id::None))
+                    .context(|| "adding the video stream".into())?;
+                ffi::set_stream_params(&mut stream, &raw::stream_params(info)?)
+                    .context(|| "setting the video stream's parameters".into())?;
+                let tb = meta::rational_to_ffmpeg(info.time_base);
+                stream.set_time_base(tb);
+                set_rates(&mut stream, &info.coded_format);
+                let index = stream.index();
+                let frame_duration = info.coded_format.frame_rate.recip().to_f64();
+                (
+                    VideoOut::Raw { tb, frame_duration },
+                    index,
+                    info.coded_format.frame_rate,
+                )
+            }
+        };
+        let mut audio = match audio {
+            Some(source) => AudioTrack::open(&source, &mut octx, container)?,
+            None => None,
+        };
+        octx.write_header()
+            .context(|| format!("writing the {} header", container.muxer()))?;
+        let video_tb = octx
+            .stream(video_index)
+            .map(|s| s.time_base())
+            .expect("video stream exists");
+        if let Some(audio) = &mut audio {
+            audio.started(&octx);
+        }
+        Ok(Writer {
+            path,
+            octx,
+            video: out,
+            video_index,
+            video_tb,
+            video_end: 0.0,
+            frames: 0,
+            frame_rate: frame_rate.to_f64(),
+            audio,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Encodes and writes the next frame (only for [`VideoTrack::Encode`]).
+    pub fn write_frame(&mut self, frame: &Frame) -> Result<()> {
+        let VideoOut::Encode(encoder) = &mut self.video else {
+            return Err(unsupported("this writer takes raw packets, not frames"));
+        };
+        encoder.send(frame)?;
+        self.frames += 1;
+        self.video_end = self.frames as f64 / self.frame_rate;
+        self.drain_video()?;
+        self.write_audio()
+    }
+
+    /// Writes the next raw packet (only for [`VideoTrack::Raw`]), with timestamps in the
+    /// stream's time base.
+    pub fn write_packet(&mut self, packet: &RawPacket) -> Result<()> {
+        let VideoOut::Raw { tb, frame_duration } = self.video else {
+            return Err(unsupported("this writer encodes frames, not raw packets"));
+        };
+        let mut p = ffmpeg::Packet::copy(&packet.data);
+        p.set_pts(packet.pts);
+        p.set_dts(packet.dts);
+        p.set_duration(packet.duration);
+        if packet.keyframe {
+            p.set_flags(ffmpeg::packet::Flags::KEY);
+        }
+        if let Some(pts) = packet.pts.or(packet.dts) {
+            let duration = if packet.duration > 0 {
+                packet.duration as f64 * f64::from(tb)
+            } else {
+                frame_duration
+            };
+            self.video_end = self.video_end.max(pts as f64 * f64::from(tb) + duration);
+        }
+        p.rescale_ts(tb, self.video_tb);
+        p.set_stream(self.video_index);
+        p.write_interleaved(&mut self.octx)
+            .context(|| "writing video".into())?;
+        self.write_audio()
+    }
+
+    /// Flushes the encoder, writes the audio up to the end of the video and finishes the file.
+    pub fn finish(mut self) -> Result<()> {
+        if let VideoOut::Encode(encoder) = &mut self.video {
+            encoder.send_eof()?;
+            self.drain_video()?;
+        }
+        self.write_audio()?;
+        self.octx
+            .write_trailer()
+            .context(|| format!("finishing {}", self.path.display()))
+    }
+
+    fn drain_video(&mut self) -> Result<()> {
+        let VideoOut::Encode(encoder) = &mut self.video else {
+            return Ok(());
+        };
+        while let Some(mut packet) = encoder.receive()? {
+            packet.rescale_ts(encoder.time_base(), self.video_tb);
+            packet.set_stream(self.video_index);
+            packet
+                .write_interleaved(&mut self.octx)
+                .context(|| "writing video".into())?;
+        }
+        Ok(())
+    }
+
+    fn write_audio(&mut self) -> Result<()> {
+        match &mut self.audio {
+            Some(audio) => audio.write_until(&mut self.octx, self.video_end),
+            None => Ok(()),
+        }
+    }
+}
+
+fn set_rates(stream: &mut ffmpeg::format::stream::StreamMut, format: &FrameFormat) {
+    let rate = meta::rational_to_ffmpeg(format.frame_rate);
+    stream.set_avg_frame_rate(rate);
+    stream.set_rate(rate);
+    stream.set_sample_aspect_ratio(meta::rational_to_ffmpeg(format.par));
+}
+
+impl std::fmt::Debug for Writer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Writer")
+            .field("path", &self.path)
+            .field("frames", &self.frames)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_table() {
+        assert!(Container::Mov.accepts_codec(VideoCodec::ProRes));
+        assert!(!Container::Mp4.accepts_codec(VideoCodec::ProRes));
+        assert!(Container::Vob.accepts_raw(CodecId::Mpeg2Video));
+        assert!(!Container::Vob.accepts_raw(CodecId::DvVideo));
+        assert!(!Container::Mkv.accepts_raw(CodecId::MrvsIntraDct));
+        assert_eq!(Container::from_path("a/b.TS"), Some(Container::MpegTs));
+        assert_eq!(Container::from_path("x.mov"), Some(Container::Mov));
+        assert_eq!(Container::from_path("x.avi"), None);
+        let err = Container::Mp4
+            .check(VideoKind::Mpeg2)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "unsupported: MPEG-2 video can't be written to .mp4; use vob, mpg, m2t, mxf, mkv"
+        );
+    }
+}

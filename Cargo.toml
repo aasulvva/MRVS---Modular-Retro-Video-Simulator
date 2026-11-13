@@ -10,6 +10,7 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator"
 
 [workspace.dependencies]
+mrvs-core = { path = "crates/mrvs-core" }
 mrvs-io = { path = "crates/mrvs-io" }
 ffmpeg-the-third = "5.0"
 clap = { version = "4", features = ["derive"] }
@@ -24,6 +25,7 @@ rand_pcg = "0.10"
 rand_distr = { version = "0.6", default-features = false }
 realfft = { version = "3.5", default-features = false }
 libm = "0.2"
+libc = "0.2"
 rand_core = "0.10"
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 

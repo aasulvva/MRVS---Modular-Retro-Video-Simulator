@@ -124,6 +124,35 @@ block, TS packet or DVD sector), before decoding.
   A golden checksum test, run on Linux and Windows CI, guards all of this.
 - **FM timing:** the modulator holds each sample's frequency until the next sample, so in continuous time it is centred half a sample late (9 ns at 54 MS/s). The quadrature demodulator undoes this exactly. The zero-crossing (pulse-count) demodulator measures continuous time, as an analog detector does.
 
+### Media I/O (`mrvs-io`)
+- **Reading** (`Input`): any video FFmpeg decodes becomes `[DIGITAL]` frames.
+  - Planar Y'CbCr 4:2:0/4:2:2/4:4:4/4:1:1/4:1:0 and planar GBR, at 8–16 bits, are copied code for code. Anything else (NV12, P010, packed YUV or RGB, grey) goes through swscale to the planar format with the same layout and the next depth up.
+  - Metadata comes from the stream, with the first decoded frame's interlace flags taking precedence over the stream's field order (a parser's guess for H.264 in MP4). Missing values are guessed: colorimetry from the height (480 → BT.601 525, 576 → 625, else BT.709), siting from the codec (DV 625 4:2:0 → DV PAL siting, MPEG-1 → centred, else left). `InputOverrides` replace anything.
+  - **The frame rate is assumed constant.**
+- **Writing** (`Writer`): one video stream and optional audio, into MKV, MP4, MOV, MXF, DV, VOB, MPEG-TS or MPG.
+  - Frames are encoded with x264, x265 or ProRes (`EncoderSettings`: codec, AVOptions, interlace coding). Colorimetry, range, chroma location, field order and PAR are always written to the bitstream and the container.
+  - Interlaced frames are field-coded by x264 (interlaced DCT and motion estimation, field order flagged per frame) and ProRes. x265 codes them woven, with the field order flagged, because FFmpeg decodes field-coded HEVC as separate fields.
+  - Each codec has a list of containers (for example ProRes → MOV/MKV/MXF, MPEG-2 → VOB/MPG/TS/MXF/MKV). Anything else is refused with the alternatives.
+  - x264 at QP 0 (`EncoderSettings::x264_lossless`, High 4:4:4 Predictive) round-trips bit-exactly; a test checks 4:2:0 8-bit and 4:2:2 10-bit interlaced.
+- **Raw codecs** (`RawEncoder`, `RawDecoder`): DV, MPEG-1 and MPEG-2 packets as `[RAW-DIGITAL]`, so format modules damage the real bitstream. Sequence headers stay in-band. Decoding conceals damage with FFmpeg's error concealment unless `strict` is set. Raw packets can be muxed by the `Writer` too.
+- **Audio is passed through, not processed.** It isn't a graph signal: the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
+  - `AudioMode::Copy`, for pipelines that keep the running time (including standards conversions that repeat or blend frames): packets are copied when the container takes the codec.
+  - `AudioMode::Conform { speed, pitch }`, for pipelines that keep every frame and change the rate (PAL speed-up): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
+  - Output timestamps count samples from the video's start, so audio can't drift. Over 10 minutes at 25 → 29.97 the worst offset is 4.7 ms for a resampling conform and 28 ms for a time-stretch; a copy is sample-exact.
+  - Audio packets starting after the end of the video are dropped.
+  - When audio must be re-encoded, each container gets what it takes:
+
+    | Container | Audio |
+    |---|---|
+    | MKV, MOV | PCM, 16- or 24-bit following the source |
+    | MP4 | AAC |
+    | MXF | 24-bit PCM, 48 kHz |
+    | DV | 16-bit PCM, 48 kHz, stereo |
+    | VOB | AC-3, 48 kHz |
+    | MPG, MPEG-TS | MP2 |
+- **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.
+- **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
+
 ## 4. Shared engines
 
 The formats share a few engines. Each format module is mostly a parameter set (carriers, deviation, bandwidths,
