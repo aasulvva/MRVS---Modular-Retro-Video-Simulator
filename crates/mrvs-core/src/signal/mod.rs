@@ -70,6 +70,33 @@ pub enum SignalFormat {
     RawDigital(RawStreamInfo),
 }
 
+/// A short description: the frame format for `[DIGITAL]`, the standard, system, form and
+/// sample rate for `[ANALOG]`, the codec and coded format for `[RAW-DIGITAL]`.
+impl fmt::Display for SignalFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignalFormat::Digital(format) => write!(f, "{} {format}", self.kind()),
+            SignalFormat::Analog(format) => {
+                write!(f, "{} {:?}", self.kind(), format.line_standard)?;
+                if let Some(system) = format.color_system {
+                    write!(f, " {system:?}")?;
+                }
+                let mhz = format.sample_rate.hz().to_f64() / 1e6;
+                write!(f, " {:?} at {mhz:.3} MHz", format.form)
+            }
+            SignalFormat::RawDigital(info) => {
+                write!(
+                    f,
+                    "{} {:?} ({})",
+                    self.kind(),
+                    info.codec,
+                    info.coded_format
+                )
+            }
+        }
+    }
+}
+
 impl SignalFormat {
     pub fn kind(&self) -> SignalKind {
         match self {

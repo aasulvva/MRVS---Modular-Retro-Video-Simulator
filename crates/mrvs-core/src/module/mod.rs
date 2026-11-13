@@ -23,6 +23,7 @@ pub mod params;
 pub mod registry;
 pub mod seed;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,7 +33,9 @@ use crate::graph::NodeId;
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
 pub use history::History;
-pub use params::{EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, Preset, Unit};
+pub use params::{
+    EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, PathRole, Preset, Unit,
+};
 pub use registry::{ModuleDescriptor, Registry, RegistryError};
 pub use seed::{Rng, Seeder};
 
@@ -139,10 +142,42 @@ impl Outputs {
     }
 }
 
+/// A span of the source material to render, in seconds from the start of the input.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TimeRange {
+    pub start: f64,
+    /// Exclusive end; `None` runs to the end of the input.
+    pub end: Option<f64>,
+}
+
+impl TimeRange {
+    /// Whether a frame starting at `t` seconds is inside the range.
+    pub fn contains(&self, t: f64) -> bool {
+        t >= self.start && self.end.is_none_or(|end| t < end)
+    }
+}
+
+/// Render-wide settings every module sees before it is configured.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Setup {
+    /// Sources render only this part of their input (`mrvs render --range`).
+    pub range: Option<TimeRange>,
+    /// The input-role path parameters of the pipeline's source nodes, in node id order (empty
+    /// paths left out). An output can pass the first input's audio through without a parameter
+    /// of its own pointing at the file.
+    pub inputs: Vec<PathBuf>,
+}
+
 /// A processing node. See the [module-level docs](self) for the calling sequence.
 pub trait Module: Send {
     /// The module's input and output ports.
     fn ports(&self) -> Ports;
+
+    /// Called once, before [`Module::configure`], with render-wide settings. The default ignores
+    /// them.
+    fn setup(&mut self, setup: &Setup) {
+        let _ = setup;
+    }
 
     /// Called once before running with the negotiated input formats (one per input port, in
     /// order). Returns the output formats (one per output port, in order).

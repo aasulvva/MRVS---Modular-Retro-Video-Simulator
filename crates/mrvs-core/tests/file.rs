@@ -274,3 +274,34 @@ fn noise_depends_on_the_node_not_its_neighbours() {
     g.connect(pass, 0, NodeId(1), 0).unwrap();
     assert_eq!(run(g, ExecMode::Pipelined, 4), plain);
 }
+
+#[test]
+fn path_parameters_round_trip() {
+    let r = registry();
+    let mut g = Graph::new();
+    let src = node(&mut g, &r, "test.file-source", "Source", &[]);
+    let sink = node(&mut g, &r, "test.file-sink", "Out", &[]);
+    g.connect(src, 0, sink, 0).unwrap();
+    let path = r#"C:\Vidéo\tape "one".mov"#;
+    g.node_mut(src)
+        .unwrap()
+        .params
+        .set("file", ParamValue::Path(path.into()))
+        .unwrap();
+    let saved = file::save(&g);
+    assert!(
+        saved.contains(r#""file": "C:\\Vidéo\\tape \"one\".mov""#),
+        "{saved}"
+    );
+    let loaded = load(&saved).unwrap();
+    assert_eq!(loaded, g);
+    let params = &loaded.node(src).unwrap().params;
+    assert_eq!(params.path("file").unwrap().to_str(), Some(path));
+    // Unset paths are stored as empty strings.
+    assert_eq!(loaded.node(sink).unwrap().params.path("file"), None);
+    assert!(saved.contains(r#""file": """#));
+
+    // A number where a path belongs is a parameter error.
+    let bad = saved.replace(r#""file": """#, r#""file": 3"#);
+    assert!(load(&bad).is_err());
+}

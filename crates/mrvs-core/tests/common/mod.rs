@@ -10,7 +10,7 @@ use mrvs_core::Rational;
 use mrvs_core::graph::{ExecMode, Graph, NodeId, RunOptions};
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, Unit,
+    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Registry, Setup, Unit,
 };
 use mrvs_core::signal::{
     AnalogField, AnalogFormat, ChromaSiting, ColorModel, Colorimetry, FieldOrder, Frame,
@@ -400,6 +400,56 @@ impl Module for HashSink {
     }
 }
 
+pub fn path_param(id: &'static str, role: PathRole) -> ParamSpec {
+    ParamSpec {
+        id,
+        name: id,
+        description: "",
+        group: "",
+        advanced: false,
+        kind: ParamKind::Path { role },
+        default: ParamValue::Path(String::new()),
+    }
+}
+
+static SETUPS: Mutex<BTreeMap<i64, Setup>> = Mutex::new(BTreeMap::new());
+
+/// The [`Setup`] a `test.file-source` with `slot` received.
+pub fn setup_of(slot: i64) -> Option<Setup> {
+    SETUPS.lock().unwrap().get(&slot).cloned()
+}
+
+/// A source with a file path, like a real file input: it records its [`Setup`] and refuses to
+/// configure without one or with an empty path. Produces two generator frames.
+pub struct FileSource {
+    slot: i64,
+    has_file: bool,
+    setup: Option<Setup>,
+    inner: Generator,
+}
+
+impl Module for FileSource {
+    fn ports(&self) -> Ports {
+        self.inner.ports()
+    }
+    fn setup(&mut self, setup: &Setup) {
+        SETUPS.lock().unwrap().insert(self.slot, setup.clone());
+        self.setup = Some(setup.clone());
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        if self.setup.is_none() {
+            return Err(ModuleError::Other("configured before setup".into()));
+        }
+        if !self.has_file {
+            return Err(ModuleError::Other("no input file".into()));
+        }
+        self.inner.configure(inputs)
+    }
+    fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        self.inner.generate(out, ctx)
+    }
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     let mut add = |type_id, category, params, factory| {
@@ -422,6 +472,37 @@ pub fn registry() -> Registry {
             Ok(Box::new(Generator {
                 frames: p.i64("frames") as u64,
                 next: 0,
+            }))
+        },
+    );
+    add(
+        "test.file-source",
+        Category::Input,
+        vec![
+            path_param("file", PathRole::Input),
+            int_param("slot", i64::MAX, 0),
+        ],
+        |p| {
+            Ok(Box::new(FileSource {
+                slot: p.i64("slot"),
+                has_file: p.path("file").is_some(),
+                setup: None,
+                inner: Generator { frames: 2, next: 0 },
+            }))
+        },
+    );
+    add(
+        "test.file-sink",
+        Category::Output,
+        vec![
+            path_param("file", PathRole::Output),
+            int_param("slot", i64::MAX, 0),
+        ],
+        |p| {
+            Ok(Box::new(HashSink {
+                slot: p.i64("slot"),
+                hash: 0xcbf2_9ce4_8422_2325,
+                count: 0,
             }))
         },
     );

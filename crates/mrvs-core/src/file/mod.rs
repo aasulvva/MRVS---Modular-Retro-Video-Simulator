@@ -265,6 +265,7 @@ fn encode_value(value: &ParamValue) -> Value {
         ParamValue::Enum(v) => Value::from(v.as_str()),
         ParamValue::Bool(v) => Value::from(*v),
         ParamValue::Seed(v) => Value::from(*v),
+        ParamValue::Path(v) => Value::from(v.as_str()),
     }
 }
 
@@ -275,6 +276,7 @@ fn decode_value(spec: &ParamSpec, raw: &Value) -> Result<ParamValue, ParamError>
         ParamKind::Enum { .. } => raw.as_str().map(|s| ParamValue::Enum(s.to_string())),
         ParamKind::Bool => raw.as_bool().map(ParamValue::Bool),
         ParamKind::Seed => raw.as_u64().map(ParamValue::Seed),
+        ParamKind::Path { .. } => raw.as_str().map(|s| ParamValue::Path(s.to_string())),
     };
     value.ok_or_else(|| ParamError::WrongType {
         id: spec.id.to_string(),

@@ -5,8 +5,8 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
-use mrvs_core::graph::{ExecMode, Graph, GraphError, RunError};
-use mrvs_core::module::{Params, Registry};
+use mrvs_core::graph::{BuildOptions, ExecMode, Graph, GraphError, NodeId, RunError};
+use mrvs_core::module::{ParamValue, Params, Registry, TimeRange};
 use mrvs_core::signal::SignalFormat;
 // ---------------------------------------------------------------------------------------------
 // Tests
@@ -238,4 +238,73 @@ fn cancellation_stops_both_modes() {
         let result = g.build(&r).unwrap().run(&opts);
         assert_eq!(result, Err(RunError::Cancelled), "{mode:?}");
     }
+}
+
+fn file_source(g: &mut Graph, r: &Registry, label: &str, file: &str, slot: i64) -> NodeId {
+    let id = node(g, r, "test.file-source", label, &[("slot", slot)]);
+    let params = &mut g.node_mut(id).unwrap().params;
+    params.set("file", ParamValue::Path(file.into())).unwrap();
+    id
+}
+
+#[test]
+fn setup_reaches_every_module_before_configure() {
+    let r = registry();
+    let mut g = Graph::new();
+    let slot = new_slot();
+    let a = file_source(&mut g, &r, "A", "in-a.mov", slot);
+    let sink_a = node(&mut g, &r, "test.file-sink", "Out", &[]);
+    let b = file_source(&mut g, &r, "B", "dir/in-b.mov", new_slot());
+    let sink_b = node(&mut g, &r, "test.sink", "Sink", &[]);
+    g.node_mut(sink_a)
+        .unwrap()
+        .params
+        .set("file", ParamValue::Path("out.mkv".into()))
+        .unwrap();
+    g.connect(a, 0, sink_a, 0).unwrap();
+    g.connect(b, 0, sink_b, 0).unwrap();
+
+    let range = TimeRange {
+        start: 1.5,
+        end: Some(4.0),
+    };
+    let options = BuildOptions { range: Some(range) };
+    g.build_with(&r, &options).unwrap();
+    let setup = setup_of(slot).unwrap();
+    assert_eq!(setup.range, Some(range));
+    // Input-role paths of sources only, in node order; output paths are not inputs.
+    let inputs: Vec<_> = setup.inputs.iter().map(|p| p.to_str().unwrap()).collect();
+    assert_eq!(inputs, ["in-a.mov", "dir/in-b.mov"]);
+
+    // `build` passes an empty setup.
+    g.build(&r).unwrap();
+    assert_eq!(setup_of(slot).unwrap().range, None);
+
+    assert!(range.contains(1.5) && range.contains(3.9));
+    assert!(!range.contains(1.4) && !range.contains(4.0));
+}
+
+#[test]
+fn check_finds_structural_errors_without_configuring() {
+    let r = registry();
+    let mut g = Graph::new();
+    let slot = new_slot();
+    let src = file_source(&mut g, &r, "Source", "", slot);
+    let sink = node(&mut g, &r, "test.sink", "Sink", &[]);
+    g.connect(src, 0, sink, 0).unwrap();
+    // The structure is fine; only configuring fails (the path is empty), and `check` doesn't.
+    g.check(&r).unwrap();
+    assert_eq!(setup_of(slot), None);
+    assert_eq!(
+        g.build(&r).unwrap_err().to_string(),
+        "node \"Source\": no input file"
+    );
+
+    // Structural errors match `build`'s.
+    let pass = node(&mut g, &r, "test.passthrough", "Passthrough", &[]);
+    assert_eq!(g.check(&r).unwrap_err(), g.build(&r).unwrap_err());
+    g.connect(pass, 0, pass, 0).unwrap();
+    let err = g.check(&r).unwrap_err();
+    assert_eq!(err, g.build(&r).unwrap_err());
+    assert!(matches!(err, GraphError::Cycle { .. }));
 }
