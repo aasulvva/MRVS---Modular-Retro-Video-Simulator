@@ -63,6 +63,25 @@ progressive material.
 Encoded packets, codec parameters and container hints. Damage is applied here, in the format's real unit (DIF
 block, TS packet or DVD sector), before decoding.
 
+### Modules and execution
+- **Modules** (`mrvs_core::module::Module`) are stateful stream processors with typed ports. Each one:
+  - negotiates its output formats once in `configure`;
+  - then handles one unit at a time (`process`, or `generate` for sources);
+  - flushes in `finish`.
+  
+  Any call may emit any number of units: a DAC emits two fields per frame.
+- **Temporal context** (previous and next fields, for comb filters, DV concealment and tube lag) is kept by the module itself with the `History` helper. A module that needs the next field emits each unit one call late.
+- **Units travel as `Arc<Signal>`.** Fan-out shares them without copying, and a module that edits in place takes ownership with `Arc::unwrap_or_clone`, which only copies if the unit is shared.
+- **Parameters** are typed specs with units, ranges, groups and an advanced flag, so the GUI panels and CLI `--set` can be generated from them. Presets apply atomically.
+- **The registry** maps stable ids (`format.vhs`) to descriptors and factories. Factories must be cheap: heavy setup belongs in `configure`.
+- **A `Graph`** (nodes and edges, what pipeline files store) builds into a `Pipeline`. Building checks ports and signal kinds, requires one connection per input, rejects cycles, and negotiates every edge's format. Errors name the nodes involved.
+- **The executor** has two modes:
+  - *sequential*: one thread steps the nodes in order; used for previews;
+  - *pipelined*: one thread per node, connected by bounded channels.
+  
+  Both run module calls in a rayon pool of the configured size, keep memory bounded by queue capacity, check every emitted unit against its negotiated format, turn panics into errors, and support cancellation and progress.
+- **Determinism rule:** a module's output may depend on the order of units within each input port, never on arrival order across ports. Under that rule both modes and any thread count give bit-identical output, and a test enforces this.
+
 ## 4. Shared engines
 
 The formats share a few engines. Each format module is mostly a parameter set (carriers, deviation, bandwidths,

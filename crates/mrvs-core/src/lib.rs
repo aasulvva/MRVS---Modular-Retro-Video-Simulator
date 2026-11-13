@@ -4,10 +4,14 @@
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 //!
 //! - [`standards`]: line standards, colour systems, levels and sample rates.
+//! - [`module`]: the [`module::Module`] trait, parameters, presets and the module registry.
+//! - [`graph`]: pipeline graphs, building (type checking and format negotiation) and running.
 //! - [`signal`]: the three signal types that flow between modules: [`signal::digital`]
 //!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`) and [`signal::raw`] (`[RAW-DIGITAL]`).
 
 pub mod error;
+pub mod graph;
+pub mod module;
 pub mod rational;
 pub mod signal;
 pub mod standards;

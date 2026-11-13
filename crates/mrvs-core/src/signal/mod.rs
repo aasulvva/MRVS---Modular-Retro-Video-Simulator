@@ -33,3 +33,49 @@ impl fmt::Display for SignalKind {
         })
     }
 }
+
+/// One unit of a signal: a frame, a field (or progressive analog frame), or a coded packet.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Signal {
+    Digital(Frame),
+    Analog(AnalogField),
+    RawDigital(RawPacket),
+}
+
+impl Signal {
+    pub fn kind(&self) -> SignalKind {
+        match self {
+            Signal::Digital(_) => SignalKind::Digital,
+            Signal::Analog(_) => SignalKind::Analog,
+            Signal::RawDigital(_) => SignalKind::RawDigital,
+        }
+    }
+
+    /// The format of this unit, where the unit carries it. Raw packets don't (their format is the
+    /// stream's [`RawStreamInfo`]), so this is `None` for them.
+    pub fn format(&self) -> Option<SignalFormat> {
+        match self {
+            Signal::Digital(frame) => Some(SignalFormat::Digital(*frame.format())),
+            Signal::Analog(field) => Some(SignalFormat::Analog(*field.format())),
+            Signal::RawDigital(_) => None,
+        }
+    }
+}
+
+/// The format of a stream on a port, negotiated when a pipeline is built.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SignalFormat {
+    Digital(FrameFormat),
+    Analog(AnalogFormat),
+    RawDigital(RawStreamInfo),
+}
+
+impl SignalFormat {
+    pub fn kind(&self) -> SignalKind {
+        match self {
+            SignalFormat::Digital(_) => SignalKind::Digital,
+            SignalFormat::Analog(_) => SignalKind::Analog,
+            SignalFormat::RawDigital(_) => SignalKind::RawDigital,
+        }
+    }
+}

@@ -85,6 +85,11 @@ jobs:
         run: cargo run --locked -p mrvs-cli -- --version
       - if: ${{ !matrix.msrv }}
         run: cargo run --locked -p mrvs-cli -- info
+      - name: Docs
+        if: ${{ !matrix.msrv && runner.os == 'Linux' }}
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   deny:
     runs-on: ubuntu-24.04
