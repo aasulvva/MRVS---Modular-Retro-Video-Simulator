@@ -1,0 +1,473 @@
+//! Pipeline graphs: a declarative [`Graph`] of module instances and connections, and the
+//! [`Pipeline`] built from it (type-checked, ordered and format-negotiated) that the executor
+//! ([`exec`]) runs.
+
+pub mod exec;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+
+use thiserror::Error;
+
+use crate::module::{Module, ModuleError, Params, Ports, Registry, RegistryError};
+use crate::signal::{SignalFormat, SignalKind};
+
+pub use exec::{CancelToken, ExecMode, Progress, RunError, RunOptions, RunReport};
+
+/// Stable id of a node in a [`Graph`]. Ids are never reused within a graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeId(pub u32);
+
+impl fmt::Display for NodeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// A module instance in a graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub type_id: String,
+    /// User-visible name, used in error messages.
+    pub label: String,
+    pub params: Params,
+}
+
+/// A connection from an output port to an input port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Edge {
+    pub from: NodeId,
+    pub from_port: usize,
+    pub to: NodeId,
+    pub to_port: usize,
+}
+
+/// Errors from editing or building a graph. Messages name the nodes involved by label.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum GraphError {
+    #[error("no node {0} in the graph")]
+    UnknownNode(NodeId),
+    #[error("node \"{label}\": {source}")]
+    Registry {
+        label: String,
+        #[source]
+        source: Box<RegistryError>,
+    },
+    #[error("node \"{label}\" has no {direction} {port} (it has {count})")]
+    NoSuchPort {
+        label: String,
+        direction: &'static str,
+        port: usize,
+        count: usize,
+    },
+    #[error(
+        "cannot connect \"{from_label}\" output {from_port} {from_kind} to \"{to_label}\" input \
+         {to_port} {to_kind}: the signal kinds differ{hint}"
+    )]
+    KindMismatch {
+        from_label: String,
+        from_port: usize,
+        from_kind: SignalKind,
+        to_label: String,
+        to_port: usize,
+        to_kind: SignalKind,
+        hint: &'static str,
+    },
+    #[error("input {port} (\"{port_name}\") of \"{label}\" is not connected")]
+    InputNotConnected {
+        label: String,
+        port: usize,
+        port_name: &'static str,
+    },
+    #[error("input {port} of \"{label}\" has more than one connection")]
+    InputConnectedTwice { label: String, port: usize },
+    #[error("the graph has a cycle through: {}", .labels.join(", "))]
+    Cycle { labels: Vec<String> },
+    #[error("the graph has no source (a module with no inputs, such as a file input)")]
+    NoSource,
+    #[error("the graph has no sink (a module with no outputs, such as a file output)")]
+    NoSink,
+    #[error("node \"{label}\" rejected its inputs: {source}")]
+    Configure {
+        label: String,
+        #[source]
+        source: Box<ModuleError>,
+    },
+    #[error("node \"{label}\" is broken: {reason}")]
+    BadModule { label: String, reason: String },
+}
+
+/// A declarative pipeline: nodes with parameters, and connections. This is what pipeline files
+/// store and the GUI edits.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Graph {
+    nodes: BTreeMap<NodeId, Node>,
+    edges: Vec<Edge>,
+    next_id: u32,
+}
+
+impl Graph {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a node and returns its id.
+    pub fn add_node(&mut self, type_id: &str, label: &str, params: Params) -> NodeId {
+        let id = NodeId(self.next_id);
+        self.next_id += 1;
+        let node = Node {
+            type_id: type_id.to_string(),
+            label: label.to_string(),
+            params,
+        };
+        self.nodes.insert(id, node);
+        id
+    }
+
+    /// Removes a node and every connection to or from it.
+    pub fn remove_node(&mut self, id: NodeId) -> Result<Node, GraphError> {
+        let node = self.nodes.remove(&id).ok_or(GraphError::UnknownNode(id))?;
+        self.edges.retain(|e| e.from != id && e.to != id);
+        Ok(node)
+    }
+
+    /// Connects `from`'s output `from_port` to `to`'s input `to_port`. Port existence, kinds and
+    /// duplicate inputs are checked by [`Graph::check_edge`] or [`Graph::build`].
+    pub fn connect(
+        &mut self,
+        from: NodeId,
+        from_port: usize,
+        to: NodeId,
+        to_port: usize,
+    ) -> Result<(), GraphError> {
+        for id in [from, to] {
+            if !self.nodes.contains_key(&id) {
+                return Err(GraphError::UnknownNode(id));
+            }
+        }
+        let edge = Edge {
+            from,
+            from_port,
+            to,
+            to_port,
+        };
+        if !self.edges.contains(&edge) {
+            self.edges.push(edge);
+        }
+        Ok(())
+    }
+
+    /// Removes a connection, if present.
+    pub fn disconnect(&mut self, edge: &Edge) {
+        self.edges.retain(|e| e != edge);
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id)
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.nodes.get_mut(&id)
+    }
+
+    pub fn nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.nodes.iter().map(|(id, n)| (*id, n))
+    }
+
+    pub fn edges(&self) -> &[Edge] {
+        &self.edges
+    }
+
+    /// Checks one connection against the modules' ports (for immediate feedback in an editor).
+    pub fn check_edge(&self, registry: &Registry, edge: &Edge) -> Result<(), GraphError> {
+        let from = self
+            .nodes
+            .get(&edge.from)
+            .ok_or(GraphError::UnknownNode(edge.from))?;
+        let to = self
+            .nodes
+            .get(&edge.to)
+            .ok_or(GraphError::UnknownNode(edge.to))?;
+        let from_ports = instantiate(registry, from)?.ports();
+        let to_ports = instantiate(registry, to)?.ports();
+        check_ports(edge, from, &from_ports, to, &to_ports)
+    }
+
+    /// Instantiates the modules, checks the connections, orders the nodes and negotiates every
+    /// edge's format.
+    pub fn build(&self, registry: &Registry) -> Result<Pipeline, GraphError> {
+        // Instantiate, in id order.
+        let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+        let index_of: BTreeMap<NodeId, usize> =
+            ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut modules = Vec::with_capacity(ids.len());
+        let mut ports = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let module = instantiate(registry, &self.nodes[id])?;
+            ports.push(module.ports());
+            modules.push(module);
+        }
+        let label = |i: usize| self.nodes[&ids[i]].label.clone();
+
+        // Check every edge and that each input has exactly one connection.
+        let mut input_edge: Vec<Vec<Option<usize>>> =
+            ports.iter().map(|p| vec![None; p.inputs.len()]).collect();
+        for (e, edge) in self.edges.iter().enumerate() {
+            let (from, to) = (index_of[&edge.from], index_of[&edge.to]);
+            check_ports(
+                edge,
+                &self.nodes[&edge.from],
+                &ports[from],
+                &self.nodes[&edge.to],
+                &ports[to],
+            )?;
+            let slot = &mut input_edge[to][edge.to_port];
+            if slot.is_some() {
+                return Err(GraphError::InputConnectedTwice {
+                    label: label(to),
+                    port: edge.to_port,
+                });
+            }
+            *slot = Some(e);
+        }
+        for (i, slots) in input_edge.iter().enumerate() {
+            if let Some(port) = slots.iter().position(Option::is_none) {
+                return Err(GraphError::InputNotConnected {
+                    label: label(i),
+                    port,
+                    port_name: ports[i].inputs[port].name,
+                });
+            }
+        }
+        if !ports.iter().any(|p| p.inputs.is_empty()) {
+            return Err(GraphError::NoSource);
+        }
+        if !ports.iter().any(|p| p.outputs.is_empty()) {
+            return Err(GraphError::NoSink);
+        }
+
+        // Topological order (Kahn), stable by node id.
+        let n = ids.len();
+        let mut indegree: Vec<usize> = ports.iter().map(|p| p.inputs.len()).collect();
+        let mut ready: VecDeque<usize> = (0..n).filter(|&i| indegree[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = ready.pop_front() {
+            order.push(i);
+            for edge in self.edges.iter().filter(|e| index_of[&e.from] == i) {
+                let to = index_of[&edge.to];
+                indegree[to] -= 1;
+                if indegree[to] == 0 {
+                    ready.push_back(to);
+                }
+            }
+        }
+        if order.len() < n {
+            let labels = (0..n).filter(|i| indegree[*i] > 0).map(label).collect();
+            return Err(GraphError::Cycle { labels });
+        }
+
+        // Negotiate formats in order.
+        let mut out_formats: Vec<Vec<SignalFormat>> = vec![Vec::new(); n];
+        let mut slots: Vec<Option<Box<dyn Module>>> = modules.into_iter().map(Some).collect();
+        let mut nodes = Vec::with_capacity(n);
+        let position: BTreeMap<usize, usize> =
+            order.iter().enumerate().map(|(p, &i)| (i, p)).collect();
+        for &i in &order {
+            let mut module = slots[i].take().expect("each node is visited once");
+            let inputs: Vec<SignalFormat> = input_edge[i]
+                .iter()
+                .map(|e| {
+                    let edge = &self.edges[e.expect("checked above")];
+                    out_formats[index_of[&edge.from]][edge.from_port].clone()
+                })
+                .collect();
+            let outputs = module
+                .configure(&inputs)
+                .map_err(|source| GraphError::Configure {
+                    label: label(i),
+                    source: Box::new(source),
+                })?;
+            check_outputs(&label(i), &ports[i], &outputs)?;
+            out_formats[i] = outputs.clone();
+            nodes.push(PipelineNode {
+                id: ids[i],
+                label: label(i),
+                module,
+                input_edges: input_edge[i]
+                    .iter()
+                    .map(|e| e.expect("checked above"))
+                    .collect(),
+                output_edges: vec![Vec::new(); ports[i].outputs.len()],
+                output_formats: outputs,
+                ports: ports[i].clone(),
+            });
+        }
+        let edges: Vec<PipelineEdge> = self
+            .edges
+            .iter()
+            .map(|edge| {
+                let (from, to) = (index_of[&edge.from], index_of[&edge.to]);
+                PipelineEdge {
+                    from: position[&from],
+                    from_port: edge.from_port,
+                    to: position[&to],
+                    to_port: edge.to_port,
+                    format: out_formats[from][edge.from_port].clone(),
+                }
+            })
+            .collect();
+        for (e, edge) in edges.iter().enumerate() {
+            nodes[edge.from].output_edges[edge.from_port].push(e);
+        }
+        Ok(Pipeline { nodes, edges })
+    }
+}
+
+fn instantiate(registry: &Registry, node: &Node) -> Result<Box<dyn Module>, GraphError> {
+    registry
+        .instantiate(&node.type_id, &node.params)
+        .map_err(|source| GraphError::Registry {
+            label: node.label.clone(),
+            source: Box::new(source),
+        })
+}
+
+fn check_ports(
+    edge: &Edge,
+    from: &Node,
+    from_ports: &Ports,
+    to: &Node,
+    to_ports: &Ports,
+) -> Result<(), GraphError> {
+    let no_port = |node: &Node, direction, port, count| GraphError::NoSuchPort {
+        label: node.label.clone(),
+        direction,
+        port,
+        count,
+    };
+    let out = from_ports
+        .outputs
+        .get(edge.from_port)
+        .ok_or_else(|| no_port(from, "output", edge.from_port, from_ports.outputs.len()))?;
+    let inp = to_ports
+        .inputs
+        .get(edge.to_port)
+        .ok_or_else(|| no_port(to, "input", edge.to_port, to_ports.inputs.len()))?;
+    if out.kind != inp.kind {
+        return Err(GraphError::KindMismatch {
+            from_label: from.label.clone(),
+            from_port: edge.from_port,
+            from_kind: out.kind,
+            to_label: to.label.clone(),
+            to_port: edge.to_port,
+            to_kind: inp.kind,
+            hint: conversion_hint(out.kind, inp.kind),
+        });
+    }
+    Ok(())
+}
+
+fn conversion_hint(from: SignalKind, to: SignalKind) -> &'static str {
+    match (from, to) {
+        (SignalKind::Analog, SignalKind::Digital) => " (convert with an ADC)",
+        (SignalKind::Digital, SignalKind::Analog) => " (convert with a DAC)",
+        (SignalKind::RawDigital, _) => {
+            " (a [RAW-DIGITAL] bitstream only feeds a Raw Digital Output; use the format \
+             module's decoded output instead)"
+        }
+        _ => "",
+    }
+}
+
+fn check_outputs(label: &str, ports: &Ports, outputs: &[SignalFormat]) -> Result<(), GraphError> {
+    let bad = |reason: String| GraphError::BadModule {
+        label: label.to_string(),
+        reason,
+    };
+    if outputs.len() != ports.outputs.len() {
+        return Err(bad(format!(
+            "configure returned {} output formats for {} output ports",
+            outputs.len(),
+            ports.outputs.len()
+        )));
+    }
+    for (i, (format, port)) in outputs.iter().zip(&ports.outputs).enumerate() {
+        if format.kind() != port.kind {
+            return Err(bad(format!(
+                "output {i} is declared {} but configure returned a {} format",
+                port.kind,
+                format.kind()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A built, ready-to-run pipeline: modules in topological order with negotiated formats.
+pub struct Pipeline {
+    pub(crate) nodes: Vec<PipelineNode>,
+    pub(crate) edges: Vec<PipelineEdge>,
+}
+
+pub(crate) struct PipelineNode {
+    pub(crate) id: NodeId,
+    pub(crate) label: String,
+    pub(crate) module: Box<dyn Module>,
+    pub(crate) ports: Ports,
+    /// Edge index feeding each input port.
+    pub(crate) input_edges: Vec<usize>,
+    /// Edge indices leaving each output port (fan-out; empty if the output is unused).
+    pub(crate) output_edges: Vec<Vec<usize>>,
+    pub(crate) output_formats: Vec<SignalFormat>,
+}
+
+pub(crate) struct PipelineEdge {
+    /// Positions in `Pipeline::nodes`.
+    pub(crate) from: usize,
+    pub(crate) from_port: usize,
+    pub(crate) to: usize,
+    pub(crate) to_port: usize,
+    pub(crate) format: SignalFormat,
+}
+
+/// The negotiated format on one connection (for `mrvs inspect`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeFormat {
+    pub edge: Edge,
+    pub format: SignalFormat,
+}
+
+impl Pipeline {
+    /// Node ids in execution (topological) order.
+    pub fn order(&self) -> Vec<NodeId> {
+        self.nodes.iter().map(|n| n.id).collect()
+    }
+
+    /// The negotiated format of every connection.
+    pub fn edge_formats(&self) -> Vec<EdgeFormat> {
+        self.edges
+            .iter()
+            .map(|e| EdgeFormat {
+                edge: Edge {
+                    from: self.nodes[e.from].id,
+                    from_port: e.from_port,
+                    to: self.nodes[e.to].id,
+                    to_port: e.to_port,
+                },
+                format: e.format.clone(),
+            })
+            .collect()
+    }
+}
+
+impl fmt::Debug for Pipeline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pipeline")
+            .field(
+                "order",
+                &self.nodes.iter().map(|n| &n.label).collect::<Vec<_>>(),
+            )
+            .field("edges", &self.edges.len())
+            .finish()
+    }
+}

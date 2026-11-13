@@ -10,6 +10,8 @@ publish = false
 
 [dependencies]
 thiserror.workspace = true
+rayon.workspace = true
+crossbeam-channel.workspace = true
 
 [lints]
 workspace = true

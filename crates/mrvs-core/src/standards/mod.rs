@@ -1,4 +1,4 @@
-//! Video standards: line standards and sample clocks ([`line`]), colour systems ([`color`]) and
+//! Video standards: line standards and sample clocks ([`line`](mod@line)), colour systems ([`color`]) and
 //! signal levels ([`levels`]).
 
 pub mod color;
