@@ -476,6 +476,9 @@ name = "mrvs-io"
 version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
+ "libc",
+ "mrvs-core",
+ "thiserror",
 ]
 
 [[package]]

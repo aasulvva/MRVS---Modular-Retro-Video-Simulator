@@ -9,7 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+mrvs-core.workspace = true
 ffmpeg-the-third.workspace = true
+thiserror.workspace = true
+# For EAGAIN; already a dependency of ffmpeg-the-third.
+libc.workspace = true
 
 [lints]
 workspace = true
