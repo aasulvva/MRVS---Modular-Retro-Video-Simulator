@@ -1,3 +1,16 @@
-//! Signal types, timing and standards tables, the module (node) trait, the graph executor and the parameter system.
+//! Signal types, timing and standards tables, the module (node) trait, the graph executor and the
+//! parameter system.
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
+//!
+//! - [`standards`]: line standards, colour systems, levels and sample rates.
+//! - [`signal`]: the three signal types that flow between modules: [`signal::digital`]
+//!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`) and [`signal::raw`] (`[RAW-DIGITAL]`).
+
+pub mod error;
+pub mod rational;
+pub mod signal;
+pub mod standards;
+
+pub use error::CoreError;
+pub use rational::Rational;

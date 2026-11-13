@@ -13,6 +13,7 @@ repository = "https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator"
 mrvs-io = { path = "crates/mrvs-io" }
 ffmpeg-the-third = "5.0"
 clap = { version = "4", features = ["derive"] }
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
