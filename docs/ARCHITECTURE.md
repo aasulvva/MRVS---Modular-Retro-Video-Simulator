@@ -1,0 +1,94 @@
+# MRVS — Architecture and tooling
+
+How MRVS is built. [SPEC.md](SPEC.md) covers what it does.
+
+## 1. Stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Language | **Rust** (stable) | The work is heavy DSP: tens of millions of samples per second through filters, FM modulators and demodulators. Rust gives C++ speed, SIMD, and safe threading across lines and fields. It builds one binary for Windows and Linux. The closest prior art, ntsc-rs, is written in Rust. Go was considered but has weak SIMD and GUI options. |
+| Parallelism | `rayon` | Lines and fields are independent work units. |
+| SIMD | `pulp` or `wide` | Runtime-dispatched SIMD on stable Rust for the FIR, mixing and resampling inner loops. |
+| FFT and filter design | `rustfft`, `realfft` | FFT convolution for long FIRs, plus windowed-sinc and Hilbert filter design. |
+| Video I/O and codecs | **FFmpeg 7/8** through `ffmpeg-the-third` | Decodes any input. Its encoders and decoders are the real codecs for the formats: `dvvideo` (DV25, DV50 and DVCPRO HD, all checked to encode with FFmpeg 8.1), `mpeg1video` and `mpeg2video`. The Video File Output uses `libx264`, `libx265` and `prores_ks`, all checked with interlaced 4:2:2 input. Its muxers cover DV, MPEG-PS (VOB), MPEG-TS and MXF. |
+| GUI | `egui`/`eframe` (wgpu backend) and **`egui-snarl`** | An immediate-mode GUI with a typed, serialisable node-graph editor. Previews are wgpu textures. |
+| CLI | `clap`, `indicatif` | |
+| Pipeline files | `serde`, `serde_json`, `schemars` | A versioned JSON schema with migrations. |
+| Randomness | `rand`, `rand_pcg`, `rand_distr` | Seeded and deterministic per node, field and line, so output does not depend on thread scheduling. |
+| Tests and benchmarks | `cargo test`, `criterion`, and golden test vectors | |
+| CI and packaging | GitHub Actions (Ubuntu and Windows), `cargo-dist` or zip with FFmpeg DLLs, AppImage | |
+
+**Developer setup:** rustup (stable), FFmpeg 7/8 development libraries (`ffmpeg-devel` on Fedora; on Windows
+the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
+
+## 2. Crate layout
+
+```
+crates/
+  mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
+  mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
+  mrvs-video     colour maths (BT.601/709), composite, S-Video and component encoders and decoders, SECAM, RF
+  mrvs-io        FFmpeg decode/encode/mux and audio pass-through
+  mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
+  mrvs-digital   digital format modules (DV family, MPEG family, intra-DCT), damage and concealment
+  mrvs-camera    camera simulation
+  mrvs-cli       binary `mrvs`
+  mrvs-gui       binary `mrvs-gui`
+```
+
+## 3. Signal model
+
+### `[DIGITAL]`
+Planar `f32` frames (or `u16` where memory matters) carrying their plane layout, subsampling, bit depth, scan
+type, frame rate, pixel aspect ratio and colorimetry. The work unit is a **field** for interlaced material and a
+**frame** for progressive material.
+
+### `[ANALOG]`
+- The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS or RF, 2 for Y/C, 3 for YPbPr or RGB.
+- Each buffer holds the **whole raster**, including H and V blanking and sync. Sync must be present so that timebase errors, head switching, sync loss and the TBC can all be simulated.
+- Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz. N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
+- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact.
+- **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL), and sync type.
+- **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
+- **RF** is simulated as a complex baseband envelope. The real carriers (VHF/UHF) are never sampled; tuning offset becomes a frequency shift of the envelope.
+
+### `[RAW-DIGITAL]`
+Encoded packets, codec parameters and container hints. Damage is applied here, in the format's real unit (DIF
+block, TS packet or DVD sector), before decoding.
+
+## 4. Shared engines
+
+The formats share a few engines. Each format module is mostly a parameter set (carriers, deviation, bandwidths,
+emphasis, track model) for one of them.
+
+| Engine | Used by | Signal path |
+|---|---|---|
+| **Colour-under (heterodyne)** | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
+| **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
+| **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
+| **MPEG-family digital** | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg encode with the format's real constraints → damage in the medium's real unit → FFmpeg decode with error concealment |
+| **DV-family digital** | miniDV, Digital8, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage → MRVS's own concealment (copy the macroblock from the previous frame, as decks do) |
+| **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
+
+## 5. Licensing
+
+- **MRVS is licensed under GPL-3.0** (see `LICENSE`).
+- Releases bundle a **GPL build of FFmpeg** that includes `libx264` and `libx265`. On Windows that is BtbN's `gpl-shared` build. On Fedora, the default `ffmpeg-free` package has no x264/x265, so developers need RPM Fusion's `ffmpeg`.
+- vhs-decode and ld-decode are GPL-3.0, so code from them may be adapted if credited, though they are mainly used as references for parameters and behaviour.
+- ntsc-rs is MIT, ISC or Apache-2.0, which is compatible with GPL-3.0.
+
+## 6. References
+
+**Standards:** ITU-R BT.470 and BT.1700 (analog TV systems and composite), BT.601, BT.709, SMPTE 170M (NTSC),
+IEC 60774 (VHS), IEC 60843 (8 mm), IEC 61834 (DV), SMPTE 314M (DV25/DV50), SMPTE 370M (DVCPRO HD), SMPTE 356M
+(D-10/IMX), SMPTE 367M (HDCAM/D-11), ISO/IEC 11172-2 (MPEG-1), ISO/IEC 13818-2 (MPEG-2), DVD-Video Book, VCD
+White Book, IEC 62107 (SVCD).
+
+**Projects:**
+- [ld-decode](https://github.com/happycube/ld-decode): LaserDisc RF decoding, ld-analyse and the Transform PAL decoder.
+- [vhs-decode](https://github.com/oyvindln/vhs-decode): RF parameters for the tape formats (see its [Tape Format Support List](https://github.com/oyvindln/vhs-decode/wiki/Tape-Format-Support-List)). Its real RF captures can be compared against MRVS output.
+- [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) and composite-video-simulator: prior art for effect-style VHS and NTSC simulation.
+
+**Validation:** test patterns (SMPTE and EBU bars, multiburst, pulse and bar, sweep, ramp, zone plate) are run
+through each module, and the measured luma and chroma bandwidth, SNR and chroma delay are compared with the
+format's published figures within a stated tolerance.

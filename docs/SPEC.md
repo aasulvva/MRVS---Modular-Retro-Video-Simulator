@@ -1,0 +1,153 @@
+# MRVS — Modular Retro Video Simulator
+
+A tool that simulates old video technology (analog signals, tape, disc, early digital formats and cameras) by
+chaining modules into a pipeline. It is aimed at video nerds and favours the **look** of the real thing over a
+generic "retro filter". Accuracy is limited to what software filtering can do, but format modules are based on
+the real format's specifications (carriers, bandwidths, subsampling, codecs). Camera modules are deliberately
+approximate: they target a period's look rather than a specific device.
+
+| | |
+|---|---|
+| **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
+| **Platforms** | Windows and Linux |
+| **Audio** | Passed through unchanged (kept in sync if the frame rate changes) |
+| **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
+| **Licence** | GPL-3.0 |
+
+## 1. Signal types
+
+Modules connect through typed ports. A connection between incompatible ports is rejected.
+
+| Type | What it carries |
+|---|---|
+| `[DIGITAL]` | Uncompressed frames: R'G'B' or Y'CbCr, a subsampling (4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0, 3:1:1), bit depth, scan (progressive / TFF / BFF), frame rate, pixel aspect ratio and colorimetry (BT.601 / BT.709). |
+| `[ANALOG]` | A sampled analog waveform covering the full raster (active video, blanking and sync), with a line standard, a colour system and a signal form: RF, Composite, S-Video (Y/C), YPbPr or RGB. |
+| `[RAW-DIGITAL]` | An encoded bitstream as stored on the medium, such as DV DIF blocks or an MPEG-2 program stream. |
+
+**Line standards:** 525/59.94 and 625/50 interlaced, 240p and 288p ("15 kHz progressive", as used by game
+consoles), and 720p and 1080i/p HD for component and digital paths only.
+
+**Colour systems:** NTSC-M, NTSC-J (no setup), PAL-B/G/I/D/K, PAL-M, PAL-N and SECAM.
+
+## 2. Modules
+
+### 2.1 Input
+
+Any video file FFmpeg can decode is a valid input.
+
+**Digital Video Source → `[DIGITAL]`**
+- Format: RGB 8-bit, or Y'CbCr 4:4:4 (default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0.
+- Scaling: Nearest, Bilinear or Bicubic. Frame-rate conversion. Interlacing: TFF or BFF.
+- Presets (720×480 can also carry a 704×480 active image):
+
+| Resolution | Rates |
+|---|---|
+| 720×480 | 59.94i, 59.94p |
+| 720×576 | 50i, 50p |
+| 1280×720 | 50p, 59.94p |
+| 1920×1080 | 23.976p, 25p, 29.97p, 50i, 50p, 59.94i, 59.94p |
+
+**Analog Video Source → `[ANALOG]`** (YPbPr or RGB)
+- Uses the same presets as the digital source, plus 240p and 288p.
+- There is no fixed horizontal pixel count. Horizontal detail is set in one of two ways:
+  - **Pure analog:** set the bandwidth in MHz per channel (Y/Pb/Pr or R/G/B), as if the source had never been digital.
+  - **DAC:** set a digital resolution, a pixel-clock multiplier and the analog bandwidth, as a game console would output it. With enough bandwidth the individual pixels stay visible.
+
+### 2.2 Signal modules
+
+| Signal | Standards | Raster | Settings |
+|---|---|---|---|
+| RF | NTSC, PAL, SECAM (including System L positive modulation) | SD / 15 kHz | Channel and fine tuning, signal strength (snow), ghosting (multipath), interference (co-channel and sound-carrier beat), AGC |
+| Composite | NTSC, PAL, SECAM | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
+| S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
+| YPbPr | — | SD and HD | Bandwidth per channel, noise, levels |
+| RGB | — | SD and HD | Bandwidth per channel, noise, levels, sync type (composite, sync-on-green or separate) |
+
+**Converters**
+- **A2A** (`[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder or decoder box: decoding uses the same decoder options as the ADC.
+- **ADC** (`[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): sets the sample rate (13.5 MHz, 720 active samples, is the default for SD). Composite inputs get a Y/C separation choice: notch, 1H comb, 2H comb, 3D adaptive, and for PAL also simple, delay-line and Transform PAL decoders. SECAM uses its own FM decoder.
+- **DAC** (`[DIGITAL]` → `[ANALOG]`): outputs any signal form, with the same options as the Analog Video Source.
+- **TBC / Frame Sync** (`[ANALOG]` → `[ANALOG]`, *addition*): time-base correction (none, line TBC or full TBC with frame sync). Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting.
+
+### 2.3 Camera modules → `[ANALOG]` or `[DIGITAL]`
+
+Each camera module simulates a typical camera or camcorder of its period and tier. The goal is the look, not a specific model.
+
+- **Period:** early 70s, late 70s, early 80s, late 80s, early 90s, late 90s, 2000s or HD 2000s.
+- **Tier:** consumer, pro or broadcast/TV.
+- **Imager by period:** pickup tubes (vidicon, Plumbicon, Saticon; one tube with a stripe filter for consumer, three tubes for pro and broadcast), CCDs (one or three chip, with smear), and late-2000s CMOS (rolling shutter).
+- **Processing:** gamma and knee, detail (aperture) correction, white balance, AGC and auto-iris, and noise.
+- **Output:** a period-appropriate default, which can be overridden. SD cameras output 480i59.94 or 576i50. For composite or S-Video output, choose NTSC, PAL or SECAM.
+
+### 2.4 Format modules
+
+**Shared rules**
+- Analog formats take `[ANALOG]` and output `[ANALOG]` (playback). Digital formats take `[DIGITAL]` and output both `[DIGITAL]` and `[RAW-DIGITAL]`.
+- Digital formats convert their input automatically to the format's native raster, subsampling and colour space.
+- Each format implements the real system: its modulation and carriers, colour-under or component recording, its codec and bitrates, and its line standards. Where a real format did not exist in a standard (for example a PAL-only format), the module refuses that standard unless a "hypothetical" override is set.
+- **Analog tape settings:** tape speed where the format had several (for example VHS SP/LP/EP), generations (dubbing), tape wear and dropouts, head wear and clogging, tracking error, and the deck's tier, which sets its TBC, comb filter and noise reduction.
+- **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
+
+**Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
+mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
+
+| Priority | Format | Type | Basis |
+|---|---|---|---|
+| **P0 — MVP** | VHS (SP/LP/EP) | Analog tape | Builds the shared colour-under tape engine |
+| | miniDV / Digital8 (DV25) | Digital tape | FFmpeg `dvvideo` with real DIF-block damage and concealment |
+| | DVD-Video | Disc | FFmpeg MPEG-2 with real DVD constraints |
+| **P1** | S-VHS | Analog tape | Shared engine, VHS family |
+| | Video8 / Hi8 | Analog tape | Shared engine |
+| | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
+| | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
+| | DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all three) |
+| | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 plus transport-stream damage |
+| | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 |
+| | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |
+| | Betacam SP | Analog tape | Builds the component (CTDM) tape engine |
+| **P2** | Betacam (oxide) | Analog tape | Component engine |
+| | MPEG IMX, Betacam SX, XDCAM, XDCAM EX | Digital tape / disc | FFmpeg MPEG-2 profiles |
+| | Digital Betacam | Digital tape | Generic intra-DCT codec (Sony's codec is proprietary) |
+| | HDCAM | Digital tape | Generic intra-DCT codec, 1440×1080 3:1:1 |
+| | 1-inch Type C | Analog tape | Builds the direct-FM tape engine |
+| | 2-inch Quadruplex (low band / high band) | Analog tape | Direct-FM engine plus a segmented (banding) head model |
+| **P3** | HDCAM SR *(assumed to be what "HDCAM PRO" means; to be confirmed)* | Digital tape | Generic intra-DCT codec |
+| | 1-inch Type A / Type B | Analog tape | Direct-FM engine (Type B is segmented) |
+| | Philips VCR / VCR-LP / Grundig SVR | Analog tape | Shared engine, PAL only |
+| | Philips Video 2000 | Analog tape | Shared engine, PAL only |
+| | D-VHS (maybe) | Digital tape | FFmpeg MPEG-2 transport stream |
+| | W-VHS (maybe) | Analog tape | Analog HD component; needs its own engine |
+
+### 2.5 Output modules
+
+- **Video File Output** (`[DIGITAL]`): writes the `[DIGITAL]` video **as-is**. It does not scale, change the frame rate or deinterlace, and interlaced material stays interlaced with its field order flagged. The source audio is passed through. Each codec has profile, quality and bitrate settings:
+
+| Codec | Profiles | Rate control and quality | Interlacing | Containers |
+|---|---|---|---|---|
+| **x264** (H.264) | High, High 10, High 4:2:2, High 4:4:4 Predictive | CRF (0–51; 0 = lossless, which forces High 4:4:4 Predictive), or target bitrate (1- or 2-pass, with optional max rate and buffer); speed preset (ultrafast … placebo); tune (none, film, grain, animation); keyframe interval | Interlaced coding (PAFF/MBAFF), TFF or BFF | MKV, MP4, MOV |
+| **x265** (H.265) | Main, Main 10, Main 4:2:2 10, Main 4:4:4, Main 4:4:4 10, Main 12 | CRF (0–51) or lossless, or target bitrate (1- or 2-pass); speed preset; tune (none, grain, psnr, ssim); keyframe interval | Field coding (TFF or BFF), or woven frames with the field order flagged, for players without HEVC field support | MKV, MP4, MOV |
+| **ProRes** (`prores_ks`) | Proxy, LT, 422, 422 HQ, 4444, 4444 XQ | Each profile sets the bitrate; a quality setting (qscale) and quantiser matrix fine-tune it | Interlaced coding, TFF or BFF | MOV |
+
+  Subsampling that the chosen profile can't store (4:1:1, 4:1:0 or 3:1:1, or 4:2:2 into a 4:2:0 profile) is converted to the nearest supported subsampling, per field for interlaced material, and the GUI warns when this happens. Colour metadata (primaries, transfer, matrix, range), field order and pixel aspect ratio are always written.
+- **Raw Digital Output** (`[RAW-DIGITAL]`): dumps the stored bitstream as-is, for example a `.dv`, `.m2v`/`.vob`, `.mpg` or `.m2t`.
+- **Preview** (GUI only): picture, waveform monitor and vectorscope, with an option to show the full raster including blanking and sync.
+
+### 2.6 Utility modules (`[DIGITAL]`)
+
+- Crop and pad, and resize (point, bilinear or bicubic).
+- Standards conversion between 50 Hz and 59.94 Hz (field-based, like a period standards converter).
+
+## 3. Pipelines
+
+- A pipeline is a directed graph of modules saved as a versioned JSON file. A file saved by an older version still loads after a format change.
+- Every random process (noise, dropouts, jitter) is seeded, so the same pipeline file and seed produce the same output on any machine.
+- CLI: `mrvs render pipeline.json -i input.mp4 -o output.mkv [--seed N] [--set node.param=value]`.
+
+## 4. Out of scope for now
+
+Audio simulation (hi-fi and linear tracks, AFM, PCM), CRT display simulation, and real-time capture or
+playback hardware.
+
+## 5. Open questions
+
+- **"HDCAM PRO":** assumed to mean HDCAM SR. Confirm, or name the intended format.
