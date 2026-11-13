@@ -16,6 +16,12 @@ clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 rayon = "1"
 crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+schemars = "1"
+rand = { version = "0.10", default-features = false }
+rand_pcg = "0.10"
+rand_distr = { version = "0.6", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
