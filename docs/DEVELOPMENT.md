@@ -57,6 +57,7 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cargo bench -p mrvs-dsp            # DSP throughput (FIR, resampler, FM) at 54 MS/s
 
 cargo run -p mrvs-cli -- info     # linked FFmpeg version, licence and required encoders
 cargo run -p mrvs-gui             # GUI (stub until #24)

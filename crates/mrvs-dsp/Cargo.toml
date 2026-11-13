@@ -18,5 +18,9 @@ criterion.workspace = true
 libm.workspace = true
 rand_pcg.workspace = true
 
+[[bench]]
+name = "dsp"
+harness = false
+
 [lints]
 workspace = true

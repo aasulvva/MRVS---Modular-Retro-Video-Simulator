@@ -111,6 +111,19 @@ block, TS packet or DVD sector), before decoding.
   - don't let results depend on the order in which parallel work finishes;
   - avoid platform maths functions (`sin`, `exp`, …) where bit-identical output across machines matters, or check them with a golden test.
 
+### DSP conventions (`mrvs-dsp`)
+- **Precision:** samples are `f32`. Filter design and IIR state are `f64`, because low corners at high sample rates (emphasis around 100 kHz at 54 MS/s) are ill-conditioned in `f32`.
+- **Alignment:** block filters work in "same" mode, so the output is aligned with the input (the group delay is removed) and the edges are extended with the edge sample. Streaming forms (`FirStream`, delay lines, the FM modulator) keep state, so splitting a stream into chunks doesn't change the output.
+- **Allocation:** nothing allocates in inner loops. Processing writes into caller-provided slices. Filters are `Sync` and can be shared between threads; each thread keeps its own scratch buffers.
+- **Bit-identical output on every machine:**
+  - design maths uses the pure-Rust `libm`, never the platform's maths library;
+  - per-sample maths uses MRVS's own polynomial `sin_cos_turns` and `atan2`;
+  - SIMD comes only from auto-vectorisation of loops with a fixed summation order;
+  - FFTs use rustfft's scalar path, since its AVX/SSE/NEON paths are chosen at run time and could differ between machines.
+  
+  A golden checksum test, run on Linux and Windows CI, guards all of this.
+- **FM timing:** the modulator holds each sample's frequency until the next sample, so in continuous time it is centred half a sample late (9 ns at 54 MS/s). The quadrature demodulator undoes this exactly. The zero-crossing (pulse-count) demodulator measures continuous time, as an analog detector does.
+
 ## 4. Shared engines
 
 The formats share a few engines. Each format module is mostly a parameter set (carriers, deviation, bandwidths,
