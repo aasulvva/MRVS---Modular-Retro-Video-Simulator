@@ -1,0 +1,12 @@
+[package]
+name = "mrvs-digital"
+description = "MRVS: Digital format modules (DV family, MPEG family, generic intra-DCT) with damage and error concealment."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

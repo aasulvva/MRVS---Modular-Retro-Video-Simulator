@@ -1,0 +1,82 @@
+# Development setup
+
+MRVS is a Rust workspace that links against the FFmpeg 8.1 libraries. You need:
+
+- **Rust** stable, installed with rustup. `rust-toolchain.toml` selects the channel and installs rustfmt and clippy.
+- **FFmpeg 8.1 development files**, from a **GPL** build that includes `libx264` and `libx265`.
+- **libclang**, which `ffmpeg-sys-the-third` uses through bindgen to generate the FFmpeg bindings.
+- **pkg-config**, used on Linux to find FFmpeg.
+
+## Fedora
+
+Fedora's own `ffmpeg-free` package has no x264 or x265, so use the [RPM Fusion](https://rpmfusion.org/Configuration) build:
+
+```bash
+# If ffmpeg-free is installed, swap it for RPM Fusion's full build first:
+sudo dnf swap ffmpeg-free ffmpeg --allowerasing
+
+sudo dnf install ffmpeg-devel clang-devel pkgconf-pkg-config rustup
+rustup-init -y --profile minimal
+```
+
+## Debian / Ubuntu
+
+```bash
+sudo apt install libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev \
+  libavdevice-dev libswscale-dev libswresample-dev libclang-dev pkg-config
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+If your distribution's FFmpeg is older than 8.1, or was built without x264/x265, use a prebuilt one instead. Download `ffmpeg-n8.1-…-linux64-gpl-shared-8.1.tar.xz` from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases), extract it, then:
+
+```bash
+export FFMPEG_DIR=/path/to/ffmpeg-n8.1-…-linux64-gpl-shared-8.1
+export PKG_CONFIG_PATH=$FFMPEG_DIR/lib/pkgconfig
+export LD_LIBRARY_PATH=$FFMPEG_DIR/lib
+```
+
+## Windows
+
+1. Install [rustup](https://rustup.rs) (MSVC toolchain, with the Visual Studio C++ Build Tools).
+2. Install LLVM for libclang: `winget install LLVM.LLVM`.
+3. Download `ffmpeg-n8.1-…-win64-gpl-shared-8.1.zip` from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) and extract it.
+4. Set the environment variables (PowerShell, current session):
+
+   ```powershell
+   $env:FFMPEG_DIR = "C:\path\to\ffmpeg-n8.1-…-win64-gpl-shared-8.1"
+   $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+   $env:PATH = "$env:FFMPEG_DIR\bin;$env:PATH"   # so the FFmpeg DLLs are found at run time
+   ```
+
+CI uses the same BtbN builds, pinned in `.github/workflows/ci.yml`.
+
+## Everyday commands
+
+```bash
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+
+cargo run -p mrvs-cli -- info     # linked FFmpeg version, licence and required encoders
+cargo run -p mrvs-gui             # GUI (stub until #24)
+```
+
+`mrvs info` exits with an error if an encoder MRVS needs is missing. That is the quickest way to check an FFmpeg install.
+
+## Layout
+
+```
+crates/
+  mrvs-core      signal types, standards tables, module trait, graph executor, parameters
+  mrvs-dsp       filters, resampling, FM mod/demod, noise, delay lines
+  mrvs-video     colour maths, composite/S-Video/component/SECAM/RF encoders and decoders
+  mrvs-io        FFmpeg decode/encode/mux, audio pass-through
+  mrvs-tape      analog tape engines and format parameter sets
+  mrvs-digital   digital format modules, damage and concealment
+  mrvs-camera    camera simulation
+  mrvs-cli       `mrvs` binary
+  mrvs-gui       `mrvs-gui` binary
+```
+
+See [SPEC.md](SPEC.md) for what MRVS does and [ARCHITECTURE.md](ARCHITECTURE.md) for how it is built.

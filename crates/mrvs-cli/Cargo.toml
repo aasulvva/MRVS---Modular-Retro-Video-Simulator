@@ -1,0 +1,20 @@
+[package]
+name = "mrvs-cli"
+description = "MRVS command-line interface: render saved pipelines."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "mrvs"
+path = "src/main.rs"
+
+[dependencies]
+mrvs-io.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

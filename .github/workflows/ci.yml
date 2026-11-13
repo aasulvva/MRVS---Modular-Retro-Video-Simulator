@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned FFmpeg build. BtbN keeps month-end autobuilds long-term; bump this together with
+  # the ffmpeg-the-third version in Cargo.toml.
+  FFMPEG_RELEASE: autobuild-2026-10-31-12-59
+  FFMPEG_BUILD: ffmpeg-n8.1.3-27-g8dca1586f4
+
+jobs:
+  fmt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update --no-self-update stable && rustup component add rustfmt
+      - run: cargo fmt --all --check
+
+  build:
+    name: build (${{ matrix.os }}, ${{ matrix.rust }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, rust: stable }
+          - { os: windows-latest, rust: stable }
+          # Minimum supported Rust version: keep in sync with `rust-version` in Cargo.toml.
+          - { os: ubuntu-24.04, rust: "1.85", msrv: true }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="${FFMPEG_BUILD}-linux64-gpl-shared-8.1"
+          curl -fsSL -o ffmpeg.tar.xz \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${name}.tar.xz"
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xJf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          rm ffmpeg.tar.xz
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "$env:FFMPEG_BUILD-win64-gpl-shared-8.1"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE/$name.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath $env:RUNNER_TEMP
+          Remove-Item ffmpeg.zip
+          $dir = Join-Path $env:RUNNER_TEMP $name
+          "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Join-Path $dir "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install Rust ${{ matrix.rust }}
+        run: |
+          rustup update --no-self-update stable
+          rustup component add clippy
+          rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.rust }}
+
+      - name: Check (MSRV)
+        if: matrix.msrv
+        run: cargo +${{ matrix.rust }} check --workspace --all-targets --locked
+      - if: ${{ !matrix.msrv }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: ${{ !matrix.msrv }}
+        run: cargo test --workspace --locked
+      - if: ${{ !matrix.msrv }}
+        run: cargo run --locked -p mrvs-cli -- --version
+      - if: ${{ !matrix.msrv }}
+        run: cargo run --locked -p mrvs-cli -- info
+
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
