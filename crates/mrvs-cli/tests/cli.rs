@@ -1,0 +1,442 @@
+//! The `mrvs` binary end to end. Clips are made with `mrvs_io`, so no `ffmpeg` command is
+//! needed. Acceptance (#7): every pipeline in `examples/` renders.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+use ffmpeg_the_third as ffmpeg;
+use mrvs_core::Rational;
+use mrvs_core::signal::{
+    ChromaSiting, ColorModel, Colorimetry, Frame, FrameFormat, Range, Scan, Subsampling,
+};
+use mrvs_io::{AudioSource, Container, EncoderSettings, Input, InputOverrides, VideoTrack, Writer};
+
+const FRAMES: u64 = 50; // 2 s at 25 fps
+
+fn examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
+}
+
+fn example(name: &str) -> PathBuf {
+    examples().join(format!("{name}.json"))
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("mrvs-cli")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn format(subsampling: Subsampling) -> FrameFormat {
+    FrameFormat {
+        width: 64,
+        height: 48,
+        color_model: ColorModel::YCbCr,
+        subsampling,
+        siting: ChromaSiting::Left,
+        bit_depth: 8,
+        range: Range::Limited,
+        colorimetry: Colorimetry::Bt709,
+        scan: Scan::Progressive,
+        frame_rate: Rational::integer(25),
+        par: Rational::ONE,
+    }
+}
+
+/// A 2 s clip with moving content and a 2 s 440 Hz tone (PCM, 16 kHz).
+fn make_clip(dir: &Path, subsampling: Subsampling) -> PathBuf {
+    let rate = 16_000u32;
+    let mut wav = Vec::new();
+    let samples: Vec<i16> = (0..2 * rate)
+        .map(|i| {
+            ((i as f64 * 440.0 / f64::from(rate) * std::f64::consts::TAU).sin() * 8000.0) as i16
+        })
+        .collect();
+    let data_len = (samples.len() * 2) as u32;
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        wav.extend_from_slice(&s.to_le_bytes());
+    }
+    let wav_path = dir.join("tone.wav");
+    std::fs::write(&wav_path, wav).unwrap();
+
+    let format = format(subsampling);
+    let path = dir.join(match subsampling {
+        Subsampling::S422 => "clip422.mov",
+        _ => "clip420.mkv",
+    });
+    let container = Container::from_path(&path).unwrap();
+    let video = VideoTrack::Encode {
+        format,
+        settings: EncoderSettings::x264_lossless().option("preset", "ultrafast"),
+    };
+    let mut w =
+        Writer::create(&path, container, video, Some(AudioSource::copy(&wav_path))).unwrap();
+    for n in 0..FRAMES {
+        let mut frame = Frame::new(format).unwrap();
+        for p in 0..3 {
+            let plane = frame.plane_mut(p);
+            let width = plane.width() as usize;
+            for (i, v) in plane.data_mut().iter_mut().enumerate() {
+                let (x, y) = ((i % width) as f32, (i / width) as f32);
+                *v = if p == 0 {
+                    0.2 + 0.5 * ((x + 2.0 * n as f32) % 32.0) / 32.0 + 0.002 * y
+                } else {
+                    0.1 * ((x + y + n as f32) * 0.2).sin()
+                };
+            }
+        }
+        w.write_frame(&frame).unwrap();
+    }
+    w.finish().unwrap();
+    path
+}
+
+/// The shared clips: (4:2:0 MKV, 4:2:2 MOV).
+fn clips() -> &'static (PathBuf, PathBuf) {
+    static CLIPS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    CLIPS.get_or_init(|| {
+        let dir = scratch("clips");
+        (
+            make_clip(&dir, Subsampling::S420),
+            make_clip(&dir, Subsampling::S422),
+        )
+    })
+}
+
+fn mrvs(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mrvs"))
+        .args(args)
+        .output()
+        .expect("runs mrvs")
+}
+
+fn text(out: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn ok(args: &[&str]) -> String {
+    let out = mrvs(args);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "mrvs {args:?} failed:\n{stderr}");
+    stdout
+}
+
+/// Runs a command that must fail with exit code 1; returns stderr.
+fn fails(args: &[&str]) -> String {
+    let out = mrvs(args);
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "mrvs {args:?}:\n{stderr}");
+    assert!(stderr.starts_with("error: "), "{stderr}");
+    stderr
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// Video codec name and frame count, and the audio codec (if any).
+fn probe(path: &Path) -> (String, u64, Option<String>) {
+    mrvs_io::init().unwrap();
+    let ictx = ffmpeg::format::input(path).unwrap();
+    let name = |t| {
+        ictx.streams().best(t).map(|s| {
+            ffmpeg::decoder::find(s.parameters().id())
+                .unwrap()
+                .name()
+                .to_string()
+        })
+    };
+    let video = name(ffmpeg::media::Type::Video).unwrap();
+    let audio = name(ffmpeg::media::Type::Audio);
+    let mut input = Input::open(path, &InputOverrides::default()).unwrap();
+    let mut frames = 0;
+    while input.skip_frame().unwrap() {
+        frames += 1;
+    }
+    (video, frames, audio)
+}
+
+fn frames(path: &Path) -> Vec<Frame> {
+    let mut input = Input::open(path, &InputOverrides::default()).unwrap();
+    std::iter::from_fn(|| input.next_frame().unwrap()).collect()
+}
+
+#[test]
+fn every_example_renders() {
+    let (s420, s422) = clips();
+    let dir = scratch("examples");
+    let mut count = 0;
+    for entry in std::fs::read_dir(examples()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let (input, out, codec) = match name.as_str() {
+            "archive-prores" => (s422, dir.join("archive.mov"), "prores"),
+            "lossless-x264" => (s420, dir.join("lossless.mkv"), "h264"),
+            "web-x264" => (s420, dir.join("web.mp4"), "h264"),
+            other => panic!("add {other}.json to this test"),
+        };
+        let stdout = ok(&["render", s(&path), "-i", s(input), "-o", s(&out)]);
+        assert!(stdout.starts_with("Rendered 50 frames to "), "{stdout}");
+        let (video, n, audio) = probe(&out);
+        assert_eq!((video.as_str(), n), (codec, FRAMES), "{name}");
+        assert!(audio.is_some(), "{name}: no audio");
+        assert!(ok(&["validate", s(&path)]).contains("valid"));
+        count += 1;
+    }
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn examples_are_saved_canonically() {
+    let registry = {
+        let mut r = mrvs_core::module::Registry::new();
+        mrvs_io::modules::register(&mut r).unwrap();
+        r
+    };
+    for name in ["archive-prores", "lossless-x264", "web-x264"] {
+        let path = example(name);
+        let json = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        let options = mrvs_core::file::LoadOptions { lenient: false };
+        let graph = mrvs_core::file::load(&json, &registry, &options)
+            .unwrap()
+            .graph;
+        let saved = mrvs_core::file::save(&graph);
+        if std::env::var_os("MRVS_UPDATE_EXAMPLES").is_some() {
+            std::fs::write(&path, &saved).unwrap();
+        } else {
+            assert_eq!(saved, json, "{name}: rerun with MRVS_UPDATE_EXAMPLES=1");
+        }
+    }
+}
+
+#[test]
+fn range_set_and_seed() {
+    let (s420, _) = clips();
+    let dir = scratch("range");
+    let web = example("web-x264");
+
+    let out = dir.join("part.mp4");
+    ok(&[
+        "render",
+        s(&web),
+        "-i",
+        s(s420),
+        "-o",
+        s(&out),
+        "--range",
+        "0.5:1.5",
+    ]);
+    assert_eq!(probe(&out).1, 25);
+    let out = dir.join("tail.mp4");
+    ok(&[
+        "render",
+        s(&web),
+        "-i",
+        s(s420),
+        "-o",
+        s(&out),
+        "--range",
+        "0:01..",
+    ]);
+    assert_eq!(probe(&out).1, 25);
+
+    // --set turns the web example into a lossless MKV: identical pixels.
+    let out = dir.join("lossless.mkv");
+    ok(&[
+        "render",
+        s(&web),
+        "-i",
+        s(s420),
+        "-o",
+        s(&out),
+        "--set",
+        "Output.preset=lossless",
+        "--set",
+        "1.audio=none",
+        "--threads",
+        "2",
+    ]);
+    let (video, n, audio) = probe(&out);
+    assert_eq!((video.as_str(), n, audio), ("h264", FRAMES, None));
+    assert_eq!(frames(&out), frames(s420));
+
+    let inspect = ok(&[
+        "inspect",
+        s(&web),
+        "--seed",
+        "42",
+        "--set",
+        "Output.preset=small",
+    ]);
+    assert!(inspect.contains("(seed 42)"), "{inspect}");
+    assert!(inspect.contains("preset = small  *"), "{inspect}");
+}
+
+#[test]
+fn outputs_are_not_overwritten_by_accident() {
+    let (s420, _) = clips();
+    let dir = scratch("overwrite");
+    let web = example("web-x264");
+    let out = dir.join("out.mp4");
+    ok(&["render", s(&web), "-i", s(s420), "-o", s(&out)]);
+    let err = fails(&["render", s(&web), "-i", s(s420), "-o", s(&out)]);
+    assert!(err.contains("already exists; pass -y"), "{err}");
+    ok(&["render", s(&web), "-i", s(s420), "-o", s(&out), "-y"]);
+    let err = fails(&["render", s(&web), "-i", s(s420), "-o", s(s420), "-y"]);
+    assert!(err.contains("is also the input"), "{err}");
+}
+
+#[test]
+fn failures_explain_themselves() {
+    let (s420, _) = clips();
+    let dir = scratch("failures");
+    let web = example("web-x264");
+    let out = dir.join("out.mp4");
+    let render = |extra: &[&str]| {
+        let mut args = vec!["render", s(&web), "-i", s(s420), "-o", s(&out)];
+        args.extend_from_slice(extra);
+        fails(&args)
+    };
+
+    let err = render(&["--set", "Tape.preset=web"]);
+    assert!(
+        err.contains("no node \"Tape\" (nodes: 0 \"Source\", 1 \"Output\")"),
+        "{err}"
+    );
+    let err = render(&["--set", "Output.quality=3"]);
+    assert!(
+        err.contains("has no parameter `quality` (parameters: path, preset, container, audio)"),
+        "{err}"
+    );
+    let err = render(&["--set", "Output.preset=tiny"]);
+    assert!(
+        err.contains("has no option `tiny` (valid: lossless, archive"),
+        "{err}"
+    );
+    // Bad arguments are usage errors (exit code 2, from the argument parser).
+    let usage = mrvs(&[
+        "render",
+        s(&web),
+        "-i",
+        s(s420),
+        "-o",
+        s(&out),
+        "--range",
+        "2:1",
+    ]);
+    assert_eq!(usage.status.code(), Some(2));
+    assert!(
+        text(&usage)
+            .1
+            .contains("invalid range `2:1`: the end must come after the start")
+    );
+    let err = render(&["--range", "5.."]);
+    assert!(err.contains("after the end of"), "{err}");
+    let err = render(&["--set", "Output.preset=archive"]);
+    assert!(err.contains("needs Y'CbCr 4:2:2 input"), "{err}");
+    assert!(!out.exists());
+
+    let missing = dir.join("missing.mov");
+    let err = fails(&["render", s(&web), "-i", s(&missing), "-o", s(&out)]);
+    assert!(err.contains("missing.mov"), "{err}");
+    let err = fails(&["render", s(&web), "-o", s(&out)]);
+    assert!(err.contains("no input file: pass -i"), "{err}");
+
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, "{ not json").unwrap();
+    let err = fails(&["render", s(&bad), "-i", s(s420), "-o", s(&out)]);
+    assert!(err.contains("bad.json"), "{err}");
+    let err = fails(&["validate", s(&bad)]);
+    assert!(err.contains("bad.json"), "{err}");
+
+    // A connection to a port that doesn't exist: structurally invalid.
+    let original = std::fs::read_to_string(&web).unwrap().replace("\r\n", "\n");
+    let json = original.replace(
+        "\"node\": 1,\n        \"port\": 0",
+        "\"node\": 1,\n        \"port\": 3",
+    );
+    assert_ne!(json, original);
+    let broken = dir.join("broken.json");
+    std::fs::write(&broken, json).unwrap();
+    let err = fails(&["validate", s(&broken)]);
+    assert!(err.contains("has no input 3"), "{err}");
+}
+
+#[test]
+fn inspect_shows_negotiated_formats() {
+    let (s420, _) = clips();
+    let web = example("web-x264");
+    let text = ok(&["inspect", s(&web), "-i", s(s420), "-o", "out.mp4"]);
+    assert!(
+        text.contains("#0 \"Source\": Digital Video Source (input.digital_video)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"Source\".video → \"Output\".video"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[DIGITAL] 64×48 Y'CbCr 4:2:0 8-bit limited BT.709 25p PAR 1:1"),
+        "{text}"
+    );
+    let text = ok(&["inspect", s(&web)]);
+    assert!(text.contains("path = (not set)"), "{text}");
+    assert!(
+        text.contains("Formats not negotiated: node \"Source\": no input file"),
+        "{text}"
+    );
+    assert!(text.contains("pass -i"), "{text}");
+    // inspect and validate never write the output.
+    assert!(!Path::new("out.mp4").exists());
+    assert!(ok(&["validate", s(&web), "-i", s(s420), "-o", "out.mp4"]).ends_with(": valid\n"));
+    assert!(!Path::new("out.mp4").exists());
+}
+
+#[test]
+fn modules_lists_every_type() {
+    let text = ok(&["modules"]);
+    assert!(
+        text.contains("input.digital_video  Digital Video Source"),
+        "{text}"
+    );
+    assert!(
+        text.contains("preset (one of lossless, archive, high_quality, web, small) = high_quality"),
+        "{text}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
+    let modules = json["modules"].as_array().unwrap();
+    let ids: Vec<&str> = modules
+        .iter()
+        .map(|m| m["type_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["input.digital_video", "output.video_file"]);
+    let output = &modules[1];
+    assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
+    assert_eq!(output["params"][0]["kind"], "path");
+    assert_eq!(output["params"][0]["role"], "output");
+    assert_eq!(output["params"][1]["default"], "high_quality");
+}

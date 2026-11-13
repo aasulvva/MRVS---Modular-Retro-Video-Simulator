@@ -13,8 +13,14 @@ name = "mrvs"
 path = "src/main.rs"
 
 [dependencies]
+mrvs-core.workspace = true
 mrvs-io.workspace = true
 clap.workspace = true
+indicatif.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ffmpeg-the-third.workspace = true
 
 [lints]
 workspace = true

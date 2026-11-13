@@ -1,8 +1,20 @@
-//! `mrvs`: the MRVS command-line interface.
+//! `mrvs`: the MRVS command-line interface. Renders pipelines saved by the GUI and inspects
+//! them; see `mrvs help`.
 
+mod args;
+mod inspect;
+mod modules;
+mod pipeline;
+mod registry;
+mod render;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use mrvs_core::module::TimeRange;
+
+use args::{Assignment, parse_assignment, parse_range};
 
 /// MRVS: Modular Retro Video Simulator.
 #[derive(Parser)]
@@ -14,13 +26,97 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Render a pipeline: read the input video, run it through the modules, write the output.
+    ///
+    /// Example: mrvs render examples/web-x264.json -i tape.mov -o web.mp4 --range 1:00..1:30
+    Render {
+        #[command(flatten)]
+        pipeline: PipelineArgs,
+        #[arg(
+            long,
+            value_name = "START..END",
+            value_parser = parse_range,
+            help = "Render only part of the input: START..END, each as seconds or [hh:]mm:ss (for \
+                    example 10:20.5, 1:30..2:00, 90.., ..2:00). A single `:` separates plain \
+                    seconds."
+        )]
+        range: Option<TimeRange>,
+        /// Worker threads for the modules (default: one per CPU).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        threads: Option<u16>,
+        /// Overwrite the output if it exists.
+        #[arg(short = 'y', long = "overwrite")]
+        overwrite: bool,
+    },
+    /// Show a pipeline's nodes, parameters and connections, with the negotiated formats when
+    /// the input can be read.
+    Inspect {
+        #[command(flatten)]
+        pipeline: PipelineArgs,
+    },
+    /// List the module types with their ports, parameters and presets.
+    Modules {
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check a pipeline file. With -i (and -o), also open the input and negotiate formats.
+    Validate {
+        #[command(flatten)]
+        pipeline: PipelineArgs,
+    },
     /// Show the linked FFmpeg version, licence and required encoders.
     Info,
 }
 
+/// The pipeline file and what to change in it.
+#[derive(Args)]
+struct PipelineArgs {
+    /// The pipeline file saved by the GUI (.json). Relative paths inside it are relative to it.
+    pipeline: PathBuf,
+    /// The input video: sets the path of the pipeline's file input.
+    #[arg(short, long, value_name = "FILE")]
+    input: Option<PathBuf>,
+    /// The output file: sets the path of the pipeline's file output.
+    #[arg(short, long, value_name = "FILE")]
+    output: Option<PathBuf>,
+    /// Set a parameter; NODE is a node's label or id. Repeatable.
+    #[arg(long = "set", value_name = "NODE.PARAM=VALUE", value_parser = parse_assignment)]
+    set: Vec<Assignment>,
+    /// The pipeline's random seed (every random process derives from it).
+    #[arg(long)]
+    seed: Option<u64>,
+    /// Load a file with unknown or invalid parameters, using their defaults (with warnings).
+    #[arg(long)]
+    lenient: bool,
+}
+
 fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Info => info(),
+    let result = match Cli::parse().command {
+        Command::Render {
+            pipeline,
+            range,
+            threads,
+            overwrite,
+        } => render::render(
+            &pipeline,
+            &render::RenderArgs {
+                range,
+                threads: threads.map(usize::from),
+                overwrite,
+            },
+        ),
+        Command::Inspect { pipeline } => inspect::inspect(&pipeline),
+        Command::Modules { json } => modules::modules(json),
+        Command::Validate { pipeline } => inspect::validate(&pipeline),
+        Command::Info => return info(),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
     }
 }
 

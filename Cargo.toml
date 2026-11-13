@@ -14,6 +14,7 @@ mrvs-core = { path = "crates/mrvs-core" }
 mrvs-io = { path = "crates/mrvs-io" }
 ffmpeg-the-third = "5.0"
 clap = { version = "4", features = ["derive"] }
+indicatif = "0.18"
 thiserror = "2"
 rayon = "1"
 crossbeam-channel = "0.5"

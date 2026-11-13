@@ -60,6 +60,8 @@ cargo fmt --all
 cargo bench -p mrvs-dsp            # DSP throughput (FIR, resampler, FM) at 54 MS/s
 
 cargo run -p mrvs-cli -- info     # linked FFmpeg version, licence and required encoders
+cargo run -p mrvs-cli -- render examples/lossless-x264.json -i clip.mov -o /tmp/out.mkv --range 0:10
+cargo run -p mrvs-cli -- modules  # module types and their parameters
 cargo run -p mrvs-gui             # GUI (stub until #24)
 ```
 
@@ -78,6 +80,11 @@ To change the format:
 2. Update the serde types.
 3. Regenerate the schema as `pipeline-vN.schema.json`. Keep the old schema files.
 4. Add a `tests/fixtures/pipeline-vN.json` fixture. Never edit or delete old fixtures: they prove old files still load.
+
+## Example pipelines
+
+`examples/*.json` are rendered by the CLI tests (`crates/mrvs-cli/tests/cli.rs`) on every CI run. When a module
+gains parameters, re-save them canonically with `MRVS_UPDATE_EXAMPLES=1 cargo test -p mrvs-cli --test cli`.
 
 ## Layout
 

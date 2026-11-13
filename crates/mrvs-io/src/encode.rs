@@ -55,6 +55,9 @@ pub struct EncoderSettings {
     pub codec: VideoCodec,
     pub options: Vec<(String, String)>,
     pub interlace: InterlaceCoding,
+    /// Code at this bit depth (or the nearest the encoder takes) instead of the frames' own:
+    /// 10 for x265 Main 10 from 8-bit material, 8 for a High-profile H.264 delivery file.
+    pub bit_depth: Option<u8>,
 }
 
 impl EncoderSettings {
@@ -63,6 +66,7 @@ impl EncoderSettings {
             codec,
             options: Vec::new(),
             interlace: InterlaceCoding::Auto,
+            bit_depth: None,
         }
     }
 
@@ -75,6 +79,20 @@ impl EncoderSettings {
     pub fn interlace(mut self, interlace: InterlaceCoding) -> Self {
         self.interlace = interlace;
         self
+    }
+
+    /// Codes at `bit_depth` (see [`EncoderSettings::bit_depth`]).
+    pub fn bit_depth(mut self, bit_depth: u8) -> Self {
+        self.bit_depth = Some(bit_depth);
+        self
+    }
+
+    /// `format` with the bit depth to code at.
+    pub(crate) fn coded_format(&self, format: &FrameFormat) -> FrameFormat {
+        FrameFormat {
+            bit_depth: self.bit_depth.unwrap_or(format.bit_depth),
+            ..*format
+        }
     }
 
     /// Mathematically lossless H.264 (x264 at QP 0, which selects High 4:4:4 Predictive): a
@@ -192,7 +210,8 @@ impl VideoEncoder {
     ) -> Result<Self> {
         let codec = info::require_encoder(settings.codec.encoder_name())?;
         let coding = settings.field_coding(format.scan)?;
-        VideoEncoder::open(format, codec, &settings.options, coding, global_header)
+        let format = settings.coded_format(format);
+        VideoEncoder::open(&format, codec, &settings.options, coding, global_header)
     }
 
     /// The format as coded (with the depth the codec stores).

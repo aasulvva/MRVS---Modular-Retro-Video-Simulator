@@ -4,6 +4,8 @@
 //! white, and Cb/Cr run from −0.5 to +0.5. Values outside those ranges (below black, above
 //! white) are kept; [`Range`] only matters when converting to and from integer codes.
 
+use std::fmt;
+
 use crate::Rational;
 use crate::error::{CoreError, invalid};
 
@@ -152,6 +154,53 @@ pub struct FrameFormat {
     pub frame_rate: Rational,
     /// Pixel aspect ratio (for example 10/11 for 4:3 BT.601 525).
     pub par: Rational,
+}
+
+/// A short human-readable description, for example
+/// `720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 29.97i BFF PAR 10:11`.
+impl fmt::Display for FrameFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}×{} ", self.width, self.height)?;
+        match self.color_model {
+            ColorModel::Rgb => write!(f, "R'G'B'")?,
+            ColorModel::YCbCr => {
+                let sub = match self.subsampling {
+                    Subsampling::S444 => "4:4:4",
+                    Subsampling::S422 => "4:2:2",
+                    Subsampling::S420 => "4:2:0",
+                    Subsampling::S411 => "4:1:1",
+                    Subsampling::S410 => "4:1:0",
+                    Subsampling::S311 => "3:1:1",
+                };
+                write!(f, "Y'CbCr {sub}")?;
+                match self.siting {
+                    ChromaSiting::Left => {}
+                    ChromaSiting::Center => write!(f, " (centred chroma)")?,
+                    ChromaSiting::TopLeft => write!(f, " (top-left chroma)")?,
+                    ChromaSiting::DvPal420 => write!(f, " (DV 625 chroma)")?,
+                }
+            }
+        }
+        let range = match self.range {
+            Range::Limited => "limited",
+            Range::Full => "full",
+        };
+        let colorimetry = match self.colorimetry {
+            Colorimetry::Bt601_525 => "BT.601-525",
+            Colorimetry::Bt601_625 => "BT.601-625",
+            Colorimetry::Bt709 => "BT.709",
+        };
+        write!(f, " {}-bit {range} {colorimetry} ", self.bit_depth)?;
+        // Up to three decimals, without trailing zeros: 29.97, 23.976, 25.
+        let rate = format!("{:.3}", self.frame_rate.to_f64());
+        let rate = rate.trim_end_matches('0').trim_end_matches('.');
+        match self.scan {
+            Scan::Progressive => write!(f, "{rate}p")?,
+            Scan::Interlaced(FieldOrder::Tff) => write!(f, "{rate}i TFF")?,
+            Scan::Interlaced(FieldOrder::Bff) => write!(f, "{rate}i BFF")?,
+        }
+        write!(f, " PAR {}:{}", self.par.num(), self.par.den())
+    }
 }
 
 impl FrameFormat {
@@ -493,6 +542,43 @@ mod tests {
             frame_rate: Rational::NTSC_FRAME,
             par: Rational::new(10, 11),
         }
+    }
+
+    #[test]
+    fn display_is_short_and_complete() {
+        assert_eq!(
+            dv_ntsc().to_string(),
+            "720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 29.97i BFF PAR 10:11"
+        );
+        let hd = FrameFormat {
+            width: 1920,
+            height: 1080,
+            color_model: ColorModel::Rgb,
+            subsampling: Subsampling::S444,
+            bit_depth: 10,
+            range: Range::Full,
+            colorimetry: Colorimetry::Bt709,
+            scan: Scan::Progressive,
+            frame_rate: Rational::NTSC_FILM,
+            par: Rational::ONE,
+            ..dv_ntsc()
+        };
+        assert_eq!(
+            hd.to_string(),
+            "1920×1080 R'G'B' 10-bit full BT.709 23.976p PAR 1:1"
+        );
+        let pal = FrameFormat {
+            siting: ChromaSiting::DvPal420,
+            subsampling: Subsampling::S420,
+            frame_rate: Rational::integer(25),
+            scan: Scan::Interlaced(FieldOrder::Tff),
+            ..dv_ntsc()
+        };
+        assert_eq!(
+            crate::signal::SignalFormat::Digital(pal).to_string(),
+            "[DIGITAL] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 25i TFF \
+             PAR 10:11"
+        );
     }
 
     #[test]

@@ -77,6 +77,18 @@ pub enum ParamKind {
     Bool,
     /// A random seed (any `u64`).
     Seed,
+    /// A file path (empty: not set). The role says whether the file is read or written, which
+    /// is how `mrvs render -i/-o` find the paths to fill in.
+    Path {
+        role: PathRole,
+    },
+}
+
+/// Whether a path parameter names a file to read or to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PathRole {
+    Input,
+    Output,
 }
 
 /// A parameter value.
@@ -88,6 +100,8 @@ pub enum ParamValue {
     Enum(String),
     Bool(bool),
     Seed(u64),
+    /// A file path (empty: not set).
+    Path(String),
 }
 
 impl ParamValue {
@@ -98,6 +112,7 @@ impl ParamValue {
             ParamValue::Enum(_) => "enum",
             ParamValue::Bool(_) => "bool",
             ParamValue::Seed(_) => "seed",
+            ParamValue::Path(_) => "path",
         }
     }
 }
@@ -110,6 +125,7 @@ impl fmt::Display for ParamValue {
             ParamValue::Enum(v) => write!(f, "{v}"),
             ParamValue::Bool(v) => write!(f, "{v}"),
             ParamValue::Seed(v) => write!(f, "{v}"),
+            ParamValue::Path(v) => write!(f, "{v}"),
         }
     }
 }
@@ -171,10 +187,37 @@ impl ParamSpec {
                     });
                 }
             }
-            (ParamKind::Bool, ParamValue::Bool(_)) | (ParamKind::Seed, ParamValue::Seed(_)) => {}
+            (ParamKind::Bool, ParamValue::Bool(_))
+            | (ParamKind::Seed, ParamValue::Seed(_))
+            | (ParamKind::Path { .. }, ParamValue::Path(_)) => {}
             _ => return Err(mismatch()),
         }
         Ok(())
+    }
+
+    /// Parses `text` as a value of this parameter (as `--set node.param=value` gives it) and
+    /// checks it: numbers, an option id, `true`/`false`, a seed, or a path taken verbatim.
+    pub fn parse(&self, text: &str) -> Result<ParamValue, ParamError> {
+        let invalid = || ParamError::Unparsable {
+            id: self.id.to_string(),
+            expected: kind_name(&self.kind),
+            text: text.to_string(),
+        };
+        let t = text.trim();
+        let value = match self.kind {
+            ParamKind::Float { .. } => ParamValue::Float(t.parse().map_err(|_| invalid())?),
+            ParamKind::Int { .. } => ParamValue::Int(t.parse().map_err(|_| invalid())?),
+            ParamKind::Enum { .. } => ParamValue::Enum(t.to_string()),
+            ParamKind::Bool => ParamValue::Bool(match t.to_ascii_lowercase().as_str() {
+                "true" | "on" | "yes" | "1" => true,
+                "false" | "off" | "no" | "0" => false,
+                _ => return Err(invalid()),
+            }),
+            ParamKind::Seed => ParamValue::Seed(t.parse().map_err(|_| invalid())?),
+            ParamKind::Path { .. } => ParamValue::Path(text.to_string()),
+        };
+        self.check(&value)?;
+        Ok(value)
     }
 }
 
@@ -185,6 +228,7 @@ pub(crate) fn kind_name(kind: &ParamKind) -> &'static str {
         ParamKind::Enum { .. } => "enum",
         ParamKind::Bool => "bool",
         ParamKind::Seed => "seed",
+        ParamKind::Path { .. } => "path",
     }
 }
 
@@ -222,6 +266,12 @@ pub enum ParamError {
     },
     #[error("unknown preset `{0}`")]
     UnknownPreset(String),
+    #[error("parameter `{id}` expects a {expected} value, got `{text}`")]
+    Unparsable {
+        id: String,
+        expected: &'static str,
+        text: String,
+    },
 }
 
 /// A complete, validated set of values for one module instance.
@@ -316,6 +366,27 @@ impl Params {
             other => panic!("parameter `{id}` is not a seed: {other:?}"),
         }
     }
+
+    /// The path parameters with `role`, as `(id, value)` (empty values included), in declaration
+    /// order.
+    pub fn paths(&self, role: PathRole) -> impl Iterator<Item = (&'static str, &str)> {
+        self.specs
+            .iter()
+            .filter_map(move |spec| match (spec.kind, self.get(spec.id)) {
+                (ParamKind::Path { role: r }, Some(ParamValue::Path(v))) if r == role => {
+                    Some((spec.id, v.as_str()))
+                }
+                _ => None,
+            })
+    }
+
+    /// A path parameter, or `None` if it's empty. Panics like [`Params::f64`].
+    pub fn path(&self, id: &str) -> Option<&std::path::Path> {
+        match self.get(id) {
+            Some(ParamValue::Path(v)) => (!v.is_empty()).then(|| std::path::Path::new(v)),
+            other => panic!("parameter `{id}` is not a path: {other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -375,6 +446,17 @@ mod tests {
                 default: ParamValue::Enum("sp".into()),
             },
             ParamSpec {
+                id: "file",
+                name: "File",
+                description: "",
+                group: "",
+                advanced: false,
+                kind: ParamKind::Path {
+                    role: PathRole::Input,
+                },
+                default: ParamValue::Path(String::new()),
+            },
+            ParamSpec {
                 id: "hq",
                 name: "HQ",
                 description: "",
@@ -393,7 +475,8 @@ mod tests {
         assert_eq!(p.i64("generations"), 1);
         assert_eq!(p.enum_id("speed"), "sp");
         assert!(!p.bool("hq"));
-        assert_eq!(p.iter().count(), 4);
+        assert_eq!(p.path("file"), None);
+        assert_eq!(p.iter().count(), 5);
     }
 
     #[test]
@@ -427,6 +510,35 @@ mod tests {
             4.2,
             "failed sets leave the value unchanged"
         );
+    }
+
+    #[test]
+    fn parse_text_values() {
+        let s = specs();
+        let by_id = |id| s.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(by_id("bandwidth").parse("4.5"), Ok(ParamValue::Float(4.5)));
+        assert_eq!(by_id("generations").parse(" 3 "), Ok(ParamValue::Int(3)));
+        assert_eq!(
+            by_id("speed").parse("lp"),
+            Ok(ParamValue::Enum("lp".into()))
+        );
+        assert_eq!(by_id("hq").parse("On"), Ok(ParamValue::Bool(true)));
+        assert_eq!(
+            by_id("file").parse("a dir/clip.mov"),
+            Ok(ParamValue::Path("a dir/clip.mov".into()))
+        );
+        assert_eq!(
+            by_id("bandwidth").parse("wide").unwrap_err().to_string(),
+            "parameter `bandwidth` expects a float value, got `wide`"
+        );
+        assert!(matches!(
+            by_id("bandwidth").parse("60"),
+            Err(ParamError::OutOfRange { .. })
+        ));
+        assert!(matches!(
+            by_id("speed").parse("vhs"),
+            Err(ParamError::UnknownOption { .. })
+        ));
     }
 
     #[test]

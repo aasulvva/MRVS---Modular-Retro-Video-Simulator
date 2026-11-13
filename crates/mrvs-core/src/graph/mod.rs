@@ -6,10 +6,13 @@ pub mod exec;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::module::{Module, ModuleError, Params, Ports, Registry, RegistryError};
+use crate::module::{
+    Module, ModuleError, Params, PathRole, Ports, Registry, RegistryError, Setup, TimeRange,
+};
 use crate::signal::{SignalFormat, SignalKind};
 
 pub use exec::{CancelToken, ExecMode, Progress, RunError, RunOptions, RunReport};
@@ -89,7 +92,7 @@ pub enum GraphError {
     NoSource,
     #[error("the graph has no sink (a module with no outputs, such as a file output)")]
     NoSink,
-    #[error("node \"{label}\" rejected its inputs: {source}")]
+    #[error("node \"{label}\": {source}")]
     Configure {
         label: String,
         #[source]
@@ -218,9 +221,109 @@ impl Graph {
         check_ports(edge, from, &from_ports, to, &to_ports)
     }
 
-    /// Instantiates the modules, checks the connections, orders the nodes and negotiates every
-    /// edge's format.
+    /// Checks the graph's structure without configuring any module: every node instantiates,
+    /// connections join existing ports of the same kind, each input has exactly one connection,
+    /// there is a source and a sink, and there are no cycles. Formats are not negotiated, so
+    /// nothing opens media files.
+    pub fn check(&self, registry: &Registry) -> Result<(), GraphError> {
+        self.analyse(registry).map(drop)
+    }
+
+    /// [`Graph::build_with`] with default options.
     pub fn build(&self, registry: &Registry) -> Result<Pipeline, GraphError> {
+        self.build_with(registry, &BuildOptions::default())
+    }
+
+    /// Instantiates the modules, checks the connections, orders the nodes, gives every module
+    /// the render [`Setup`] and negotiates every edge's format.
+    pub fn build_with(
+        &self,
+        registry: &Registry,
+        options: &BuildOptions,
+    ) -> Result<Pipeline, GraphError> {
+        let Structure {
+            ids,
+            index_of,
+            modules,
+            ports,
+            input_edge,
+            order,
+        } = self.analyse(registry)?;
+        let n = ids.len();
+        let label = |i: usize| self.nodes[&ids[i]].label.clone();
+
+        let setup = Setup {
+            range: options.range,
+            inputs: ids
+                .iter()
+                .zip(&ports)
+                .filter(|(_, p)| p.inputs.is_empty())
+                .flat_map(|(id, _)| self.nodes[id].params.paths(PathRole::Input))
+                .filter(|(_, path)| !path.is_empty())
+                .map(|(_, path)| PathBuf::from(path))
+                .collect(),
+        };
+
+        // Negotiate formats in order.
+        let mut out_formats: Vec<Vec<SignalFormat>> = vec![Vec::new(); n];
+        let mut slots: Vec<Option<Box<dyn Module>>> = modules.into_iter().map(Some).collect();
+        let mut nodes = Vec::with_capacity(n);
+        let position: BTreeMap<usize, usize> =
+            order.iter().enumerate().map(|(p, &i)| (i, p)).collect();
+        for &i in &order {
+            let mut module = slots[i].take().expect("each node is visited once");
+            module.setup(&setup);
+            let inputs: Vec<SignalFormat> = input_edge[i]
+                .iter()
+                .map(|&e| {
+                    let edge = &self.edges[e];
+                    out_formats[index_of[&edge.from]][edge.from_port].clone()
+                })
+                .collect();
+            let outputs = module
+                .configure(&inputs)
+                .map_err(|source| GraphError::Configure {
+                    label: label(i),
+                    source: Box::new(source),
+                })?;
+            check_outputs(&label(i), &ports[i], &outputs)?;
+            out_formats[i] = outputs.clone();
+            nodes.push(PipelineNode {
+                id: ids[i],
+                label: label(i),
+                module,
+                input_edges: input_edge[i].clone(),
+                output_edges: vec![Vec::new(); ports[i].outputs.len()],
+                output_formats: outputs,
+                ports: ports[i].clone(),
+            });
+        }
+        let edges: Vec<PipelineEdge> = self
+            .edges
+            .iter()
+            .map(|edge| {
+                let (from, to) = (index_of[&edge.from], index_of[&edge.to]);
+                PipelineEdge {
+                    from: position[&from],
+                    from_port: edge.from_port,
+                    to: position[&to],
+                    to_port: edge.to_port,
+                    format: out_formats[from][edge.from_port].clone(),
+                }
+            })
+            .collect();
+        for (e, edge) in edges.iter().enumerate() {
+            nodes[edge.from].output_edges[edge.from_port].push(e);
+        }
+        Ok(Pipeline {
+            nodes,
+            edges,
+            seed: self.seed,
+        })
+    }
+
+    /// The structural part of building: instantiation, edge checks and the run order.
+    fn analyse(&self, registry: &Registry) -> Result<Structure, GraphError> {
         // Instantiate, in id order.
         let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         let index_of: BTreeMap<NodeId, usize> =
@@ -290,66 +393,43 @@ impl Graph {
             let labels = (0..n).filter(|i| indegree[*i] > 0).map(label).collect();
             return Err(GraphError::Cycle { labels });
         }
-
-        // Negotiate formats in order.
-        let mut out_formats: Vec<Vec<SignalFormat>> = vec![Vec::new(); n];
-        let mut slots: Vec<Option<Box<dyn Module>>> = modules.into_iter().map(Some).collect();
-        let mut nodes = Vec::with_capacity(n);
-        let position: BTreeMap<usize, usize> =
-            order.iter().enumerate().map(|(p, &i)| (i, p)).collect();
-        for &i in &order {
-            let mut module = slots[i].take().expect("each node is visited once");
-            let inputs: Vec<SignalFormat> = input_edge[i]
-                .iter()
-                .map(|e| {
-                    let edge = &self.edges[e.expect("checked above")];
-                    out_formats[index_of[&edge.from]][edge.from_port].clone()
-                })
-                .collect();
-            let outputs = module
-                .configure(&inputs)
-                .map_err(|source| GraphError::Configure {
-                    label: label(i),
-                    source: Box::new(source),
-                })?;
-            check_outputs(&label(i), &ports[i], &outputs)?;
-            out_formats[i] = outputs.clone();
-            nodes.push(PipelineNode {
-                id: ids[i],
-                label: label(i),
-                module,
-                input_edges: input_edge[i]
-                    .iter()
+        let input_edge = input_edge
+            .into_iter()
+            .map(|slots| {
+                slots
+                    .into_iter()
                     .map(|e| e.expect("checked above"))
-                    .collect(),
-                output_edges: vec![Vec::new(); ports[i].outputs.len()],
-                output_formats: outputs,
-                ports: ports[i].clone(),
-            });
-        }
-        let edges: Vec<PipelineEdge> = self
-            .edges
-            .iter()
-            .map(|edge| {
-                let (from, to) = (index_of[&edge.from], index_of[&edge.to]);
-                PipelineEdge {
-                    from: position[&from],
-                    from_port: edge.from_port,
-                    to: position[&to],
-                    to_port: edge.to_port,
-                    format: out_formats[from][edge.from_port].clone(),
-                }
+                    .collect()
             })
             .collect();
-        for (e, edge) in edges.iter().enumerate() {
-            nodes[edge.from].output_edges[edge.from_port].push(e);
-        }
-        Ok(Pipeline {
-            nodes,
-            edges,
-            seed: self.seed,
+        Ok(Structure {
+            ids,
+            index_of,
+            modules,
+            ports,
+            input_edge,
+            order,
         })
     }
+}
+
+/// Options for [`Graph::build_with`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BuildOptions {
+    /// Render only this part of the input (passed to every module in its [`Setup`]).
+    pub range: Option<TimeRange>,
+}
+
+/// A graph's checked structure: nodes in id order (indices below are into these vectors).
+struct Structure {
+    ids: Vec<NodeId>,
+    index_of: BTreeMap<NodeId, usize>,
+    modules: Vec<Box<dyn Module>>,
+    ports: Vec<Ports>,
+    /// The edge feeding each input port of each node.
+    input_edge: Vec<Vec<usize>>,
+    /// Topological run order.
+    order: Vec<usize>,
 }
 
 fn instantiate(registry: &Registry, node: &Node) -> Result<Box<dyn Module>, GraphError> {

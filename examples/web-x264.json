@@ -1,0 +1,49 @@
+{
+  "mrvs_pipeline": 1,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.digital_video",
+      "label": "Source",
+      "params": {
+        "path": ""
+      }
+    },
+    {
+      "id": 1,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "container": "auto",
+        "path": "",
+        "preset": "web"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 320.0,
+        "y": 80.0
+      }
+    }
+  }
+}

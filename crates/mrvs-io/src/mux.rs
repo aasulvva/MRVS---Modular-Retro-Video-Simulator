@@ -174,6 +174,26 @@ impl Container {
     }
 }
 
+/// Checks, without creating anything, that frames of `format` can be encoded with `settings`
+/// into `container`: the container takes the codec, the encoder is available, it can code the
+/// scan and it stores the subsampling and bit depth. Encoder options are only checked when a
+/// [`Writer`] opens the encoder.
+pub fn check_encode(
+    container: Container,
+    format: &FrameFormat,
+    settings: &EncoderSettings,
+) -> Result<()> {
+    container.check(VideoKind::of_codec(settings.codec))?;
+    format.validate()?;
+    let coded = settings.coded_format(format);
+    coded.validate()?;
+    crate::init().context(|| "initialising FFmpeg".into())?;
+    let codec = crate::info::require_encoder(settings.codec.encoder_name())?;
+    settings.field_coding(format.scan)?;
+    crate::pixfmt::for_encoder(codec, &coded)?;
+    Ok(())
+}
+
 /// The video a [`Writer`] writes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VideoTrack {

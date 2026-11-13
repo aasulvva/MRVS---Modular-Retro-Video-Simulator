@@ -73,8 +73,12 @@ block, TS packet or DVD sector), before decoding.
 - **Temporal context** (previous and next fields, for comb filters, DV concealment and tube lag) is kept by the module itself with the `History` helper. A module that needs the next field emits each unit one call late.
 - **Units travel as `Arc<Signal>`.** Fan-out shares them without copying, and a module that edits in place takes ownership with `Arc::unwrap_or_clone`, which only copies if the unit is shared.
 - **Parameters** are typed specs with units, ranges, groups and an advanced flag, so the GUI panels and CLI `--set` can be generated from them. Presets apply atomically.
+- **Path parameters** (`ParamKind::Path { role }`) name files. The role (`Input` or `Output`) is how the CLI finds what `-i` and `-o` fill in: input-role paths on source nodes and output-role paths on sink nodes. An empty path means "not set".
 - **The registry** maps stable ids (`format.vhs`) to descriptors and factories. Factories must be cheap: heavy setup belongs in `configure`.
 - **A `Graph`** (nodes and edges, what pipeline files store) builds into a `Pipeline`. Building checks ports and signal kinds, requires one connection per input, rejects cycles, and negotiates every edge's format. Errors name the nodes involved.
+  - `Graph::check` runs only the structural checks, without configuring anything, so it never opens media.
+  - `Graph::build_with` takes render-wide options. Before `configure`, every module gets `Module::setup(&Setup)`: the render range (`--range`, which sources honour) and the input files of the source nodes (so an output can pass the source's audio through). The default `setup` ignores it.
+  - `configure` must not create files or have other side effects, so `inspect` and `validate` are safe. Outputs open their files on the first unit.
 - **The executor** has two modes:
   - *sequential*: one thread steps the nodes in order; used for previews;
   - *pipelined*: one thread per node, connected by bounded channels.
@@ -150,8 +154,17 @@ block, TS packet or DVD sector), before decoding.
     | DV | 16-bit PCM, 48 kHz, stereo |
     | VOB | AC-3, 48 kHz |
     | MPG, MPEG-TS | MP2 |
+- **Modules** (`mrvs_io::modules`): `input.digital_video` reads a file in its own format and `output.video_file` encodes with a preset (lossless x264, ProRes 422 HQ, x264 CRF 16, x264 web, x265 Main 10). These are minimal first versions; #9 and #23 extend them and must keep existing pipeline files behaving the same.
+  - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.
+  - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
 - **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.
-- **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
+- **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It also marks the owned swscale context `Send`, so a source module can move between threads. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
+
+### Command line (`mrvs-cli`)
+- `mrvs render` loads a pipeline (strictly unless `--lenient`), makes stored relative paths relative to the pipeline file, applies `--set`, binds `-i`/`-o` to the path parameters described above (exactly one each, or it asks for `--set`), sets `--seed`, then builds with the range and runs with an `indicatif` progress bar.
+- It refuses to overwrite an existing output without `-y` or to write over its input, and deletes the output of a failed run.
+- `inspect`, `validate` and `modules [--json]` read the same registry (`mrvs-cli/src/registry.rs`), which moves to a shared crate when the GUI needs it.
+- Runtime errors exit with code 1; argument errors with code 2.
 
 ## 4. Shared engines
 
