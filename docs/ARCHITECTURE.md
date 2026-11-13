@@ -39,15 +39,22 @@ crates/
 ## 3. Signal model
 
 ### `[DIGITAL]`
-Planar `f32` frames (or `u16` where memory matters) carrying their plane layout, subsampling, bit depth, scan
-type, frame rate, pixel aspect ratio and colorimetry. The work unit is a **field** for interlaced material and a
-**frame** for progressive material.
+Planar `f32` frames carrying their plane layout, subsampling, chroma siting, bit depth, range, scan type, frame
+rate, pixel aspect ratio and colorimetry. The work unit is a **field** for interlaced material and a **frame** for
+progressive material.
+
+- Samples are **signal-normalised**: Y' and R'G'B' are 0.0 at black and 1.0 at nominal white, and Cb/Cr run from
+  −0.5 to +0.5. Values below black and above white are kept. Limited/full range only applies when converting
+  to and from integer codes (BT.601/709 quantisation); limited-range export clamps to the legal codes (1–254
+  in 8-bit, 4–1019 in 10-bit), since the extremes are reserved for timing references.
+- A frame of zeros is black in every colour model.
 
 ### `[ANALOG]`
-- The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS or RF, 2 for Y/C, 3 for YPbPr or RGB.
+- The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS, 2 for RF (I and Q) or Y/C, 3 for YPbPr or RGB, plus 1 for separate sync.
 - Each buffer holds the **whole raster**, including H and V blanking and sync. Sync must be present so that timebase errors, head switching, sync loss and the TBC can all be simulated.
-- Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz. N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
-- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact.
+- **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
+- Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz (or 148.5 MHz for 1080p50/60, and /1.001 for the 59.94 family). N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
+- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length.
 - **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL), and sync type.
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
 - **RF** is simulated as a complex baseband envelope. The real carriers (VHF/UHF) are never sampled; tuning offset becomes a frequency shift of the envelope.
