@@ -1,0 +1,133 @@
+//! Colour maths: R'G'B' ↔ Y'PbPr (BT.601 / BT.709) and the U/V and I/Q colour-difference
+//! signals that composite systems modulate (BT.470, BT.1700, SMPTE 170M).
+//!
+//! Values are signal-normalised: Y' and R'G'B' run from 0 (black) to 1 (white), Pb and Pr from
+//! −0.5 to +0.5. U, V, I and Q are in the same units as Y', so a composite signal is
+//! `Y' + U·sin(ωt) + V·cos(ωt)` scaled by the white-minus-black voltage.
+
+use mrvs_core::signal::Colorimetry;
+
+/// A Y'PbPr matrix, from its luma coefficients.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Matrix {
+    pub kr: f64,
+    pub kb: f64,
+}
+
+impl Matrix {
+    /// BT.601: the matrix of every composite system.
+    pub const BT601: Matrix = Matrix {
+        kr: 0.299,
+        kb: 0.114,
+    };
+    pub const BT709: Matrix = Matrix {
+        kr: 0.2126,
+        kb: 0.0722,
+    };
+
+    pub const fn of(colorimetry: Colorimetry) -> Matrix {
+        let (kr, kb) = colorimetry.luma_coefficients();
+        Matrix { kr, kb }
+    }
+
+    /// R'G'B' → Y'PbPr.
+    pub fn to_ypbpr(self, [r, g, b]: [f64; 3]) -> [f64; 3] {
+        let y = self.kr * r + (1.0 - self.kr - self.kb) * g + self.kb * b;
+        [
+            y,
+            (b - y) / (2.0 * (1.0 - self.kb)),
+            (r - y) / (2.0 * (1.0 - self.kr)),
+        ]
+    }
+
+    /// Y'PbPr → R'G'B'.
+    pub fn to_rgb(self, [y, pb, pr]: [f64; 3]) -> [f64; 3] {
+        let r = y + 2.0 * (1.0 - self.kr) * pr;
+        let b = y + 2.0 * (1.0 - self.kb) * pb;
+        let g = (y - self.kr * r - self.kb * b) / (1.0 - self.kr - self.kb);
+        [r, g, b]
+    }
+}
+
+/// U = 0.492111 (B' − Y') (SMPTE 170M; BT.470 rounds it to 0.493).
+pub const U_SCALE: f64 = 0.492_111;
+/// V = 0.877283 (R' − Y').
+pub const V_SCALE: f64 = 0.877_283;
+/// The I axis is 33° beyond +V from +U (123°), and Q is at 33°.
+pub const IQ_ROTATION_DEG: f64 = 33.0;
+
+/// BT.601 Pb/Pr → U/V.
+pub fn pbpr_to_uv(pb: f64, pr: f64) -> (f64, f64) {
+    let m = Matrix::BT601;
+    (
+        U_SCALE * 2.0 * (1.0 - m.kb) * pb,
+        V_SCALE * 2.0 * (1.0 - m.kr) * pr,
+    )
+}
+
+/// U/V → BT.601 Pb/Pr.
+pub fn uv_to_pbpr(u: f64, v: f64) -> (f64, f64) {
+    let m = Matrix::BT601;
+    (
+        u / (U_SCALE * 2.0 * (1.0 - m.kb)),
+        v / (V_SCALE * 2.0 * (1.0 - m.kr)),
+    )
+}
+
+/// I/Q → U/V.
+pub fn iq_to_uv(i: f64, q: f64) -> (f64, f64) {
+    let a = IQ_ROTATION_DEG.to_radians();
+    let (s, c) = (libm::sin(a), libm::cos(a));
+    (q * c - i * s, q * s + i * c)
+}
+
+/// A colour vector of amplitude `amplitude` at `angle_deg` on the U/V plane (0° = +U, 90° = +V),
+/// as BT.601 R'G'B' with luma `y`.
+pub fn uv_vector_rgb(y: f64, amplitude: f64, angle_deg: f64) -> [f64; 3] {
+    let a = angle_deg.to_radians();
+    let (pb, pr) = uv_to_pbpr(amplitude * libm::cos(a), amplitude * libm::sin(a));
+    Matrix::BT601.to_rgb([y, pb, pr])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() < tol
+    }
+
+    #[test]
+    fn matrices_round_trip_and_hit_known_values() {
+        for m in [Matrix::BT601, Matrix::BT709] {
+            for rgb in [[1.0, 0.0, 0.0], [0.2, 0.7, 0.4], [0.75, 0.75, 0.0]] {
+                let back = m.to_rgb(m.to_ypbpr(rgb));
+                assert!(rgb.iter().zip(back).all(|(a, b)| close(*a, b, 1e-12)));
+            }
+            let [y, pb, pr] = m.to_ypbpr([1.0, 1.0, 1.0]);
+            assert!(close(y, 1.0, 1e-12) && close(pb, 0.0, 1e-12) && close(pr, 0.0, 1e-12));
+            let [_, pb, _] = m.to_ypbpr([0.0, 0.0, 1.0]);
+            assert!(close(pb, 0.5, 1e-12));
+        }
+    }
+
+    #[test]
+    fn composite_bar_amplitudes() {
+        // 75% yellow: Y' = 0.6645 and chroma 0.3355 of white − black, which is 62 IRE p-p of
+        // NTSC's 92.5 IRE (SMPTE 170M).
+        let [y, pb, pr] = Matrix::BT601.to_ypbpr([0.75, 0.75, 0.0]);
+        let (u, v) = pbpr_to_uv(pb, pr);
+        assert!(close(y, 0.6645, 1e-9));
+        assert!(close((u * u + v * v).sqrt(), 0.3355, 5e-4));
+        assert!(close(2.0 * (u * u + v * v).sqrt() * 92.5, 62.0, 0.2));
+        // Its phase is 167.1° (SMPTE 170M).
+        assert!(close(libm::atan2(v, u).to_degrees(), 167.1, 0.1));
+        // I/Q axes.
+        let (u, v) = iq_to_uv(1.0, 0.0);
+        assert!(close(libm::atan2(v, u).to_degrees(), 123.0, 1e-9));
+        let rgb = uv_vector_rgb(0.0, 0.2, 303.0);
+        let [y, pb, pr] = Matrix::BT601.to_ypbpr(rgb);
+        let (u, v) = pbpr_to_uv(pb, pr);
+        assert!(close(y, 0.0, 1e-12) && close(libm::atan2(v, u).to_degrees(), -57.0, 1e-9));
+    }
+}
