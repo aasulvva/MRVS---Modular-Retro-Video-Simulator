@@ -82,6 +82,35 @@ block, TS packet or DVD sector), before decoding.
   Both run module calls in a rayon pool of the configured size, keep memory bounded by queue capacity, check every emitted unit against its negotiated format, turn panics into errors, and support cancellation and progress.
 - **Determinism rule:** a module's output may depend on the order of units within each input port, never on arrival order across ports. Under that rule both modes and any thread count give bit-identical output, and a test enforces this.
 
+### Pipeline files and seeding
+- **Pipeline files** (`mrvs_core::file`) are versioned JSON:
+  - `{ "mrvs_pipeline": 1, "seed", "nodes", "edges", "gui" }`;
+  - parameters are stored by stable id;
+  - the JSON Schema is committed in `docs/schema/`.
+- **Every parameter value is stored**, not just the changed ones, so changing a default never changes an existing pipeline.
+  - A parameter missing from a file (one added later) takes its default.
+  - So **a new parameter's default must reproduce the module's old behaviour.**
+- **Saving is canonical:** nodes, parameters and edges are sorted. Saving a loaded file reproduces it byte for byte.
+- **Old formats are upgraded on load** by a chain of migrations, one per version.
+  - A fixture of every past version stays in `crates/mrvs-core/tests/fixtures/` and must keep loading.
+  - Files from a newer MRVS are rejected with a clear message.
+- **Loading is strict by default:**
+  - unknown modules are always an error;
+  - unknown parameters and invalid values are errors too, unless loading is lenient, in which case they become warnings and the defaults are used;
+  - errors name the node.
+- **Seeding:** all randomness comes from `ctx.seeder`:
+  - `ctx.seeder.rng(field, line)` gives one generator per line;
+  - `field_rng(field)` gives per-field decisions;
+  - `stream(tag)` gives independent random processes in the same module.
+  
+  Each generator (PCG64-MCG) is derived from (pipeline seed, node id, stream, field, line) with a fixed SplitMix64 mix. So:
+  - output doesn't depend on thread scheduling, executor mode or the other nodes in the graph;
+  - golden-value tests lock the derivation, and a golden-hash test that runs on Linux and Windows locks the output.
+- **Rules for seeded code:**
+  - never use another source of randomness;
+  - don't let results depend on the order in which parallel work finishes;
+  - avoid platform maths functions (`sin`, `exp`, …) where bit-identical output across machines matters, or check them with a golden test.
+
 ## 4. Shared engines
 
 The formats share a few engines. Each format module is mostly a parameter set (carriers, deviation, bandwidths,

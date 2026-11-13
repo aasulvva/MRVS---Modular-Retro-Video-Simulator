@@ -178,7 +178,7 @@ impl ParamSpec {
     }
 }
 
-fn kind_name(kind: &ParamKind) -> &'static str {
+pub(crate) fn kind_name(kind: &ParamKind) -> &'static str {
     match kind {
         ParamKind::Float { .. } => "float",
         ParamKind::Int { .. } => "int",

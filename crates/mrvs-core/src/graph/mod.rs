@@ -31,6 +31,8 @@ pub struct Node {
     /// User-visible name, used in error messages.
     pub label: String,
     pub params: Params,
+    /// Position in the GUI editor, if it has been placed there.
+    pub position: Option<[f32; 2]>,
 }
 
 /// A connection from an output port to an input port.
@@ -97,13 +99,16 @@ pub enum GraphError {
     BadModule { label: String, reason: String },
 }
 
-/// A declarative pipeline: nodes with parameters, and connections. This is what pipeline files
-/// store and the GUI edits.
+/// A declarative pipeline: nodes with parameters, connections and the random seed. This is what
+/// pipeline files store (see [`crate::file`]) and the GUI edits.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Graph {
     nodes: BTreeMap<NodeId, Node>,
     edges: Vec<Edge>,
     next_id: u32,
+    seed: u64,
+    /// GUI state other than node positions (viewport and the like), kept verbatim.
+    pub gui_extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Graph {
@@ -119,9 +124,29 @@ impl Graph {
             type_id: type_id.to_string(),
             label: label.to_string(),
             params,
+            position: None,
         };
         self.nodes.insert(id, node);
         id
+    }
+
+    /// Adds a node with a given id (for loading files). Fails if the id is taken.
+    pub(crate) fn insert_node(&mut self, id: NodeId, node: Node) -> Result<(), Node> {
+        if self.nodes.contains_key(&id) {
+            return Err(node);
+        }
+        self.nodes.insert(id, node);
+        self.next_id = self.next_id.max(id.0 + 1);
+        Ok(())
+    }
+
+    /// The pipeline seed: every random process in the pipeline derives from it.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed;
     }
 
     /// Removes a node and every connection to or from it.
@@ -319,7 +344,11 @@ impl Graph {
         for (e, edge) in edges.iter().enumerate() {
             nodes[edge.from].output_edges[edge.from_port].push(e);
         }
-        Ok(Pipeline { nodes, edges })
+        Ok(Pipeline {
+            nodes,
+            edges,
+            seed: self.seed,
+        })
     }
 }
 
@@ -407,6 +436,7 @@ fn check_outputs(label: &str, ports: &Ports, outputs: &[SignalFormat]) -> Result
 pub struct Pipeline {
     pub(crate) nodes: Vec<PipelineNode>,
     pub(crate) edges: Vec<PipelineEdge>,
+    pub(crate) seed: u64,
 }
 
 pub(crate) struct PipelineNode {

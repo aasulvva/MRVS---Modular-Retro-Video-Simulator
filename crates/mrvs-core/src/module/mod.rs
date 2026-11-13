@@ -21,17 +21,20 @@
 pub mod history;
 pub mod params;
 pub mod registry;
+pub mod seed;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use thiserror::Error;
 
+use crate::graph::NodeId;
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
 pub use history::History;
 pub use params::{EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, Preset, Unit};
 pub use registry::{ModuleDescriptor, Registry, RegistryError};
+pub use seed::{Rng, Seeder};
 
 /// Where a module type appears in the palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -106,12 +109,16 @@ impl CancelToken {
 /// What a module knows about where it runs.
 #[derive(Debug, Clone)]
 pub struct Context {
-    /// Index of the node in its graph.
+    /// The node's stable id in its graph.
+    pub id: NodeId,
+    /// Position of the node in the pipeline's run order (not stable across edits; use `id`).
     pub node: usize,
     /// The node's label, for messages.
     pub label: String,
     /// Long-running modules can check this between lines.
     pub cancel: CancelToken,
+    /// Makes this node's random generators. All randomness must come from here.
+    pub seeder: Seeder,
 }
 
 /// Collects the units a module emits during one call.

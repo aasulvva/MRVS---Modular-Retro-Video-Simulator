@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MRVS pipeline",
+  "description": "An MRVS pipeline: modules (nodes), the connections between them, and the random seed.",
+  "type": "object",
+  "properties": {
+    "edges": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FileEdge"
+      }
+    },
+    "gui": {
+      "description": "Editor state. It does not affect rendering.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileGui"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mrvs_pipeline": {
+      "description": "Format version of this file.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileNode"
+      }
+    },
+    "seed": {
+      "description": "Seed of every random process in the pipeline. The same file and seed render identically.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "mrvs_pipeline",
+    "seed",
+    "nodes"
+  ],
+  "$defs": {
+    "FileEdge": {
+      "description": "A connection from an output port to an input port.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/FilePort"
+        },
+        "to": {
+          "$ref": "#/$defs/FilePort"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "FileGui": {
+      "description": "Editor state: node positions, plus anything else the editor stores (kept as is).",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "description": "Node positions by node id.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^\\d+$": {
+              "$ref": "#/$defs/FilePos"
+            }
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "FileNode": {
+      "description": "A module instance.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable node id, unique within the file.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "label": {
+          "description": "Name shown in the editor and in messages.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Parameter values by parameter id. The allowed values depend on the module type.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamJson"
+          },
+          "default": {}
+        },
+        "type": {
+          "description": "Module type id, for example `format.vhs`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "label"
+      ]
+    },
+    "FilePort": {
+      "description": "One port of one node. Ports are numbered from 0 in the module's declared order.",
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "port"
+      ]
+    },
+    "FilePos": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "float"
+        },
+        "y": {
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "ParamJson": {
+      "description": "One parameter value: a number (float, int or seed), a string (enum option id) or a boolean.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    }
+  }
+}

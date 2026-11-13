@@ -6,10 +6,12 @@
 //! - [`standards`]: line standards, colour systems, levels and sample rates.
 //! - [`module`]: the [`module::Module`] trait, parameters, presets and the module registry.
 //! - [`graph`]: pipeline graphs, building (type checking and format negotiation) and running.
+//! - [`file`](mod@file): pipeline files (versioned JSON) and their schema.
 //! - [`signal`]: the three signal types that flow between modules: [`signal::digital`]
 //!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`) and [`signal::raw`] (`[RAW-DIGITAL]`).
 
 pub mod error;
+pub mod file;
 pub mod graph;
 pub mod module;
 pub mod rational;

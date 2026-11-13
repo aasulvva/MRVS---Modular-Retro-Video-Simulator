@@ -64,6 +64,20 @@ cargo run -p mrvs-gui             # GUI (stub until #24)
 
 `mrvs info` exits with an error if an encoder MRVS needs is missing. That is the quickest way to check an FFmpeg install.
 
+## Pipeline file format
+
+The schema in `docs/schema/` is generated from the serde types in `crates/mrvs-core/src/file/mod.rs`, and a test fails if it is stale. To regenerate it:
+
+```bash
+MRVS_UPDATE_SCHEMA=1 cargo test -p mrvs-core --lib schema
+```
+
+To change the format:
+1. Append a migration from the current version to `MIGRATIONS` in `crates/mrvs-core/src/file/migrate.rs`. This bumps `FORMAT_VERSION`.
+2. Update the serde types.
+3. Regenerate the schema as `pipeline-vN.schema.json`. Keep the old schema files.
+4. Add a `tests/fixtures/pipeline-vN.json` fixture. Never edit or delete old fixtures: they prove old files still load.
+
 ## Layout
 
 ```

@@ -20,7 +20,7 @@ use crossbeam_channel::{Receiver, Select, Sender, bounded};
 use thiserror::Error;
 
 use super::{Pipeline, PipelineEdge, PipelineNode};
-use crate::module::{Context, Flow, ModuleError, Outputs};
+use crate::module::{Context, Flow, ModuleError, Outputs, Seeder};
 use crate::signal::Signal;
 
 pub use crate::module::CancelToken;
@@ -120,6 +120,7 @@ impl Pipeline {
             .map(|n| n.module.expected_units())
             .sum::<Option<u64>>();
         let shared = Shared {
+            seed: self.seed,
             user_cancel: options.cancel.clone(),
             cancel: CancelToken::new(),
             progress: options.progress.clone(),
@@ -128,7 +129,9 @@ impl Pipeline {
             sink_units: AtomicU64::new(0),
             pool,
         };
-        let Pipeline { mut nodes, edges } = self;
+        let Pipeline {
+            mut nodes, edges, ..
+        } = self;
         match options.mode {
             ExecMode::Sequential => run_sequential(&mut nodes, &edges, options, &shared)?,
             ExecMode::Pipelined => run_pipelined(&mut nodes, &edges, options, &shared)?,
@@ -142,6 +145,7 @@ impl Pipeline {
 
 /// State shared by every node during a run.
 struct Shared {
+    seed: u64,
     user_cancel: CancelToken,
     /// Internal stop flag: set by the user's token or by the first error.
     cancel: CancelToken,
@@ -247,9 +251,11 @@ fn call(
 
 fn context(node: &PipelineNode, index: usize, shared: &Shared) -> Context {
     Context {
+        id: node.id,
         node: index,
         label: node.label.clone(),
         cancel: shared.cancel.clone(),
+        seeder: Seeder::new(shared.seed, node.id),
     }
 }
 
