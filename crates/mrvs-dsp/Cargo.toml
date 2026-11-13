@@ -1,0 +1,12 @@
+[package]
+name = "mrvs-dsp"
+description = "MRVS: DSP building blocks: FIR/IIR filters, resampling, FM modulation and demodulation, Hilbert transform, noise generators and delay lines."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

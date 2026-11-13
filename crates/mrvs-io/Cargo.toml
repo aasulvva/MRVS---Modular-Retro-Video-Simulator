@@ -1,0 +1,15 @@
+[package]
+name = "mrvs-io"
+description = "MRVS: FFmpeg-based media I/O (decode, encode, mux) and audio pass-through."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ffmpeg-the-third.workspace = true
+
+[lints]
+workspace = true
