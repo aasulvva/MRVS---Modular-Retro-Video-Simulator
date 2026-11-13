@@ -121,6 +121,48 @@ fn layouts(model: ColorModel, subsampling: Subsampling) -> impl DoubleEndedItera
         .filter(move |p| p.model == model && p.subsampling == subsampling && !p.full_range)
 }
 
+/// The planar pixel format for a frame format's layout and depth (rounded up), if any.
+pub(crate) fn layouts_pixel(format: &FrameFormat) -> Option<Pixel> {
+    layouts(format.color_model, format.subsampling)
+        .find(|p| p.depth >= format.bit_depth)
+        .map(|p| p.pix)
+}
+
+/// The pixel format to encode `format` with: one `encoder` supports, with the frame's layout,
+/// and the smallest depth that holds the frame's (else the deepest available).
+pub(crate) fn for_encoder(encoder: ffmpeg::Codec, format: &FrameFormat) -> Result<Planar> {
+    let video = encoder
+        .video()
+        .ok_or_else(|| unsupported(format!("{} is not a video encoder", encoder.name())))?;
+    let supported: Vec<Planar> = layouts(format.color_model, format.subsampling)
+        .filter(|p| video.supports_format(p.pix))
+        .collect();
+    supported
+        .iter()
+        .copied()
+        .find(|p| p.depth >= format.bit_depth)
+        .or_else(|| supported.last().copied())
+        .ok_or_else(|| {
+            let mut names: Vec<&str> = PLANAR
+                .iter()
+                .filter(|p| !p.full_range && video.supports_format(p.pix))
+                .filter_map(|p| p.pix.descriptor().map(|d| d.name()))
+                .collect();
+            names.dedup();
+            unsupported(format!(
+                "{} can't store {:?} {:?} frames (it takes {}); convert them first",
+                encoder.name(),
+                format.color_model,
+                format.subsampling,
+                if names.is_empty() {
+                    "no planar formats MRVS writes".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ))
+        })
+}
+
 /// FFmpeg plane holding MRVS plane `i`. GBR formats store G, B, R; MRVS stores R, G, B.
 fn ffmpeg_plane(model: ColorModel, i: usize) -> usize {
     match model {
@@ -173,9 +215,56 @@ pub(crate) fn import(
     Ok(frame)
 }
 
+/// Copies a `[DIGITAL]` frame into a new FFmpeg frame of the planar format `p`, quantising to
+/// its depth (which may differ from the frame's nominal one).
+pub(crate) fn export(frame: &Frame, p: &Planar) -> ffmpeg::frame::Video {
+    let format = frame.format();
+    let mut video = ffmpeg::frame::Video::new(p.pix, format.width, format.height);
+    for i in 0..3 {
+        let codes = frame
+            .plane(i)
+            .export_u16(format.plane_kind(i), p.depth, format.range);
+        let w = frame.plane(i).width() as usize;
+        let dst = ffmpeg_plane(p.model, i);
+        let stride = video.stride(dst);
+        let data = video.data_mut(dst);
+        for (y, row) in codes.chunks_exact(w).enumerate() {
+            let out = &mut data[y * stride..];
+            if p.depth > 8 {
+                for (o, c) in out.chunks_exact_mut(2).zip(row) {
+                    o.copy_from_slice(&c.to_le_bytes());
+                }
+            } else {
+                for (o, &c) in out.iter_mut().zip(row) {
+                    *o = c as u8;
+                }
+            }
+        }
+    }
+    video
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mrvs_core::Rational;
+    use mrvs_core::signal::{ChromaSiting, Colorimetry, Range, Scan};
+
+    fn format(model: ColorModel, subsampling: Subsampling, bit_depth: u8) -> FrameFormat {
+        FrameFormat {
+            width: 16,
+            height: 8,
+            color_model: model,
+            subsampling,
+            siting: ChromaSiting::Left,
+            bit_depth,
+            range: Range::Limited,
+            colorimetry: Colorimetry::Bt709,
+            scan: Scan::Progressive,
+            frame_rate: Rational::integer(25),
+            par: Rational::ONE,
+        }
+    }
 
     #[test]
     fn fallback_targets() {
@@ -190,5 +279,44 @@ mod tests {
         assert_eq!(t(Pixel::GRAY8), Some(Pixel::YUV444P));
         assert_eq!(t(Pixel::YUV420P10BE), Some(Pixel::YUV420P10LE));
         assert_eq!(t(Pixel::YUV440P), Some(Pixel::YUV444P));
+    }
+
+    #[test]
+    fn export_import_is_exact() {
+        for (pix, model, sub, depth) in [
+            (Pixel::YUV411P, ColorModel::YCbCr, S411, 8),
+            (Pixel::YUV422P10LE, ColorModel::YCbCr, S422, 10),
+            (Pixel::GBRP12LE, ColorModel::Rgb, S444, 12),
+        ] {
+            let f = format(model, sub, depth);
+            let mut frame = Frame::new(f).unwrap();
+            for i in 0..3 {
+                let plane = frame.plane_mut(i);
+                let n = plane.data().len();
+                let kind = f.plane_kind(i);
+                let codes: Vec<u16> = (0..n)
+                    .map(|k| ((k * 37 + i * 11) % 200 + 20) as u16 * (1 << (depth - 8)))
+                    .collect();
+                plane.import_u16(&codes, kind, depth, Range::Limited);
+            }
+            let p = planar(pix).unwrap();
+            let video = export(&frame, &p);
+            assert_eq!(video.format(), pix);
+            assert_eq!(import(&video, &p, f).unwrap(), frame, "{pix:?}");
+        }
+    }
+
+    #[test]
+    fn encoder_formats() {
+        crate::init().unwrap();
+        let mpeg2 = ffmpeg::encoder::find_by_name("mpeg2video").unwrap();
+        let f = format(ColorModel::YCbCr, S422, 8);
+        assert_eq!(for_encoder(mpeg2, &f).unwrap().pix, Pixel::YUV422P);
+        // Deeper than the codec: the deepest it takes.
+        let f10 = format(ColorModel::YCbCr, S420, 10);
+        assert_eq!(for_encoder(mpeg2, &f10).unwrap().pix, Pixel::YUV420P);
+        let rgb = format(ColorModel::Rgb, S444, 8);
+        let err = for_encoder(mpeg2, &rgb).unwrap_err().to_string();
+        assert!(err.contains("mpeg2video can't store Rgb"), "{err}");
     }
 }

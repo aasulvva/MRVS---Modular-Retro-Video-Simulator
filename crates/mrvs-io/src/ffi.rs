@@ -9,6 +9,21 @@ use ffmpeg::format::Pixel;
 use ffmpeg_the_third as ffmpeg;
 use mrvs_core::signal::FieldOrder;
 
+/// Sets (or clears) a video frame's interlaced and top-field-first flags, which encoders read
+/// to code fields.
+pub(crate) fn set_interlaced(frame: &mut ffmpeg::frame::Video, order: Option<FieldOrder>) {
+    // SAFETY: a `frame::Video` always wraps a valid, owned `AVFrame`; `flags` is a plain int.
+    let f = unsafe { &mut *frame.as_mut_ptr() };
+    f.flags &= !(ffi::AV_FRAME_FLAG_INTERLACED | ffi::AV_FRAME_FLAG_TOP_FIELD_FIRST);
+    match order {
+        Some(FieldOrder::Tff) => {
+            f.flags |= ffi::AV_FRAME_FLAG_INTERLACED | ffi::AV_FRAME_FLAG_TOP_FIELD_FIRST
+        }
+        Some(FieldOrder::Bff) => f.flags |= ffi::AV_FRAME_FLAG_INTERLACED,
+        None => {}
+    }
+}
+
 /// A decoded frame's field order, or `None` if it isn't flagged interlaced.
 pub(crate) fn interlaced(frame: &ffmpeg::frame::Video) -> Option<FieldOrder> {
     // SAFETY: as above; reading a plain int.
@@ -20,6 +35,18 @@ pub(crate) fn interlaced(frame: &ffmpeg::frame::Video) -> Option<FieldOrder> {
     } else {
         Some(FieldOrder::Bff)
     }
+}
+
+/// Sets a video frame's chroma location and sample aspect ratio.
+pub(crate) fn set_frame_geometry(
+    frame: &mut ffmpeg::frame::Video,
+    location: ffmpeg::chroma::Location,
+    sar: ffmpeg::Rational,
+) {
+    // SAFETY: as above; both are plain value fields.
+    let f = unsafe { &mut *frame.as_mut_ptr() };
+    f.chroma_location = location.into();
+    f.sample_aspect_ratio = sar.into();
 }
 
 /// What MRVS needs from a pixel format's descriptor.
@@ -44,4 +71,117 @@ pub(crate) fn pixel_info(pix: Pixel) -> Option<PixelInfo> {
         log2_chroma_w: d.log2_chroma_w,
         log2_chroma_h: d.log2_chroma_h,
     })
+}
+
+/// Video stream parameters for packets MRVS didn't encode itself (raw DV/MPEG streams).
+pub(crate) struct StreamParams<'a> {
+    pub codec: ffmpeg::codec::Id,
+    pub width: u32,
+    pub height: u32,
+    pub pixel: Pixel,
+    pub sar: ffmpeg::Rational,
+    pub field_order: ffmpeg::codec::field_order::FieldOrder,
+    pub range: ffmpeg::color::Range,
+    pub primaries: ffmpeg::color::Primaries,
+    pub transfer: ffmpeg::color::TransferCharacteristic,
+    pub space: ffmpeg::color::Space,
+    pub location: ffmpeg::chroma::Location,
+    pub bit_rate: i64,
+    pub extradata: &'a [u8],
+}
+
+/// Fills a new output stream's codec parameters.
+pub(crate) fn set_stream_params(
+    stream: &mut ffmpeg::format::stream::StreamMut,
+    p: &StreamParams,
+) -> Result<(), ffmpeg::Error> {
+    let mut params = stream.parameters_mut();
+    // SAFETY: `params` borrows the stream's valid `AVCodecParameters`. Extradata is allocated
+    // with `av_mallocz` (with the required zeroed padding) as libavformat expects, and any
+    // previous buffer is released with `av_freep`.
+    unsafe {
+        let p_ = &mut *params.as_mut_ptr();
+        p_.codec_type = ffmpeg::media::Type::Video.into();
+        p_.codec_id = p.codec.into();
+        p_.width = p.width as i32;
+        p_.height = p.height as i32;
+        p_.format = ffi::AVPixelFormat::from(p.pixel).0;
+        p_.sample_aspect_ratio = p.sar.into();
+        p_.field_order = p.field_order.into();
+        p_.color_range = p.range.into();
+        p_.color_primaries = p.primaries.into();
+        p_.color_trc = p.transfer.into();
+        p_.color_space = p.space.into();
+        p_.chroma_location = p.location.into();
+        p_.bit_rate = p.bit_rate;
+        ffi::av_freep(std::ptr::addr_of_mut!(p_.extradata).cast());
+        p_.extradata_size = 0;
+        if !p.extradata.is_empty() {
+            let size = p.extradata.len() + ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
+            let buf = ffi::av_mallocz(size).cast::<u8>();
+            if buf.is_null() {
+                return Err(ffmpeg::Error::Other {
+                    errno: libc::ENOMEM,
+                });
+            }
+            std::ptr::copy_nonoverlapping(p.extradata.as_ptr(), buf, p.extradata.len());
+            p_.extradata = buf;
+            p_.extradata_size = p.extradata.len() as i32;
+        }
+    }
+    Ok(())
+}
+
+/// Clears a copied stream's codec tag (a fourcc meaningful only in the source container).
+pub(crate) fn clear_codec_tag(stream: &mut ffmpeg::format::stream::StreamMut) {
+    let mut params = stream.parameters_mut();
+    // SAFETY: `params` borrows the stream's valid `AVCodecParameters`; a plain int field.
+    unsafe { (*params.as_mut_ptr()).codec_tag = 0 };
+}
+
+/// Copies codec setup data into a decoder context before it is opened.
+pub(crate) fn set_extradata(
+    ctx: &mut ffmpeg::codec::Context,
+    data: &[u8],
+) -> Result<(), ffmpeg::Error> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: `ctx` wraps a valid, not yet opened `AVCodecContext`; the buffer is allocated
+    // with padding as libavcodec requires and is freed by libavcodec with the context.
+    unsafe {
+        let c = &mut *ctx.as_mut_ptr();
+        ffi::av_freep(std::ptr::addr_of_mut!(c.extradata).cast());
+        let size = data.len() + ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
+        let buf = ffi::av_mallocz(size).cast::<u8>();
+        if buf.is_null() {
+            return Err(ffmpeg::Error::Other {
+                errno: libc::ENOMEM,
+            });
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+        c.extradata = buf;
+        c.extradata_size = data.len() as i32;
+    }
+    Ok(())
+}
+
+/// A codec context's bit rate (0 if unset).
+pub(crate) fn bit_rate(ctx: &ffmpeg::codec::Context) -> i64 {
+    // SAFETY: `ctx` wraps a valid `AVCodecContext`; a plain int field.
+    unsafe { (*ctx.as_ptr()).bit_rate }
+}
+
+/// A codec context's extradata (for example MPEG sequence headers with global headers).
+pub(crate) fn extradata(ctx: &ffmpeg::codec::Context) -> Vec<u8> {
+    // SAFETY: `ctx` wraps a valid `AVCodecContext`; `extradata` is null or points to
+    // `extradata_size` bytes.
+    unsafe {
+        let c = &*ctx.as_ptr();
+        if c.extradata.is_null() || c.extradata_size <= 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(c.extradata, c.extradata_size as usize).to_vec()
+        }
+    }
 }

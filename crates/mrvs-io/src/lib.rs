@@ -5,26 +5,38 @@
 //!
 //! - [`Input`] reads any video FFmpeg can decode, with its colorimetry, range, field order,
 //!   chroma siting and pixel aspect ratio ([`InputOverrides`] replace them).
+//! - [`Writer`] encodes frames with x264, x265 or ProRes ([`EncoderSettings`]), or writes raw
+//!   packets, into a [`Container`], passing audio through from a source ([`AudioSource`]).
+//! - [`RawEncoder`] and [`RawDecoder`] give packet access to DV, MPEG-1 and MPEG-2, so format
+//!   modules can damage the real bitstream.
 //! - [`info`] reports the linked FFmpeg and checks for the encoders MRVS needs.
 //!
 //! FFmpeg is initialised on first use, or explicitly with [`init`].
 
+mod audio;
+mod encode;
 mod error;
 mod ffi;
 pub mod info;
 mod input;
 pub mod meta;
+mod mux;
 mod pixfmt;
+mod raw;
 
 use std::sync::OnceLock;
 
 use ffmpeg_the_third as ffmpeg;
 
+pub use audio::{AudioMode, AudioSource, Pitch};
+pub use encode::{EncoderSettings, InterlaceCoding, VideoCodec};
 pub use error::{IoError, Result};
 pub use info::{
     ENCODER_HINT, FfmpegInfo, REQUIRED_ENCODERS, Version, ffmpeg_info, require_encoder,
 };
 pub use input::{AudioStreamInfo, Input, InputOverrides};
+pub use mux::{Container, VideoTrack, Writer};
+pub use raw::{RawDecodeOptions, RawDecoder, RawEncoder};
 
 /// Initialises FFmpeg once (later calls return the first result) and limits its logging to
 /// errors.
