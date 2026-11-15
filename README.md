@@ -10,8 +10,8 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 > **Status:** early development. The pipeline engine, FFmpeg I/O and the CLI work, with a digital file source
 > (scaling, chroma subsampling, aspect fitting and frame-rate conversion to the SD and HD rasters), an analog file
 > source (YPbPr or RGB with sync, on SD, 240p/288p and HD, as pure analog or through a DAC), composite and S-Video
-> encoding (NTSC, PAL and their variants), a composite and S-Video decoder engine (notch, comb, 3D adaptive and Transform
-> PAL Y/C separation, burst and sync lock), YPbPr and RGB component links (N10, Betacam and MII levels, RGBS/RGBHV
+> encoding (NTSC, PAL and their variants, and SECAM), a composite and S-Video decoder engine (notch, comb, 3D
+> adaptive and Transform PAL Y/C separation, burst and sync lock), YPbPr and RGB component links (N10, Betacam and MII levels, RGBS/RGBHV
 > sync, per-channel bandwidth, skew and gain, cable loss and noise), A2A, ADC and DAC converters (encoder,
 > Y/C separator, decoder and transcoder box; 13.5 MHz/4fsc sampling with anti-aliasing, clamp, AGC and 8/10-bit
 > quantisation; digital to any analog form), a file output and test-pattern sources (digital and analog), plus a
