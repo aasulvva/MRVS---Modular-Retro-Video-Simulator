@@ -27,7 +27,10 @@ pub const TYPE_ID: &str = "convert.adc";
 
 const SAMPLE_RATES: &[EnumOption] = &[
     opt("rec601", "13.5 MHz (BT.601)"),
-    opt("4fsc", "4 × subcarrier (14.32 MHz NTSC, 17.73 MHz PAL)"),
+    opt(
+        "4fsc",
+        "4 × subcarrier (14.32 MHz NTSC, 17.73 MHz PAL and SECAM)",
+    ),
     opt("custom", "Custom"),
 ];
 
@@ -215,13 +218,16 @@ impl AdcModule {
         let link = ComponentLink::new(ypbpr, &spec)?;
         let sampled = link.format();
         let link = (!link.passes_through()).then_some(link);
+        // SECAM has no single subcarrier: 4fsc is PAL's, as multi-standard digitisers had.
         let clock = match self.spec.clock {
-            Clock::FourFsc(_) => {
-                Clock::FourFsc(input.color_system.unwrap_or(match input.line_standard {
+            Clock::FourFsc(_) => Clock::FourFsc(match input.color_system {
+                Some(ColorSystem::Secam) => ColorSystem::Pal,
+                Some(system) => system,
+                None => match input.line_standard {
                     LineStandard::Sd625 | LineStandard::P288 { .. } => ColorSystem::Pal,
                     _ => ColorSystem::NtscM,
-                }))
-            }
+                },
+            }),
             c => c,
         };
         let adc = Adc::new(sampled, &AdcSpec { clock, ..self.spec })?;

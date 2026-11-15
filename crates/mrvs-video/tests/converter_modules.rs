@@ -686,3 +686,132 @@ fn adc_refusals() {
     assert!(configure(hd, &[]).is_ok());
     assert!(configure(hd, &[("active_width", e("704"))]).is_err());
 }
+
+/// The vectors of the first seven EBU bars on line `n` of a YPbPr field, each from 60% to 90%
+/// across: where SECAM's clipped steps between saturated bars have settled.
+fn settled_vectors(field: &AnalogField, n: u32) -> Vec<Vector> {
+    let raster = Raster::new(*field.format()).unwrap();
+    let w = mrvs_video::generate::analog_geometry(&raster).width_us / 8.0;
+    let [y, pb, pr] = [0, 1, 2].map(|ch| Line::from_field_with(&raster, field, ch, n));
+    (0..7)
+        .map(|k| {
+            let (a, b) = ((k as f64 + 0.6) * w, (k as f64 + 0.9) * w);
+            let (u, v) = mrvs_video::colour::pbpr_to_uv(pb.mean(a, b), pr.mean(a, b));
+            Vector {
+                luma: y.mean(a, b),
+                u,
+                v,
+            }
+        })
+        .collect()
+}
+
+/// SECAM through the converters: the A2A decodes it (within 2°, 3% and 1% luma of the bars,
+/// as `tests/secam_decode.rs`) and splits it; PAL → SECAM → YPbPr transcodes; the
+/// identification setting reaches the decoder; the ADC samples it at 13.5 MHz or PAL's 4fsc.
+#[test]
+fn secam_through_the_converters() {
+    let r = test_registry();
+    let secam = Source::analog("625", "composite", "secam");
+    let want = render_field(
+        &Pattern::EbuBars,
+        &AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, 4),
+        0,
+    )
+    .unwrap();
+    let check = |field: &AnalogField, what: &str| {
+        for n in [100, 101] {
+            for (k, (g, w)) in settled_vectors(field, n)
+                .iter()
+                .zip(&settled_vectors(&want, n))
+                .enumerate()
+            {
+                assert!(
+                    (g.luma - w.luma).abs() < 0.01,
+                    "{what} bar {k}: {g:?} {w:?}"
+                );
+                if w.amplitude() > 0.05 {
+                    assert!(
+                        (g.amplitude() / w.amplitude() - 1.0).abs() < 0.03,
+                        "{what} bar {k}: {g:?} {w:?}"
+                    );
+                    assert!(
+                        angle_diff(g.angle_deg(), w.angle_deg()) < 2.0,
+                        "{what} bar {k}: {g:?} {w:?}"
+                    );
+                }
+            }
+        }
+    };
+    let got = run(&r, secam, "ebu_bars", &[], A2A, &[]);
+    check(got.fields()[0], "SECAM → YPbPr");
+    let split = run(&r, secam, "ebu_bars", &[], A2A, &[("form", e("svideo"))]);
+    assert_eq!(split.fields()[0].format().form, SignalForm::SVideo);
+    assert_eq!(
+        split.fields()[0].format().color_system,
+        Some(ColorSystem::Secam)
+    );
+    // The line switch locked the wrong way: wrong colours.
+    let swapped = run(
+        &r,
+        secam,
+        "ebu_bars",
+        &[],
+        A2A,
+        &[("secam_ident", e("swapped"))],
+    );
+    assert_ne!(swapped.fields()[0], got.fields()[0]);
+
+    // PAL → SECAM → YPbPr.
+    let mut g = Graph::new();
+    let pattern = r
+        .params_for(
+            "input.analog_test_pattern",
+            None,
+            &[
+                ("pattern", e("ebu_bars")),
+                ("standard", e("625")),
+                ("form", e("composite")),
+                ("system", e("pal")),
+                duration(0.001),
+            ],
+        )
+        .unwrap();
+    let a = g.add_node("input.analog_test_pattern", "Pattern", pattern);
+    let to_secam = r
+        .params_for(
+            A2A,
+            None,
+            &[("form", e("composite")), ("system", e("secam"))],
+        )
+        .unwrap();
+    let b = g.add_node(A2A, "To SECAM", to_secam);
+    let c = g.add_node(A2A, "To YPbPr", r.params_for(A2A, None, &[]).unwrap());
+    g.connect(a, 0, b, 0).unwrap();
+    g.connect(b, 0, c, 0).unwrap();
+    let out = capture_graph(&r, g, c, SignalKind::Analog, None);
+    let Signal::Analog(field) = &*out.units[0] else {
+        panic!("a field");
+    };
+    check(field, "PAL → SECAM → YPbPr");
+
+    // The ADC: 13.5 MHz, and PAL's 4fsc.
+    let got = run(&r, secam, "ebu_bars", &[], ADC, &[]);
+    assert_eq!(got.frames()[0].format().width, 720);
+    let got = run(
+        &r,
+        secam,
+        "ebu_bars",
+        &[],
+        ADC,
+        &[("sample_rate", e("4fsc"))],
+    );
+    let fmt = got.frames()[0].format();
+    assert_eq!(
+        (fmt.width, fmt.par),
+        (
+            948,
+            Rational::new(12, 11).mul(Rational::new(13_500_000, 17_734_475))
+        )
+    );
+}

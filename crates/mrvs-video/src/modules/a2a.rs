@@ -332,7 +332,7 @@ impl Module for A2a {
 mod tests {
     use super::*;
     use crate::composite::Axes;
-    use crate::decode::{PalMode, Separation};
+    use crate::decode::{PalMode, SecamDecode, SecamIdent, Separation};
     use crate::modules::settings::separation;
     use mrvs_core::module::{ParamValue, Registry};
     use mrvs_core::signal::SyncType;
@@ -385,6 +385,8 @@ mod tests {
                     ("h_pll", f(5.0)),
                     ("v_integrator", f(30.0)),
                     ("motion_threshold", f(4.0)),
+                    ("secam_ident", e("vertical")),
+                    ("secam_cloche_q", f(12.0)),
                     ("levels", e("betacam_us")),
                     ("sync", e("separate_hv")),
                 ],
@@ -411,7 +413,10 @@ mod tests {
             v_integrator_us: 30.0,
             motion_threshold_percent: 4.0,
             transform_threshold: 0.6,
-            secam: Default::default(),
+            secam: SecamDecode {
+                ident: SecamIdent::Vertical,
+                cloche_q: 12.0,
+            },
         };
         assert_eq!(s.decoder, want);
         // Levels are YPbPr's; RGB ignores them.
