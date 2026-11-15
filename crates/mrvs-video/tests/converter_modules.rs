@@ -325,13 +325,14 @@ fn configure(
 #[test]
 fn refusals() {
     let r = test_registry();
-    // Decoding or splitting SECAM waits for #15's decoder; SECAM composite passes through, and
-    // a component signal encodes to SECAM.
+    // SECAM decodes, splits and passes through; a component signal encodes to SECAM; SECAM
+    // stays on 625 lines.
     let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
     for form in ["ypbpr", "svideo"] {
-        let err = configure(&r, &[("form", e(form))], secam).unwrap_err();
-        assert!(err.contains("#15"), "{form}: {err}");
+        assert!(configure(&r, &[("form", e(form))], secam).is_ok(), "{form}");
     }
+    let to_ntsc = [("form", e("composite")), ("system", e("ntsc_m"))];
+    assert!(configure(&r, &to_ntsc, secam).is_err());
     let out = configure(&r, &[("form", e("composite"))], secam).unwrap();
     assert_eq!(out, SignalFormat::Analog(secam));
     let ypbpr = AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, 4);
@@ -668,9 +669,6 @@ fn adc_refusals() {
         m.configure(&[SignalFormat::Analog(input)])
             .map_err(|e| e.to_string())
     };
-    let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
-    let err = configure(secam, &[]).unwrap_err();
-    assert!(err.contains("#15"), "{err}");
     let rf = AnalogFormat {
         form: SignalForm::Rf,
         ..AnalogFormat::composite(ColorSystem::Pal, 4)

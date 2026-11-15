@@ -411,6 +411,7 @@ mod tests {
             v_integrator_us: 30.0,
             motion_threshold_percent: 4.0,
             transform_threshold: 0.6,
+            secam: Default::default(),
         };
         assert_eq!(s.decoder, want);
         // Levels are YPbPr's; RGB ignores them.

@@ -1169,7 +1169,8 @@ fn impossible_decodes_are_refused() {
     let new = |fmt: AnalogFormat, spec: DecoderSpec| Decoder::new(fmt, &spec).map(|_| ());
     let d = DecoderSpec::default();
     assert!(new(component(ColorSystem::NtscM), d).is_err());
-    assert!(new(AnalogFormat::composite(ColorSystem::Secam, 4), d).is_err());
+    // SECAM decodes (`tests/secam_decode.rs` has its refusals).
+    assert!(new(AnalogFormat::composite(ColorSystem::Secam, 4), d).is_ok());
     let slow = AnalogFormat::composite(ColorSystem::Pal, 1);
     let err = Decoder::new(slow, &d).err().unwrap().to_string();
     assert!(err.contains("raise the sample rate"), "{err}");

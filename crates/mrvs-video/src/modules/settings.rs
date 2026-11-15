@@ -451,5 +451,6 @@ pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
         v_integrator_us: params.f64("v_integrator"),
         motion_threshold_percent: params.f64("motion_threshold"),
         transform_threshold: params.f64("transform_threshold"),
+        secam: Default::default(),
     }
 }
