@@ -70,6 +70,7 @@ fn category_name(c: Category) -> &'static str {
     match c {
         Category::Input => "Input",
         Category::Signal => "Signal",
+        Category::Converter => "Converter",
         Category::Camera => "Camera",
         Category::Format => "Format",
         Category::Output => "Output",
