@@ -5,11 +5,11 @@
 //! errors stay in `timing_offsets`. It is stateful: fields go in in order (its PLLs run across
 //! them) and come out [`Decoder::latency`] fields later (the adaptive comb looks ahead).
 //!
-//! 1. **Sync separation** ([`sync`]): a slicer finds each line's leading sync edge, a horizontal
+//! 1. **Sync separation**: a slicer finds each line's leading sync edge, a horizontal
 //!    PLL follows it, and what it doesn't follow becomes the output's timing offsets (flagging
 //!    after a head switch, jitter from noise). A vertical integrator finds vertical sync.
-//! 2. **Burst lock** ([`burst`]): the burst PLL, PAL ident, ACC and the colour killer.
-//! 3. **Y/C separation** ([`separate`]): the notch, the line combs or the adaptive frame comb,
+//! 2. **Burst lock**: the burst PLL, PAL ident, ACC and the colour killer.
+//! 3. **Y/C separation**: the notch, the line combs or the adaptive frame comb,
 //!    at baseband, with their taps taken from the colour system.
 //! 4. **Demodulation:** the chroma is turned by what the burst PLL didn't follow, averaged with
 //!    the previous line on delay-line PAL, scaled by ACC, low-passed on U/V or I/Q, and

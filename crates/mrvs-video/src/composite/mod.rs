@@ -14,8 +14,8 @@
 //! - **Link errors** (composite or S-Video in): the same level, chroma, burst, sync, bandwidth
 //!   and noise errors applied to an encoded signal, as a proc amp or a long cable would.
 //!   Composite chroma is band-split around fsc to change its level, phase and delay; S-Video's
-//!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite can't be split into
-//!   S-Video without a Y/C separator (#12).
+//!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite becomes S-Video
+//!   through a Y/C separator first ([`crate::decode::YcSplitter`]).
 
 pub(crate) mod baseband;
 mod encoder;
@@ -213,7 +213,8 @@ impl Encoder {
                 }
                 if input.form == SignalForm::Composite && spec.form == SignalForm::SVideo {
                     return refuse(
-                        "composite can't be split into S-Video without a Y/C separator (#12)"
+                        "composite has to go through a Y/C separator (decode::YcSplitter) \
+                         before it can be S-Video"
                             .into(),
                     );
                 }

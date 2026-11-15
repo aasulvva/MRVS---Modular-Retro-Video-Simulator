@@ -127,11 +127,18 @@ fn presets_and_refusals() {
         let slow = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 1);
         assert!(configure(&r, module, None, &[], slow).is_err());
     }
-    // Composite in: composite out (errors) is fine; S-Video out needs #12.
+    // Composite in: composite out (errors) is fine, and S-Video out goes through the Y/C
+    // separator.
     let cvbs = AnalogFormat::composite(ColorSystem::Pal, 4);
     assert!(configure(&r, "signal.composite", None, &[], cvbs).is_ok());
-    let err = configure(&r, "signal.svideo", None, &[], cvbs).unwrap_err();
-    assert!(err.contains("#12"), "{err}");
+    let out = configure(&r, "signal.svideo", None, &[], cvbs).unwrap();
+    let SignalFormat::Analog(out) = out else {
+        panic!()
+    };
+    assert_eq!(
+        (out.form, out.color_system),
+        (SignalForm::SVideo, Some(ColorSystem::Pal))
+    );
     // An encoded input keeps its system.
     let err = configure(
         &r,
@@ -163,4 +170,32 @@ fn composite_passes_through_untouched() {
     )
     .unwrap();
     assert_eq!(got.fields()[0], &reference);
+}
+
+/// Composite into `signal.svideo`: split by the adaptive comb (which holds fields back and
+/// sends them at the end), so Y + C is the composite input, field for field.
+#[test]
+fn svideo_splits_composite() {
+    let r = test_registry();
+    let stage = Stage {
+        module: "signal.svideo",
+        preset: None,
+        params: &[("separation", e("adaptive_3d"))],
+    };
+    let pattern = [
+        ("pattern", e("smpte_bars")),
+        ("duration_s", ParamValue::Float(0.08)),
+    ];
+    let got = capture(&r, Source::NTSC, &pattern, Some(&stage));
+    let direct = capture(&r, Source::NTSC, &pattern, None);
+    let (fields, inputs) = (got.fields(), direct.fields());
+    assert!(fields.len() >= 4, "{}", fields.len());
+    assert_eq!(fields.len(), inputs.len());
+    for (f, x) in fields.iter().zip(&inputs) {
+        assert_eq!(f.format().form, SignalForm::SVideo);
+        assert_eq!(f.field_index(), x.field_index());
+        for ((y, c), x) in f.channel(0).iter().zip(f.channel(1)).zip(x.channel(0)) {
+            assert!((y + c - x).abs() < 1e-6);
+        }
+    }
 }
