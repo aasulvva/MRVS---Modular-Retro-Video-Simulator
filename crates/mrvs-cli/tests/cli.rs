@@ -192,20 +192,26 @@ fn every_example_renders() {
         }
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();
         let (input, out, codec) = match name.as_str() {
-            "archive-prores" => (s422, dir.join("archive.mov"), "prores"),
-            "lossless-x264" => (s420, dir.join("lossless.mkv"), "h264"),
-            "web-x264" => (s420, dir.join("web.mp4"), "h264"),
+            "archive-prores" => (Some(s422), dir.join("archive.mov"), "prores"),
+            "bars-x264" => (None, dir.join("bars.mkv"), "h264"),
+            "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264"),
+            "web-x264" => (Some(s420), dir.join("web.mp4"), "h264"),
             other => panic!("add {other}.json to this test"),
         };
-        let stdout = ok(&["render", s(&path), "-i", s(input), "-o", s(&out)]);
+        let mut args = vec!["render", s(&path), "-o", s(&out)];
+        if let Some(input) = input {
+            args.extend(["-i", s(input)]);
+        }
+        let stdout = ok(&args);
         assert!(stdout.starts_with("Rendered 50 frames to "), "{stdout}");
         let (video, n, audio) = probe(&out);
         assert_eq!((video.as_str(), n), (codec, FRAMES), "{name}");
-        assert!(audio.is_some(), "{name}: no audio");
+        // Test patterns have no audio; files pass theirs through.
+        assert_eq!(audio.is_some(), input.is_some(), "{name}: audio");
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 3);
+    assert_eq!(count, 4);
 }
 
 #[test]
@@ -213,9 +219,10 @@ fn examples_are_saved_canonically() {
     let registry = {
         let mut r = mrvs_core::module::Registry::new();
         mrvs_io::modules::register(&mut r).unwrap();
+        mrvs_video::modules::register(&mut r).unwrap();
         r
     };
-    for name in ["archive-prores", "lossless-x264", "web-x264"] {
+    for name in ["archive-prores", "bars-x264", "lossless-x264", "web-x264"] {
         let path = example(name);
         let json = std::fs::read_to_string(&path)
             .unwrap()
@@ -433,8 +440,20 @@ fn modules_lists_every_type() {
         .iter()
         .map(|m| m["type_id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["input.digital_video", "output.video_file"]);
-    let output = &modules[1];
+    assert_eq!(
+        ids,
+        [
+            "input.analog_test_pattern",
+            "input.digital_video",
+            "input.test_pattern",
+            "output.video_file"
+        ]
+    );
+    assert!(
+        text.contains("pattern (one of smpte_bars, ebu_bars, multiburst,"),
+        "{text}"
+    );
+    let output = &modules[3];
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");

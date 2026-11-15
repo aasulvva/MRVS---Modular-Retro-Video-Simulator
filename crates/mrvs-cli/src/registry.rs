@@ -6,5 +6,6 @@ use mrvs_core::module::Registry;
 pub fn registry() -> Registry {
     let mut registry = Registry::new();
     mrvs_io::modules::register(&mut registry).expect("built-in module types are valid");
+    mrvs_video::modules::register(&mut registry).expect("built-in module types are valid");
     registry
 }

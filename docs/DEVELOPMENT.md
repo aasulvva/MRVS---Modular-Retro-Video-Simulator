@@ -86,13 +86,28 @@ To change the format:
 `examples/*.json` are rendered by the CLI tests (`crates/mrvs-cli/tests/cli.rs`) on every CI run. When a module
 gains parameters, re-save them canonically with `MRVS_UPDATE_EXAMPLES=1 cargo test -p mrvs-cli --test cli`.
 
+## Golden snapshots
+
+Golden tests compare output with reference PNGs in each crate's `tests/golden/`, within a perceptual tolerance.
+When one fails, the actual image and an amplified difference are written to `target/golden/`, and the failure
+message names them. They are 16-bit greyscale, so any image viewer opens them. After a deliberate change, rewrite
+the references and review them before committing:
+
+```bash
+MRVS_UPDATE_GOLDEN=1 cargo test -p mrvs-video --test golden
+```
+
+The pattern generators also have a bit-exact checksum (`generator_checksum` in `crates/mrvs-video/tests/analog.rs`).
+A change to the generator output means updating it too: the test prints the new value.
+
 ## Layout
 
 ```
 crates/
   mrvs-core      signal types, standards tables, module trait, graph executor, parameters
   mrvs-dsp       filters, resampling, FM mod/demod, noise, delay lines
-  mrvs-video     colour maths, composite/S-Video/component/SECAM/RF encoders and decoders
+  mrvs-video     colour maths, test patterns, composite/S-Video/component/SECAM/RF encoders and decoders
+  mrvs-measure   measurements, response harness, golden snapshots (dev-dependency)
   mrvs-io        FFmpeg decode/encode/mux, audio pass-through
   mrvs-tape      analog tape engines and format parameter sets
   mrvs-digital   digital format modules, damage and concealment

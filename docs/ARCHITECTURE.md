@@ -27,7 +27,9 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
-  mrvs-video     colour maths (BT.601/709), composite, S-Video and component encoders and decoders, SECAM, RF
+  mrvs-video     colour maths (BT.601/709), the SD sync generator, the ideal encoder, test patterns and their
+                 source modules; composite, S-Video and component encoders and decoders, SECAM, RF (#11–#16)
+  mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
   mrvs-digital   digital format modules (DV family, MPEG family, intra-DCT), damage and concealment
@@ -54,6 +56,7 @@ progressive material.
 - Each buffer holds the **whole raster**, including H and V blanking and sync. Sync must be present so that timebase errors, head switching, sync loss and the TBC can all be simulated.
 - **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
 - Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz (or 148.5 MHz for 1080p50/60, and /1.001 for the 59.94 family). N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
+- **Line timing:** sample 0 of every line is **0H**, the 50% point of the sync's leading edge, which is also where the subcarrier phase is defined. Active video starts `zero_h_to_active` later. In the vertical interval, the equalising and broad pulses are positioned from line 1's 0H.
 - The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length.
 - **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL), and sync type.
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
@@ -128,6 +131,48 @@ block, TS packet or DVD sector), before decoding.
   A golden checksum test, run on Linux and Windows CI, guards all of this.
 - **FM timing:** the modulator holds each sample's frequency until the next sample, so in continuous time it is centred half a sample late (9 ns at 54 MS/s). The quadrature demodulator undoes this exactly. The zero-crossing (pulse-count) demodulator measures continuous time, as an analog detector does.
 
+### Test patterns (`mrvs-video`)
+- **One definition, two generators.** Each pattern is a continuous function of time (µs from the start of active video) and of the active row. Horizontal positions are fractions of the active line and frequencies are absolute, so a 2 MHz packet is 2 MHz whether the pattern is drawn on 720 digital samples or on the analog active line.
+  - `render_frame` samples a pattern on a `[DIGITAL]` raster (480i to 1080p).
+  - `render_field` samples it into a complete `[ANALOG]` field, with sync and burst from the SD raster generator, at N × 13.5 MHz.
+  - Measurements read the same `Geometry`, so they know where every packet, pulse and step is.
+- **Patterns:** SMPTE (EG 1) and EBU 75% bars; luma and chroma multiburst (525: 0.5, 1.25, 2.0, 3.0, 3.58, 4.2 MHz; 625: 0.5, 1.0, 2.0, 3.0, 4.0, 4.8 MHz); luma and chroma sweeps; pulse and bar (2T pulse, 12.5T/20T modulated pulse, bar); staircase, optionally modulated; ramp; zone plate; flat field; moving edges for comb-filter tests.
+- **Band-limited by construction:** edges are sin² steps with stated rise times (2T bars: 250 ns at 525, 200 ns at 625), and packets have sin² envelopes, so nothing aliases at 13.5 MHz.
+- **Ideal encoder** (`encode`): exact quadrature modulation with no filtering (Y + U·sin + V·cos, ±V on PAL, setup on NTSC-M), against the exact subcarrier phase. It is the reference that #11's realistic encoder is tested against.
+- **Simplifications:**
+  - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
+  - 240p/288p use the field-1 vertical structure without the half line.
+  - SECAM (#15), RF (#16) and HD analog (#13) aren't generated yet, and the source modules refuse them with a pointer to the issue.
+- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green or separate sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
+
+### Validation (`mrvs-measure`)
+Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
+real format's published figures. `mrvs-measure` is a dev-dependency only; it never ships in a binary.
+
+- **Measurements** (`measure`). Each takes the pattern's `Geometry` and the lines to measure (`waveform::Line`: samples on the pattern time axis, in normalised units, black 0 and white 1), and averages over the lines.
+
+  | Measurement | Pattern | Method |
+  |---|---|---|
+  | Frequency response | Multiburst | Least-squares sinusoid fit at each packet's known frequency over its flat middle. Luma is relative to the white/black flag, chroma to the nominal amplitude |
+  | Frequency response | Sweep | Short-window fits against the exact sweep phase, after removing the bulk delay found by cross-correlation. Accurate to ±0.1 dB where the response changes by up to about 20 dB/MHz; steeper features need the multiburst |
+  | −3 dB bandwidth | Either | Linear interpolation on a measured response |
+  | SNR | Flat field | Each line's straight-line trend is removed. Unweighted SNR is band-limited to 4.2 MHz (525) or 5.0 MHz (625); weighted SNR uses the unified weighting network (ITU-T J.61 / CCIR 567). Both are nominal luma amplitude over r.m.s. noise |
+  | Chroma/luma delay and gain | Modulated pulse | Component: Pb/Pr pulse peak against the Y pulse peak. Composite: luma through a 1.5 MHz low-pass against the chroma envelope. Peaks are fitted parabolas |
+  | Differential gain and phase | Modulated staircase | Subcarrier amplitude and raw phase per step, relative to the blanking-level step |
+  | K-factor | Pulse and bar | 2T pulse over bar amplitude, pulse half-amplitude duration, bar tilt |
+  | Timing jitter | Any `[ANALOG]` field | 0H of every normal line from the interpolated 50% sync crossing, plus its timing offset. Line-to-line r.m.s., r.m.s. and peak-to-peak, in ns |
+  | Vectors | Colour bars | Bar amplitude and phase |
+
+  Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (#12).
+- **Harness** (`harness`):
+  - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
+  - `measure_response` and `assert_response(registry, &ResponseTest { stage, source, stimulus, channel, expected, tolerance_db })` check a luma or chroma response at given frequencies. On failure, `assert_response` panics with a measured-vs-expected table.
+  - The `test.capture` sink is registered only by `register_test_modules` (or `test_registry`), so it never appears in user registries.
+- **Golden snapshots** (`golden`):
+  - `assert_golden(dir, name, &Frame | &AnalogField, Tolerance)` compares against `<dir>/<name>.png`. Each reference is a 16-bit greyscale PNG with the planes or channels stacked top to bottom, −0.5…1.5 mapped onto the full range (Cb/Cr shifted by +0.5; analog in volts).
+  - A comparison passes when luma SSIM ≥ 0.995 and every plane's PSNR ≥ 45 dB. That catches regressions without blocking small, legitimate changes.
+  - On a mismatch, `<name>.actual.png` and an amplified difference are written to `target/golden/`. `MRVS_UPDATE_GOLDEN=1` rewrites the references. They live in each crate's `tests/golden/`.
+
 ### Media I/O (`mrvs-io`)
 - **Reading** (`Input`): any video FFmpeg decodes becomes `[DIGITAL]` frames.
   - Planar Y'CbCr 4:2:0/4:2:2/4:4:4/4:1:1/4:1:0 and planar GBR, at 8–16 bits, are copied code for code. Anything else (NV12, P010, packed YUV or RGB, grey) goes through swscale to the planar format with the same layout and the next depth up.
@@ -199,6 +244,5 @@ White Book, IEC 62107 (SVCD).
 - [vhs-decode](https://github.com/oyvindln/vhs-decode): RF parameters for the tape formats (see its [Tape Format Support List](https://github.com/oyvindln/vhs-decode/wiki/Tape-Format-Support-List)). Its real RF captures can be compared against MRVS output.
 - [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) and composite-video-simulator: prior art for effect-style VHS and NTSC simulation.
 
-**Validation:** test patterns (SMPTE and EBU bars, multiburst, pulse and bar, sweep, ramp, zone plate) are run
-through each module, and the measured luma and chroma bandwidth, SNR and chroma delay are compared with the
-format's published figures within a stated tolerance.
+**Measurement standards** (used by `mrvs-measure`; see "Validation" in §3): ITU-T J.61 / CCIR Rec. 567
+(unified noise weighting), NTC-7 (525 multiburst and test signals), SMPTE EG 1 (colour bars).
