@@ -61,8 +61,9 @@ Any video file FFmpeg can decode is a valid input.
 - Rasters: 480i (525/59.94), 576i (625/50), 240p and 288p (262 and 312 lines by default; 250–270 and 300–320 can be
   set), 720p50/59.94, 1080i50/59.94 and 1080p23.976/25/29.97/50/59.94. 480p and 576p aren't offered yet. There is one
   preset per raster, plus 240p and 288p console presets (RGB, DAC, 320 pixels at 6.71 MHz).
-- Sync is embedded (bi-level on SD, tri-level on HD), on green (RGB only), or on a separate channel. HD tri-level sync
-  is on all three components, as SMPTE 274M/296M specify.
+- Sync is embedded (bi-level on SD, tri-level on HD), on green (RGB only), on a separate composite-sync channel
+  (RGBS), or on separate H and V channels (RGBHV: an H pulse on every line, the vertical interval too, and one V pulse
+  over each field's broad pulses). HD tri-level sync is on all three components, as SMPTE 274M/296M specify.
 - The sample rate is a multiple of 13.5 MHz (SD) or the HD clock: ×4 for SD (54 MHz) and ×2 for HD by default.
   A bandwidth needs a sample rate of at least four times its value; a higher one is refused with that advice.
 - There is no fixed horizontal pixel count. Horizontal detail is set in one of two ways:
@@ -94,8 +95,8 @@ Any video file FFmpeg can decode is a valid input.
 | RF | NTSC, PAL, SECAM (including System L positive modulation) | SD / 15 kHz | Channel and fine tuning, signal strength (snow), ghosting (multipath), interference (co-channel and sound-carrier beat), AGC |
 | Composite | NTSC, PAL, SECAM | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
 | S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
-| YPbPr | — | SD and HD | Bandwidth per channel, noise, levels |
-| RGB | — | SD and HD | Bandwidth per channel, noise, levels, sync type (composite, sync-on-green or separate) |
+| YPbPr | — | SD and HD | Levels (N10, Betacam, MII), sync, bandwidth, delay (skew) and gain per channel, cable loss, noise |
+| RGB | — | SD and HD | 700 mV; sync (embedded, sync-on-green, RGBS or RGBHV), bandwidth, delay (skew) and gain per channel, cable loss, noise |
 
 **Composite and S-Video** (`[ANALOG]` → `[ANALOG]`)
 - A YPbPr or RGB input is **encoded** as real encoders did it:
@@ -116,6 +117,26 @@ Any video file FFmpeg can decode is a valid input.
   notch) and budget (0.6 MHz chroma, 3 MHz luma).
 - The sample rate is kept from the input. It must be at least four times the top of the chroma band (×2, 27 MHz, is
   enough). SECAM comes with #15.
+
+**YPbPr and RGB** (`[ANALOG]` → `[ANALOG]`)
+- A YPbPr or RGB input is **converted** to the module's form, levels and sync where they differ: Y'PbPr ↔ R'G'B' with
+  BT.601 on SD and BT.709 on HD; sync rewritten for the chosen type. Without a change, the waveform is used as it is
+  (and with no errors either, passed through untouched).
+- **Levels** (YPbPr): SMPTE/EBU N10 (700 mV Y, ±350 mV Pb/Pr, 300 mV sync), and on 525 lines Betacam US (7.5 IRE
+  setup, ±466.7 mV), Betacam Japan (no setup, ±504.5 mV) and MII US (7.5% setup, ±323.75 mV). On 625 lines and HD,
+  Betacam and MII used N10, so those are refused there. RGB is always 700 mV.
+- **Sync:** as the input, embedded (on Y, or on R, G and B; bi-level on SD, tri-level on HD), sync on green (RGB
+  only), separate composite sync (RGBS) or separate H and V (RGBHV).
+- **Per channel** (Y/Pb/Pr or R/G/B): a −3 dB bandwidth (Gaussian or sharp), a delay (the difference between channels
+  is skew: colour fringes on one side of edges) and a gain. They act on the whole channel, its sync too, as an
+  amplifier would.
+- **Cable:** RG-6, RG-59 or a thin consumer RCA lead, with a length. Coax skin-effect loss grows as √f (about 0.65,
+  0.95 and 2 dB per 100 m at 1 MHz), with its matching phase: edges soften and leave a slow tail. The step's 50% point
+  stays where it was. It acts on every channel, the sync channels too.
+- **Noise:** unweighted SNR of each video channel against black-to-white, over 5.75 MHz on SD and 30 MHz on HD.
+- **Presets:** 100 m of RG-59; Betacam SP playback (4.1 MHz Y, 1.5 MHz Pb/Pr; YPbPr).
+- Composite and S-Video inputs are refused: they need a decoder (A2A). Bandwidths above a quarter of the sample rate
+  are refused, as everywhere.
 
 **Converters**
 - **A2A** (`[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder or decoder box: decoding uses the same decoder options as the ADC.

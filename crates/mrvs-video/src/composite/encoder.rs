@@ -41,15 +41,21 @@ impl Encoder {
                 let (mut y, mut a, mut b) = (vec![0.0f32; spl], vec![0.0f32; spl], vec![0.0; spl]);
                 let read = |ch: usize, i: usize| f64::from(input.line(ch, n)[i]);
                 for i in self.raster.gate_samples(&active) {
+                    // A pedestal (setup) rises and falls with the blanking gate.
+                    let black = if levels.black_v == 0.0 {
+                        0.0
+                    } else {
+                        levels.black_v * self.raster.gate(&active, self.raster.time_us(i))
+                    };
                     let i = i as usize;
                     let ypbpr = if rgb {
-                        let c = |ch| (read(ch, i) - levels.black_v) / in_span;
+                        let c = |ch| (read(ch, i) - black) / in_span;
                         Matrix::BT601.to_ypbpr([c(0), c(1), c(2)])
                     } else {
                         [
-                            (read(0, i) - levels.black_v) / in_span,
-                            read(1, i) / in_span,
-                            read(2, i) / in_span,
+                            (read(0, i) - black) / in_span,
+                            levels.volts_to_colour_difference(read(1, i)),
+                            levels.volts_to_colour_difference(read(2, i)),
                         ]
                     };
                     let (u, v) = pbpr_to_uv(ypbpr[1], ypbpr[2]);

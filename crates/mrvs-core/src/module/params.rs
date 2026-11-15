@@ -24,6 +24,7 @@ pub enum Unit {
     Seconds,
     Degrees,
     Multiplier,
+    Metres,
 }
 
 impl Unit {
@@ -45,6 +46,7 @@ impl Unit {
             Unit::Seconds => "s",
             Unit::Degrees => "°",
             Unit::Multiplier => "×",
+            Unit::Metres => "m",
         }
     }
 }

@@ -27,12 +27,12 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
-                 tracking loops (PLLs), 2D/3D tile FFTs
+                 tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
-                 decoder and Y/C separator, test patterns and their source modules; component
-                 impairments, SECAM, RF (#13–#16)
+                 decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
+                 errors) and its modules, test patterns and their source modules; SECAM, RF (#15, #16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -56,13 +56,14 @@ progressive material.
 - A frame of zeros is black in every colour model.
 
 ### `[ANALOG]`
-- The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS, 2 for RF (I and Q) or Y/C, 3 for YPbPr or RGB, plus 1 for separate sync.
+- The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS, 2 for RF (I and Q) or Y/C, 3 for YPbPr or RGB, plus 1 for separate composite sync (RGBS) or 2 for separate H and V sync (RGBHV: H, then V).
 - Each buffer holds the **whole raster**, including H and V blanking and sync. Sync must be present so that timebase errors, head switching, sync loss and the TBC can all be simulated.
 - **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
 - Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz (or 148.5 MHz for 1080p50/60, and /1.001 for the 59.94 family). N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
 - **Line timing:** sample 0 of every line is **0H**, the 50% point of the sync's leading edge, which is also where the subcarrier phase is defined. Active video starts `zero_h_to_active` later. In the vertical interval, the equalising and broad pulses are positioned from line 1's 0H.
 - The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500; the hybrids PAL-60 and NTSC-4.43 101441197/360000, NTSC-50 2520/11). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length. The origin, phase 0 of the +U reference at 0H of the stream's first line, is SMPTE 170M's colour field I (SC/H 0°) and EBU D 23's PAL field 1.
-- **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL), and sync type.
+- **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL; for YPbPr also the Pb/Pr peak, ±350 mV on N10 and different on Betacam and MII), and sync type (embedded, tri-level, sync on green, separate, separate H and V).
+- **Normalising** a channel: Y' and R'G'B' are (v − gate·black)/(white − black), where the blanking gate takes a setup pedestal with it; Pb and Pr are v / (2 × the Pb/Pr peak) (`Levels::volts_to_colour_difference`).
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
 - **RF** is simulated as a complex baseband envelope. The real carriers (VHF/UHF) are never sampled; tuning offset becomes a frequency shift of the envelope.
 
@@ -147,7 +148,7 @@ block, TS packet or DVD sector), before decoding.
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
   - SECAM (#15) and RF (#16) aren't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through a DAC (#14). The source modules refuse them with a pointer to the issue.
-- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green or separate sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
+- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
 ### HD analog raster (`mrvs_video::raster`)
 `Raster` describes every line of a field: its sync, blanking and which picture row it carries. SD follows BT.470 and
@@ -165,6 +166,10 @@ patterns and the analog output.
   - Active lines: 1080i 21–560 (even rows) and 584–1123 (odd rows), 1080p 42–1121, 720p 26–745.
 - **Tri-level sync is on all three components** (ST 274 §11.7) when it is embedded; sync on green and separate sync
   work as on SD.
+- **Separate H and V sync** (`SyncType::SeparateHv`, RGBHV): the H channel has a plain negative pulse at every line's
+  0H, the vertical interval included, with no equalising pulses or serrations (the SD H-sync width; on HD the
+  tri-level pulse's full width). The V channel has one pulse per field, from the start of the first broad half-line
+  to the end of the last. Both go to the sync-tip depth.
 - The timing was checked against the text of ST 274-2008 and ST 296-2001.
 
 ### Composite and S-Video encoding (`mrvs_video::composite`)
@@ -296,6 +301,31 @@ it, and so will the DAC module (#14).
   the output.
 - SMPTE 274M doesn't recommend an analog interface below 30 Hz frame rates (1080p23.976/25/29.97). MRVS offers them
   anyway, at the 1080p timing.
+
+### Component signals (`mrvs_video::component`)
+`ComponentLink` converts YPbPr and RGB `[ANALOG]` fields between forms, levels and sync types, and applies a component
+link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
+- **Conversion** happens only when the form, the levels or the sync differ. The input's active window is read at its
+  own levels (normalised as in §3), matrixed with BT.601 on SD or BT.709 on HD, written at the output's levels under
+  the gate, and given fresh sync by `Raster::write_sync`. Other blanking-interval content isn't carried across.
+- **Levels** (`ComponentLevels`): N10, and on 525 lines Betacam US/Japan and MII US (`Levels::betacam`,
+  `Levels::mii`; Grass Valley 8950DAC and Accom component-format tables). On 625 lines and HD they are refused. The
+  generator, the analog renderer, the encoder and the waveform measurement read Pb/Pr through
+  `Levels::colour_difference_to_volts` and its inverse, so any of them works at any level.
+- **Per channel**, on the whole channel (sync included): a gain, then the delay and low-pass in one FIR
+  (`Lowpass::fir_delayed`), or a band-limited fractional delay (`Interpolator`) without a bandwidth. The whole field
+  is filtered as one stream, so the filters reach across lines.
+- **Cable** (`Cable`): skin-effect coax, H(s) = exp(−k√s), whose loss in dB is α·L·√f. Its step response is
+  erfc(k / 2√t): a fast edge and a t^−½ tail. The FIR is designed by frequency sampling
+  (`mrvs_dsp::fft::impulse_response`) with a cos² taper from 0.3 to 0.5 fs (above any allowed bandwidth), and
+  advanced so that a step's 50% point stays put. The 50% point is first estimated from the continuous response,
+  then corrected on the sampled kernel. The kernel reaches until its tail holds < 10⁻⁴ of the step, and at most
+  one line; the rest is folded into the kernel's second half, so DC is unchanged. It acts on every channel, the sync
+  channels too.
+- **Noise:** white Gaussian per video channel, one generator per line and channel (`seeder.stream(ch)`).
+- **Refused:** encoded inputs (A2A, #14), Betacam/MII off 525 lines, sync on green on YPbPr, and bandwidths above
+  fs/4.
+- A checksum test in `mrvs-video/tests/component.rs` locks the output.
 
 ### Digital conversion (`mrvs_video::digital`)
 `Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and

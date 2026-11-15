@@ -380,14 +380,14 @@ pub fn render_field(
                         }
                     }
                     SignalForm::YPbPr => {
-                        put(0, span * y);
-                        put(1, span * pb);
-                        put(2, span * pr);
+                        put(0, levels.black_v + span * y);
+                        put(1, levels.colour_difference_to_volts(pb));
+                        put(2, levels.colour_difference_to_volts(pr));
                     }
                     SignalForm::Rgb => {
                         let rgb = Matrix::BT601.to_rgb([y, pb, pr]);
                         for (ch, c) in rgb.iter().enumerate() {
-                            put(ch, span * c);
+                            put(ch, levels.black_v + span * c);
                         }
                     }
                     SignalForm::Rf => unreachable!("refused by check_analog"),

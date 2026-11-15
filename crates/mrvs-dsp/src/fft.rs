@@ -1,5 +1,5 @@
 //! Multi-dimensional FFTs over small real tiles (2D and 3D), for frequency-domain filters such
-//! as Transform PAL.
+//! as Transform PAL, and [`impulse_response`] for designing a filter by frequency sampling.
 //!
 //! A tile is `z × y × x` real samples, x varying fastest. Its spectrum is `z × y × (x/2 + 1)`
 //! complex bins: only the non-negative horizontal frequencies, the rest being their conjugates.
@@ -171,6 +171,31 @@ impl TileFft {
     }
 }
 
+/// The `n`-point real impulse response (circular, sample `k` at time `k`, so negative times
+/// wrap to the end) of the frequency response `response(k)` at bin `k` (frequency `k/n` of the
+/// sample rate) for `k` in `0 ..= n/2`, given as `(re, im)`: a filter designed by frequency
+/// sampling. The imaginary parts at DC and Nyquist are taken as zero. `n` must be even.
+pub fn impulse_response(n: usize, response: impl Fn(usize) -> (f64, f64)) -> Vec<f64> {
+    assert!(n > 1 && n % 2 == 0, "an even length, not {n}");
+    let c2r = RealFftPlanner::<f64>::new().plan_fft_inverse(n);
+    let mut spectrum: Vec<Complex<f64>> = (0..=n / 2)
+        .map(|k| {
+            let (re, im) = response(k);
+            Complex::new(re, im)
+        })
+        .collect();
+    spectrum[0].im = 0.0;
+    spectrum[n / 2].im = 0.0;
+    let mut out = vec![0.0; n];
+    c2r.process(&mut spectrum, &mut out)
+        .expect("slice lengths match the plan");
+    let scale = 1.0 / n as f64;
+    for v in &mut out {
+        *v *= scale;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +237,29 @@ mod tests {
                 assert!((got - want).norm() < 1e-9, "{shape:?} {kz},{ky},{kx}");
             }
         }
+    }
+
+    /// A delay of 2.5 samples in a flat band gives the sampled sinc centred on 2.5.
+    #[test]
+    fn impulse_response_of_a_delay() {
+        let n = 64;
+        let h = impulse_response(n, |k| {
+            let (s, c) = libm::sincos(-TAU * k as f64 / n as f64 * 2.5);
+            (c, s)
+        });
+        for (i, v) in h.iter().enumerate() {
+            // Periodic sinc (Dirichlet kernel) with the Nyquist bin's real part only.
+            let t = i as f64 - 2.5;
+            let want: f64 = (0..=n / 2)
+                .map(|k| {
+                    let w = if k == 0 || k == n / 2 { 1.0 } else { 2.0 };
+                    let phase = TAU * k as f64 / n as f64 * t;
+                    w * libm::cos(phase) / n as f64
+                })
+                .sum();
+            assert!((v - want).abs() < 1e-12, "{i}: {v} {want}");
+        }
+        assert!((h.iter().sum::<f64>() - 1.0).abs() < 1e-12);
     }
 
     /// Forward then inverse gives the input times the tile size.

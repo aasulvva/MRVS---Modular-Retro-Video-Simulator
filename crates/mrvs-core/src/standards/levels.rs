@@ -1,6 +1,8 @@
 //! Analog signal levels in volts (into 75 Ω).
 //!
-//! Sources: SMPTE 170M (NTSC), ITU-R BT.1700 (PAL, SECAM), SMPTE/EBU N10 (component).
+//! Sources: SMPTE 170M (NTSC), ITU-R BT.1700 (PAL, SECAM), SMPTE/EBU N10 (component); the
+//! 525-line Betacam and MII component levels from the Grass Valley 8950DAC and Accom
+//! component-format tables.
 
 use super::color::ColorSystem;
 
@@ -68,6 +70,44 @@ impl Levels {
         }
     }
 
+    /// Sony Betacam component levels (525 lines): Y as NTSC's (286 mV sync, 714.3 mV white),
+    /// with 7.5 IRE setup (53.6 mV) in the US and none in Japan; Pb/Pr at ±466.7 mV (US) or
+    /// ±504.5 mV (Japan) for 100% colour bars.
+    pub const fn betacam(setup: bool) -> Self {
+        let ire = 1.0 / 140.0;
+        Levels {
+            sync_tip_v: -40.0 * ire,
+            blanking_v: 0.0,
+            black_v: if setup { 7.5 * ire } else { 0.0 },
+            white_v: 100.0 * ire,
+            ire_v: ire,
+            chroma_peak_v: if setup { 0.4667 } else { 0.5045 },
+        }
+    }
+
+    /// Panasonic MII component levels (525 lines, US): 300 mV sync, 700 mV white with 7.5%
+    /// setup (52.5 mV); Pb/Pr at ±323.75 mV for 100% colour bars.
+    pub const fn mii() -> Self {
+        Levels {
+            sync_tip_v: -0.3,
+            blanking_v: 0.0,
+            black_v: 0.0525,
+            white_v: 0.7,
+            ire_v: 0.007,
+            chroma_peak_v: 0.323_75,
+        }
+    }
+
+    /// Converts a normalised colour difference (Pb or Pr, ±0.5 at its peak) to volts.
+    pub fn colour_difference_to_volts(&self, value: f64) -> f64 {
+        value * 2.0 * self.chroma_peak_v
+    }
+
+    /// Converts a colour-difference channel's volts back to the normalised value (±0.5).
+    pub fn volts_to_colour_difference(&self, volts: f64) -> f64 {
+        volts / (2.0 * self.chroma_peak_v)
+    }
+
     /// Converts a normalised luma/R'G'B' value (0 = black, 1 = white) to volts.
     pub fn video_to_volts(&self, value: f32) -> f32 {
         (self.black_v + f64::from(value) * (self.white_v - self.black_v)) as f32
@@ -103,6 +143,36 @@ mod tests {
         let l = Levels::for_system(ColorSystem::Pal);
         assert_eq!((l.sync_tip_v, l.black_v, l.white_v), (-0.3, 0.0, 0.7));
         assert_eq!(Levels::component().chroma_peak_v, 0.35);
+    }
+
+    #[test]
+    fn betacam_and_mii_levels() {
+        let us = Levels::betacam(true);
+        assert!((us.sync_tip_v + 0.2857).abs() < 1e-4);
+        assert!((us.black_v - 0.0536).abs() < 1e-4);
+        assert!((us.white_v - 0.7143).abs() < 1e-4);
+        assert!((us.colour_difference_to_volts(0.5) - 0.4667).abs() < 1e-12);
+        let japan = Levels::betacam(false);
+        assert_eq!(japan.black_v, 0.0);
+        assert!((japan.colour_difference_to_volts(-0.5) + 0.5045).abs() < 1e-12);
+        let mii = Levels::mii();
+        assert_eq!(
+            (mii.sync_tip_v, mii.black_v, mii.white_v),
+            (-0.3, 0.0525, 0.7)
+        );
+        // N10's Pb/Pr span equals its luma span; Betacam's is 4/3 of N10's.
+        let n10 = Levels::component();
+        assert_eq!(
+            n10.colour_difference_to_volts(1.0),
+            n10.white_v - n10.black_v
+        );
+        assert!((us.chroma_peak_v / n10.chroma_peak_v - 4.0 / 3.0).abs() < 1e-3);
+        for l in [n10, us, japan, mii] {
+            for v in [-0.5, 0.1, 0.5] {
+                let back = l.volts_to_colour_difference(l.colour_difference_to_volts(v));
+                assert!((back - v).abs() < 1e-12);
+            }
+        }
     }
 
     #[test]

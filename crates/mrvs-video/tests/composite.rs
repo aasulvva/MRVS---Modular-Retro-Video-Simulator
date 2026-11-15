@@ -742,6 +742,52 @@ fn rgb_matches_ypbpr() {
     assert!(max < 1e-4, "{max}");
 }
 
+#[test]
+fn component_levels_encode_the_same() {
+    // SMPTE bars as N10, Betacam (US and Japan) and MII component encode to the same NTSC.
+    use mrvs_core::standards::Levels;
+    let system = ColorSystem::NtscM;
+    let reference = render_field(
+        &Pattern::SmpteBars,
+        &component(system, SignalForm::YPbPr),
+        0,
+    )
+    .unwrap();
+    let want = encode(&reference, &spec(system, SignalForm::Composite));
+    for levels in [Levels::betacam(true), Levels::betacam(false), Levels::mii()] {
+        let fmt = AnalogFormat {
+            levels,
+            ..component(system, SignalForm::YPbPr)
+        };
+        let input = render_field(&Pattern::SmpteBars, &fmt, 0).unwrap();
+        // The 75% blue bar's Pb is ¾ of the level's peak.
+        let raster = Raster::new(fmt).unwrap();
+        let w = analog_geometry(&raster).width_us / 7.0;
+        let blue = Line::from_field(&input, 1, 100).mean(6.2 * w, 6.8 * w);
+        assert!((blue - 0.375).abs() < 1e-3, "{levels:?}: {blue}");
+        let i = ((raster.active_start_us() + 6.5 * w) * raster.fs_mhz()) as usize;
+        let volts = f64::from(input.line(1, 100)[i]);
+        assert!(
+            (volts - 0.75 * levels.chroma_peak_v).abs() < 2e-3,
+            "{levels:?}: {volts}"
+        );
+        // White is the level's white, black its setup.
+        let white = f64::from(
+            input.line(0, 100)[((raster.active_start_us() + 0.5 * w) * raster.fs_mhz()) as usize],
+        );
+        let grey = levels.black_v + 0.75 * (levels.white_v - levels.black_v);
+        assert!((white - grey).abs() < 2e-3, "{levels:?}: {white}");
+        let got = encode(&input, &spec(system, SignalForm::Composite));
+        let max = got
+            .channel(0)
+            .iter()
+            .zip(want.channel(0))
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max < 1e-4, "{levels:?}: {max}");
+    }
+}
+
 /// Locks the encoder's output: the same on every machine and in every build. If a deliberate
 /// change moves it, update `CHECKSUM` (the test prints the new value).
 #[test]

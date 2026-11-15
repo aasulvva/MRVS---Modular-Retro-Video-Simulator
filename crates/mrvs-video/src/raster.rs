@@ -512,6 +512,10 @@ impl Raster {
     /// gain removes sync).
     pub fn write_sync_scaled(&self, field: &mut AnalogField, gain: f64) {
         let depth = -self.format.levels.sync_tip_v * gain;
+        if self.format.sync == SyncType::SeparateHv {
+            self.write_hv(field, depth);
+            return;
+        }
         let channels = self.sync_channels();
         let fim = field.field_in_frame();
         let mut sync = vec![0.0f32; self.samples_per_line as usize];
@@ -564,11 +568,81 @@ impl Raster {
         }
     }
 
-    /// Which channels carry sync, for this format's signal form and sync type.
+    /// RGBHV: H sync on the first extra channel, V sync on the second.
+    fn write_hv(&self, field: &mut AnalogField, depth: f64) {
+        let h_ch = self.format.form.channel_count();
+        let fim = field.field_in_frame();
+        let runs = self.broad_runs();
+        let spl = self.samples_per_line as usize;
+        let (mut h, mut v) = (vec![0.0f32; spl], vec![0.0f32; spl]);
+        for n in 0..field.line_count() {
+            let line = self.frame_line(fim, n);
+            for i in 0..spl {
+                let t = self.time_us(i as u32);
+                h[i] = -(depth * self.h_drive(t)) as f32;
+                v[i] = -(depth * self.v_drive(&runs, line, t)) as f32;
+            }
+            for (ch, wave) in [(h_ch, &h), (h_ch + 1, &v)] {
+                for (o, s) in field.line_mut(ch, n).iter_mut().zip(wave) {
+                    *o += *s;
+                }
+            }
+        }
+    }
+
+    /// The H drive (0 or 1) at `t_us` on any line: a pulse whose leading edge is 0H, as wide as
+    /// the line sync (SD) or the whole tri-level pulse (HD), on every line.
+    pub fn h_drive(&self, t_us: f64) -> f64 {
+        let width = match &self.hd {
+            Some(hd) => 2.0 * hd.half_us,
+            None => self.timing.sync_us,
+        };
+        let rise = self.sync_rise_us;
+        bar(t_us, 0.0, width, rise) + bar(t_us, self.line_us, self.line_us + width, rise)
+    }
+
+    /// Runs of half lines carrying broad pulses, as `[start, end)` in half lines from line 1's
+    /// 0H (a run may go past the end of the frame).
+    fn broad_runs(&self) -> Vec<(u32, u32)> {
+        let n = self.half_lines;
+        let broad = |h: u32| self.pulse_at(h % n) == Some(Pulse::Broad);
+        (0..n)
+            .filter(|&h| broad(h) && !broad(h + n - 1))
+            .map(|start| {
+                let mut end = start + 1;
+                while broad(end) && end < start + n {
+                    end += 1;
+                }
+                (start, end)
+            })
+            .collect()
+    }
+
+    /// The V drive (0 or 1) on frame line `line` at `t_us`: one pulse over each run of broad
+    /// pulses.
+    fn v_drive(&self, runs: &[(u32, u32)], line: u32, t_us: f64) -> f64 {
+        let half = self.line_us / 2.0;
+        // Where this line starts, in half lines from line 1's 0H.
+        let base = f64::from(2 * (line - 1));
+        let n = f64::from(self.half_lines);
+        let mut v = 0.0;
+        for &(a, b) in runs {
+            for wrap in [-n, 0.0, n] {
+                let from = (f64::from(a) - base + wrap) * half;
+                let to = (f64::from(b) - base + wrap) * half;
+                v += bar(t_us, from, to, self.sync_rise_us);
+            }
+        }
+        v
+    }
+
+    /// Which channels carry sync, for this format's signal form and sync type (for RGBHV: H
+    /// sync, then V sync).
     pub fn sync_channels(&self) -> Vec<usize> {
         let f = &self.format;
         match (f.sync, f.form) {
             (SyncType::Separate, form) => vec![form.channel_count()],
+            (SyncType::SeparateHv, form) => vec![form.channel_count(), form.channel_count() + 1],
             (SyncType::SyncOnGreen, _) => vec![1],
             // SMPTE 274M §11.7 / 296M: tri-level sync on every component.
             (SyncType::TriLevel, form) => (0..form.channel_count()).collect(),
@@ -658,6 +732,54 @@ mod tests {
         assert!((r.sync(1, r.line_us() / 2.0 + 1.0) - 1.0).abs() < 1e-12);
         assert!((r.sync(4, 20.0) - 1.0).abs() < 1e-12);
         assert_eq!(r.sync(4, r.line_us() / 2.0 - 2.0), 0.0); // serration
+    }
+
+    /// RGBHV: H sync on every line (the vertical interval too, with no equalising pulses) and one
+    /// V pulse per field over the broad pulses, on SD and HD.
+    #[test]
+    fn separate_h_and_v_sync() {
+        let hd = LineStandard::Hd1080 {
+            rate: mrvs_core::standards::HdRate::R25,
+            scan: HdScan::Interlaced,
+        };
+        for standard in [LineStandard::Sd525, LineStandard::Sd625, hd] {
+            let fmt = AnalogFormat {
+                sync: SyncType::SeparateHv,
+                ..AnalogFormat::component(standard, SignalForm::Rgb, 1)
+            };
+            let r = Raster::new(fmt).unwrap();
+            assert_eq!(r.sync_channels(), vec![3, 4]);
+            let depth = -fmt.levels.sync_tip_v as f32;
+            for fim in 0..2 {
+                let mut field = AnalogField::new(fmt, fim as u64).unwrap();
+                r.write_sync(&mut field);
+                let spl = field.samples_per_line() as usize;
+                let mid =
+                    |ch: usize, n: u32, t_us: f64| field.line(ch, n)[(t_us * r.fs_mhz()) as usize];
+                // No sync on the video channels.
+                assert!((0..3).all(|ch| field.channel(ch).iter().all(|v| *v == 0.0)));
+                let mut v_lines = Vec::new();
+                for n in 0..field.line_count() {
+                    // Every line: H low just after 0H, back at blanking mid-line.
+                    assert!(
+                        (mid(3, n, 1.0) + depth).abs() < 1e-6,
+                        "{standard:?} line {n}"
+                    );
+                    assert_eq!(mid(3, n, r.line_us() / 2.0), 0.0);
+                    if (mid(4, n, r.line_us() / 4.0) + depth).abs() < 1e-6 {
+                        v_lines.push(n);
+                    }
+                }
+                // One V pulse of a few lines, in the field's vertical interval.
+                assert!(
+                    (2..=6).contains(&v_lines.len()),
+                    "{standard:?} field {fim}: {v_lines:?}"
+                );
+                assert!(v_lines.windows(2).all(|w| w[1] == w[0] + 1));
+                assert!(v_lines[0] < 12, "{standard:?} field {fim}: {v_lines:?}");
+                assert!(field.line(4, 100)[..spl].iter().all(|v| *v == 0.0));
+            }
+        }
     }
 
     #[test]
