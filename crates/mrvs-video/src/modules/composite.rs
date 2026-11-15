@@ -16,7 +16,7 @@ use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
 use super::{opt, system_of};
 use crate::composite::{Axes, Encoder, EncoderSpec, Errors};
-use crate::decode::{Separation, YcSplitter};
+use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
 
 pub const COMPOSITE_TYPE_ID: &str = "signal.composite";
 pub const SVIDEO_TYPE_ID: &str = "signal.svideo";
@@ -67,6 +67,14 @@ const SEPARATIONS: &[EnumOption] = &[
     opt(
         "adaptive_3d",
         "3D motion-adaptive comb (frame comb on still areas)",
+    ),
+    opt(
+        "transform_pal_2d",
+        "Transform PAL 2D (PAL only; frequency-domain, within a field)",
+    ),
+    opt(
+        "transform_pal_3d",
+        "Transform PAL 3D (PAL only; across eight fields)",
     ),
 ];
 
@@ -278,11 +286,28 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
                 "Y/C separation",
                 "A composite input: how luma and chroma are split apart. The combs take their \
                  lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel \
-                 against, so they get the notch, as on real multi-standard sets.",
+                 against, so they get the notch, as on real multi-standard sets. Transform PAL \
+                 (ld-decode's) works on PAL, PAL-M and PAL-N; elsewhere it is the 2H or 3D comb.",
                 ENC,
                 SEPARATIONS,
                 "comb_2h",
             ),
+        );
+        params.insert(
+            2,
+            ParamSpec {
+                advanced: true,
+                ..float(
+                    "transform_threshold",
+                    "Transform PAL threshold",
+                    "How alike (0–1) a frequency bin and its mirror about the subcarrier must be \
+                     to count as chroma. Lower lets more luma through as cross-colour; higher \
+                     drops fine chroma.",
+                    ENC,
+                    (0.0, 1.0, Unit::None),
+                    DEFAULT_TRANSFORM_THRESHOLD,
+                )
+            },
         );
     }
     params
@@ -294,6 +319,8 @@ pub fn separation(params: &Params) -> Separation {
         "notch" => Separation::Notch,
         "comb_1h" => Separation::Comb2Line,
         "adaptive_3d" => Separation::Adaptive3D,
+        "transform_pal_2d" => Separation::TransformPal2D,
+        "transform_pal_3d" => Separation::TransformPal3D,
         _ => Separation::Comb3Line,
     }
 }
@@ -422,7 +449,8 @@ pub fn encoder_spec(params: &Params, kind: Kind) -> Result<EncoderSpec, ModuleEr
 fn factory(params: &Params, kind: Kind) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(SignalModule {
         spec: encoder_spec(params, kind)?,
-        separation: (kind == Kind::SVideo).then(|| separation(params)),
+        separation: (kind == Kind::SVideo)
+            .then(|| (separation(params), params.f64("transform_threshold"))),
         splitter: None,
         encoder: None,
     }))
@@ -430,8 +458,8 @@ fn factory(params: &Params, kind: Kind) -> Result<Box<dyn Module>, ModuleError> 
 
 struct SignalModule {
     spec: EncoderSpec,
-    /// `signal.svideo`: how a composite input is split.
-    separation: Option<Separation>,
+    /// `signal.svideo`: how a composite input is split (and Transform PAL's threshold).
+    separation: Option<(Separation, f64)>,
     /// Splits a composite input into S-Video before the encoder (link errors) sees it.
     splitter: Option<YcSplitter>,
     encoder: Option<Encoder>,
@@ -476,7 +504,9 @@ impl Module for SignalModule {
         };
         let mut input = *input;
         self.splitter = None;
-        if let (Some(separation), SignalForm::Composite) = (self.separation, input.form) {
+        if let (Some((separation, threshold)), SignalForm::Composite) =
+            (self.separation, input.form)
+        {
             // Keep the encoder's refusals (a system change, SECAM) ahead of the separator's.
             Encoder::new(
                 input,
@@ -485,7 +515,7 @@ impl Module for SignalModule {
                     ..self.spec
                 },
             )?;
-            let splitter = YcSplitter::new(input, separation)?;
+            let splitter = YcSplitter::new(input, separation, threshold)?;
             input = splitter.format();
             self.splitter = Some(splitter);
         }
@@ -584,5 +614,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(separation(&p), Separation::Adaptive3D);
+        let p = r
+            .params_for(
+                SVIDEO_TYPE_ID,
+                None,
+                &[("separation", ParamValue::Enum("transform_pal_3d".into()))],
+            )
+            .unwrap();
+        assert_eq!(separation(&p), Separation::TransformPal3D);
+        assert_eq!(p.f64("transform_threshold"), DEFAULT_TRANSFORM_THRESHOLD);
     }
 }

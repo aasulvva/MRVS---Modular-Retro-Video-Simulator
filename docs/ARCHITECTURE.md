@@ -27,7 +27,7 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
-                 tracking loops (PLLs)
+                 tracking loops (PLLs), 2D/3D tile FFTs
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
@@ -206,7 +206,7 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
 `Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
 ADC and A2A (#14) will expose it. `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
 Both work on the line-locked grid at the input's sample rate and are stateful: fields go in in order (the PLLs run
-across them) and the adaptive comb holds a few back (`latency`; `finish` drains them).
+across them) and the adaptive comb and Transform PAL 3D hold a few back (`latency`; `finish` drains them).
 - **Chroma at baseband** (`composite::baseband`, shared with the link errors): each line's chroma band (a band-pass
   around fsc, reaching 0.5 MHz past the decoder's chroma bandwidth) and its Hilbert transform give U and V against the
   exact subcarrier, with no low-pass. With C = U·sin φ + s·V·cos φ: U = C·sin φ − H{C}·cos φ, s·V = C·cos φ + H{C}·sin φ.
@@ -225,6 +225,27 @@ across them) and the adaptive comb holds a few back (`latency`; `finish` drains 
   - **Time-base errors:** a comb's delay line is fixed, so a neighbour whose timing offset differs is moved by the
     difference (`Interpolator::fractional_delay`) and its chroma turned by the subcarrier over that time. An unstable
     source leaves chroma in the comb's luma, which is why TBCs exist.
+  - **Transform PAL** (`transform`, 2D and 3D), adapted from ld-decode's filters (GPL-3.0-or-later, now maintained in
+    [decode-orc](https://github.com/simoninns/decode-orc); © William Andrew Steer, Simon Inns, Adam Sampson; after
+    Jim Easterbrook's pyctools-pal), with the credit in the file header:
+    - each line's active picture, plus a tile's width either side, is resampled to exactly 4fsc on a line-locked
+      grid, so the subcarrier advances a quarter cycle per sample. A line late by τ is read τ earlier, so the tiles
+      see lines where they really are, as a decoder without a TBC would;
+    - the samples are cut into raised-cosine tiles overlapping by half (2D: 32 samples × 16 field lines; 3D:
+      16 samples × 32 frame rows × 8 fields, each field on its own rows and the others blank, as ld-decode does)
+      and transformed (`mrvs_dsp::fft::TileFft`);
+    - modulated chroma is symmetric about the U carrier in every axis (V sits on an alias of it), luma isn't: each
+      bin between 0.5 and 1.5 fsc is kept only when its magnitude and its reflection's are within the threshold
+      (0.4, compared as squares; the carrier itself is always kept);
+    - the inverse transforms, overlap-added, are the chroma. It goes back to the input rate, luma is the input minus
+      it, and the chroma is demodulated as for the combs (simple or delay-line PAL);
+    - the reflection centre isn't fixed as in ld-decode (whose 3D one carries an author's doubt): it is computed
+      from the system's subcarrier and V switch per line, row and field. PAL, PAL-M, PAL-N and their 288p/240p put
+      the carrier on whole bins; the other systems don't, so 2D falls back to the 2H comb and 3D to the adaptive
+      comb;
+    - 3D computes a layer of tiles every four fields once its eight fields have arrived, so it holds 7 fields.
+      Tile rows run in parallel and are added in order, so the output doesn't depend on the thread count;
+    - one threshold for all bins: ld-decode's per-bin threshold files aren't ported.
 - **Sync separation** (`sync`): the slicer low-passes the signal to 1.5 MHz and finds the leading sync edge at the
   midpoint of the line's sync tip and back porch, from half the front porch before 0H (not in the previous line's
   picture), calibrated on clean sync; the reading is that plus the line's timing offset. A second-order H-PLL
@@ -246,7 +267,7 @@ across them) and the adaptive comb holds a few back (`latency`; `finish` drains 
   off.
 - **Refused:** anything but composite or S-Video, HD, SECAM (#15), I/Q on PAL, and a sample rate below four times the
   top of the chroma band.
-- A checksum test in `mrvs-video/tests/decode.rs` locks the decoder's output.
+- Checksum tests in `mrvs-video/tests/decode.rs` lock the decoder's output, and Transform PAL's.
 
 ### Analog output (`mrvs_video::analog_out`)
 `AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source uses
@@ -418,7 +439,9 @@ IEC 60774 (VHS), IEC 60843 (8 mm), IEC 61834 (DV), SMPTE 314M (DV25/DV50), SMPTE
 White Book, IEC 62107 (SVCD).
 
 **Projects:**
-- [ld-decode](https://github.com/happycube/ld-decode): LaserDisc RF decoding, ld-analyse and the Transform PAL decoder.
+- [ld-decode](https://github.com/happycube/ld-decode): LaserDisc RF decoding and ld-analyse. Its chroma decoders,
+  Transform PAL among them, are now maintained in [decode-orc](https://github.com/simoninns/decode-orc); MRVS's
+  Transform PAL is adapted from them.
 - [vhs-decode](https://github.com/oyvindln/vhs-decode): RF parameters for the tape formats (see its [Tape Format Support List](https://github.com/oyvindln/vhs-decode/wiki/Tape-Format-Support-List)). Its real RF captures can be compared against MRVS output.
 - [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) and composite-video-simulator: prior art for effect-style VHS and NTSC simulation.
 

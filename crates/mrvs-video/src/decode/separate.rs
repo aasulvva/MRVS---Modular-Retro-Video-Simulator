@@ -1,9 +1,12 @@
-//! Y/C separation at baseband: the notch, the line combs and the adaptive frame comb.
+//! Y/C separation at baseband: the notch, the line combs and the adaptive frame comb (and
+//! Transform PAL, in [`super::transform`]).
 //!
 //! Each line's chroma band is brought to baseband (U and V, the PAL switch taken out) against
 //! the exact subcarrier. A comb is then a weighted sum of neighbouring lines' baseband chroma:
 //! on NTSC this is exactly the classic modulated comb, and luma at fsc cancels only where the
 //! neighbour's subcarrier is inverted. Luma is the input minus the remodulated chroma.
+
+use std::collections::VecDeque;
 
 use mrvs_core::module::History;
 use mrvs_core::signal::{AnalogField, SignalForm};
@@ -14,6 +17,7 @@ use mrvs_dsp::resample::Interpolator;
 use rayon::prelude::*;
 
 use super::Separation;
+use super::transform::{TransformDims, TransformPal};
 use crate::composite::baseband::{Carrier, modulate_uv, rotate, to_uv};
 use crate::encode::v_switch;
 use crate::raster::Raster;
@@ -89,7 +93,12 @@ pub struct Resolved {
     pub comb: Option<(u32, bool)>,
     /// The frame comb's distance in fields (`None`: no frame comb).
     pub frame: Option<u32>,
+    /// Transform PAL, in place of the combs.
+    pub transform: Option<TransformDims>,
 }
+
+/// A field's Transform PAL chroma, by line.
+type Chroma = Vec<Option<Vec<f32>>>;
 
 /// The Y/C separator shared by the decoder and [`super::YcSplitter`].
 pub(super) struct Separator {
@@ -107,51 +116,69 @@ pub(super) struct Separator {
     motion_threshold_v: f32,
     /// Subcarrier cycles per sample.
     fsc_per_sample: f64,
+    transform: Option<TransformPal>,
     history: History<Prepared>,
 }
 
 impl Separator {
-    /// `band_half_mhz`: half the chroma band-pass width around fsc.
+    /// `band_half_mhz`: half the chroma band-pass width around fsc. `transform_threshold`:
+    /// Transform PAL's similarity threshold (0–1).
     pub fn new(
         raster: Raster,
         separation: Separation,
         band_half_mhz: f64,
         motion_threshold_v: f64,
+        transform_threshold: f64,
     ) -> Separator {
         let format = *raster.format();
         let system = format.color_system.expect("an encoded input");
         let svideo = format.form == SignalForm::SVideo;
         let comb = comb_distance(system);
         let frame = frame_distance(system, format.line_standard);
+        let resolved = |comb: Option<(u32, bool)>, frame| Resolved {
+            comb,
+            frame,
+            transform: None,
+        };
+        // Transform PAL, where the system has it; otherwise the comb it replaces.
+        let transform = match (svideo, separation) {
+            (false, Separation::TransformPal2D) => {
+                TransformPal::new(raster.clone(), TransformDims::TwoD, transform_threshold)
+            }
+            (false, Separation::TransformPal3D) => {
+                TransformPal::new(raster.clone(), TransformDims::ThreeD, transform_threshold)
+            }
+            _ => None,
+        };
         let resolved = if svideo {
+            resolved(None, None)
+        } else if let Some(t) = &transform {
             Resolved {
-                comb: None,
-                frame: None,
+                transform: Some(t.dims()),
+                ..resolved(None, None)
             }
         } else {
             match separation {
-                Separation::Notch => Resolved {
-                    comb: None,
-                    frame: None,
-                },
-                Separation::Comb2Line => Resolved {
-                    comb: comb.map(|d| (d, false)),
-                    frame: None,
-                },
-                Separation::Comb3Line => Resolved {
-                    comb: comb.map(|d| (d, true)),
-                    frame: None,
-                },
-                Separation::Adaptive3D => Resolved {
-                    comb: comb.map(|d| (d, true)),
-                    frame,
-                },
+                Separation::Notch => resolved(None, None),
+                Separation::Comb2Line => resolved(comb.map(|d| (d, false)), None),
+                Separation::Comb3Line | Separation::TransformPal2D => {
+                    resolved(comb.map(|d| (d, true)), None)
+                }
+                Separation::Adaptive3D | Separation::TransformPal3D => {
+                    resolved(comb.map(|d| (d, true)), frame)
+                }
             }
         };
         let fs = raster.fs_mhz() * 1e6;
         let fsc = system.fsc().to_f64();
         let half = band_half_mhz * 1e6;
-        let k = resolved.frame.unwrap_or(0) as usize;
+        let (before, after) = match &transform {
+            Some(t) => (0, t.latency()),
+            None => {
+                let k = resolved.frame.unwrap_or(0) as usize;
+                (k, k)
+            }
+        };
         Separator {
             system,
             svideo,
@@ -163,7 +190,8 @@ impl Separator {
             interpolator: Interpolator::new(),
             motion_threshold_v: motion_threshold_v as f32,
             fsc_per_sample: fsc / fs,
-            history: History::new(k, k),
+            transform,
+            history: History::new(before, after),
             raster,
         }
     }
@@ -184,18 +212,33 @@ impl Separator {
         field: AnalogField,
         mut emit: impl FnMut(&AnalogField, Vec<Option<Split>>),
     ) {
-        let prepared = self.prepare(field);
+        let prepared = match &mut self.transform {
+            Some(t) => {
+                t.push(&field);
+                Prepared {
+                    field,
+                    lines: Vec::new(),
+                }
+            }
+            None => self.prepare(field),
+        };
         if self.history.push(prepared).is_some() {
-            let lines = self.separate_current();
+            let chroma = self.transform.as_mut().map(|t| t.take().expect("in step"));
+            let lines = self.separate(&self.history, chroma);
             emit(&self.history.get(0).expect("current").field, lines);
         }
     }
 
     /// At the end of the stream: emits the fields still held back.
     pub fn finish(&mut self, mut emit: impl FnMut(&AnalogField, Vec<Option<Split>>)) {
+        let mut chroma: VecDeque<Chroma> = VecDeque::new();
+        if let Some(t) = &mut self.transform {
+            t.finish();
+            chroma.extend(std::iter::from_fn(|| t.take()));
+        }
         let mut history = std::mem::replace(&mut self.history, History::new(0, 0));
         history.drain(|h, _| {
-            let lines = self.separate(h);
+            let lines = self.separate(h, chroma.pop_front());
             emit(&h.get(0).expect("current").field, lines);
         });
         self.history = history;
@@ -245,13 +288,12 @@ impl Separator {
         Prepared { field, lines }
     }
 
-    fn separate_current(&self) -> Vec<Option<Split>> {
-        self.separate(&self.history)
-    }
-
-    /// Separates the current field of `h`.
-    fn separate(&self, h: &History<Prepared>) -> Vec<Option<Split>> {
+    /// Separates the current field of `h` (with its Transform PAL chroma, if that is in use).
+    fn separate(&self, h: &History<Prepared>, chroma: Option<Chroma>) -> Vec<Option<Split>> {
         let cur = h.get(0).expect("current");
+        if self.transform.is_some() {
+            return self.separate_transform(&cur.field, chroma.expect("Transform PAL chroma"));
+        }
         let field = &cur.field;
         let fim = field.field_in_frame();
         let spl = field.samples_per_line();
@@ -338,6 +380,32 @@ impl Separator {
                     v[i] = k[i] * v[i] + (1.0 - k[i]) * v3[i];
                     y[i] = k[i] * y[i] + (1.0 - k[i]) * y3[i];
                 }
+                Some(Split { y, u, v })
+            })
+            .collect()
+    }
+
+    /// Transform PAL: luma is the input minus the chroma, and the chroma is brought to
+    /// baseband as it is.
+    fn separate_transform(&self, field: &AnalogField, chroma: Chroma) -> Vec<Option<Split>> {
+        let fim = field.field_in_frame();
+        let spl = field.samples_per_line();
+        chroma
+            .into_par_iter()
+            .enumerate()
+            .map_init(FirScratch::default, |scratch, (n, c)| {
+                let n = n as u32;
+                self.raster.active(self.raster.frame_line(fim, n))?;
+                let c = c?;
+                let x = field.line(0, n);
+                let y = x.iter().zip(&c).map(|(a, b)| a - b).collect();
+                let mut h = vec![0.0f32; c.len()];
+                self.hilbert.apply(&c, &mut h, scratch);
+                let abs = field.absolute_line(n);
+                let carrier = Carrier::for_line(self.system, abs, spl);
+                let (mut u, mut v) = (vec![0.0f32; c.len()], vec![0.0f32; c.len()]);
+                let switch = v_switch(self.system, abs) as f32;
+                to_uv(&c, &h, &carrier, switch, &mut u, &mut v);
                 Some(Split { y, u, v })
             })
             .collect()

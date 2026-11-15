@@ -10,7 +10,8 @@
 //!    after a head switch, jitter from noise). A vertical integrator finds vertical sync.
 //! 2. **Burst lock**: the burst PLL, PAL ident, ACC and the colour killer.
 //! 3. **Y/C separation**: the notch, the line combs or the adaptive frame comb,
-//!    at baseband, with their taps taken from the colour system.
+//!    at baseband, with their taps taken from the colour system; or, on PAL, Transform PAL in
+//!    2D or 3D (adapted from ld-decode), which separates in the frequency domain.
 //! 4. **Demodulation:** the chroma is turned by what the burst PLL didn't follow, averaged with
 //!    the previous line on delay-line PAL, scaled by ACC, low-passed on U/V or I/Q, and
 //!    matrixed to Pb/Pr. Luma is clamped on the back porch and the setup taken off.
@@ -18,6 +19,7 @@
 mod burst;
 mod separate;
 mod sync;
+mod transform;
 
 use mrvs_core::CoreError;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
@@ -26,6 +28,7 @@ use mrvs_dsp::fir::{Fir, FirScratch};
 use rayon::prelude::*;
 
 pub use separate::{Resolved, comb_distance, frame_distance};
+pub use transform::TransformDims;
 
 use crate::analog_out::{Lowpass, Shape};
 use crate::colour::{iq_to_uv, uv_to_iq, uv_to_pbpr};
@@ -52,6 +55,13 @@ pub enum Separation {
     /// Motion adaptive: a frame comb where the picture is still, the three-line comb where it
     /// moves, as late-1990s TVs and capture cards did.
     Adaptive3D,
+    /// Transform PAL within each field (ld-decode's 2D filter): chroma is what is symmetric
+    /// about the subcarrier in the frequency domain. PAL, PAL-M and PAL-N only; elsewhere the
+    /// 2H comb.
+    TransformPal2D,
+    /// Transform PAL across eight fields (ld-decode's 3D filter), 7 fields of delay. PAL,
+    /// PAL-M and PAL-N only; elsewhere the adaptive comb.
+    TransformPal3D,
 }
 
 /// How a PAL decoder uses the line before.
@@ -90,6 +100,8 @@ pub struct DecoderSpec {
     /// Adaptive comb: the low-frequency frame difference (% of black-to-white) where the frame
     /// comb starts giving way to the line comb (it is gone at twice this).
     pub motion_threshold_percent: f64,
+    /// Transform PAL: how similar (0–1) a bin and its reflection must be to count as chroma.
+    pub transform_threshold: f64,
 }
 
 impl Default for DecoderSpec {
@@ -107,8 +119,22 @@ impl Default for DecoderSpec {
             h_pll_lines: 20.0,
             v_integrator_us: 20.0,
             motion_threshold_percent: 2.0,
+            transform_threshold: DEFAULT_TRANSFORM_THRESHOLD,
         }
     }
+}
+
+/// Transform PAL's threshold, as in ld-decode.
+pub const DEFAULT_TRANSFORM_THRESHOLD: f64 = 0.4;
+
+/// Checks a Transform PAL threshold.
+fn check_threshold(t: f64) -> Result<(), CoreError> {
+    if !(0.0..=1.0).contains(&t) {
+        return Err(CoreError::InvalidFormat(format!(
+            "the Transform PAL threshold {t} must be between 0 and 1"
+        )));
+    }
+    Ok(())
 }
 
 /// The band-pass reaches this far past the chroma bandwidth, so the decoder's chroma response
@@ -198,6 +224,7 @@ impl Decoder {
                 )));
             }
         }
+        check_threshold(spec.transform_threshold)?;
         let fs = raster.fs_mhz();
         let lowpass = |mhz: f64| -> Result<Fir, CoreError> {
             if mhz.is_nan() || mhz <= 0.0 {
@@ -232,7 +259,13 @@ impl Decoder {
         let motion_v = spec.motion_threshold_percent / 100.0 * (levels.white_v - levels.black_v);
         Ok(Decoder {
             input,
-            separator: Separator::new(raster.clone(), spec.separation, band_half, motion_v),
+            separator: Separator::new(
+                raster.clone(),
+                spec.separation,
+                band_half,
+                motion_v,
+                spec.transform_threshold,
+            ),
             state: State {
                 system,
                 output,
@@ -412,12 +445,19 @@ pub struct YcSplitter {
 }
 
 impl YcSplitter {
-    pub fn new(input: AnalogFormat, separation: Separation) -> Result<YcSplitter, CoreError> {
+    /// `transform_threshold` is used by the Transform PAL separations
+    /// ([`DEFAULT_TRANSFORM_THRESHOLD`] is ld-decode's).
+    pub fn new(
+        input: AnalogFormat,
+        separation: Separation,
+        transform_threshold: f64,
+    ) -> Result<YcSplitter, CoreError> {
         if input.form != SignalForm::Composite {
             return refuse("the Y/C separator takes composite");
         }
         let band_half = 1.3 + BAND_MARGIN_MHZ;
         let (raster, _) = check_input(&input, band_half)?;
+        check_threshold(transform_threshold)?;
         let levels = input.levels;
         let motion_v = DecoderSpec::default().motion_threshold_percent / 100.0
             * (levels.white_v - levels.black_v);
@@ -427,7 +467,13 @@ impl YcSplitter {
                 form: SignalForm::SVideo,
                 ..input
             },
-            separator: Separator::new(raster.clone(), separation, band_half, motion_v),
+            separator: Separator::new(
+                raster.clone(),
+                separation,
+                band_half,
+                motion_v,
+                transform_threshold,
+            ),
             raster,
         })
     }

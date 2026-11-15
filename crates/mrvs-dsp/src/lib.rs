@@ -5,6 +5,7 @@
 //!
 //! - Filters: [`fir`] (windowed-sinc design, direct or FFT application), [`iir`] (RBJ biquads,
 //!   cascades, analog prototypes), [`pulse`] (Gaussian, raised cosine, 2T/T), [`hilbert`].
+//! - [`fft`]: 2D and 3D FFTs over small real tiles.
 //! - [`resample`]: band-limited reads at any position, fractional delays, rate changes.
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
 //! - [`emphasis`]: linear and level-dependent pre-/de-emphasis.
@@ -28,6 +29,7 @@
 pub mod clip;
 pub mod delay;
 pub mod emphasis;
+pub mod fft;
 pub mod fir;
 pub mod fm;
 pub mod hilbert;

@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 realfft.workspace = true
+rustfft.workspace = true
 libm.workspace = true
 rand_core.workspace = true
 

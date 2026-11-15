@@ -199,3 +199,31 @@ fn svideo_splits_composite() {
         }
     }
 }
+
+/// Transform PAL 3D in `signal.svideo`: PAL composite splits (Y + C = x), and its seven fields
+/// of delay drain at the end.
+#[test]
+fn svideo_splits_pal_with_transform_pal() {
+    let r = test_registry();
+    let stage = Stage {
+        module: "signal.svideo",
+        preset: None,
+        params: &[("separation", e("transform_pal_3d"))],
+    };
+    let pattern = [
+        ("pattern", e("ebu_bars")),
+        ("duration_s", ParamValue::Float(0.2)),
+    ];
+    let got = capture(&r, Source::PAL, &pattern, Some(&stage));
+    let direct = capture(&r, Source::PAL, &pattern, None);
+    let (fields, inputs) = (got.fields(), direct.fields());
+    assert!(fields.len() >= 8, "{}", fields.len());
+    assert_eq!(fields.len(), inputs.len());
+    for (f, x) in fields.iter().zip(&inputs) {
+        assert_eq!(f.format().form, SignalForm::SVideo);
+        assert_eq!(f.field_index(), x.field_index());
+        for ((y, c), x) in f.channel(0).iter().zip(f.channel(1)).zip(x.channel(0)) {
+            assert!((y + c - x).abs() < 1e-6);
+        }
+    }
+}
