@@ -17,6 +17,7 @@
 //!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite can't be split into
 //!   S-Video without a Y/C separator (#12).
 
+pub(crate) mod baseband;
 mod encoder;
 mod link;
 
