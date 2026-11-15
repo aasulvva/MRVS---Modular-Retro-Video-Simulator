@@ -144,14 +144,14 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 }
 
 /// The stateful first step, if any: it may hold fields back.
-enum Front {
+pub(crate) enum Front {
     None,
     Split(Box<YcSplitter>),
     Decode(Box<Decoder>),
 }
 
 impl Front {
-    fn push(&mut self, field: AnalogField) -> Vec<AnalogField> {
+    pub(crate) fn push(&mut self, field: AnalogField) -> Vec<AnalogField> {
         match self {
             Front::None => vec![field],
             Front::Split(s) => s.push(field),
@@ -159,7 +159,7 @@ impl Front {
         }
     }
 
-    fn finish(&mut self) -> Vec<AnalogField> {
+    pub(crate) fn finish(&mut self) -> Vec<AnalogField> {
         match self {
             Front::None => Vec::new(),
             Front::Split(s) => s.finish(),

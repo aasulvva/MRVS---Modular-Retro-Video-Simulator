@@ -345,14 +345,19 @@ pub fn capture(
         panic!("running the test pipeline: {e}");
     }
     assert!(!units.is_empty(), "the module produced nothing");
-    let geometry = match (source, &*units[0]) {
-        (Source::Digital { raster }, _) => DigitalRaster::find(raster)
-            .expect("a known raster")
-            .geometry(),
-        (Source::Analog { .. }, Signal::Analog(field)) => {
+    let geometry = match (&*units[0], source) {
+        (Signal::Analog(field), _) => {
             analog_geometry(&Raster::new(*field.format()).expect("valid format"))
         }
-        (Source::Analog { .. }, _) => panic!("measuring an ADC's output needs its raster"),
+        (_, Source::Digital { raster }) => DigitalRaster::find(raster)
+            .expect("a known raster")
+            .geometry(),
+        (Signal::Digital(frame), Source::Analog { .. }) => {
+            mrvs_video::adc::geometry(frame.format())
+        }
+        (Signal::RawDigital(_), Source::Analog { .. }) => {
+            panic!("cannot measure a [RAW DIGITAL] stream")
+        }
     };
     Captured { units, geometry }
 }

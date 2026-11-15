@@ -1,10 +1,17 @@
-//! `convert.a2a` in a pipeline: pattern source → A2A → capture. Each path (encode, split,
-//! decode, transcode, pass through) against the module or engine it wires in.
+//! The converters in a pipeline: pattern source → converter → capture. `convert.a2a`'s paths
+//! (encode, split, decode, transcode, pass through) against the modules and engines it wires
+//! in; `convert.dac` against the analog pattern; `convert.adc` with #14's zone-plate acceptance
+//! and a DAC → ADC round trip.
 
+use mrvs_core::Rational;
+use mrvs_core::graph::Graph;
 use mrvs_core::module::{ParamValue, Registry};
-use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat, SyncType};
+use mrvs_core::signal::{
+    AnalogField, AnalogFormat, Frame, PlaneKind, Range, Signal, SignalForm, SignalFormat,
+    SignalKind, SyncType,
+};
 use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
-use mrvs_measure::harness::{Captured, Source, Stage, capture};
+use mrvs_measure::harness::{Captured, Source, Stage, capture, capture_graph};
 use mrvs_measure::measure::{Vector, bar_vectors, component_vectors};
 use mrvs_measure::{Line, test_registry};
 use mrvs_video::generate::render_field;
@@ -348,4 +355,326 @@ fn refusals() {
     let err = configure(&r, &[("form", e("composite"))], rf).unwrap_err();
     assert!(err.contains("#16"), "{err}");
     assert!(configure(&r, &[], rf).is_err());
+}
+
+// --- convert.dac -----------------------------------------------------------------------------
+
+const DAC: &str = "convert.dac";
+
+/// Digital bars through the DAC land on the analog pattern source's bars, in every form.
+#[test]
+fn dac_renders_every_form() {
+    let r = test_registry();
+    for (raster, standard, system, pattern, id, bars) in [
+        (
+            "480i",
+            LineStandard::Sd525,
+            ColorSystem::NtscM,
+            Pattern::SmpteBars,
+            "smpte_bars",
+            7,
+        ),
+        (
+            "576i",
+            LineStandard::Sd625,
+            ColorSystem::Pal,
+            Pattern::EbuBars,
+            "ebu_bars",
+            8,
+        ),
+    ] {
+        let source = Source::digital(raster);
+        let got = run(&r, source, id, &[], DAC, &[]);
+        let field = got.fields()[0];
+        assert_eq!(field.format().form, SignalForm::YPbPr);
+        assert_eq!(field.format().line_standard, standard);
+        let want = render_field(
+            &pattern,
+            &AnalogFormat::component(standard, SignalForm::YPbPr, 4),
+            0,
+        )
+        .unwrap();
+        close(
+            &component_vectors(&got.geometry, field, 100, bars),
+            &component_vectors(&got.geometry, &want, 100, bars),
+            &format!("{raster} YPbPr"),
+        );
+        for form in ["composite", "svideo"] {
+            let got = run(&r, source, id, &[], DAC, &[("form", e(form))]);
+            let field = got.fields()[0];
+            assert_eq!(field.format().color_system, Some(system));
+            if form == "composite" {
+                let want = render_field(&pattern, &AnalogFormat::composite(system, 4), 0).unwrap();
+                close(
+                    &bar_vectors(&got.geometry, field, 100, bars),
+                    &bar_vectors(&got.geometry, &want, 100, bars),
+                    &format!("{raster} composite"),
+                );
+            } else {
+                assert_eq!(field.format().form, SignalForm::SVideo);
+            }
+        }
+        let got = run(
+            &r,
+            source,
+            id,
+            &[],
+            DAC,
+            &[("form", e("rgb")), ("sync", e("separate_hv"))],
+        );
+        let fmt = got.fields()[0].format();
+        assert_eq!(
+            (fmt.form, fmt.sync, fmt.channel_count()),
+            (SignalForm::Rgb, SyncType::SeparateHv, 5)
+        );
+    }
+}
+
+/// Two fields per interlaced frame, in order.
+#[test]
+fn dac_sends_both_fields() {
+    let r = test_registry();
+    let got = run(
+        &r,
+        Source::digital("576i"),
+        "ebu_bars",
+        &[duration(0.1)],
+        DAC,
+        &[],
+    );
+    let indices: Vec<u64> = got.fields().iter().map(|f| f.field_index()).collect();
+    assert!(indices.len() >= 4);
+    assert_eq!(indices, (0..indices.len() as u64).collect::<Vec<_>>());
+}
+
+#[test]
+fn dac_refusals() {
+    let r = test_registry();
+    let configure = |raster: &str, params: &[(&str, ParamValue)]| -> Result<SignalFormat, String> {
+        let p = r.params_for(DAC, None, params).map_err(|e| e.to_string())?;
+        let mut m = r.instantiate(DAC, &p).map_err(|e| e.to_string())?;
+        let input = mrvs_video::generate::DigitalRaster::find(raster)
+            .unwrap()
+            .format(false, 10);
+        let out = m
+            .configure(&[SignalFormat::Digital(input)])
+            .map_err(|e| e.to_string())?;
+        Ok(out[0].clone())
+    };
+    assert!(configure("1080i50", &[]).is_ok());
+    assert!(configure("1080i50", &[("form", e("composite"))]).is_err());
+    let SignalFormat::Analog(out) = configure("576i", &[("raster", e("480i"))]).unwrap() else {
+        panic!("analog out");
+    };
+    assert_eq!(out.line_standard, LineStandard::Sd525);
+}
+
+// --- convert.adc -----------------------------------------------------------------------------
+
+const ADC: &str = "convert.adc";
+
+/// R.m.s. Cb and Cr over the middle of a frame.
+fn frame_chroma_rms(frame: &Frame) -> f64 {
+    let (w, h) = (
+        frame.format().width as usize,
+        frame.format().height as usize,
+    );
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    for p in [1, 2] {
+        let plane = frame.plane(p);
+        for y in h / 8..h - h / 8 {
+            for v in &plane.row(y)[w / 16..w - w / 16] {
+                sum += f64::from(*v).powi(2);
+                count += 1;
+            }
+        }
+    }
+    libm::sqrt(sum / count as f64)
+}
+
+/// #14's acceptance: a still zone plate through composite and the ADC shows far more false
+/// colour with the notch than with the 3D comb.
+#[test]
+fn adc_notch_and_3d_comb_differ_on_the_zone_plate() {
+    let r = test_registry();
+    let extra = [duration(0.2), ("zone_speed", ParamValue::Float(0.0))];
+    for (source, name) in [(Source::PAL, "PAL"), (Source::NTSC, "NTSC")] {
+        let rms = |separation: &str| {
+            let got = run(
+                &r,
+                source,
+                "zone_plate",
+                &extra,
+                ADC,
+                &[("separation", e(separation))],
+            );
+            let frames = got.frames();
+            assert!(frames.len() >= 5);
+            frame_chroma_rms(frames[4])
+        };
+        let (notch, comb) = (rms("notch"), rms("adaptive_3d"));
+        println!(
+            "{name} zone plate false colour through the ADC: notch {notch:.4}, 3D comb {comb:.4}"
+        );
+        assert!(notch > 4.0 * comb, "{name}: notch {notch}, 3D comb {comb}");
+    }
+}
+
+/// Frames held back by the decoder all arrive, one per field pair.
+#[test]
+fn adc_drains_the_decoder() {
+    let r = test_registry();
+    for source in [Source::NTSC, Source::PAL] {
+        let input = capture(
+            &r,
+            source,
+            &[("pattern", e("ebu_bars")), duration(0.2)],
+            None,
+        );
+        let got = run(
+            &r,
+            source,
+            "ebu_bars",
+            &[duration(0.2)],
+            ADC,
+            &[("separation", e("adaptive_3d"))],
+        );
+        assert_eq!(got.frames().len(), input.fields().len().div_ceil(2));
+    }
+}
+
+/// 576i digital bars through the DAC and back through the ADC: the codes inside each bar are
+/// the input's within 2 (only the filters stand between them).
+#[test]
+fn dac_then_adc_round_trips() {
+    let r = test_registry();
+    let source = Source::digital("576i");
+    let input = capture(&r, source, &[("pattern", e("ebu_bars"))], None);
+    let want = input.frames()[0];
+    let pattern = r
+        .params_for(
+            "input.test_pattern",
+            None,
+            &[
+                ("pattern", e("ebu_bars")),
+                ("raster", e("576i")),
+                ("model", e("ycbcr")),
+                duration(0.001),
+            ],
+        )
+        .unwrap();
+    let mut g = Graph::new();
+    let a = g.add_node("input.test_pattern", "Pattern", pattern);
+    let b = g.add_node(DAC, "DAC", r.params_for(DAC, None, &[]).unwrap());
+    let c = g.add_node(ADC, "ADC", r.params_for(ADC, None, &[]).unwrap());
+    g.connect(a, 0, b, 0).unwrap();
+    g.connect(b, 0, c, 0).unwrap();
+    let got = capture_graph(&r, g, c, SignalKind::Digital, None);
+    let Signal::Digital(frame) = &*got.units[0] else {
+        panic!("a frame");
+    };
+    assert_eq!(
+        (frame.format().width, frame.format().height),
+        (want.format().width, want.format().height)
+    );
+    let mut worst = 0.0f32;
+    for p in 0..3 {
+        let (g, w) = (frame.plane(p), want.plane(p));
+        for y in (40..540).step_by(7) {
+            for bar in 0..8 {
+                for x in bar * 90 + 25..bar * 90 + 65 {
+                    worst = worst.max((g.row(y)[x] - w.row(y)[x]).abs());
+                }
+            }
+        }
+    }
+    println!(
+        "DAC → ADC: worst difference inside the bars {:.2} codes",
+        worst * 876.0
+    );
+    assert!(worst < 2.0 / 876.0, "{worst}");
+}
+
+/// The 4fsc widths and pixel aspect ratios, from composite.
+#[test]
+fn adc_sample_rates() {
+    let r = test_registry();
+    for (source, width, par) in [
+        (Source::NTSC, 768, Rational::new(6, 7)),
+        (
+            Source::PAL,
+            948,
+            Rational::new(12, 11).mul(Rational::new(13_500_000, 17_734_475)),
+        ),
+    ] {
+        let got = run(
+            &r,
+            source,
+            "ebu_bars",
+            &[],
+            ADC,
+            &[("sample_rate", e("4fsc"))],
+        );
+        let fmt = got.frames()[0].format();
+        assert_eq!((fmt.width, fmt.par), (width, par));
+    }
+    let got = run(
+        &r,
+        Source::YPBPR_525,
+        "ebu_bars",
+        &[],
+        ADC,
+        &[("active_width", e("full")), ("bits", e("8"))],
+    );
+    let frame = got.frames()[0];
+    assert_eq!((frame.format().width, frame.format().height), (858, 526));
+    // 8-bit: every value is on an 8-bit code.
+    let codes = frame
+        .plane(0)
+        .export_u16(PlaneKind::Luma, 8, Range::Limited);
+    let mut back = frame.plane(0).clone();
+    back.import_u16(&codes, PlaneKind::Luma, 8, Range::Limited);
+    assert_eq!(&back, frame.plane(0));
+    // RGB with separate sync is converted first.
+    let got = run(
+        &r,
+        Source::analog("625", "rgb", "pal"),
+        "ebu_bars",
+        &[("sync", e("separate_hv"))],
+        ADC,
+        &[],
+    );
+    let y = got.frames()[0].plane(0).row(300)[45];
+    assert!((y - 1.0).abs() < 0.01, "{y}");
+}
+
+#[test]
+fn adc_refusals() {
+    let r = test_registry();
+    let configure = |input: AnalogFormat, params: &[(&str, ParamValue)]| {
+        let p = r.params_for(ADC, None, params).unwrap();
+        let mut m = r.instantiate(ADC, &p).unwrap();
+        m.configure(&[SignalFormat::Analog(input)])
+            .map_err(|e| e.to_string())
+    };
+    let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
+    let err = configure(secam, &[]).unwrap_err();
+    assert!(err.contains("#15"), "{err}");
+    let rf = AnalogFormat {
+        form: SignalForm::Rf,
+        ..AnalogFormat::composite(ColorSystem::Pal, 4)
+    };
+    let err = configure(rf, &[]).unwrap_err();
+    assert!(err.contains("#16"), "{err}");
+    let hd = AnalogFormat::component(
+        LineStandard::Hd1080 {
+            rate: HdRate::R25,
+            scan: HdScan::Interlaced,
+        },
+        SignalForm::YPbPr,
+        2,
+    );
+    assert!(configure(hd, &[]).is_ok());
+    assert!(configure(hd, &[("active_width", e("704"))]).is_err());
 }

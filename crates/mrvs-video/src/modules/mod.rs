@@ -9,13 +9,20 @@
 //!   link errors.
 //! - `convert.a2a` ([`a2a`]): any signal form to any other (encoder, Y/C separator, decoder,
 //!   transcoder).
+//! - `convert.adc` ([`adc`]): `[ANALOG]` to `[DIGITAL]` Y'CbCr 4:4:4 ([`crate::adc`]), decoding
+//!   composite and S-Video first.
+//! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
+//!   Analog Video Source's settings ([`analog`]).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
 
 pub mod a2a;
+pub mod adc;
+pub mod analog;
 pub mod component;
 pub mod composite;
+pub mod dac;
 mod settings;
 
 use mrvs_core::Rational;
@@ -42,6 +49,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(component::descriptor(component::Kind::YPbPr))?;
     registry.register(component::descriptor(component::Kind::Rgb))?;
     registry.register(a2a::descriptor())?;
+    registry.register(adc::descriptor())?;
+    registry.register(dac::descriptor())?;
     Ok(())
 }
 

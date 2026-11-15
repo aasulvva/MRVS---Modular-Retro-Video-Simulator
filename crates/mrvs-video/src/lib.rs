@@ -20,6 +20,7 @@
 //!   `[DIGITAL]` frames or `[ANALOG]` fields.
 //! - [`modules`]: the `input.test_pattern` and `input.analog_test_pattern` source modules.
 
+pub mod adc;
 pub mod analog_out;
 pub mod colour;
 pub mod component;

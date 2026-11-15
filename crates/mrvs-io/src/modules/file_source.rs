@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Context, EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, PathRole,
-    TimeRange, Unit,
+    Context, EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, PathRole, TimeRange,
 };
 use mrvs_core::signal::{Colorimetry, FieldOrder, Frame, FrameFormat, Scan};
-use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9, par_for};
-use mrvs_video::digital::{Fit, ParConvention, RateMode, Scaling};
+use mrvs_video::digital::aspect::par_for;
+use mrvs_video::digital::{ParConvention, RateMode, Scaling};
+pub(super) use mrvs_video::modules::analog::{
+    ASPECTS, aspect_of, convention_param, fit_of, pan_param, scaling_param, timing_params,
+};
+use mrvs_video::modules::analog::{convention_of, rate_of, scaling_of};
 
 use super::frame_span;
 use crate::{Input, InputOverrides};
@@ -27,31 +30,11 @@ const SOURCE_SCANS: &[EnumOption] = &[
     opt("bff", "Interlaced, bottom field first"),
 ];
 
-pub(super) const ASPECTS: &[EnumOption] =
-    &[opt("auto", "Auto"), opt("4_3", "4:3"), opt("16_9", "16:9")];
-
 pub(super) const COLORIMETRIES: &[EnumOption] = &[
     opt("auto", "Auto"),
     opt("bt601_525", "BT.601 (525 lines)"),
     opt("bt601_625", "BT.601 (625 lines)"),
     opt("bt709", "BT.709"),
-];
-
-const SCALINGS: &[EnumOption] = &[
-    opt("bicubic", "Bicubic"),
-    opt("bilinear", "Bilinear"),
-    opt("nearest", "Nearest"),
-];
-
-const CONVENTIONS: &[EnumOption] = &[
-    opt("itu", "ITU: 704 active samples (BT.601)"),
-    opt("mpeg", "MPEG/DVD: all 720 samples"),
-];
-
-const RATE_MODES: &[EnumOption] = &[
-    opt("drop_dup", "Drop or repeat frames"),
-    opt("blend", "Blend neighbouring frames"),
-    opt("pulldown", "Per field (2:3 pulldown, bob)"),
 ];
 
 pub(super) fn choice(
@@ -71,29 +54,6 @@ pub(super) fn choice(
         advanced,
         kind: ParamKind::Enum { options },
         default: ParamValue::Enum(default.into()),
-    }
-}
-
-pub(super) fn float(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    (min, max): (f64, f64),
-    default: f64,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced: false,
-        kind: ParamKind::Float {
-            min,
-            max,
-            unit: Unit::None,
-        },
-        default: ParamValue::Float(default),
     }
 }
 
@@ -143,69 +103,6 @@ pub(super) fn source_params() -> Vec<ParamSpec> {
     ]
 }
 
-pub(super) fn scaling_param() -> ParamSpec {
-    choice(
-        "scaling",
-        "Scaling",
-        "The resampling kernel. Bilinear and bicubic are widened when downscaling, so nothing \
-         aliases; nearest doesn't filter.",
-        "Scaling and aspect",
-        false,
-        SCALINGS,
-        "bicubic",
-    )
-}
-
-pub(super) fn pan_param() -> ParamSpec {
-    float(
-        "pan",
-        "Pan",
-        "Where a crop is taken: −1 left or top, 0 centre, 1 right or bottom.",
-        "Scaling and aspect",
-        (-1.0, 1.0),
-        0.0,
-    )
-}
-
-pub(super) fn convention_param() -> ParamSpec {
-    choice(
-        "par_convention",
-        "SD pixel aspect",
-        "Which part of a 720-sample SD line the aspect ratio refers to: the 704-sample active \
-         picture (BT.601, so a 4:3 picture is 704 wide) or all 720 (MPEG and DVD).",
-        "Scaling and aspect",
-        false,
-        CONVENTIONS,
-        "itu",
-    )
-}
-
-/// `rate_conversion` and `anti_flicker`.
-pub(super) fn timing_params() -> Vec<ParamSpec> {
-    vec![
-        choice(
-            "rate_conversion",
-            "Rate conversion",
-            "How frames are made at another frame rate or scan: drop or repeat whole frames, \
-             blend neighbours, or per field (2:3 pulldown for 23.976 → 59.94i; one field per \
-             frame for interlaced → progressive).",
-            "Timing",
-            false,
-            RATE_MODES,
-            "drop_dup",
-        ),
-        float(
-            "anti_flicker",
-            "Anti-flicker",
-            "Vertical filtering when fields are cut from progressive frames (0 off, 1 full), \
-             against interline twitter.",
-            "Timing",
-            (0.0, 1.0),
-            0.5,
-        ),
-    ]
-}
-
 pub(super) fn scan_of(id: &str) -> Option<Scan> {
     match id {
         "progressive" => Some(Scan::Progressive),
@@ -215,29 +112,11 @@ pub(super) fn scan_of(id: &str) -> Option<Scan> {
     }
 }
 
-pub(super) fn aspect_of(id: &str) -> Option<Rational> {
-    match id {
-        "4_3" => Some(ASPECT_4_3),
-        "16_9" => Some(ASPECT_16_9),
-        _ => None,
-    }
-}
-
 pub(super) fn colorimetry_of(id: &str) -> Option<Colorimetry> {
     match id {
         "bt601_525" => Some(Colorimetry::Bt601_525),
         "bt601_625" => Some(Colorimetry::Bt601_625),
         "bt709" => Some(Colorimetry::Bt709),
-        _ => None,
-    }
-}
-
-pub(super) fn fit_of(id: &str) -> Option<Fit> {
-    match id {
-        "pad" => Some(Fit::Pad),
-        "crop" => Some(Fit::Crop),
-        "14_9" => Some(Fit::Pad14x9),
-        "stretch" => Some(Fit::Stretch),
         _ => None,
     }
 }
@@ -264,22 +143,10 @@ impl Common {
             source_scan: scan_of(e("source_scan")),
             source_aspect: aspect_of(e("source_aspect")),
             source_colorimetry: colorimetry_of(e("source_colorimetry")),
-            scaling: match e("scaling") {
-                "nearest" => Scaling::Nearest,
-                "bilinear" => Scaling::Bilinear,
-                _ => Scaling::Bicubic,
-            },
+            scaling: scaling_of(e("scaling")),
             pan: params.f64("pan"),
-            convention: if e("par_convention") == "mpeg" {
-                ParConvention::Mpeg
-            } else {
-                ParConvention::Itu
-            },
-            rate: match e("rate_conversion") {
-                "blend" => RateMode::Blend,
-                "pulldown" => RateMode::PerField,
-                _ => RateMode::DropDup,
-            },
+            convention: convention_of(e("par_convention")),
+            rate: rate_of(e("rate_conversion")),
             anti_flicker: params.f64("anti_flicker"),
         }
     }
