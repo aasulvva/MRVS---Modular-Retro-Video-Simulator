@@ -88,7 +88,25 @@ const SYSTEMS: &[EnumOption] = &[
     opt("pal", "PAL-B/G/D/K/I"),
     opt("pal_m", "PAL-M"),
     opt("pal_n", "PAL-N"),
+    opt("pal_60", "PAL-60 (PAL at 4.43 MHz on 525 lines)"),
+    opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
+    opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
 ];
+
+/// The colour system of a `system` option id.
+pub(crate) fn system_of(id: &str) -> Option<ColorSystem> {
+    Some(match id {
+        "ntsc_m" => ColorSystem::NtscM,
+        "ntsc_j" => ColorSystem::NtscJ,
+        "pal" => ColorSystem::Pal,
+        "pal_m" => ColorSystem::PalM,
+        "pal_n" => ColorSystem::PalN,
+        "pal_60" => ColorSystem::Pal60,
+        "ntsc_443" => ColorSystem::Ntsc443,
+        "ntsc_50" => ColorSystem::Ntsc50,
+        _ => return None,
+    })
+}
 
 const SYNCS: &[EnumOption] = &[
     opt("embedded", "On CVBS / Y / all of RGB"),
@@ -529,13 +547,7 @@ pub fn analog_format(params: &Params) -> Result<AnalogFormat, ModuleError> {
         _ => SignalForm::Composite,
     };
     let (color_system, levels) = if form.is_encoded() {
-        let system = match params.enum_id("system") {
-            "ntsc_j" => ColorSystem::NtscJ,
-            "pal" => ColorSystem::Pal,
-            "pal_m" => ColorSystem::PalM,
-            "pal_n" => ColorSystem::PalN,
-            _ => ColorSystem::NtscM,
-        };
+        let system = system_of(params.enum_id("system")).unwrap_or(ColorSystem::NtscM);
         if system.line_standard() != base {
             return Err(ModuleError::Other(format!(
                 "{system:?} is a {}-line system: set `standard` to match",

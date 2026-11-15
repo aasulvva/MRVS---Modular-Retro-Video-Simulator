@@ -11,15 +11,10 @@ use mrvs_core::standards::{BurstPhase, ColorSystem};
 /// The PAL V-switch for a line counted from the start of the stream: +1 on even lines, −1 on
 /// odd ones. Always +1 for NTSC.
 pub fn v_switch(system: ColorSystem, absolute_line: u64) -> f64 {
-    match system {
-        ColorSystem::Pal | ColorSystem::PalM | ColorSystem::PalN => {
-            if absolute_line % 2 == 0 {
-                1.0
-            } else {
-                -1.0
-            }
-        }
-        _ => 1.0,
+    if system.is_pal() && absolute_line % 2 == 1 {
+        -1.0
+    } else {
+        1.0
     }
 }
 
