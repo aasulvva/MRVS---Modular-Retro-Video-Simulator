@@ -432,6 +432,31 @@ impl Frame {
         &self.planes
     }
 
+    /// All three planes, for processing them together.
+    pub fn planes_mut(&mut self) -> &mut [Plane; 3] {
+        &mut self.planes
+    }
+
+    /// The same samples under another format with the same plane sizes (a relabel: colorimetry,
+    /// PAR, bit depth, siting and so on).
+    pub fn with_format(self, format: FrameFormat) -> Result<Self, CoreError> {
+        format.validate()?;
+        for (i, plane) in self.planes.iter().enumerate() {
+            if (plane.width, plane.height) != format.plane_dims(i) {
+                return Err(invalid(format!(
+                    "plane {i} is {}×{}, the format needs {:?}",
+                    plane.width,
+                    plane.height,
+                    format.plane_dims(i)
+                )));
+            }
+        }
+        Ok(Frame {
+            format,
+            planes: self.planes,
+        })
+    }
+
     /// A view of one field (every other row of each plane).
     pub fn field(&self, parity: Parity) -> FieldView<'_> {
         FieldView {

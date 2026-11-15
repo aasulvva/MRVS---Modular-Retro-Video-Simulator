@@ -638,6 +638,7 @@ dependencies = [
  "mrvs-core",
  "mrvs-dsp",
  "mrvs-measure",
+ "rayon",
 ]
 
 [[package]]

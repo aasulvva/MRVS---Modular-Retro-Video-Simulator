@@ -5,6 +5,8 @@
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 //!
 //! - [`colour`]: R'G'B' ↔ Y'PbPr, U/V and I/Q.
+//! - [`digital`]: `[DIGITAL]` conversion: chroma, scaling, colorimetry, aspect, frame rate and
+//!   interlacing.
 //! - [`raster`]: SD sync, blanking and burst timing; 0H is sample 0 of every line.
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
@@ -12,6 +14,7 @@
 //! - [`modules`]: the `input.test_pattern` and `input.analog_test_pattern` source modules.
 
 pub mod colour;
+pub mod digital;
 pub mod encode;
 pub mod generate;
 pub mod modules;

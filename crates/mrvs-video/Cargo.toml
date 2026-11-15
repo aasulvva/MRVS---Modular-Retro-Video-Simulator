@@ -12,6 +12,7 @@ publish = false
 mrvs-core.workspace = true
 mrvs-dsp.workspace = true
 libm.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 mrvs-dsp.workspace = true
