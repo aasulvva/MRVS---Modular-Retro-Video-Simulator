@@ -12,7 +12,7 @@ use mrvs_core::signal::{
 };
 use mrvs_core::{CoreError, Rational};
 
-use super::aspect::{Fit, Geometry, ParConvention, Placement, place};
+use super::aspect::{Fit, Geometry, ParConvention, Placement, Rect, nominal, place, place_in};
 use super::chroma::{Decimator, Upsampler};
 use super::kernel::Scaling;
 use super::matrix;
@@ -40,6 +40,9 @@ pub struct Spec {
     pub rate: RateMode,
     /// Anti-flicker strength, 0–1.
     pub anti_flicker: f64,
+    /// The target's nominal picture, in target pixels, when it isn't the one `convention`
+    /// gives (an analog line's picture, say). `None` follows the convention.
+    pub target_picture: Option<Rect>,
 }
 
 impl Spec {
@@ -62,6 +65,7 @@ impl Spec {
             scaling: Scaling::Bicubic,
             rate: RateMode::DropDup,
             anti_flicker: 0.0,
+            target_picture: None,
         }
     }
 }
@@ -142,7 +146,17 @@ impl Converter {
                 par: output.par,
             },
         );
-        let placement = place(src_geo, dst_geo, spec.convention, spec.fit, spec.pan);
+        let placement = match spec.target_picture {
+            None => place(src_geo, dst_geo, spec.convention, spec.fit, spec.pan),
+            Some(picture) => place_in(
+                src_geo,
+                nominal(source.width, source.height, spec.convention),
+                dst_geo,
+                picture,
+                spec.fit,
+                spec.pan,
+            ),
+        };
         let same_samples = timing.is_identity()
             && placement.is_identity(src_geo, dst_geo)
             && !matrix::needs_conversion(

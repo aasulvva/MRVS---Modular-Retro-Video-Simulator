@@ -618,6 +618,7 @@ impl Settings {
             scaling: self.scaling,
             rate: self.rate,
             anti_flicker: self.anti_flicker,
+            target_picture: None,
         })
     }
 }
