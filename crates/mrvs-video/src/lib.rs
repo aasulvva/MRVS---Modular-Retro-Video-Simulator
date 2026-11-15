@@ -7,6 +7,8 @@
 //! - [`colour`]: R'G'B' ↔ Y'PbPr, U/V and I/Q.
 //! - [`composite`]: the composite and S-Video encoder (from component), and the errors of a
 //!   composite or S-Video link.
+//! - [`component`]: YPbPr ↔ RGB conversion, component levels and sync, and a component
+//!   link's errors (bandwidth, skew, gain, cable loss, noise).
 //! - [`decode`]: the composite and S-Video decoder (to YPbPr) and the Y/C separator.
 //! - [`analog_out`]: `[DIGITAL]` frames to component `[ANALOG]` fields, pure analog or through a
 //!   DAC.
@@ -20,6 +22,7 @@
 
 pub mod analog_out;
 pub mod colour;
+pub mod component;
 pub mod composite;
 pub mod decode;
 pub mod digital;
