@@ -28,8 +28,9 @@ crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
-                 sync generator, the ideal encoder, test patterns and their source modules; composite, S-Video
-                 and component encoders and decoders, SECAM, RF (#11–#16)
+                 and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
+                 encoder, test patterns and their source modules; composite, S-Video and component encoders and
+                 decoders, SECAM, RF (#11–#16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -135,7 +136,7 @@ block, TS packet or DVD sector), before decoding.
 ### Test patterns (`mrvs-video`)
 - **One definition, two generators.** Each pattern is a continuous function of time (µs from the start of active video) and of the active row. Horizontal positions are fractions of the active line and frequencies are absolute, so a 2 MHz packet is 2 MHz whether the pattern is drawn on 720 digital samples or on the analog active line.
   - `render_frame` samples a pattern on a `[DIGITAL]` raster (480i to 1080p).
-  - `render_field` samples it into a complete `[ANALOG]` field, with sync and burst from the SD raster generator, at N × 13.5 MHz.
+  - `render_field` samples it into a complete `[ANALOG]` field, with sync and burst from the raster generator (`raster`), at N × 13.5 MHz.
   - Measurements read the same `Geometry`, so they know where every packet, pulse and step is.
 - **Patterns:** SMPTE (EG 1) and EBU 75% bars; luma and chroma multiburst (525: 0.5, 1.25, 2.0, 3.0, 3.58, 4.2 MHz; 625: 0.5, 1.0, 2.0, 3.0, 4.0, 4.8 MHz); luma and chroma sweeps; pulse and bar (2T pulse, 12.5T/20T modulated pulse, bar); staircase, optionally modulated; ramp; zone plate; flat field; moving edges for comb-filter tests.
 - **Band-limited by construction:** edges are sin² steps with stated rise times (2T bars: 250 ns at 525, 200 ns at 625), and packets have sin² envelopes, so nothing aliases at 13.5 MHz.
@@ -143,8 +144,54 @@ block, TS packet or DVD sector), before decoding.
 - **Simplifications:**
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
-  - SECAM (#15), RF (#16) and HD analog (#13) aren't generated yet, and the source modules refuse them with a pointer to the issue.
+  - SECAM (#15) and RF (#16) aren't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through a DAC (#14). The source modules refuse them with a pointer to the issue.
 - **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green or separate sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
+
+### HD analog raster (`mrvs_video::raster`)
+`Raster` describes every line of a field: its sync, blanking and which picture row it carries. SD follows BT.470 and
+BT.1700; HD follows SMPTE ST 274 (1080) and ST 296 (720). `write_sync` writes the sync of a field for both the test
+patterns and the analog output.
+- **Timing** is counted in T, one period of the HD clock (74.25 MHz, 148.5 for 1080p50/60, /1.001 for the 59.94
+  family). 0H is the zero crossing of the tri-level pulse: 44 T (1080) or 40 T (720) at −300 mV, then as long at
+  +300 mV. Active video starts 192 T (1080) or 260 T (720) after 0H. Edges are sin² steps about 4 T long.
+- **`sync()` is signed:** +1 at the sync tip, −1 on the positive half of a tri-level pulse.
+- **Vertical interval:** broad pulses are tri-level pulses whose negative part runs 132–2112 T (1080p), 260–1540 T
+  (720p) or 132–1012 T in each half line (1080i), followed by the positive half.
+  - 1080p and 720p: lines 1–5 are broad.
+  - 1080i: lines 1–5 and 564–567 are broad in both halves, line 563 in its second half and line 568 in its first.
+    These lines and line 6 also carry a midline tri-level pulse.
+  - Active lines: 1080i 21–560 (even rows) and 584–1123 (odd rows), 1080p 42–1121, 720p 26–745.
+- **Tri-level sync is on all three components** (ST 274 §11.7) when it is embedded; sync on green and separate sync
+  work as on SD.
+- The timing was checked against the text of ST 274-2008 and ST 296-2001.
+
+### Analog output (`mrvs_video::analog_out`)
+`AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source uses
+it, and so will the DAC module (#14).
+- **Picture raster.** Frames first go through `digital::Converter` to a picture whose rows are the analog raster's
+  active rows, at the raster's frame rate and scan, matrixed to BT.601 (SD) or BT.709 (HD), 4:4:4.
+  - **Pure analog:** the picture is sampled on the analog grid itself, `active × m` samples wide (720 × m on SD,
+    1920 or 1280 × m on HD), so column x is line sample `zero_h_to_active·m + x` and nothing is resampled again.
+    The 4:3 nominal picture is the ITU 704 × m samples (52.148 µs) on SD and the whole width on HD;
+    `Spec::target_picture` tells the converter where it is, and the fit (pad, crop, 14:9, stretch) works on it as in
+    #9.
+  - **DAC:** the picture is the DAC's width × height, with the height centred in the active rows. By default the
+    source is stretched onto all of it; an explicit fit uses the physical nominal picture (52.148 µs × the dot clock
+    wide, every active row high), which can be larger than the DAC's frame.
+- **Filters** (`filter::Lowpass`): continuous-time low-passes set by their −3 dB frequency, Gaussian or a raised
+  cosine with 15% roll-off. They are sampled as an FIR for pure analog rows, and integrated into a tabulated step
+  response (4096 intervals) for the DAC. A bandwidth above a quarter of the sample rate is refused, which keeps the
+  Gaussian's response at Nyquist negligible.
+- **Step-synthesised DAC:** the held staircase is filtered exactly. The output at time t is Σₖ Δpₖ·S(t − tₖ), with S
+  the step response and Δpₖ the step at pixel edge tₖ, so any dot clock works at any sample rate without the hold
+  aliasing. The picture is centred on the nominal picture's centre, plus an offset. Non-idealities happen in the
+  digital domain: codes are quantised to `bits` over black…white, a reference error scales every level, and a glitch
+  impulse (the filter's impulse response, scaled by the bits toggled) is added at each code change.
+- Then each line is gated by the blanking (sin² edges), scaled to 700 mV (Y, R, G, B) or ±350 mV (Pb, Pr), and gets
+  its sync. Lines are rendered in parallel with `rayon`; a checksum test in `mrvs-video/tests/analog_out.rs` locks
+  the output.
+- SMPTE 274M doesn't recommend an analog interface below 30 Hz frame rates (1080p23.976/25/29.97). MRVS offers them
+  anyway, at the 1080p timing.
 
 ### Digital conversion (`mrvs_video::digital`)
 `Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and
@@ -205,6 +252,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (#12).
 - **Harness** (`harness`):
   - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
+  - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files).
   - `measure_response` and `assert_response(registry, &ResponseTest { stage, source, stimulus, channel, expected, tolerance_db })` check a luma or chroma response at given frequencies. On failure, `assert_response` panics with a measured-vs-expected table.
   - The `test.capture` sink is registered only by `register_test_modules` (or `test_registry`), so it never appears in user registries.
 - **Golden snapshots** (`golden`):
@@ -240,6 +288,8 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
     | MPG, MPEG-TS | MP2 |
 - **Modules** (`mrvs_io::modules`):
   - `input.digital_video` (the Digital Video Source, SPEC §2.1) decodes a file and converts it with `mrvs_video::digital::Converter`: a raster preset or custom size and rate, the colour model and subsampling, colorimetry, aspect fitting and the rate-conversion mode. Advanced parameters override what the file says about its scan, aspect and colorimetry. Every parameter defaults to `source`/pass-through, so pipeline files saved before #9 behave the same; the raster presets set 4:4:4.
+  - `input.analog_video` (the Analog Video Source, SPEC §2.1) decodes a file and renders it with `mrvs_video::analog_out::AnalogRenderer`: raster, sample rate, YPbPr or RGB, sync placement, pure analog or DAC (dot-clock presets and non-idealities), bandwidths and filter shape, aspect and fit. Its units are fields (whole frames on 240p/288p/progressive HD).
+  - The two file sources share their file parameters, scaling and timing options and their range-checked frame reader (`file_source`).
   - `output.video_file` encodes with a preset (lossless x264, ProRes 422 HQ, x264 CRF 16, x264 web, x265 Main 10). It is a minimal first version; #23 extends it and must keep existing pipeline files behaving the same.
   - The source's `expected_units` counts output frames at the output rate, so a render range with rate conversion keeps the running time and `AudioMode::Copy` stays in sync.
   - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.

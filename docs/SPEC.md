@@ -55,10 +55,35 @@ Any video file FFmpeg can decode is a valid input.
 | 1920×1080 | 23.976p, 25p, 29.97p, 50i, 50p, 59.94i, 59.94p |
 
 **Analog Video Source → `[ANALOG]`** (YPbPr or RGB)
-- Uses the same presets as the digital source, plus 240p and 288p.
+- Outputs a complete signal: active video, blanking and sync, field by field.
+- Rasters: 480i (525/59.94), 576i (625/50), 240p and 288p (262 and 312 lines by default; 250–270 and 300–320 can be
+  set), 720p50/59.94, 1080i50/59.94 and 1080p23.976/25/29.97/50/59.94. 480p and 576p aren't offered yet. There is one
+  preset per raster, plus 240p and 288p console presets (RGB, DAC, 320 pixels at 6.71 MHz).
+- Sync is embedded (bi-level on SD, tri-level on HD), on green (RGB only), or on a separate channel. HD tri-level sync
+  is on all three components, as SMPTE 274M/296M specify.
+- The sample rate is a multiple of 13.5 MHz (SD) or the HD clock: ×4 for SD (54 MHz) and ×2 for HD by default.
+  A bandwidth needs a sample rate of at least four times its value; a higher one is refused with that advice.
 - There is no fixed horizontal pixel count. Horizontal detail is set in one of two ways:
-  - **Pure analog:** set the bandwidth in MHz per channel (Y/Pb/Pr or R/G/B), as if the source had never been digital.
-  - **DAC:** set a digital resolution, a pixel-clock multiplier and the analog bandwidth, as a game console would output it. With enough bandwidth the individual pixels stay visible.
+  - **Pure analog:** set the bandwidth in MHz per channel (Y/Pb/Pr or R/G/B), as if the source had never been
+    digital. The defaults are 5.5 MHz luma and 2.75 MHz colour difference on SD; 30 and 15 MHz on HD (60 and 30 for
+    1080p50/60). R, G and B each get the luma figure.
+  - **DAC:** set a digital width and a dot clock in MHz, as a game console or computer would output it. Each pixel is
+    held for one dot period and then filtered at the analog bandwidth, so with enough bandwidth the individual pixels
+    stay visible. The dot-clock presets are 256 px at 5.37 MHz, 320 at 6.71, 384 at 8.0, 512 at 10.74, 640 at 12.27
+    (square pixels on 525), 720 at 13.5, and the HD raster's own width and clock; or a custom width and clock. The
+    picture height (default: every active line) is centred in the active lines, and the picture can be moved
+    sideways. A picture a little wider than the active line is cut off by blanking, as real encoders did; one longer
+    than the line minus its sync is refused.
+  - The filter is Gaussian (no ringing) or sharp (a steep reconstruction filter that rings on edges).
+- **DAC non-idealities** (optional): quantisation to a number of bits, a level (reference) error, and glitch impulses
+  at code transitions that grow with the number of bits that toggle.
+- **Aspect:** the picture is 4:3 or 16:9 on SD (16:9 is anamorphic) and always 16:9 on HD. In pure analog mode a 4:3
+  picture covers the ITU 52.148 µs on SD and the whole active line on HD. A source with another shape is padded,
+  cropped (with a pan), fitted at 14:9 or stretched, as in the digital source. In DAC mode the source fills the DAC's
+  pixels by default (1:1 when the sizes match); a fit option places it on the nominal picture instead.
+- The source file's scan, aspect and colorimetry can be overridden, and the scaling, rate conversion and anti-flicker
+  options are the digital source's. The picture is matrixed to BT.601 on SD and BT.709 on HD.
+- The aspect isn't flagged in the signal yet (WSS/CGMS waits for the VBI generator, #56).
 
 ### 2.2 Signal modules
 
