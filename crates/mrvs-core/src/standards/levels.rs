@@ -15,7 +15,7 @@ pub struct Levels {
     pub black_v: f64,
     /// Nominal (100%) white.
     pub white_v: f64,
-    /// Volts per IRE unit: 1/140 V for 525-line systems, 7 mV (1% of 700 mV) for 625-line.
+    /// Volts per IRE unit: 1/140 V for NTSC levels (and PAL-M's), 7 mV (1% of 700 mV) for PAL's.
     pub ire_v: f64,
     /// Peak chroma excursion of a component colour-difference channel (0 for composite levels).
     pub chroma_peak_v: f64,
@@ -25,7 +25,13 @@ impl Levels {
     /// Composite / S-Video levels of a colour system.
     pub const fn for_system(system: ColorSystem) -> Self {
         match system {
-            ColorSystem::NtscM | ColorSystem::NtscJ | ColorSystem::PalM => {
+            // The hybrids take the levels of the encoder they come from: PAL-60 PAL's, NTSC-4.43
+            // and NTSC-50 NTSC-M's.
+            ColorSystem::NtscM
+            | ColorSystem::NtscJ
+            | ColorSystem::PalM
+            | ColorSystem::Ntsc443
+            | ColorSystem::Ntsc50 => {
                 let ire = 1.0 / 140.0;
                 Levels {
                     sync_tip_v: -40.0 * ire,
@@ -36,14 +42,16 @@ impl Levels {
                     chroma_peak_v: 0.0,
                 }
             }
-            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam => Levels {
-                sync_tip_v: -0.3,
-                blanking_v: 0.0,
-                black_v: 0.0,
-                white_v: 0.7,
-                ire_v: 0.007,
-                chroma_peak_v: 0.0,
-            },
+            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam | ColorSystem::Pal60 => {
+                Levels {
+                    sync_tip_v: -0.3,
+                    blanking_v: 0.0,
+                    black_v: 0.0,
+                    white_v: 0.7,
+                    ire_v: 0.007,
+                    chroma_peak_v: 0.0,
+                }
+            }
         }
     }
 

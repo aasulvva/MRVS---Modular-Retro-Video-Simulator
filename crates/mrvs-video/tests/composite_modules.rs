@@ -1,0 +1,166 @@
+//! `signal.composite` and `signal.svideo` in a pipeline: pattern source → module → capture.
+
+use mrvs_core::module::{ParamValue, Registry};
+use mrvs_core::signal::{AnalogFormat, SignalForm, SignalFormat};
+use mrvs_core::standards::{ColorSystem, HdRate, LineStandard, SampleRate};
+use mrvs_measure::harness::{Source, Stage, capture};
+use mrvs_measure::measure::bar_vectors;
+use mrvs_measure::test_registry;
+use mrvs_video::generate::render_field;
+use mrvs_video::pattern::Pattern;
+
+fn e(id: &str) -> ParamValue {
+    ParamValue::Enum(id.into())
+}
+
+#[test]
+fn encodes_component_patterns() {
+    let r = test_registry();
+    for (source, module, form, system, bars, pattern) in [
+        (
+            Source::YPBPR_525,
+            "signal.composite",
+            SignalForm::Composite,
+            ColorSystem::NtscM,
+            7,
+            Pattern::SmpteBars,
+        ),
+        (
+            Source::YPBPR_625,
+            "signal.svideo",
+            SignalForm::SVideo,
+            ColorSystem::Pal,
+            8,
+            Pattern::EbuBars,
+        ),
+    ] {
+        let pattern_id = if bars == 7 { "smpte_bars" } else { "ebu_bars" };
+        let stage = Stage {
+            module,
+            preset: None,
+            params: &[],
+        };
+        let got = capture(&r, source, &[("pattern", e(pattern_id))], Some(&stage));
+        let fields = got.fields();
+        assert_eq!(fields.len(), 1);
+        let f = fields[0];
+        assert_eq!(
+            (f.format().form, f.format().color_system),
+            (form, Some(system))
+        );
+        // Against the ideal encoder, on the luma/composite channel's luma and on chroma.
+        let ideal = AnalogFormat {
+            form,
+            ..AnalogFormat::composite(system, 4)
+        };
+        let reference = render_field(&pattern, &ideal, 0).unwrap();
+        let n = 100;
+        if form == SignalForm::Composite {
+            let (a, b) = (
+                bar_vectors(&got.geometry, f, n, bars),
+                bar_vectors(&got.geometry, &reference, n, bars),
+            );
+            for (k, (a, b)) in a.iter().zip(&b).enumerate() {
+                assert!((a.amplitude() - b.amplitude()).abs() < 0.01, "bar {k}");
+                assert!((a.luma - b.luma).abs() < 0.01, "bar {k}");
+            }
+        } else {
+            // S-Video: luma on Y, chroma on C.
+            assert!(f.line(1, n).iter().any(|v| v.abs() > 0.1));
+            assert!(f.line(0, n).iter().any(|v| *v < -0.25), "Y carries sync");
+        }
+    }
+}
+
+/// Instantiates `module` with `preset` and `params` and configures it for `input`.
+fn configure(
+    r: &Registry,
+    module: &str,
+    preset: Option<&str>,
+    params: &[(&str, ParamValue)],
+    input: AnalogFormat,
+) -> Result<SignalFormat, String> {
+    let p = r
+        .params_for(module, preset, params)
+        .map_err(|e| e.to_string())?;
+    let mut m = r.instantiate(module, &p).map_err(|e| e.to_string())?;
+    let out = m
+        .configure(&[SignalFormat::Analog(input)])
+        .map_err(|e| e.to_string())?;
+    Ok(out[0].clone())
+}
+
+#[test]
+fn presets_and_refusals() {
+    let r = test_registry();
+    let ypbpr = |standard| AnalogFormat::component(standard, SignalForm::YPbPr, 4);
+    let (sd525, sd625) = (ypbpr(LineStandard::Sd525), ypbpr(LineStandard::Sd625));
+    for module in ["signal.composite", "signal.svideo"] {
+        for preset in &r.get(module).unwrap().presets {
+            let input = if preset.id == "broadcast_pal" {
+                sd625
+            } else {
+                sd525
+            };
+            configure(&r, module, Some(preset.id), &[], input)
+                .unwrap_or_else(|err| panic!("{module} {}: {err}", preset.id));
+        }
+        // I/Q is NTSC only.
+        assert!(configure(&r, module, Some("broadcast_ntsc"), &[], sd625).is_err());
+        // Hybrids on their raster.
+        let out = configure(&r, module, None, &[("system", e("pal_60"))], sd525).unwrap();
+        let SignalFormat::Analog(out) = out else {
+            panic!()
+        };
+        assert_eq!(out.color_system, Some(ColorSystem::Pal60));
+        assert!(configure(&r, module, None, &[("system", e("ntsc_50"))], sd525).is_err());
+        // HD and a 13.5 MHz sample rate are refused.
+        let hd = LineStandard::Hd1080 {
+            rate: HdRate::R25,
+            scan: mrvs_core::standards::HdScan::Interlaced,
+        };
+        let hd_fmt = AnalogFormat {
+            sample_rate: SampleRate::for_standard(hd, 2),
+            ..AnalogFormat::component(hd, SignalForm::YPbPr, 2)
+        };
+        assert!(configure(&r, module, None, &[], hd_fmt).is_err());
+        let slow = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 1);
+        assert!(configure(&r, module, None, &[], slow).is_err());
+    }
+    // Composite in: composite out (errors) is fine; S-Video out needs #12.
+    let cvbs = AnalogFormat::composite(ColorSystem::Pal, 4);
+    assert!(configure(&r, "signal.composite", None, &[], cvbs).is_ok());
+    let err = configure(&r, "signal.svideo", None, &[], cvbs).unwrap_err();
+    assert!(err.contains("#12"), "{err}");
+    // An encoded input keeps its system.
+    let err = configure(
+        &r,
+        "signal.composite",
+        None,
+        &[("system", e("pal_n"))],
+        cvbs,
+    )
+    .unwrap_err();
+    assert!(err.contains("already"), "{err}");
+    // SECAM waits for #15.
+    let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
+    assert!(configure(&r, "signal.composite", None, &[], secam).is_err());
+}
+
+#[test]
+fn composite_passes_through_untouched() {
+    let r = test_registry();
+    let stage = Stage {
+        module: "signal.composite",
+        preset: None,
+        params: &[],
+    };
+    let got = capture(&r, Source::PAL, &[("pattern", e("ebu_bars"))], Some(&stage));
+    let reference = render_field(
+        &Pattern::EbuBars,
+        &AnalogFormat::composite(ColorSystem::Pal, 4),
+        0,
+    )
+    .unwrap();
+    assert_eq!(got.fields()[0], &reference);
+}

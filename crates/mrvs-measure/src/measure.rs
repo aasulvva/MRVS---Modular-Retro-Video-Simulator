@@ -10,10 +10,10 @@
 
 use std::f64::consts::TAU;
 
-use mrvs_core::signal::AnalogField;
+use mrvs_core::signal::{AnalogField, SignalForm};
 use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::fir::Fir;
-use mrvs_video::encode::v_switch;
+use mrvs_video::encode::{burst_angle_deg, v_switch};
 use mrvs_video::pattern::{Channel, Geometry, Pattern};
 use mrvs_video::raster::Raster;
 use realfft::RealFftPlanner;
@@ -406,6 +406,40 @@ fn demodulate_line(
         u,
         v: v * v_switch(system, abs),
     }
+}
+
+/// SC/H: the phase, in degrees in (−180, 180], of the +U reference subcarrier (the burst turned
+/// back by its nominal angle: 180°, or PAL's ±135°) at 0H of line `n`. Both come from the
+/// waveform: 0H is the line's measured sync edge (as [`zero_h`]) and the burst is fitted at fsc
+/// on a time axis starting there, so the subcarrier phase table isn't used. `None` if the line
+/// has no burst or no sync edge.
+///
+/// SMPTE 170M's zero SC/H puts a zero crossing of the burst-locked sine wave at 0H: this is 0°
+/// or 180°, alternating line by line, and 180° on line 10 of colour field I. EBU D 23 puts the
+/// +U reference at 0° on line 1 of PAL field 1 (extrapolate with the cycles per line).
+pub fn sch_phase(field: &AnalogField, n: u32) -> Option<f64> {
+    let system = field.format().color_system?;
+    let spec = system.burst()?;
+    let raster = Raster::new(*field.format()).expect("a field's format is valid");
+    let fim = field.field_in_frame();
+    if !raster.has_hsync(raster.frame_line(fim, n)) {
+        return None;
+    }
+    let (_, edge) = zero_h(field).into_iter().find(|(m, _)| *m == n)?;
+    // zero_h reports true time (with the line's timing offset); the samples are on the grid.
+    let edge = edge - f64::from(field.timing_offsets()[n as usize]);
+    let ch = usize::from(field.format().form == SignalForm::SVideo);
+    let fs = raster.fs_mhz();
+    let fsc = system.fsc().to_f64() / 1e6;
+    let line = field.line(ch, n);
+    // The flat part of the burst.
+    let from = ((spec.start_us + 0.4) * fs) as usize;
+    let to = ((spec.start_us + spec.cycles / fsc - 0.4) * fs) as usize;
+    let [_, b, c] =
+        fit_quadrature((from..to).map(|i| (fsc * (i as f64 - edge) / fs, f64::from(line[i]))));
+    let angle = burst_angle_deg(system, field.absolute_line(n))?;
+    let deg = (libm::atan2(c, b).to_degrees() - angle).rem_euclid(360.0);
+    Some(if deg > 180.0 { deg - 360.0 } else { deg })
 }
 
 /// The vectors of the seven SMPTE (or the first seven EBU) bars on line `n`, each over the

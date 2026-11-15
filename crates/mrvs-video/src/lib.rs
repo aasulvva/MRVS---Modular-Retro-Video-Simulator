@@ -1,10 +1,12 @@
 //! Colour maths (BT.601/709) and analog video encoders and decoders: composite, S-Video,
-//! component, SECAM and RF. So far: the SD raster and sync generator, the ideal composite
-//! encoder and the test patterns.
+//! component, SECAM and RF. So far: the SD and HD raster and sync generator, the ideal and the
+//! realistic composite encoders, analog component output and the test patterns.
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 //!
 //! - [`colour`]: R'G'B' ↔ Y'PbPr, U/V and I/Q.
+//! - [`composite`]: the composite and S-Video encoder (from component), and the errors of a
+//!   composite or S-Video link.
 //! - [`analog_out`]: `[DIGITAL]` frames to component `[ANALOG]` fields, pure analog or through a
 //!   DAC.
 //! - [`digital`]: `[DIGITAL]` conversion: chroma, scaling, colorimetry, aspect, frame rate and
@@ -17,6 +19,7 @@
 
 pub mod analog_out;
 pub mod colour;
+pub mod composite;
 pub mod digital;
 pub mod encode;
 pub mod generate;

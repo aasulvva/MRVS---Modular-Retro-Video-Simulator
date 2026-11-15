@@ -27,7 +27,9 @@ Modules connect through typed ports. A connection between incompatible ports is 
 **Line standards:** 525/59.94 and 625/50 interlaced, 240p and 288p ("15 kHz progressive", as used by game
 consoles), and 720p and 1080i/p HD for component and digital paths only.
 
-**Colour systems:** NTSC-M, NTSC-J (no setup), PAL-B/G/I/D/K, PAL-M, PAL-N and SECAM.
+**Colour systems:** NTSC-M, NTSC-J (no setup), PAL-B/G/I/D/K, PAL-M, PAL-N and SECAM. Also the non-standard hybrids
+that multi-standard VCRs, DVD players and game consoles produced: PAL-60 (PAL colour at 4.43 MHz on 525/59.94),
+NTSC-4.43 (NTSC colour at 4.43 MHz on 525/59.94) and NTSC-50 (NTSC colour at 3.58 MHz on 625/50).
 
 ## 2. Modules
 
@@ -94,6 +96,24 @@ Any video file FFmpeg can decode is a valid input.
 | S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
 | YPbPr | — | SD and HD | Bandwidth per channel, noise, levels |
 | RGB | — | SD and HD | Bandwidth per channel, noise, levels, sync type (composite, sync-on-green or separate) |
+
+**Composite and S-Video** (`[ANALOG]` → `[ANALOG]`)
+- A YPbPr or RGB input is **encoded** as real encoders did it:
+  - U/V filtered equiband (1.3 MHz by default), or NTSC's I and Q at 1.3 and 0.5 MHz;
+  - quadrature modulation on the exact, continuous subcarrier;
+  - PAL's line-by-line V switch and ±135° swinging burst, NTSC's 180° burst;
+  - 7.5 IRE setup on NTSC-M and PAL-M (switchable);
+  - an optional luma low-pass, and an optional notch at the subcarrier before chroma is added (cheap encoders rarely
+    notched).
+- A composite or S-Video input gets the **link errors** only, as a proc amp or a long cable would. S-Video can be
+  summed into composite. Splitting composite into S-Video needs the Y/C separator (#12).
+- **Errors:** video level, black level, chroma level, chroma phase (hue on NTSC; on PAL a saturation loss, or
+  Hanover bars on a simple decoder), chroma/luma delay (colour bleeding to one side of edges; the hue stays), burst
+  level, sync level and noise (unweighted SNR in the video band).
+- **Presets:** consumer (equiband 1.3 MHz), NTSC broadcast (I/Q, 4.2 MHz luma, notch), PAL broadcast (5.0 MHz luma,
+  notch) and budget (0.6 MHz chroma, 3 MHz luma).
+- The sample rate is kept from the input. It must be at least four times the top of the chroma band (×2, 27 MHz, is
+  enough). SECAM comes with #15.
 
 **Converters**
 - **A2A** (`[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder or decoder box: decoding uses the same decoder options as the ADC.

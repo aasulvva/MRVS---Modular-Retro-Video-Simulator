@@ -1,6 +1,14 @@
 //! Colour systems: subcarriers, burst and the exact subcarrier phase.
 //!
 //! Sources: ITU-R BT.470 / BT.1700, SMPTE 170M.
+//!
+//! The phase origin is the +U reference subcarrier at phase 0 at 0H of line 1 of field 1
+//! (absolute line 0). That is SMPTE 170M's colour field I (the burst's first zero crossing on
+//! line 10 is positive-going, SC/H 0°) and EBU D 23 / BT.1700's PAL field 1 of 8.
+//!
+//! PAL-60, NTSC-4.43 and NTSC-50 are not standards: they are the hybrids multi-standard VCRs,
+//! DVD players and game consoles produced, built from their parent systems' parts. They have no
+//! defined SC/H or short colour-field sequence.
 
 use super::line::LineStandard;
 use crate::Rational;
@@ -23,6 +31,14 @@ pub enum ColorSystem {
     PalN,
     /// SECAM (FM colour difference subcarriers, line-sequential).
     Secam,
+    /// PAL-60: PAL colour at 4.43 MHz on 525/59.94 (PAL consoles' 60 Hz mode, multi-standard
+    /// VCRs and DVD players playing NTSC material on PAL TVs). Non-standard.
+    Pal60,
+    /// NTSC-4.43: NTSC colour at 4.43 MHz on 525/59.94 (multi-standard VCRs playing NTSC tapes
+    /// on PAL TVs). Non-standard.
+    Ntsc443,
+    /// NTSC-50: NTSC colour at 3.58 MHz on 625/50. Rare and non-standard.
+    Ntsc50,
 }
 
 /// How a colour system carries chroma.
@@ -60,8 +76,14 @@ impl ColorSystem {
     /// The interlaced line standard this system is defined for.
     pub const fn line_standard(self) -> LineStandard {
         match self {
-            ColorSystem::NtscM | ColorSystem::NtscJ | ColorSystem::PalM => LineStandard::Sd525,
-            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam => LineStandard::Sd625,
+            ColorSystem::NtscM
+            | ColorSystem::NtscJ
+            | ColorSystem::PalM
+            | ColorSystem::Pal60
+            | ColorSystem::Ntsc443 => LineStandard::Sd525,
+            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam | ColorSystem::Ntsc50 => {
+                LineStandard::Sd625
+            }
         }
     }
 
@@ -82,7 +104,26 @@ impl ColorSystem {
 
     /// Whether black sits 7.5 IRE above blanking.
     pub const fn has_setup(self) -> bool {
-        matches!(self, ColorSystem::NtscM | ColorSystem::PalM)
+        matches!(
+            self,
+            ColorSystem::NtscM | ColorSystem::PalM | ColorSystem::Ntsc443 | ColorSystem::Ntsc50
+        )
+    }
+
+    /// Whether chroma is PAL-encoded (V switched on alternate lines, swinging burst).
+    pub const fn is_pal(self) -> bool {
+        matches!(
+            self,
+            ColorSystem::Pal | ColorSystem::PalM | ColorSystem::PalN | ColorSystem::Pal60
+        )
+    }
+
+    /// Whether this is one of the non-standard hybrids (PAL-60, NTSC-4.43, NTSC-50).
+    pub const fn is_hybrid(self) -> bool {
+        matches!(
+            self,
+            ColorSystem::Pal60 | ColorSystem::Ntsc443 | ColorSystem::Ntsc50
+        )
     }
 
     pub const fn subcarrier(self) -> Subcarrier {
@@ -95,6 +136,10 @@ impl ColorSystem {
             ColorSystem::PalM => (909, 4),
             // 229.25 + 1/625 = 573129/2500
             ColorSystem::PalN => (573_129, 2500),
+            // 4 433 618.75 Hz on 525 lines: 4 433 618.75 × 286 / 4.5 MHz = 101441197/360000
+            ColorSystem::Pal60 | ColorSystem::Ntsc443 => (101_441_197, 360_000),
+            // 315/88 MHz on 625 lines: 315 MHz / (88 × 15 625 Hz) = 2520/11
+            ColorSystem::Ntsc50 => (2520, 11),
             // 272 fH = 4.250 MHz, 282 fH = 4.40625 MHz
             ColorSystem::Secam => {
                 return Subcarrier::SecamFm {
@@ -175,8 +220,7 @@ impl ColorSystem {
                     swing: 45.0,
                 },
             }),
-            // PAL-M / PAL-N: 9 cycles at 3.58 MHz; start time approximate (taken from the
-            // line standard's NTSC / PAL value).
+            // BT.1700 525 PAL: 5.3 µs, 9 cycles.
             ColorSystem::PalM => Some(BurstSpec {
                 start_us: 5.3,
                 cycles: 9.0,
@@ -186,6 +230,7 @@ impl ColorSystem {
                     swing: 45.0,
                 },
             }),
+            // BT.1700 Argentina 625 PAL: 5.6 µs, 9 cycles.
             ColorSystem::PalN => Some(BurstSpec {
                 start_us: 5.6,
                 cycles: 9.0,
@@ -194,6 +239,28 @@ impl ColorSystem {
                     base: 180.0,
                     swing: 45.0,
                 },
+            }),
+            // The hybrids: the raster's burst start, the encoding's burst length and level.
+            ColorSystem::Pal60 => Some(BurstSpec {
+                start_us: 5.3,
+                cycles: 10.0,
+                amplitude_pp_v: 0.3,
+                phase: BurstPhase::Swinging {
+                    base: 180.0,
+                    swing: 45.0,
+                },
+            }),
+            ColorSystem::Ntsc443 => Some(BurstSpec {
+                start_us: 5.3,
+                cycles: 9.0,
+                amplitude_pp_v: 40.0 / 140.0,
+                phase: BurstPhase::Fixed(180.0),
+            }),
+            ColorSystem::Ntsc50 => Some(BurstSpec {
+                start_us: 5.6,
+                cycles: 9.0,
+                amplitude_pp_v: 40.0 / 140.0,
+                phase: BurstPhase::Fixed(180.0),
             }),
             ColorSystem::Secam => None,
         }
@@ -235,6 +302,34 @@ mod tests {
             Some(229.25 + 1.0 / 625.0)
         );
         assert_eq!(ColorSystem::Secam.cycles_per_line(), None);
+    }
+
+    #[test]
+    fn hybrid_subcarriers() {
+        // PAL-60 and NTSC-4.43 carry PAL's exact 4 433 618.75 Hz on 525 lines.
+        for s in [ColorSystem::Pal60, ColorSystem::Ntsc443] {
+            assert_eq!(s.fsc(), ColorSystem::Pal.fsc());
+            assert_eq!(s.line_standard(), LineStandard::Sd525);
+            assert!(s.supports(LineStandard::P240_DEFAULT) && s.is_hybrid());
+        }
+        // NTSC-50 carries NTSC's 315/88 MHz on 625 lines.
+        assert_eq!(ColorSystem::Ntsc50.fsc(), ColorSystem::NtscM.fsc());
+        assert!(ColorSystem::Ntsc50.supports(LineStandard::Sd625));
+        assert!(ColorSystem::Pal60.is_pal() && !ColorSystem::Ntsc443.is_pal());
+        assert!(ColorSystem::Ntsc443.has_setup() && !ColorSystem::Pal60.has_setup());
+        // The burst ends no later than its parents' (PAL-N's 9 cycles at 3.58 MHz end at
+        // 8.11 µs), well inside the back porch.
+        for s in [
+            ColorSystem::Pal60,
+            ColorSystem::Ntsc443,
+            ColorSystem::Ntsc50,
+        ] {
+            let b = s.burst().unwrap();
+            assert!(
+                b.start_us + b.cycles / (s.fsc().to_f64() / 1e6) < 8.2,
+                "{s:?}"
+            );
+        }
     }
 
     #[test]

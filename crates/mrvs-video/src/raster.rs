@@ -35,6 +35,9 @@ use mrvs_core::CoreError;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{AnalogLineTiming, ColorSystem, LineStandard, VerticalTiming};
 
+use mrvs_dsp::math::sin_cos_turns;
+
+use crate::encode::burst_angle_deg;
 use crate::shapes::{bar, step_extent};
 
 /// A pulse in the vertical interval or a normal line sync.
@@ -502,7 +505,13 @@ impl Raster {
     /// Adds sync to `field`'s sync channels, at the format's sync-tip depth (tri-level pulses
     /// go positive by the same amount).
     pub fn write_sync(&self, field: &mut AnalogField) {
-        let depth = -self.format.levels.sync_tip_v;
+        self.write_sync_scaled(field, 1.0);
+    }
+
+    /// [`Raster::write_sync`] at `gain` times the nominal depth (a sync level error; a negative
+    /// gain removes sync).
+    pub fn write_sync_scaled(&self, field: &mut AnalogField, gain: f64) {
+        let depth = -self.format.levels.sync_tip_v * gain;
         let channels = self.sync_channels();
         let fim = field.field_in_frame();
         let mut sync = vec![0.0f32; self.samples_per_line as usize];
@@ -515,6 +524,42 @@ impl Raster {
                 for (o, s) in field.line_mut(ch, n).iter_mut().zip(&sync) {
                     *o += *s;
                 }
+            }
+        }
+    }
+
+    /// Adds the colour burst to channel `ch` of every line of `field` that starts with normal
+    /// sync, at `gain` times the system's amplitude and at its exact phase (180°, or PAL's
+    /// ±135°). Does nothing for component signals and SECAM.
+    pub fn write_burst(&self, field: &mut AnalogField, ch: usize, gain: f64) {
+        let Some(system) = self.format.color_system else {
+            return;
+        };
+        let Some(spec) = system.burst() else {
+            return;
+        };
+        let amplitude = gain * spec.amplitude_pp_v / 2.0;
+        let range = self.burst_samples();
+        let spl = self.samples_per_line;
+        let fim = field.field_in_frame();
+        for n in 0..field.line_count() {
+            if !self.has_hsync(self.frame_line(fim, n)) {
+                continue;
+            }
+            let abs = field.absolute_line(n);
+            let Some(angle) = burst_angle_deg(system, abs) else {
+                continue;
+            };
+            let offset = angle / 360.0;
+            let line = field.line_mut(ch, n);
+            for i in range.clone() {
+                let env = self.burst_envelope(self.time_us(i));
+                if env == 0.0 {
+                    continue;
+                }
+                let turns = system.subcarrier_phase_at(abs, i, spl).unwrap_or(0.0) + offset;
+                let (s, _) = sin_cos_turns((turns - libm::floor(turns)) as f32);
+                line[i as usize] += (amplitude * env * f64::from(s)) as f32;
             }
         }
     }

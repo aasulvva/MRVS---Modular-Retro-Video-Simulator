@@ -1,11 +1,15 @@
-//! The test-pattern source modules, for the pipeline graph:
+//! The modules of this crate, for the pipeline graph:
 //!
 //! - `input.test_pattern`: a pattern as `[DIGITAL]` frames on a digital raster.
 //! - `input.analog_test_pattern`: a pattern as complete `[ANALOG]` fields (sync, blanking,
 //!   burst and picture) in composite, S-Video, YPbPr or RGB.
+//! - `signal.composite` and `signal.svideo` ([`composite`]): the composite and S-Video encoder
+//!   and link.
 //!
-//! Both draw the same continuous pattern definitions ([`crate::pattern`]), are deterministic and
-//! know how many units they will produce.
+//! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
+//! deterministic and know how many units they will produce.
+
+pub mod composite;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
@@ -26,10 +30,12 @@ pub const ANALOG_TYPE_ID: &str = "input.analog_test_pattern";
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(digital_descriptor())?;
     registry.register(analog_descriptor())?;
+    registry.register(composite::descriptor(composite::Kind::Composite))?;
+    registry.register(composite::descriptor(composite::Kind::SVideo))?;
     Ok(())
 }
 
-const fn opt(id: &'static str, label: &'static str) -> EnumOption {
+pub(crate) const fn opt(id: &'static str, label: &'static str) -> EnumOption {
     EnumOption { id, label }
 }
 
@@ -82,13 +88,31 @@ const FORMS: &[EnumOption] = &[
     opt("rgb", "RGB"),
 ];
 
-const SYSTEMS: &[EnumOption] = &[
+pub(crate) const SYSTEMS: &[EnumOption] = &[
     opt("ntsc_m", "NTSC-M (7.5 IRE setup)"),
     opt("ntsc_j", "NTSC-J (no setup)"),
     opt("pal", "PAL-B/G/D/K/I"),
     opt("pal_m", "PAL-M"),
     opt("pal_n", "PAL-N"),
+    opt("pal_60", "PAL-60 (PAL at 4.43 MHz on 525 lines)"),
+    opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
+    opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
 ];
+
+/// The colour system of a `system` option id.
+pub(crate) fn system_of(id: &str) -> Option<ColorSystem> {
+    Some(match id {
+        "ntsc_m" => ColorSystem::NtscM,
+        "ntsc_j" => ColorSystem::NtscJ,
+        "pal" => ColorSystem::Pal,
+        "pal_m" => ColorSystem::PalM,
+        "pal_n" => ColorSystem::PalN,
+        "pal_60" => ColorSystem::Pal60,
+        "ntsc_443" => ColorSystem::Ntsc443,
+        "ntsc_50" => ColorSystem::Ntsc50,
+        _ => return None,
+    })
+}
 
 const SYNCS: &[EnumOption] = &[
     opt("embedded", "On CVBS / Y / all of RGB"),
@@ -466,7 +490,8 @@ pub fn analog_descriptor() -> ModuleDescriptor {
             "system",
             "Colour system",
             "Composite and S-Video: the colour encoding. Must match the line standard \
-             (NTSC-M/J and PAL-M are 525-line, PAL and PAL-N 625-line). SECAM comes with #15.",
+             (NTSC-M/J, PAL-M, PAL-60 and NTSC-4.43 are 525-line; PAL, PAL-N and NTSC-50 \
+             625-line). SECAM comes with #15.",
             "Format",
             SYSTEMS,
             "ntsc_m",
@@ -529,13 +554,7 @@ pub fn analog_format(params: &Params) -> Result<AnalogFormat, ModuleError> {
         _ => SignalForm::Composite,
     };
     let (color_system, levels) = if form.is_encoded() {
-        let system = match params.enum_id("system") {
-            "ntsc_j" => ColorSystem::NtscJ,
-            "pal" => ColorSystem::Pal,
-            "pal_m" => ColorSystem::PalM,
-            "pal_n" => ColorSystem::PalN,
-            _ => ColorSystem::NtscM,
-        };
+        let system = system_of(params.enum_id("system")).unwrap_or(ColorSystem::NtscM);
         if system.line_standard() != base {
             return Err(ModuleError::Other(format!(
                 "{system:?} is a {}-line system: set `standard` to match",

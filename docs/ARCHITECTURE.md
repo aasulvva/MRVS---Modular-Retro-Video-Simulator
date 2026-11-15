@@ -29,8 +29,8 @@ crates/
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
-                 encoder, test patterns and their source modules; composite, S-Video and component encoders and
-                 decoders, SECAM, RF (#11–#16)
+                 and the realistic composite/S-Video encoders and their modules, test patterns and their
+                 source modules; decoders, component impairments, SECAM, RF (#12–#16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -59,7 +59,7 @@ progressive material.
 - **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
 - Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz (or 148.5 MHz for 1080p50/60, and /1.001 for the 59.94 family). N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
 - **Line timing:** sample 0 of every line is **0H**, the 50% point of the sync's leading edge, which is also where the subcarrier phase is defined. Active video starts `zero_h_to_active` later. In the vertical interval, the equalising and broad pulses are positioned from line 1's 0H.
-- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length.
+- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500; the hybrids PAL-60 and NTSC-4.43 101441197/360000, NTSC-50 2520/11). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length. The origin, phase 0 of the +U reference at 0H of the stream's first line, is SMPTE 170M's colour field I (SC/H 0°) and EBU D 23's PAL field 1.
 - **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL), and sync type.
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
 - **RF** is simulated as a complex baseband envelope. The real carriers (VHF/UHF) are never sampled; tuning offset becomes a frequency shift of the envelope.
@@ -140,7 +140,7 @@ block, TS packet or DVD sector), before decoding.
   - Measurements read the same `Geometry`, so they know where every packet, pulse and step is.
 - **Patterns:** SMPTE (EG 1) and EBU 75% bars; luma and chroma multiburst (525: 0.5, 1.25, 2.0, 3.0, 3.58, 4.2 MHz; 625: 0.5, 1.0, 2.0, 3.0, 4.0, 4.8 MHz); luma and chroma sweeps; pulse and bar (2T pulse, 12.5T/20T modulated pulse, bar); staircase, optionally modulated; ramp; zone plate; flat field; moving edges for comb-filter tests.
 - **Band-limited by construction:** edges are sin² steps with stated rise times (2T bars: 250 ns at 525, 200 ns at 625), and packets have sin² envelopes, so nothing aliases at 13.5 MHz.
-- **Ideal encoder** (`encode`): exact quadrature modulation with no filtering (Y + U·sin + V·cos, ±V on PAL, setup on NTSC-M), against the exact subcarrier phase. It is the reference that #11's realistic encoder is tested against.
+- **Ideal encoder** (`encode`): exact quadrature modulation with no filtering (Y + U·sin + V·cos, ±V on PAL, setup on NTSC-M), against the exact subcarrier phase. It is the reference that the realistic encoder (`composite`) is tested against.
 - **Simplifications:**
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
@@ -164,6 +164,40 @@ patterns and the analog output.
 - **Tri-level sync is on all three components** (ST 274 §11.7) when it is embedded; sync on green and separate sync
   work as on SD.
 - The timing was checked against the text of ST 274-2008 and ST 296-2001.
+
+### Composite and S-Video encoding (`mrvs_video::composite`)
+`Encoder` turns component `[ANALOG]` fields into composite or S-Video, or applies a link's errors to encoded ones. It
+works at the input's sample rate on the same line-locked grid, so the subcarrier comes from the exact phase and the
+colour field sequences hold. A2A and the DAC (#14) will reuse it.
+- **Encoding** (YPbPr or RGB in), line by line in parallel:
+  - The picture is read from the input's active window, where there is no sync, and matrixed to U/V (BT.601); RGB
+    goes through Y'PbPr first.
+  - U/V (or I/Q) are low-passed by Gaussian filters (`analog_out::filter::Lowpass`); luma optionally too, and
+    optionally notched at fsc. A chroma/luma delay error samples the chroma filters late or early
+    (`Lowpass::fir_delayed`), so only the colour-difference envelope moves.
+  - Chroma is `encode::modulate` at the exact phase plus the hue error, so on PAL a phase error shows the way the V
+    switch makes it.
+  - The output blanking gate, setup (a pedestal under the gate; without setup, black-to-white spans the full 100 IRE)
+    and the level errors follow. `Raster::write_burst` and `Raster::write_sync_scaled` add burst and sync at their
+    error levels.
+- **Link errors** (composite or S-Video in): composite chroma is split out of the active window with a band-pass
+  around fsc (±1.3 MHz) and rotated and scaled through its analytic signal (`mrvs_dsp::hilbert`), then put back;
+  S-Video's C is rotated directly. A chroma/luma delay brings that analytic signal to baseband with the exact
+  subcarrier phase, delays it there (`mrvs_dsp::resample::Interpolator`) and puts it back on the subcarrier, so the
+  envelope moves and the phase against the burst (the hue) doesn't. The burst window is scaled, the video level and black level apply under the
+  gate, the luma bandwidth low-passes the whole signal (Y on S-Video), and extra sync is added or taken away. With no
+  errors the module passes the input on untouched.
+- **Noise** is white Gaussian from the node's seeder, one generator per line and channel. Its level is set so the
+  unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
+- **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
+- **Refused:** HD, SECAM (#15), RF (#16), a colour system on the wrong lines, I/Q on PAL, changing an encoded input's
+  system (A2A, #14, or the standards converter, #66), composite → S-Video (#12), and a sample rate below four times
+  the top of the chroma band.
+- **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
+  broadcast_ntsc, broadcast_pal and budget. A checksum test in `mrvs-video/tests/composite.rs` locks the encoder's
+  output.
+- **Hybrid systems:** PAL-60, NTSC-4.43 and NTSC-50 have no standard. Each takes its raster's burst start, its
+  encoding's burst length and level, and its encoder's levels (PAL-60 PAL's, the NTSC hybrids NTSC-M's).
 
 ### Analog output (`mrvs_video::analog_out`)
 `AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source uses
@@ -248,6 +282,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   | K-factor | Pulse and bar | 2T pulse over bar amplitude, pulse half-amplitude duration, bar tilt |
   | Timing jitter | Any `[ANALOG]` field | 0H of every normal line from the interpolated 50% sync crossing, plus its timing offset. Line-to-line r.m.s., r.m.s. and peak-to-peak, in ns |
   | Vectors | Colour bars | Bar amplitude and phase |
+  | SC/H | Any composite or S-Video field | The burst fitted at fsc on a time axis from the line's measured 0H, turned back by its nominal angle: the +U reference phase at 0H, without the phase table |
 
   Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (#12).
 - **Harness** (`harness`):

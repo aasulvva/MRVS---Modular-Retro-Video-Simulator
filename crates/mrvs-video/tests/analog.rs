@@ -64,6 +64,9 @@ fn burst_amplitude_and_phase() {
         (ColorSystem::Pal, 0.15),
         (ColorSystem::PalM, 20.0 / 140.0),
         (ColorSystem::PalN, 0.15),
+        (ColorSystem::Pal60, 0.15),
+        (ColorSystem::Ntsc443, 20.0 / 140.0),
+        (ColorSystem::Ntsc50, 20.0 / 140.0),
     ] {
         let fmt = AnalogFormat::composite(system, 4);
         let raster = Raster::new(fmt).unwrap();
@@ -122,7 +125,13 @@ fn colour_field_sequences() {
 
 #[test]
 fn composite_bars_decode_to_their_targets() {
-    for system in [ColorSystem::NtscM, ColorSystem::Pal] {
+    for system in [
+        ColorSystem::NtscM,
+        ColorSystem::Pal,
+        ColorSystem::Pal60,
+        ColorSystem::Ntsc443,
+        ColorSystem::Ntsc50,
+    ] {
         let fmt = AnalogFormat::composite(system, 4);
         let raster = Raster::new(fmt).unwrap();
         let g = analog_geometry(&raster);
