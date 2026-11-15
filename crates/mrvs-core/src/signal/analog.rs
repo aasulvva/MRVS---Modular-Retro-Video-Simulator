@@ -57,8 +57,24 @@ pub enum SyncType {
     TriLevel,
     /// Bi-level sync on the G channel of RGB.
     SyncOnGreen,
-    /// No sync on the video channels; an extra channel carries composite sync.
+    /// No sync on the video channels; an extra channel carries composite sync (RGBS, as on
+    /// SCART).
     Separate,
+    /// No sync on the video channels; two extra channels carry H sync (a pulse on every line,
+    /// through the vertical interval too) and V sync (one pulse over the field's broad pulses),
+    /// as RGBHV and studio H/V drive did.
+    SeparateHv,
+}
+
+impl SyncType {
+    /// Extra channels the sync takes, after the signal channels.
+    pub const fn extra_channels(self) -> usize {
+        match self {
+            SyncType::Separate => 1,
+            SyncType::SeparateHv => 2,
+            _ => 0,
+        }
+    }
 }
 
 /// The format of an `[ANALOG]` signal.
@@ -103,9 +119,10 @@ impl AnalogFormat {
         }
     }
 
-    /// Channels in each field: the signal channels plus one for [`SyncType::Separate`].
+    /// Channels in each field: the signal channels, plus one for [`SyncType::Separate`] or two
+    /// (H, then V) for [`SyncType::SeparateHv`].
     pub const fn channel_count(&self) -> usize {
-        self.form.channel_count() + matches!(self.sync, SyncType::Separate) as usize
+        self.form.channel_count() + self.sync.extra_channels()
     }
 
     pub fn samples_per_line(&self) -> Result<u32, CoreError> {
@@ -136,7 +153,7 @@ impl AnalogFormat {
             SyncType::Embedded => !hd,
             SyncType::TriLevel => hd && !self.form.is_encoded(),
             SyncType::SyncOnGreen => self.form == SignalForm::Rgb,
-            SyncType::Separate => !self.form.is_encoded(),
+            SyncType::Separate | SyncType::SeparateHv => !self.form.is_encoded(),
         };
         if !sync_ok {
             return Err(invalid(format!(
@@ -315,7 +332,24 @@ mod tests {
         assert_eq!(
             AnalogField::new(rgb, 0).unwrap().channel(3).len(),
             313 * 864
-        );
+        ); // RGBHV: H and V sync on two more channels, SD and HD, never on encoded signals.
+        let hv = AnalogFormat {
+            sync: SyncType::SeparateHv,
+            ..rgb
+        };
+        assert_eq!(hv.channel_count(), 5);
+        assert!(hv.validate().is_ok());
+        let hd = LineStandard::Hd720 { rate: HdRate::R50 };
+        let hd_hv = AnalogFormat {
+            sync: SyncType::SeparateHv,
+            ..AnalogFormat::component(hd, SignalForm::YPbPr, 1)
+        };
+        assert!(hd_hv.validate().is_ok());
+        let cvbs = AnalogFormat {
+            sync: SyncType::SeparateHv,
+            ..AnalogFormat::composite(ColorSystem::Pal, 1)
+        };
+        assert!(cvbs.validate().is_err());
     }
 
     #[test]

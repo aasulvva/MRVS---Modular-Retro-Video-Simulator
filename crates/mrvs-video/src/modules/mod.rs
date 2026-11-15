@@ -117,7 +117,8 @@ pub(crate) fn system_of(id: &str) -> Option<ColorSystem> {
 const SYNCS: &[EnumOption] = &[
     opt("embedded", "On CVBS / Y / all of RGB"),
     opt("sync_on_green", "Sync on green (RGB)"),
-    opt("separate", "Separate composite sync channel"),
+    opt("separate", "Separate composite sync channel (RGBS)"),
+    opt("separate_hv", "Separate H and V sync channels (RGBHV)"),
 ];
 
 fn float(
@@ -571,6 +572,7 @@ pub fn analog_format(params: &Params) -> Result<AnalogFormat, ModuleError> {
         }
         "sync_on_green" => SyncType::SyncOnGreen,
         "separate" => SyncType::Separate,
+        "separate_hv" => SyncType::SeparateHv,
         _ => SyncType::Embedded,
     };
     let format = AnalogFormat {
@@ -701,6 +703,10 @@ mod tests {
         assert_eq!(analog_format(&ypbpr).unwrap().color_system, None);
         let sog = params(&d, &[("sync", e("sync_on_green"))]);
         assert!(analog_format(&sog).is_err());
+        let hv = params(&d, &[("form", e("rgb")), ("sync", e("separate_hv"))]);
+        assert_eq!(analog_format(&hv).unwrap().channel_count(), 5);
+        let hv = params(&d, &[("sync", e("separate_hv"))]);
+        assert!(analog_format(&hv).is_err());
         let p240 = params(&d, &[("standard", e("240p"))]);
         assert_eq!(
             analog_format(&p240).unwrap().line_standard,

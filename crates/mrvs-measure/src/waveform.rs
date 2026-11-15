@@ -103,7 +103,7 @@ impl Line {
 
 /// Whether channel `ch` of a signal carries luma (or R'G'B'), with black above blanking.
 fn carries_luma(form: SignalForm, sync: SyncType, ch: usize) -> bool {
-    if sync == SyncType::Separate && ch == form.channel_count() {
+    if ch >= form.channel_count() && sync.extra_channels() > 0 {
         return false;
     }
     match form {

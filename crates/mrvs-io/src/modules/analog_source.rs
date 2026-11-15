@@ -55,7 +55,8 @@ const FORMS: &[EnumOption] = &[opt("ypbpr", "Component YPbPr"), opt("rgb", "RGB"
 const SYNCS: &[EnumOption] = &[
     opt("embedded", "On Y / all of RGB (tri-level on HD)"),
     opt("sync_on_green", "Sync on green (RGB)"),
-    opt("separate", "Separate composite sync channel"),
+    opt("separate", "Separate composite sync channel (RGBS)"),
+    opt("separate_hv", "Separate H and V sync channels (RGBHV)"),
 ];
 
 const MODES: &[EnumOption] = &[
@@ -407,6 +408,7 @@ fn spec_from(params: &Params, common: &Common) -> Result<AnalogSpec, ModuleError
         }
         "sync_on_green" => SyncType::SyncOnGreen,
         "separate" => SyncType::Separate,
+        "separate_hv" => SyncType::SeparateHv,
         _ => base.sync,
     };
     let multiplier = e("sample_rate")
