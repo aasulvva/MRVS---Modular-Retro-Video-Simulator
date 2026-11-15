@@ -222,8 +222,8 @@ fn line_sequence() {
     );
 }
 
-/// Lines 7–15 carry the bottles when they are on: D'R lines ramp to 3.9 MHz, D'B lines to
-/// 4.756 MHz.
+/// Lines 7–15 carry the bottles when they are on: D'R lines ramp up to 4.756 MHz, D'B lines
+/// down to 3.9 MHz.
 #[test]
 fn bottles() {
     let (out, _) = encode(&Pattern::EbuBars, 0, SignalForm::SVideo, Secam::default());
@@ -231,9 +231,9 @@ fn bottles() {
     for n in 6..15 {
         let f = mean(&raster, &frequency(&out, n), 35.0, 55.0);
         let want = if is_dr_line(out.absolute_line(n)) {
-            3.9
-        } else {
             4.756
+        } else {
+            3.9
         };
         assert!((f - want).abs() < 0.005, "line {}: {f}", n + 1);
     }
@@ -371,4 +371,4 @@ fn deterministic_checksum() {
     assert_eq!(sum, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0x9a5e_2ba4_b45c_e292;
+const CHECKSUM: u64 = 0xd14e_1895_5623_a22d;

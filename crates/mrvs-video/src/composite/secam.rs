@@ -13,8 +13,8 @@
 //! 5. keyed on from the back porch (where the unmodulated subcarrier identifies the line) to the
 //!    end of the picture.
 //!
-//! The vertical identification ("bottle") signals on lines 7–15 and 320–328 ramp to 3.900 MHz
-//! on D'R lines and 4.756 MHz on D'B lines. D'R goes on the lines whose
+//! The vertical identification ("bottle") signals on lines 7–15 and 320–328 ramp up to 4.756 MHz
+//! on D'R lines and down to 3.900 MHz on D'B lines. D'R goes on the lines whose
 //! [`AnalogField::absolute_line`] is even: 625 is odd, so a frame line alternates between D'R
 //! and D'B from frame to frame, the system's four-field sequence.
 
@@ -234,7 +234,7 @@ impl Encoder {
                     }
                     None => {
                         // A bottle: a ramp to the band's edge, away from the rest frequency.
-                        let target = if dr { F_MIN_MHZ } else { F_MAX_MHZ };
+                        let target = if dr { F_MAX_MHZ } else { F_MIN_MHZ };
                         let start = self.raster.active_start_us();
                         for (i, f) in freq.iter_mut().enumerate() {
                             let t = self.raster.time_us(i as u32);
