@@ -11,7 +11,7 @@ use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::math::sin_cos_turns;
 
 use crate::colour::{Matrix, pbpr_to_uv};
-use crate::encode::{burst_angle_deg, modulate, v_switch};
+use crate::encode::{modulate, v_switch};
 use crate::pattern::{Family, Geometry, LineBuf, Pattern, Point};
 use crate::raster::Raster;
 
@@ -325,7 +325,6 @@ pub fn render_field(
     let fim = field.field_in_frame();
     raster.write_sync(&mut field);
     let mut buf = LineBuf::default();
-    let burst_samples = raster.burst_samples();
     let dt = 1.0 / raster.fs_mhz();
 
     for n in 0..field.line_count() {
@@ -395,28 +394,12 @@ pub fn render_field(
                 }
             }
         }
-
-        // Burst.
-        if let (Some(system), true) = (system, raster.has_hsync(line)) {
-            if let (Some(spec), Some(angle)) = (system.burst(), burst_angle_deg(system, abs)) {
-                let ch = match format.form {
-                    SignalForm::SVideo => 1,
-                    _ => 0,
-                };
-                let amplitude = spec.amplitude_pp_v / 2.0;
-                let offset = angle / 360.0;
-                for i in burst_samples.clone() {
-                    let env = raster.burst_envelope(raster.time_us(i));
-                    if env == 0.0 {
-                        continue;
-                    }
-                    let turns = system.subcarrier_phase_at(abs, i, spl).unwrap_or(0.0) + offset;
-                    let (s, _) = sin_cos_turns((turns - libm::floor(turns)) as f32);
-                    field.line_mut(ch, n)[i as usize] += (amplitude * env * f64::from(s)) as f32;
-                }
-            }
-        }
     }
+    let burst_channel = match format.form {
+        SignalForm::SVideo => 1,
+        _ => 0,
+    };
+    raster.write_burst(&mut field, burst_channel, 1.0);
     Ok(field)
 }
 

@@ -81,6 +81,13 @@ pub fn iq_to_uv(i: f64, q: f64) -> (f64, f64) {
     (q * c - i * s, q * s + i * c)
 }
 
+/// U/V → I/Q (the inverse of [`iq_to_uv`]).
+pub fn uv_to_iq(u: f64, v: f64) -> (f64, f64) {
+    let a = IQ_ROTATION_DEG.to_radians();
+    let (s, c) = (libm::sin(a), libm::cos(a));
+    (v * c - u * s, u * c + v * s)
+}
+
 /// A colour vector of amplitude `amplitude` at `angle_deg` on the U/V plane (0° = +U, 90° = +V),
 /// as BT.601 R'G'B' with luma `y`.
 pub fn uv_vector_rgb(y: f64, amplitude: f64, angle_deg: f64) -> [f64; 3] {
@@ -122,7 +129,10 @@ mod tests {
         assert!(close(2.0 * (u * u + v * v).sqrt() * 92.5, 62.0, 0.2));
         // Its phase is 167.1° (SMPTE 170M).
         assert!(close(libm::atan2(v, u).to_degrees(), 167.1, 0.1));
-        // I/Q axes.
+        // I/Q axes, both ways.
+        let (i, q) = uv_to_iq(0.3, -0.2);
+        let (u, v) = iq_to_uv(i, q);
+        assert!(close(u, 0.3, 1e-12) && close(v, -0.2, 1e-12));
         let (u, v) = iq_to_uv(1.0, 0.0);
         assert!(close(libm::atan2(v, u).to_degrees(), 123.0, 1e-9));
         let rgb = uv_vector_rgb(0.0, 0.2, 303.0);
