@@ -236,7 +236,11 @@ impl Encoder {
             ));
         }
         let system = match input.form {
-            SignalForm::Rf => return refuse("RF comes with the RF module (#16)".into()),
+            SignalForm::Rf => {
+                return refuse(
+                    "RF needs a receiver first: convert.a2a or convert.adc demodulates it".into(),
+                );
+            }
             SignalForm::YPbPr | SignalForm::Rgb => {
                 let system = spec.system.unwrap_or_else(|| default_system(standard));
                 if !system.supports(standard) {

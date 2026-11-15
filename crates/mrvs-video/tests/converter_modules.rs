@@ -363,9 +363,13 @@ fn refusals() {
         form: SignalForm::Rf,
         ..pal
     };
-    let err = configure(&r, &[("form", e("composite"))], rf).unwrap_err();
-    assert!(err.contains("#16"), "{err}");
-    assert!(configure(&r, &[], rf).is_err());
+    // RF is received first; the receiver's system must have the signal's lines.
+    assert_eq!(
+        configure(&r, &[("form", e("composite"))], rf).unwrap(),
+        SignalFormat::Analog(pal)
+    );
+    let err = configure(&r, &[("rf_system", e("m"))], rf).unwrap_err();
+    assert!(err.contains("525-line"), "{err}");
 }
 
 // --- convert.dac -----------------------------------------------------------------------------
@@ -673,8 +677,10 @@ fn adc_refusals() {
         form: SignalForm::Rf,
         ..AnalogFormat::composite(ColorSystem::Pal, 4)
     };
-    let err = configure(rf, &[]).unwrap_err();
-    assert!(err.contains("#16"), "{err}");
+    // RF is received first; the receiver's system must have the signal's lines.
+    assert!(configure(rf, &[]).is_ok());
+    let err = configure(rf, &[("rf_system", ParamValue::Enum("m".into()))]).unwrap_err();
+    assert!(err.contains("525-line"), "{err}");
     let hd = AnalogFormat::component(
         LineStandard::Hd1080 {
             rate: HdRate::R25,

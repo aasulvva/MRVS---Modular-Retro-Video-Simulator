@@ -92,11 +92,26 @@ Any video file FFmpeg can decode is a valid input.
 
 | Signal | Standards | Raster | Settings |
 |---|---|---|---|
-| RF | NTSC, PAL, SECAM (including System L positive modulation) | SD / 15 kHz | Channel and fine tuning, signal strength (snow), ghosting (multipath), interference (co-channel and sound-carrier beat), AGC |
+| RF | NTSC, PAL, SECAM on systems M, N, B, G, I, D/K and L (positive modulation) | SD / 15 kHz | Signal strength (snow), sound carrier, level change; at the receiver fine tuning, detector and AGC. Ghosting (multipath) and interference (co-channel, adjacent channel, impulse, sound buzz) come with the rest of #16 |
 | Composite | NTSC, PAL, SECAM | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
 | S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
 | YPbPr | — | SD and HD | Levels (N10, Betacam, MII), sync, bandwidth, delay (skew) and gain per channel, cable loss, noise |
 | RGB | — | SD and HD | 700 mV; sync (embedded, sync-on-green, RGBS or RGBHV), bandwidth, delay (skew) and gain per channel, cable loss, noise |
+
+**RF** (`signal.rf`, `[ANALOG]` → `[ANALOG]`)
+- A composite or S-Video input is **modulated** onto a vision carrier, as a transmitter or a VCR's or console's RF
+  modulator did. The signal is the carrier's complex envelope, in volts at a 75 Ω receiver input.
+  - **System:** M (525 lines), N, B, G, I, D/K or L (625), per ITU-R BT.1701-1. It sets the sidebands (the main one
+    4.2–6 MHz wide, the vestige 0.75 or 1.25 MHz), the sound carrier (4.5–6.5 MHz above the vision carrier, 10 or
+    13 dB below it) and the modulation: negative (sync tip 100%, blanking 75%, peak white 12.5%; I 76% and 20%) or,
+    on L, positive (sync 5%, blanking 30%, white 100%). Auto picks M on 525 lines, N for PAL-N, D/K for SECAM and G
+    for PAL.
+  - **Signal strength** in dBµV, the peak envelope at the receiver: about 70 is a clean picture, 50 shows snow, 30
+    is deep in it. The snow comes from the receiver's noise figure.
+  - **Sound carrier:** on or off (unmodulated), with a level against the system's.
+  - **Level change** (gain or loss): after the modulator, or on an RF input, which gets nothing else.
+- Component inputs are refused (encode them first). RF goes on to a **receiver** in A2A or the ADC (below).
+- The pattern source makes RF directly, as composite through `signal.rf`'s defaults.
 
 **Composite and S-Video** (`[ANALOG]` → `[ANALOG]`)
 - A YPbPr or RGB input is **encoded** as real encoders did it:
@@ -156,7 +171,8 @@ Any video file FFmpeg can decode is a valid input.
   - composite → S-Video: the Y/C separator; S-Video → composite: Y + C;
   - composite or S-Video → component: the decoder, with the decoder settings below (shared with the ADC), then the chosen levels and sync;
   - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the standards converter (#66).
-  - SECAM works both ways, so PAL ↔ SECAM transcodes too; RF waits for #16. The decoder and the 3D separators hold a few fields back and send them at the end.
+  - SECAM works both ways, so PAL ↔ SECAM transcodes too. The decoder and the 3D separators hold a few fields back and send them at the end.
+  - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms) and the noise figure (6 dB).
 - **ADC** (`convert.adc`, `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
   - **Sample rate:** 13.5 MHz (720 active samples, the SD default), 4×fsc (768 active on NTSC, 948 on PAL; the pixel aspect ratio follows the clock), or a custom clock (the width follows it). HD samples at its own clock (74.25 MHz, or 148.5 for 1080p50/60).
   - **Area:** the digital active line (720), its nominal 704, or the full raster with blanking and sync (sync and anything below black clip at the lowest code). 525 lines keep 480 rows (lines 23–262 and 285–524, as DV and DVD) or all 486.
@@ -164,8 +180,9 @@ Any video file FFmpeg can decode is a valid input.
   - **Quantisation:** 8 or 10 bits, limited range. A back-porch clamp (on by default) takes out DC shifts; an AGC sets each field's gain from its sync depth.
   - Composite and S-Video are decoded first, with the decoder settings: a Y/C separation choice of notch, 1H comb, 2H comb, 3D adaptive, and for PAL (and PAL-M and PAL-N) also Transform PAL 2D or 3D with its threshold; PAL decodes simple or with a delay line. SECAM has its own FM decoder (below). The decoder's other settings: U/V or I/Q demodulation and its bandwidths, setup, burst PLL bandwidth (hue drift on unstable sources), ACC, colour killer threshold, H-PLL time constant (flagging and bending after a head switch) and the vertical integrator. The combs take their lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel against and get the notch, as on real multi-standard sets. Other component signals (RGB, separate sync, Betacam or MII levels) are converted to YPbPr first.
   - **SECAM decoding:** the chroma band goes through the cloche (the bell's inverse) and an FM demodulator, which limits (the chroma level doesn't matter) and ignores phase (a hue error does nothing). Then come the low-frequency de-emphasis, the chroma low-pass and a 1H delay line: every line takes the other colour difference from the line before. That halves vertical colour resolution and puts one line of mixed colour on a horizontal colour edge. Luma goes through a trap around the subcarrier. **Settings:** the line identification (horizontal, from the back porch's rest frequency; vertical, from the identification lines, without which there is no colour; or a switch locked the wrong way, which swaps D'R and D'B and turns every colour wrong, white included) and the cloche Q (16). The colour killer acts on the back porch's subcarrier. **The look:** below about 24 dB SNR, noise makes FM clicks, sparkles of wrong colour that multiply fast as the signal weakens. Composite luma detail inside the chroma band (3.3–5.4 MHz) comes out as coloured streaks, the "fire". A big step between saturated colours is clipped at the deviation limits and arrives slowly. 4fsc sampling on SECAM uses PAL's clock (17.73 MHz).
-  - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first). RF waits for #16.
-- **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. RF waits for #16.
+  - RF is received first, with the receiver settings (as A2A).
+  - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
+- **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
 - **TBC / Frame Sync** (`[ANALOG]` → `[ANALOG]`, *addition*): time-base correction (none, line TBC or full TBC with frame sync). Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting.
 
 ### 2.3 Camera modules → `[ANALOG]` or `[DIGITAL]`

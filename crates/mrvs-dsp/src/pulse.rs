@@ -12,6 +12,18 @@ pub fn t_step(bandwidth_hz: f64) -> f64 {
     0.5 / bandwidth_hz
 }
 
+/// A raised-cosine transition of unit width centred on 0, for shaping frequency responses: 0 up
+/// to x = −½, (1 + sin πx)/2 between, 1 from x = ½.
+pub fn cosine_edge(x: f64) -> f64 {
+    if x <= -0.5 {
+        0.0
+    } else if x >= 0.5 {
+        1.0
+    } else {
+        0.5 * (1.0 + libm::sin(PI * x))
+    }
+}
+
 /// A Gaussian low-pass, −3.01 dB (half power) at `f_3db_hz`.
 pub fn gaussian(fs: f64, f_3db_hz: f64) -> Fir {
     let sigma_f = f_3db_hz / libm::sqrt(core::f64::consts::LN_2);
@@ -74,6 +86,15 @@ mod tests {
     use crate::response::FrequencyResponse;
 
     const FS: f64 = 54.0e6;
+
+    #[test]
+    fn cosine_edges() {
+        assert_eq!(
+            (cosine_edge(-0.6), cosine_edge(0.0), cosine_edge(0.7)),
+            (0.0, 0.5, 1.0)
+        );
+        assert!((cosine_edge(0.25) + cosine_edge(-0.25) - 1.0).abs() < 1e-12);
+    }
 
     #[test]
     fn gaussian_corner() {

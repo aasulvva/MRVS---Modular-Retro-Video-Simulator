@@ -7,10 +7,11 @@
 //!   and link.
 //! - `signal.ypbpr` and `signal.rgb` ([`component`]): component conversion, levels, sync and
 //!   link errors.
-//! - `convert.a2a` ([`a2a`]): any signal form to any other (encoder, Y/C separator, decoder,
-//!   transcoder).
-//! - `convert.adc` ([`adc`]): `[ANALOG]` to `[DIGITAL]` Y'CbCr 4:4:4 ([`crate::adc`]), decoding
-//!   composite and S-Video first.
+//! - `signal.rf` ([`rf`]): the RF modulator ([`crate::rf`]) and the channel's level.
+//! - `convert.a2a` ([`a2a`]): any signal form to any other (RF receiver, encoder, Y/C
+//!   separator, decoder, transcoder).
+//! - `convert.adc` ([`adc`]): `[ANALOG]` to `[DIGITAL]` Y'CbCr 4:4:4 ([`crate::adc`]), receiving
+//!   RF and decoding composite and S-Video first.
 //! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
 //!   Analog Video Source's settings ([`analog`]).
 //!
@@ -23,6 +24,7 @@ pub mod analog;
 pub mod component;
 pub mod composite;
 pub mod dac;
+pub mod rf;
 mod settings;
 
 use mrvs_core::Rational;
@@ -48,6 +50,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(composite::descriptor(composite::Kind::SVideo))?;
     registry.register(component::descriptor(component::Kind::YPbPr))?;
     registry.register(component::descriptor(component::Kind::Rgb))?;
+    registry.register(rf::descriptor())?;
     registry.register(a2a::descriptor())?;
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
@@ -105,6 +108,7 @@ const FORMS: &[EnumOption] = &[
     opt("svideo", "S-Video (Y/C)"),
     opt("ypbpr", "Component YPbPr"),
     opt("rgb", "RGB"),
+    opt("rf", "RF (system auto, 70 dBµV)"),
 ];
 
 pub(crate) const SYSTEMS: &[EnumOption] = &[
@@ -503,7 +507,8 @@ pub fn analog_descriptor() -> ModuleDescriptor {
         choice(
             "form",
             "Signal form",
-            "Composite and S-Video carry a colour subcarrier; YPbPr and RGB are component.",
+            "Composite and S-Video carry a colour subcarrier; YPbPr and RGB are component; RF \
+             is composite on a vision carrier, from signal.rf's default modulator.",
             "Format",
             FORMS,
             "composite",
@@ -546,8 +551,8 @@ pub fn analog_descriptor() -> ModuleDescriptor {
         name: "Analog Test Pattern",
         category: Category::Input,
         description: "Generates test patterns as complete [ANALOG] signals (sync, blanking, \
-                      burst and picture) from an ideal encoder: composite, S-Video, YPbPr or \
-                      RGB, 525/625 lines or 240p/288p.",
+                      burst and picture) from an ideal encoder: composite, S-Video, YPbPr, RGB \
+                      or RF, 525/625 lines or 240p/288p.",
         params,
         presets: vec![],
         factory: analog_factory,
@@ -573,6 +578,7 @@ pub fn analog_format(params: &Params) -> Result<AnalogFormat, ModuleError> {
         "svideo" => SignalForm::SVideo,
         "ypbpr" => SignalForm::YPbPr,
         "rgb" => SignalForm::Rgb,
+        "rf" => SignalForm::Rf,
         _ => SignalForm::Composite,
     };
     let (color_system, levels) = if form.is_encoded() {
@@ -728,6 +734,14 @@ mod tests {
         assert_eq!(analog_format(&hv).unwrap().channel_count(), 5);
         let hv = params(&d, &[("sync", e("separate_hv"))]);
         assert!(analog_format(&hv).is_err());
+        let rf = params(&d, &[("form", e("rf"))]);
+        assert_eq!(
+            analog_format(&rf).unwrap(),
+            AnalogFormat {
+                form: SignalForm::Rf,
+                ..AnalogFormat::composite(ColorSystem::NtscM, 4)
+            }
+        );
         let p240 = params(&d, &[("standard", e("240p"))]);
         assert_eq!(
             analog_format(&p240).unwrap().line_standard,

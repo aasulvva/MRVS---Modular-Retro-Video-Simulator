@@ -15,6 +15,7 @@
 //! - [`digital`]: `[DIGITAL]` conversion: chroma, scaling, colorimetry, aspect, frame rate and
 //!   interlacing.
 //! - [`raster`]: SD and HD sync, blanking and burst timing; 0H is sample 0 of every line.
+//! - [`rf`]: the RF modulator (composite to a vestigial-sideband envelope) and receiver.
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
 //!   `[DIGITAL]` frames or `[ANALOG]` fields.
@@ -32,4 +33,5 @@ pub mod generate;
 pub mod modules;
 pub mod pattern;
 pub mod raster;
+pub mod rf;
 pub mod shapes;

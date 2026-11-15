@@ -2,6 +2,7 @@
 //! an encoder, decoder, comb-filter or transcoder box did.
 //!
 //! The path follows the input's and output's forms:
+//! - RF: the [`Receiver`] first, then on from composite;
 //! - component → component: [`ComponentLink`] (form, levels and sync only);
 //! - component → composite or S-Video: the [`Encoder`];
 //! - composite → S-Video: the [`YcSplitter`];
@@ -18,16 +19,19 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports,
+    Params, PortSpec, Ports, Seeder,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 
 use super::component::{LEVELS, levels_of, sync_of};
 use super::opt;
-use super::settings::{choice, decoder_params, decoder_spec, encoder_params, encoding};
+use super::settings::{
+    choice, decoder_params, decoder_spec, encoder_params, encoding, receiver_params, receiver_spec,
+};
 use crate::component::{ComponentLink, ComponentSpec};
 use crate::composite::{Encoder, EncoderSpec};
 use crate::decode::{Decoder, DecoderSpec, YcSplitter};
+use crate::rf::{Receiver, ReceiverSpec};
 
 pub const TYPE_ID: &str = "convert.a2a";
 
@@ -66,6 +70,7 @@ fn params() -> Vec<ParamSpec> {
         standards converter (#66).";
     params.extend(encoder);
     params.extend(decoder_params("Decoder"));
+    params.extend(receiver_params("Receiver"));
     params.push(choice(
         "levels",
         "Levels",
@@ -94,7 +99,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       Component to composite or S-Video encodes; composite to S-Video separates \
                       Y/C; composite or S-Video to component decodes (with the decoder's \
                       settings); between colour systems on the same lines it decodes and \
-                      encodes again.",
+                      encodes again. RF is received first, as a TV's tuner did (with the \
+                      receiver's settings).",
         params: params(),
         presets: Vec::new(),
         factory,
@@ -108,6 +114,7 @@ struct Settings {
     /// Encoding settings with no errors, of `form` (if encoded).
     encoder: EncoderSpec,
     decoder: DecoderSpec,
+    receiver: ReceiverSpec,
     /// Levels and sync of a component output.
     component: ComponentSpec,
 }
@@ -127,6 +134,7 @@ fn settings(params: &Params) -> Result<Settings, ModuleError> {
         form,
         encoder: encoding(params, form)?,
         decoder: decoder_spec(params),
+        receiver: receiver_spec(params),
         component: ComponentSpec {
             levels,
             sync: sync_of(params.enum_id("sync")),
@@ -148,15 +156,43 @@ pub(crate) enum Front {
     None,
     Split(Box<YcSplitter>),
     Decode(Box<Decoder>),
+    /// RF: the receiver, then the step for its composite output.
+    Receive {
+        receiver: Box<Receiver>,
+        then: Box<Front>,
+    },
 }
 
+/// The receiver's noise stream, apart from any other in the module.
+const RECEIVER_STREAM: u32 = 0x5246;
+
 impl Front {
-    pub(crate) fn push(&mut self, field: AnalogField) -> Vec<AnalogField> {
-        match self {
+    /// RF `input` to composite, then `route` the composite on.
+    pub(crate) fn receive<T>(
+        input: AnalogFormat,
+        spec: &ReceiverSpec,
+        route: impl FnOnce(AnalogFormat) -> Result<(Front, T), CoreError>,
+    ) -> Result<(Front, T), CoreError> {
+        let receiver = Box::new(Receiver::new(input, spec)?);
+        let (then, rest) = route(receiver.format())?;
+        let then = Box::new(then);
+        Ok((Front::Receive { receiver, then }, rest))
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        field: AnalogField,
+        seeder: &Seeder,
+    ) -> Result<Vec<AnalogField>, CoreError> {
+        Ok(match self {
             Front::None => vec![field],
             Front::Split(s) => s.push(field),
             Front::Decode(d) => d.push(field),
-        }
+            Front::Receive { receiver, then } => {
+                let received = receiver.process(&field, &seeder.stream(RECEIVER_STREAM))?;
+                then.push(received, seeder)?
+            }
+        })
     }
 
     pub(crate) fn finish(&mut self) -> Vec<AnalogField> {
@@ -164,6 +200,7 @@ impl Front {
             Front::None => Vec::new(),
             Front::Split(s) => s.finish(),
             Front::Decode(d) => d.finish(),
+            Front::Receive { then, .. } => then.finish(),
         }
     }
 }
@@ -207,6 +244,9 @@ impl A2a {
     /// Chooses the path from `input` to the output form.
     fn route(&self, input: AnalogFormat) -> Result<(Front, Stage), CoreError> {
         let s = &self.settings;
+        if input.form == SignalForm::Rf {
+            return Front::receive(input, &s.receiver, |composite| self.route(composite));
+        }
         let decoder = || Decoder::new(input, &s.decoder).map(Box::new);
         let (front, stage) = match (input.form.is_encoded(), s.form.is_encoded()) {
             (false, false) => (
@@ -314,7 +354,7 @@ impl Module for A2a {
                 "expected an [ANALOG] field".into(),
             ));
         };
-        for f in self.front.push(field.clone()) {
+        for f in self.front.push(field.clone(), &ctx.seeder)? {
             self.emit(Arc::new(Signal::Analog(f)), out, ctx)?;
         }
         Ok(())
@@ -351,6 +391,7 @@ mod tests {
         let s = settings(&p).unwrap();
         assert_eq!(s.form, SignalForm::YPbPr);
         assert_eq!(s.decoder, DecoderSpec::default());
+        assert_eq!(s.receiver, ReceiverSpec::default());
         assert_eq!(s.encoder, EncoderSpec::new(SignalForm::YPbPr));
         assert_eq!(s.component, ComponentSpec::new(SignalForm::YPbPr));
         assert_eq!(separation(&p), Separation::Comb3Line);
@@ -387,6 +428,11 @@ mod tests {
                     ("motion_threshold", f(4.0)),
                     ("secam_ident", e("vertical")),
                     ("secam_cloche_q", f(12.0)),
+                    ("rf_system", e("i")),
+                    ("fine_tuning_khz", f(-250.0)),
+                    ("detector", e("envelope")),
+                    ("agc_ms", f(100.0)),
+                    ("noise_figure_db", f(9.0)),
                     ("levels", e("betacam_us")),
                     ("sync", e("separate_hv")),
                 ],
@@ -419,6 +465,14 @@ mod tests {
             },
         };
         assert_eq!(s.decoder, want);
+        let want = ReceiverSpec {
+            system: Some(crate::rf::RfSystem::I),
+            fine_tuning_hz: -250.0e3,
+            detector: crate::rf::Detector::Envelope,
+            agc_ms: 100.0,
+            noise_figure_db: 9.0,
+        };
+        assert_eq!(s.receiver, want);
         // Levels are YPbPr's; RGB ignores them.
         assert_eq!(s.component.levels, None);
         assert_eq!(s.component.sync, Some(SyncType::SeparateHv));
