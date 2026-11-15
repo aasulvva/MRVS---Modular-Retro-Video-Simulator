@@ -5,10 +5,13 @@
 //!   burst and picture) in composite, S-Video, YPbPr or RGB.
 //! - `signal.composite` and `signal.svideo` ([`composite`]): the composite and S-Video encoder
 //!   and link.
+//! - `signal.ypbpr` and `signal.rgb` ([`component`]): component conversion, levels, sync and
+//!   link errors.
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
 
+pub mod component;
 pub mod composite;
 
 use mrvs_core::Rational;
@@ -32,6 +35,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(analog_descriptor())?;
     registry.register(composite::descriptor(composite::Kind::Composite))?;
     registry.register(composite::descriptor(composite::Kind::SVideo))?;
+    registry.register(component::descriptor(component::Kind::YPbPr))?;
+    registry.register(component::descriptor(component::Kind::Rgb))?;
     Ok(())
 }
 
