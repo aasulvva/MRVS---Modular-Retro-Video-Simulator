@@ -352,7 +352,12 @@ pub fn capture(
         (_, Source::Digital { raster }) => DigitalRaster::find(raster)
             .expect("a known raster")
             .geometry(),
-        (_, Source::Analog { .. }) => panic!("measuring an ADC's output needs its raster"),
+        (Signal::Digital(frame), Source::Analog { .. }) => {
+            mrvs_video::adc::geometry(frame.format())
+        }
+        (Signal::RawDigital(_), Source::Analog { .. }) => {
+            panic!("cannot measure a [RAW DIGITAL] stream")
+        }
     };
     Captured { units, geometry }
 }

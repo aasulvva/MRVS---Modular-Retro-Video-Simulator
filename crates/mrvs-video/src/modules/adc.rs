@@ -1,0 +1,358 @@
+//! `convert.adc`: the ADC (SPEC §2.2), `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4.
+//!
+//! Composite and S-Video are decoded first (with the decoder's settings, so the Y/C separation
+//! shows in the picture); other component signals (RGB, separate sync, Betacam or MII levels)
+//! are converted to YPbPr at N10 levels. Then the [`Adc`] samples them.
+
+use std::sync::Arc;
+
+use mrvs_core::CoreError;
+use mrvs_core::module::{
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    Params, PortSpec, Ports, Unit,
+};
+use mrvs_core::signal::{
+    AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType,
+};
+use mrvs_core::standards::{ColorSystem, LineStandard};
+
+use super::a2a::Front;
+use super::opt;
+use super::settings::{advanced, boolean, choice, decoder_params, decoder_spec, float};
+use crate::adc::{Adc, AdcSpec, Clock, Rows525, Width};
+use crate::component::{ComponentLevels, ComponentLink, ComponentSpec};
+use crate::decode::{Decoder, DecoderSpec};
+
+pub const TYPE_ID: &str = "convert.adc";
+
+const SAMPLE_RATES: &[EnumOption] = &[
+    opt("rec601", "13.5 MHz (BT.601)"),
+    opt("4fsc", "4 × subcarrier (14.32 MHz NTSC, 17.73 MHz PAL)"),
+    opt("custom", "Custom"),
+];
+
+const WIDTHS: &[EnumOption] = &[
+    opt("720", "Digital active line (720 at 13.5 MHz)"),
+    opt("704", "Nominal picture (704 at 13.5 MHz)"),
+    opt("full", "Full raster (blanking and sync too)"),
+];
+
+const ROWS_525: &[EnumOption] = &[
+    opt("480", "480 (DV, DVD)"),
+    opt("486", "486 (all active lines)"),
+];
+
+const BITS: &[EnumOption] = &[opt("10", "10-bit"), opt("8", "8-bit")];
+
+fn params() -> Vec<ParamSpec> {
+    const SAMPLING: &str = "Sampling";
+    const QUANTISATION: &str = "Quantisation";
+    let mut params = vec![
+        choice(
+            "sample_rate",
+            "Sample rate",
+            "The line-locked sampling clock: BT.601's 13.5 MHz, four times the subcarrier (as \
+             D2 and D3 and the laserdisc capture tools sample), or a custom clock. HD always \
+             samples at its own clock.",
+            SAMPLING,
+            SAMPLE_RATES,
+            "rec601",
+        ),
+        float(
+            "sample_rate_mhz",
+            "Custom rate",
+            "The custom sampling clock. The line keeps the 720-sample window's span, so the \
+             width follows the clock.",
+            SAMPLING,
+            (4.0, 100.0, Unit::MHz),
+            13.5,
+        ),
+        choice(
+            "active_width",
+            "Width",
+            "What of each line is kept: the digital active line (720 samples at 13.5 MHz, 768 \
+             NTSC or 948 PAL at 4fsc), its middle 704 (the nominal picture), or the whole line \
+             with every line of the field (sync and anything below black clip at the lowest \
+             code).",
+            SAMPLING,
+            WIDTHS,
+            "720",
+        ),
+        choice(
+            "rows_525",
+            "Rows (525)",
+            "Picture rows kept on 525 lines: 480 (lines 23–262 and 285–524) or all 486.",
+            SAMPLING,
+            ROWS_525,
+            "480",
+        ),
+        boolean(
+            "anti_alias",
+            "Anti-alias filter",
+            "Filters each channel before sampling. Off, detail above half the sample rate \
+             folds back as aliasing.",
+            "Anti-alias",
+            true,
+        ),
+        float(
+            "anti_alias_strength",
+            "Strength",
+            "1 cuts at half the sample rate; lower settings open the filter up to twice that, \
+             letting some aliasing through.",
+            "Anti-alias",
+            (0.0, 1.0, Unit::None),
+            1.0,
+        ),
+        choice(
+            "bits",
+            "Bit depth",
+            "Quantisation to 8 or 10 bits, limited range.",
+            QUANTISATION,
+            BITS,
+            "10",
+        ),
+        boolean(
+            "clamp",
+            "Clamp",
+            "Clamps each line's back porch to blanking, taking out DC shifts, hum and tilt.",
+            QUANTISATION,
+            true,
+        ),
+        advanced(boolean(
+            "agc",
+            "AGC",
+            "Sets each field's gain from its sync depth, so a signal that came in too low or \
+             too high is brought back to level.",
+            QUANTISATION,
+            false,
+        )),
+    ];
+    params.extend(decoder_params("Decoder"));
+    params
+}
+
+pub fn descriptor() -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id: TYPE_ID,
+        name: "ADC",
+        category: Category::Converter,
+        description: "Analog to digital: samples an [ANALOG] signal into Y'CbCr 4:4:4 frames at \
+                      13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch \
+                      clamp, AGC and 8- or 10-bit quantisation. Composite and S-Video are \
+                      decoded first, with the decoder's settings.",
+        params: params(),
+        presets: Vec::new(),
+        factory,
+    }
+}
+
+/// The ADC settings `params` describe; `Clock::FourFsc` holds NTSC-M until the input's system
+/// is known.
+fn adc_spec(params: &Params) -> AdcSpec {
+    let e = |id| params.enum_id(id);
+    AdcSpec {
+        clock: match e("sample_rate") {
+            "4fsc" => Clock::FourFsc(ColorSystem::NtscM),
+            "custom" => Clock::Custom(params.f64("sample_rate_mhz")),
+            _ => Clock::Rec601,
+        },
+        width: match e("active_width") {
+            "704" => Width::Nominal704,
+            "full" => Width::FullRaster,
+            _ => Width::Active,
+        },
+        rows_525: match e("rows_525") {
+            "486" => Rows525::R486,
+            _ => Rows525::R480,
+        },
+        anti_alias: params
+            .bool("anti_alias")
+            .then(|| params.f64("anti_alias_strength")),
+        bits: if e("bits") == "8" { 8 } else { 10 },
+        clamp: params.bool("clamp"),
+        agc: params.bool("agc"),
+    }
+}
+
+fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    Ok(Box::new(AdcModule {
+        spec: adc_spec(params),
+        decoder: decoder_spec(params),
+        front: Front::None,
+        link: None,
+        adc: None,
+    }))
+}
+
+struct AdcModule {
+    spec: AdcSpec,
+    decoder: DecoderSpec,
+    front: Front,
+    /// To YPbPr at N10 levels with sync on Y, unless the signal already is.
+    link: Option<ComponentLink>,
+    adc: Option<Adc>,
+}
+
+impl AdcModule {
+    fn route(&self, input: AnalogFormat) -> Result<(Front, Option<ComponentLink>, Adc), CoreError> {
+        if input.form == SignalForm::Rf {
+            return Err(CoreError::Incompatible(
+                "an RF signal needs demodulating first, which comes with #16".into(),
+            ));
+        }
+        let (front, ypbpr) = if input.form.is_encoded() {
+            let d = Decoder::new(input, &self.decoder)?;
+            let format = d.format();
+            (Front::Decode(Box::new(d)), format)
+        } else {
+            (Front::None, input)
+        };
+        let spec = ComponentSpec {
+            levels: Some(ComponentLevels::N10),
+            sync: Some(SyncType::Embedded),
+            ..ComponentSpec::new(SignalForm::YPbPr)
+        };
+        let link = ComponentLink::new(ypbpr, &spec)?;
+        let sampled = link.format();
+        let link = (!link.passes_through()).then_some(link);
+        let clock = match self.spec.clock {
+            Clock::FourFsc(_) => {
+                Clock::FourFsc(input.color_system.unwrap_or(match input.line_standard {
+                    LineStandard::Sd625 | LineStandard::P288 { .. } => ColorSystem::Pal,
+                    _ => ColorSystem::NtscM,
+                }))
+            }
+            c => c,
+        };
+        let adc = Adc::new(sampled, &AdcSpec { clock, ..self.spec })?;
+        Ok((front, link, adc))
+    }
+
+    /// Samples one field, sending the frame it completes.
+    fn sample(
+        &mut self,
+        field: &AnalogField,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        let converted;
+        let field = match &self.link {
+            Some(link) => {
+                converted = link.process(field, &ctx.seeder)?;
+                &converted
+            }
+            None => field,
+        };
+        if let Some(frame) = self.adc.as_mut().expect("configured").push(field)? {
+            out.push(0, Signal::Digital(frame));
+        }
+        Ok(())
+    }
+}
+
+impl Module for AdcModule {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+        }
+    }
+
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let [SignalFormat::Analog(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        };
+        let (front, link, adc) = self.route(*input)?;
+        let format = adc.format();
+        self.front = front;
+        self.link = link;
+        self.adc = Some(adc);
+        Ok(vec![SignalFormat::Digital(format)])
+    }
+
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        let Signal::Analog(field) = &*input else {
+            return Err(ModuleError::InvalidInput(
+                "expected an [ANALOG] field".into(),
+            ));
+        };
+        if matches!(self.front, Front::None) {
+            return self.sample(field, out, ctx);
+        }
+        for f in self.front.push(field.clone()) {
+            self.sample(&f, out, ctx)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        for f in self.front.finish() {
+            self.sample(&f, out, ctx)?;
+        }
+        if let Some(frame) = self.adc.as_mut().expect("configured").finish() {
+            out.push(0, Signal::Digital(frame));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mrvs_core::module::{ParamValue, Registry};
+
+    use super::*;
+
+    fn registry() -> Registry {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        r
+    }
+
+    #[test]
+    fn defaults_and_settings() {
+        let r = registry();
+        assert_eq!(r.get(TYPE_ID).unwrap().category, Category::Converter);
+        let p = r.params_for(TYPE_ID, None, &[]).unwrap();
+        assert_eq!(adc_spec(&p), AdcSpec::default());
+        assert_eq!(decoder_spec(&p), DecoderSpec::default());
+        let e = |id: &str| ParamValue::Enum(id.into());
+        let p = r
+            .params_for(
+                TYPE_ID,
+                None,
+                &[
+                    ("sample_rate", e("custom")),
+                    ("sample_rate_mhz", ParamValue::Float(18.0)),
+                    ("active_width", e("full")),
+                    ("rows_525", e("486")),
+                    ("anti_alias_strength", ParamValue::Float(0.5)),
+                    ("bits", e("8")),
+                    ("clamp", ParamValue::Bool(false)),
+                    ("agc", ParamValue::Bool(true)),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            adc_spec(&p),
+            AdcSpec {
+                clock: Clock::Custom(18.0),
+                width: Width::FullRaster,
+                rows_525: Rows525::R486,
+                anti_alias: Some(0.5),
+                bits: 8,
+                clamp: false,
+                agc: true,
+            }
+        );
+        let p = r
+            .params_for(TYPE_ID, None, &[("anti_alias", ParamValue::Bool(false))])
+            .unwrap();
+        assert_eq!(adc_spec(&p).anti_alias, None);
+    }
+}
