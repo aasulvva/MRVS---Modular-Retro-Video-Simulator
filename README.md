@@ -10,7 +10,8 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 > **Status:** early development. The pipeline engine, FFmpeg I/O and the CLI work, with a digital file source
 > (scaling, chroma subsampling, aspect fitting and frame-rate conversion to the SD and HD rasters), an analog file
 > source (YPbPr or RGB with sync, on SD, 240p/288p and HD, as pure analog or through a DAC), composite and S-Video
-> encoding (NTSC, PAL and their variants), a file output and test-pattern sources (digital and analog), plus a
+> encoding (NTSC, PAL and their variants), a composite and S-Video decoder engine (notch, comb and 3D adaptive Y/C
+> separation, burst and sync lock), a file output and test-pattern sources (digital and analog), plus a
 > measurement harness for validating modules. The
 > simulation modules are being built in the order in the
 > [issue tracker](https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator/milestones).
