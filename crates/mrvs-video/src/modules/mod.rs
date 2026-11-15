@@ -14,6 +14,7 @@
 //! deterministic and know how many units they will produce.
 
 pub mod a2a;
+pub mod analog;
 pub mod component;
 pub mod composite;
 mod settings;
