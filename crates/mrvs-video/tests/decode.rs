@@ -1,6 +1,7 @@
 //! The composite and S-Video decoder: round trips through the encoder, the separation
-//! artefacts real decoders show (dot crawl, hanging dots, cross-colour, Hanover bars), burst
-//! lock, ACC and the killer, sync separation, bandwidths, the Y/C splitter and a checksum.
+//! artefacts real decoders show (dot crawl, hanging dots, cross-colour, Hanover bars), Transform
+//! PAL, burst lock, ACC and the killer, sync separation, bandwidths, the Y/C splitter and
+//! checksums.
 
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::Seeder;
@@ -12,7 +13,7 @@ use mrvs_video::analog_out::{Lowpass, Shape};
 use mrvs_video::colour::{iq_to_uv, uv_to_pbpr};
 use mrvs_video::composite::{Axes, Encoder, EncoderSpec, Errors};
 use mrvs_video::decode::{
-    Decoder, DecoderSpec, PalMode, Resolved, Separation, YcSplitter, frame_distance,
+    Decoder, DecoderSpec, PalMode, Resolved, Separation, TransformDims, YcSplitter, frame_distance,
 };
 use mrvs_video::generate::{analog_geometry, render_field};
 use mrvs_video::pattern::Channel;
@@ -238,14 +239,16 @@ fn separation_follows_the_system() {
         resolved(ColorSystem::NtscM, Separation::Adaptive3D),
         Resolved {
             comb: Some((1, true)),
-            frame: Some(2)
+            frame: Some(2),
+            transform: None,
         }
     );
     assert_eq!(
         resolved(ColorSystem::Pal, Separation::Comb2Line),
         Resolved {
             comb: Some((2, false)),
-            frame: None
+            frame: None,
+            transform: None,
         }
     );
     assert_eq!(
@@ -263,7 +266,8 @@ fn separation_follows_the_system() {
             resolved(system, Separation::Adaptive3D),
             Resolved {
                 comb: None,
-                frame: None
+                frame: None,
+                transform: None,
             },
             "{system:?}"
         );
@@ -277,6 +281,65 @@ fn separation_follows_the_system() {
     let d = Decoder::new(p240, &spec(Separation::Adaptive3D)).unwrap();
     assert_eq!(d.resolved().frame, None);
     assert_eq!(d.latency(), 0);
+    // Transform PAL on PAL, PAL-M and PAL-N (and their 288p/240p), in place of the combs;
+    // elsewhere the comb it replaces.
+    let transform = |dims| Resolved {
+        comb: None,
+        frame: None,
+        transform: Some(dims),
+    };
+    for system in [ColorSystem::Pal, ColorSystem::PalM, ColorSystem::PalN] {
+        let r2 = resolved(system, Separation::TransformPal2D);
+        assert_eq!(r2, transform(TransformDims::TwoD), "{system:?}");
+        let d3 = Decoder::new(cvbs(system), &spec(Separation::TransformPal3D)).unwrap();
+        assert_eq!(
+            d3.resolved(),
+            transform(TransformDims::ThreeD),
+            "{system:?}"
+        );
+        assert_eq!(d3.latency(), 7);
+    }
+    for (system, standard) in [
+        (ColorSystem::Pal, LineStandard::P288 { lines: 312 }),
+        (ColorSystem::PalM, LineStandard::P240 { lines: 262 }),
+    ] {
+        let fmt = AnalogFormat {
+            line_standard: standard,
+            sample_rate: SampleRate::for_standard(standard, 4),
+            ..cvbs(system)
+        };
+        let d = Decoder::new(fmt, &spec(Separation::TransformPal3D)).unwrap();
+        assert_eq!(
+            d.resolved(),
+            transform(TransformDims::ThreeD),
+            "{standard:?}"
+        );
+    }
+    for system in [ColorSystem::NtscM, ColorSystem::NtscJ] {
+        assert_eq!(
+            resolved(system, Separation::TransformPal2D),
+            resolved(system, Separation::Comb3Line),
+            "{system:?}"
+        );
+        assert_eq!(
+            resolved(system, Separation::TransformPal3D),
+            resolved(system, Separation::Adaptive3D),
+            "{system:?}"
+        );
+    }
+    for system in [
+        ColorSystem::Pal60,
+        ColorSystem::Ntsc443,
+        ColorSystem::Ntsc50,
+    ] {
+        for sep in [Separation::TransformPal2D, Separation::TransformPal3D] {
+            assert_eq!(
+                resolved(system, sep),
+                resolved(system, Separation::Notch),
+                "{system:?} {sep:?}"
+            );
+        }
+    }
     // S-Video needs no separation.
     let yc = AnalogFormat {
         form: SignalForm::SVideo,
@@ -288,7 +351,8 @@ fn separation_follows_the_system() {
             .resolved(),
         Resolved {
             comb: None,
-            frame: None
+            frame: None,
+            transform: None,
         }
     );
 }
@@ -332,6 +396,171 @@ fn adaptive_comb_round_trip_on_static_pictures() {
             }
         }
     }
+}
+
+/// Transform PAL round trips bars on PAL, PAL-M and PAL-N, interlaced and progressive.
+#[test]
+fn transform_pal_round_trip() {
+    for (system, standard) in [
+        (ColorSystem::Pal, LineStandard::Sd625),
+        (ColorSystem::PalM, LineStandard::Sd525),
+        (ColorSystem::PalN, LineStandard::Sd625),
+        (ColorSystem::Pal, LineStandard::P288 { lines: 312 }),
+        (ColorSystem::PalM, LineStandard::P240 { lines: 262 }),
+    ] {
+        let fmt = AnalogFormat::component(standard, SignalForm::YPbPr, 4);
+        let input: Vec<AnalogField> = (0..8)
+            .map(|i| render_field(&bars_of(system), &fmt, i).unwrap())
+            .collect();
+        let composite = encode(&input, system, SignalForm::Composite);
+        let bars = bar_count(system);
+        for (sep, fields) in [
+            (Separation::TransformPal2D, 1),
+            (Separation::TransformPal3D, 8),
+        ] {
+            let decoded = decode(&composite[..fields], &spec(sep));
+            let f = fields / 2;
+            assert_eq!(decoded[f].field_index(), input[f].field_index());
+            assert_bars(
+                &vectors(&decoded[f], 100, bars),
+                &vectors(&input[f], 100, bars),
+                2.0,
+                0.02,
+                0.01,
+                &format!("{system:?} {standard:?} {sep:?}"),
+            );
+        }
+    }
+}
+
+/// R.m.s. chroma (Pb and Pr together) over `lines` of the active picture.
+fn chroma_rms(field: &AnalogField, lines: &[u32]) -> f64 {
+    let w = width(field);
+    let zero = AnalogField::new(*field.format(), 0).unwrap();
+    let sum: f64 = lines
+        .iter()
+        .map(|&n| {
+            rms_diff(field, &zero, 1, n, 1.5, w - 1.5).powi(2)
+                + rms_diff(field, &zero, 2, n, 1.5, w - 1.5).powi(2)
+        })
+        .sum();
+    libm::sqrt(sum / lines.len() as f64)
+}
+
+/// #12's acceptance: Transform PAL removes cross-colour on the zone plate. In 2D it leaves
+/// much less false colour than the 2H comb; in 3D, on a still picture, none. 3D also meets the
+/// 40 dB static round trip, as the adaptive comb does.
+#[test]
+fn transform_pal_removes_cross_colour_on_the_zone_plate() {
+    let zone = Pattern::ZonePlate {
+        h_mhz: 5.0,
+        v_cph: 300.0,
+        speed: 0.0,
+    };
+    let system = ColorSystem::Pal;
+    let input = source(&zone, system, 12);
+    let composite = encode(&input, system, SignalForm::Composite);
+    let f = 6;
+    let lines = picture_lines(&input[f], 4);
+    let false_colour = |sep| chroma_rms(&decode(&composite, &spec(sep))[f], &lines);
+    let notch = false_colour(Separation::Notch);
+    let comb = false_colour(Separation::Comb3Line);
+    let two_d = false_colour(Separation::TransformPal2D);
+    let three_d = false_colour(Separation::TransformPal3D);
+    assert!(comb < notch, "2H comb {comb} vs notch {notch}");
+    assert!(two_d < 0.5 * comb, "Transform 2D {two_d} vs 2H comb {comb}");
+    assert!(
+        three_d < 0.01 * comb,
+        "Transform 3D {three_d} vs 2H comb {comb}"
+    );
+    // The static round trip, on the zone plate and on bars.
+    for pattern in [zone, bars_of(system)] {
+        let input = source(&pattern, system, 12);
+        let composite = encode(&input, system, SignalForm::Composite);
+        let svideo = encode(&input, system, SignalForm::SVideo);
+        let three_d = decode(&composite, &spec(Separation::TransformPal3D));
+        let two_d = decode(&composite, &spec(Separation::TransformPal2D));
+        let comb = decode(&composite, &spec(Separation::Comb3Line));
+        let reference = decode(&svideo, &spec(Separation::Comb3Line));
+        let w = width(&input[f]);
+        let psnr = |a: &AnalogField, b: &AnalogField, ch| psnr_db(a, b, ch, &lines, 1.5, w - 1.5);
+        let what = format!("{pattern:?}");
+        let (y, pb, pr) = (
+            psnr(&input[f], &three_d[f], 0),
+            psnr(&reference[f], &three_d[f], 1),
+            psnr(&reference[f], &three_d[f], 2),
+        );
+        assert!(
+            y > 40.0 && pb > 40.0 && pr > 40.0,
+            "{what}: Y {y:.1}, Pb {pb:.1}, Pr {pr:.1} dB"
+        );
+        if pattern == zone {
+            let (y2, yc) = (psnr(&input[f], &two_d[f], 0), psnr(&input[f], &comb[f], 0));
+            assert!(y2 > yc + 6.0, "Transform 2D {y2:.1} vs 2H comb {yc:.1} dB");
+        }
+    }
+}
+
+/// The threshold trades cross-colour for chroma: at 0 every bin in the chroma band is kept (a
+/// band-pass, like the notch's); higher thresholds leave less false colour. Bars keep their
+/// colour at the default.
+#[test]
+fn transform_threshold() {
+    let system = ColorSystem::Pal;
+    let zone = Pattern::ZonePlate {
+        h_mhz: 5.0,
+        v_cph: 300.0,
+        speed: 0.0,
+    };
+    let input = source(&zone, system, 1);
+    let composite = encode(&input, system, SignalForm::Composite);
+    let lines = picture_lines(&input[0], 4);
+    let with = |t| DecoderSpec {
+        transform_threshold: t,
+        ..spec(Separation::TransformPal2D)
+    };
+    let false_colour = |spec: &DecoderSpec| chroma_rms(&decode(&composite, spec)[0], &lines);
+    let notch = false_colour(&spec(Separation::Notch));
+    let by_threshold: Vec<f64> = [0.0, 0.4, 0.8]
+        .iter()
+        .map(|t| false_colour(&with(*t)))
+        .collect();
+    assert!(
+        by_threshold[0] > 0.8 * notch,
+        "threshold 0: {} vs notch {notch}",
+        by_threshold[0]
+    );
+    assert!(
+        by_threshold[1] < 0.5 * by_threshold[0] && by_threshold[2] < by_threshold[1],
+        "{by_threshold:?}"
+    );
+    let bad = Decoder::new(*composite[0].format(), &with(1.5));
+    assert!(bad.is_err());
+}
+
+/// Transform PAL has no TBC either: lines that arrive at different times don't line up in its
+/// tiles, and chroma leaks into luma. Equal offsets line up.
+#[test]
+fn time_base_errors_upset_transform_pal() {
+    let system = ColorSystem::Pal;
+    let input = source(&bars_of(system), system, 1);
+    let composite = encode(&input, system, SignalForm::Composite);
+    let svideo = encode(&input, system, SignalForm::SVideo);
+    let w = width(&input[0]);
+    let sep = spec(Separation::TransformPal2D);
+    let residual = |offset: &dyn Fn(usize) -> f32| {
+        let (mut c, mut s) = (composite.clone(), svideo.clone());
+        for f in [&mut c[0], &mut s[0]] {
+            for (n, o) in f.timing_offsets_mut().iter_mut().enumerate() {
+                *o = offset(n);
+            }
+        }
+        let (dc, ds) = (decode(&c, &sep), decode(&s, &sep));
+        rms_diff(&dc[0], &ds[0], 0, 100, 1.5, w - 1.5)
+    };
+    let steady = residual(&|_| 2.0);
+    let pairs = residual(&|n| 2.0 * ((n / 2) % 2) as f32);
+    assert!(pairs > 20.0 * steady, "{pairs} vs {steady}");
 }
 
 /// Field line of the first castellation row of the SMPTE bars.
@@ -868,7 +1097,8 @@ fn y_c_splitter() {
     let input = source(&Pattern::SmpteBars, system, 5);
     let composite = encode(&input, system, SignalForm::Composite);
     let ideal = encode(&input, system, SignalForm::SVideo);
-    let mut splitter = YcSplitter::new(*composite[0].format(), Separation::Adaptive3D).unwrap();
+    let mut splitter =
+        YcSplitter::new(*composite[0].format(), Separation::Adaptive3D, 0.4).unwrap();
     assert_eq!(splitter.latency(), 2);
     assert_eq!(splitter.format().form, SignalForm::SVideo);
     let mut out: Vec<AnalogField> = composite
@@ -906,7 +1136,32 @@ fn y_c_splitter() {
     }
     let sch = |f: &AnalogField| sch_phase(f, 100).unwrap();
     assert!(angle_diff(sch(&out[2]), sch(&ideal[2])).abs() < 1.0);
-    assert!(YcSplitter::new(*ideal[0].format(), Separation::Notch).is_err());
+    assert!(YcSplitter::new(*ideal[0].format(), Separation::Notch, 0.4).is_err());
+}
+
+/// The splitter with Transform PAL 3D: Y + C is the input, and the 7 fields of delay drain.
+#[test]
+fn y_c_splitter_with_transform_pal() {
+    let system = ColorSystem::Pal;
+    let input = source(&bars_of(system), system, 9);
+    let composite = encode(&input, system, SignalForm::Composite);
+    let mut splitter =
+        YcSplitter::new(*composite[0].format(), Separation::TransformPal3D, 0.4).unwrap();
+    assert_eq!(splitter.latency(), 7);
+    let mut out: Vec<AnalogField> = Vec::new();
+    for (k, f) in composite.iter().enumerate() {
+        out.extend(splitter.push(f.clone()));
+        assert_eq!(out.len(), (k + 1).saturating_sub(7));
+    }
+    out.extend(splitter.finish());
+    assert_eq!(out.len(), 9);
+    for (o, x) in out.iter().zip(&composite) {
+        assert_eq!(o.field_index(), x.field_index());
+        for ((y, c), x) in o.channel(0).iter().zip(o.channel(1)).zip(x.channel(0)) {
+            assert!((y + c - x).abs() < 1e-6);
+        }
+    }
+    assert!(YcSplitter::new(*composite[0].format(), Separation::TransformPal2D, -0.1).is_err());
 }
 
 #[test]
@@ -992,3 +1247,44 @@ fn deterministic_checksum() {
 }
 
 const CHECKSUM: u64 = 0xe371_514b_325d_a75c;
+
+/// Locks Transform PAL's output, as [`deterministic_checksum`] does the rest of the decoder.
+#[test]
+fn transform_checksum() {
+    let mut all = Vec::new();
+    // PAL composite bars with noise and a time-base wobble, through 3D and 2D.
+    let system = ColorSystem::Pal;
+    let input = source(&Pattern::EbuBars, system, 9);
+    let mut composite = encode_with(
+        &input,
+        &EncoderSpec {
+            system: Some(system),
+            errors: Errors {
+                snr_db: Some(40.0),
+                ..Errors::default()
+            },
+            ..EncoderSpec::new(SignalForm::Composite)
+        },
+    );
+    for f in &mut composite {
+        for (n, o) in f.timing_offsets_mut().iter_mut().enumerate() {
+            *o = 0.3 * libm::sin(n as f64 / 9.0) as f32;
+        }
+    }
+    let out = decode(&composite, &spec(Separation::TransformPal3D));
+    for ch in 0..3 {
+        all.extend_from_slice(out[4].channel(ch));
+    }
+    let out = decode(&composite[..1], &spec(Separation::TransformPal2D));
+    for ch in 0..3 {
+        all.extend_from_slice(out[0].channel(ch));
+    }
+    let sum = mrvs_dsp::math::checksum(&all);
+    println!("Transform PAL checksum: {sum:#018x}");
+    assert_eq!(
+        sum, TRANSFORM_CHECKSUM,
+        "Transform PAL output changed: {sum:#018x}"
+    );
+}
+
+const TRANSFORM_CHECKSUM: u64 = 0xac35_cc62_ba58_a00a;

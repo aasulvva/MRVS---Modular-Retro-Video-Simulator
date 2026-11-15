@@ -16,7 +16,7 @@ use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
 use super::{opt, system_of};
 use crate::composite::{Axes, Encoder, EncoderSpec, Errors};
-use crate::decode::{Separation, YcSplitter};
+use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
 
 pub const COMPOSITE_TYPE_ID: &str = "signal.composite";
 pub const SVIDEO_TYPE_ID: &str = "signal.svideo";
@@ -485,7 +485,7 @@ impl Module for SignalModule {
                     ..self.spec
                 },
             )?;
-            let splitter = YcSplitter::new(input, separation)?;
+            let splitter = YcSplitter::new(input, separation, DEFAULT_TRANSFORM_THRESHOLD)?;
             input = splitter.format();
             self.splitter = Some(splitter);
         }
