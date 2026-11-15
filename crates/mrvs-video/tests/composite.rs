@@ -7,7 +7,9 @@ use mrvs_core::module::Seeder;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
 use mrvs_core::standards::{ColorSystem, HdRate, LineStandard, SampleRate};
 use mrvs_measure::Line;
-use mrvs_measure::measure::{Vector, demodulate, least_squares, sch_phase, snr};
+use mrvs_measure::measure::{
+    Vector, chroma_luma_composite, demodulate, least_squares, sch_phase, snr,
+};
 use mrvs_video::colour::{iq_to_uv, uv_to_pbpr};
 use mrvs_video::composite::{Axes, Encoder, EncoderSpec, Errors};
 use mrvs_video::generate::{analog_geometry, render_field};
@@ -622,6 +624,72 @@ fn encoded_inputs_get_link_errors() {
     }
 }
 
+/// Chroma/luma delay on line `n` of `field`, composite or S-Video (summed to composite).
+fn chroma_delay_ns(field: &AnalogField, n: u32) -> f64 {
+    let composite = if field.format().form == SignalForm::SVideo {
+        encode(field, &EncoderSpec::new(SignalForm::Composite))
+    } else {
+        field.clone()
+    };
+    let raster = Raster::new(*composite.format()).unwrap();
+    chroma_luma_composite(&analog_geometry(&raster), &composite, n).delay_ns
+}
+
+#[test]
+fn chroma_delay_moves_the_envelope_only() {
+    let n = 100;
+    let with_delay = |form, ns| EncoderSpec {
+        errors: Errors {
+            chroma_delay_ns: ns,
+            ..Errors::default()
+        },
+        ..EncoderSpec::new(form)
+    };
+    for system in [ColorSystem::NtscM, ColorSystem::Pal] {
+        let pulse_in =
+            render_field(&Pattern::PulseBar, &component(system, SignalForm::YPbPr), 0).unwrap();
+        for form in [SignalForm::Composite, SignalForm::SVideo] {
+            let encoded = render_field(&Pattern::PulseBar, &ideal(system, form), 0).unwrap();
+            let base_enc = chroma_delay_ns(&encode(&pulse_in, &with_delay(form, 0.0)), n);
+            assert!(base_enc.abs() < 2.0, "{system:?} {form:?}: {base_enc} ns");
+            let base_link = chroma_delay_ns(&encoded, n);
+            for ns in [-200.0, -50.0, 50.0, 200.0] {
+                // Encoding (component in) and a link (encoded in).
+                let enc = chroma_delay_ns(&encode(&pulse_in, &with_delay(form, ns)), n);
+                assert!(
+                    (enc - base_enc - ns).abs() < 2.0,
+                    "{system:?} {form:?} encode {ns} ns: {enc}"
+                );
+                let link = chroma_delay_ns(&encode(&encoded, &with_delay(form, ns)), n);
+                assert!(
+                    (link - base_link - ns).abs() < 2.0,
+                    "{system:?} {form:?} link {ns} ns: {link}"
+                );
+            }
+        }
+        // The hue and the burst stay: bars through a delayed link keep their angles mid-bar.
+        let bars_in =
+            render_field(&bars_of(system), &ideal(system, SignalForm::Composite), 0).unwrap();
+        let late = encode(&bars_in, &with_delay(SignalForm::Composite, 150.0));
+        for (k, (a, b)) in bars(&bars_in, 0, n)
+            .iter()
+            .zip(&bars(&late, 0, n))
+            .enumerate()
+            .skip(1)
+        {
+            let d = angle_diff(b.angle_deg(), a.angle_deg());
+            assert!(d.abs() < 0.5, "{system:?} bar {k}: {d}°");
+            assert!(
+                (b.amplitude() / a.amplitude() - 1.0).abs() < 0.01,
+                "bar {k}"
+            );
+        }
+        let (b0, _) = burst(&bars_in, n);
+        let (b1, _) = burst(&late, n);
+        assert!(angle_diff(b1.angle_deg(), b0.angle_deg()).abs() < 0.01);
+    }
+}
+
 #[test]
 fn impossible_encodings_are_refused() {
     let new = |fmt: AnalogFormat, spec: EncoderSpec| Encoder::new(fmt, &spec).map(|_| ());
@@ -683,6 +751,7 @@ fn deterministic_checksum() {
         black_level_ire: 2.0,
         chroma_level: 1.1,
         hue_deg: 3.0,
+        chroma_delay_ns: 0.0,
         burst_level: 0.9,
         sync_level: 1.05,
         snr_db: Some(45.0),

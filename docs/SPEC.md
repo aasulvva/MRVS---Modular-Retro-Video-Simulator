@@ -108,7 +108,8 @@ Any video file FFmpeg can decode is a valid input.
 - A composite or S-Video input gets the **link errors** only, as a proc amp or a long cable would. S-Video can be
   summed into composite. Splitting composite into S-Video needs the Y/C separator (#12).
 - **Errors:** video level, black level, chroma level, chroma phase (hue on NTSC; on PAL a saturation loss, or
-  Hanover bars on a simple decoder), burst level, sync level and noise (unweighted SNR in the video band).
+  Hanover bars on a simple decoder), chroma/luma delay (colour bleeding to one side of edges; the hue stays), burst
+  level, sync level and noise (unweighted SNR in the video band).
 - **Presets:** consumer (equiband 1.3 MHz), NTSC broadcast (I/Q, 4.2 MHz luma, notch), PAL broadcast (5.0 MHz luma,
   notch) and budget (0.6 MHz chroma, 3 MHz luma).
 - The sample rate is kept from the input. It must be at least four times the top of the chroma band (×2, 27 MHz, is

@@ -147,9 +147,15 @@ impl Lowpass {
 
     /// The filter sampled at `fs_mhz`, with unity DC gain.
     pub fn fir(&self, fs_mhz: f64) -> Fir {
-        let half = libm::ceil(self.reach * fs_mhz) as i64;
+        self.fir_delayed(fs_mhz, 0.0)
+    }
+
+    /// [`Lowpass::fir`] delaying its output by `delay_us` (any value, not only whole samples):
+    /// the continuous impulse response sampled `delay_us` late.
+    pub fn fir_delayed(&self, fs_mhz: f64, delay_us: f64) -> Fir {
+        let half = libm::ceil((self.reach + delay_us.abs()) * fs_mhz) as i64;
         let taps: Vec<f64> = (-half..=half)
-            .map(|n| self.raw(n as f64 / fs_mhz))
+            .map(|n| self.raw(n as f64 / fs_mhz - delay_us))
             .collect();
         let sum: f64 = taps.iter().sum();
         Fir::from_taps_f64(&taps.iter().map(|t| t / sum).collect::<Vec<_>>())
@@ -209,6 +215,24 @@ mod tests {
                     assert!((h - want).abs() < 0.1, "{shape:?} {f} MHz: {h} vs {want}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn delayed_fir_moves_the_centroid() {
+        let fs = 54.0;
+        let lp = Lowpass::new(Shape::Gaussian, 1.3);
+        assert_eq!(lp.fir_delayed(fs, 0.0).taps(), lp.fir(fs).taps());
+        for delay_us in [-0.2, 0.037, 0.5] {
+            // An impulse in the middle: the output's centroid moves by the delay.
+            let mut x = vec![0.0f32; 1001];
+            x[500] = 1.0;
+            let y = lp.fir_delayed(fs, delay_us).apply_vec(&x);
+            let (sum, moment) = y.iter().enumerate().fold((0.0, 0.0), |(s, m), (i, v)| {
+                (s + f64::from(*v), m + f64::from(*v) * i as f64)
+            });
+            let got = (moment / sum - 500.0) / fs;
+            assert!((got - delay_us).abs() < 1e-4, "{delay_us} µs: {got}");
         }
     }
 

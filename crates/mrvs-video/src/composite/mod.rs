@@ -8,13 +8,13 @@
 //! together.
 //!
 //! - **Encoding** (component in): the picture is matrixed to U/V (or I/Q), the colour
-//!   difference signals are low-passed, luma is optionally low-passed and notched at fsc, and
+//!   difference signals are low-passed (and delayed, for a chroma/luma delay error), luma is optionally low-passed and notched at fsc, and
 //!   chroma is modulated in quadrature. Blanking, setup, burst and sync follow, then the level
 //!   errors and noise.
 //! - **Link errors** (composite or S-Video in): the same level, chroma, burst, sync, bandwidth
 //!   and noise errors applied to an encoded signal, as a proc amp or a long cable would.
-//!   Composite chroma is band-split around fsc to change its level and phase; S-Video's C is
-//!   rotated directly. S-Video can be summed into composite; composite can't be split into
+//!   Composite chroma is band-split around fsc to change its level, phase and delay; S-Video's
+//!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite can't be split into
 //!   S-Video without a Y/C separator (#12).
 
 mod encoder;
@@ -26,6 +26,7 @@ use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{ColorSystem, Levels, LineStandard};
 use mrvs_dsp::fir::Fir;
 use mrvs_dsp::hilbert::Hilbert;
+use mrvs_dsp::resample::Interpolator;
 
 use crate::analog_out::{Lowpass, Shape};
 use crate::raster::Raster;
@@ -51,6 +52,9 @@ pub struct Errors {
     pub chroma_level: f64,
     /// Chroma phase against the burst, in degrees (a hue error on NTSC).
     pub hue_deg: f64,
+    /// Chroma later than luma, in ns (negative: earlier). Only the chroma's envelope moves: its
+    /// phase against the burst, and so the hue, stays.
+    pub chroma_delay_ns: f64,
     /// Burst gain (1 = nominal).
     pub burst_level: f64,
     /// Sync gain (1 = nominal).
@@ -67,6 +71,7 @@ impl Default for Errors {
             black_level_ire: 0.0,
             chroma_level: 1.0,
             hue_deg: 0.0,
+            chroma_delay_ns: 0.0,
             burst_level: 1.0,
             sync_level: 1.0,
             snr_db: None,
@@ -81,7 +86,7 @@ impl Errors {
     }
 
     fn chroma_changes(&self) -> bool {
-        self.chroma_level != 1.0 || self.hue_deg != 0.0
+        self.chroma_level != 1.0 || self.hue_deg != 0.0 || self.chroma_delay_ns != 0.0
     }
 }
 
@@ -165,6 +170,8 @@ enum Mode {
         band: Option<Fir>,
         hilbert: Hilbert,
         luma: Option<Fir>,
+        /// Delays the chroma envelope (for a chroma delay error).
+        interpolator: Interpolator,
     },
 }
 
@@ -244,7 +251,8 @@ impl Encoder {
                 4.0 * chroma_top
             ));
         }
-        let lowpass = |mhz: f64| -> Result<Fir, CoreError> {
+        let delay_us = spec.errors.chroma_delay_ns / 1000.0;
+        let lowpass = |mhz: f64, delay_us: f64| -> Result<Fir, CoreError> {
             if mhz <= 0.0 {
                 return Err(CoreError::InvalidFormat(format!(
                     "bandwidth {mhz} MHz must be positive"
@@ -252,16 +260,22 @@ impl Encoder {
             }
             let lp = Lowpass::new(Shape::Gaussian, mhz);
             lp.check(fs)?;
-            Ok(lp.fir(fs))
+            Ok(lp.fir_delayed(fs, delay_us))
         };
-        let luma = spec.luma_bandwidth_mhz.map(lowpass).transpose()?;
+        let luma = spec
+            .luma_bandwidth_mhz
+            .map(|mhz| lowpass(mhz, 0.0))
+            .transpose()?;
         let mode = if encoding {
             let second = match spec.axes {
                 Axes::Uv => spec.chroma_bandwidth_mhz,
                 Axes::Iq => spec.q_bandwidth_mhz,
             };
             Mode::Encode {
-                chroma: [lowpass(spec.chroma_bandwidth_mhz)?, lowpass(second)?],
+                chroma: [
+                    lowpass(spec.chroma_bandwidth_mhz, delay_us)?,
+                    lowpass(second, delay_us)?,
+                ],
                 luma,
                 notch: spec
                     .luma_notch
@@ -280,6 +294,7 @@ impl Encoder {
                 }),
                 hilbert: Hilbert::new(fs * 1e6, 0.5e6, 50.0),
                 luma,
+                interpolator: Interpolator::new(),
             }
         };
         let levels = output.levels;
@@ -340,7 +355,14 @@ impl Encoder {
                 band,
                 hilbert,
                 luma,
-            } => self.link(field, &mut out, band.as_ref(), hilbert, luma.as_ref()),
+                interpolator,
+            } => self.link(
+                field,
+                &mut out,
+                band.as_ref(),
+                (hilbert, interpolator),
+                luma.as_ref(),
+            ),
         }
         self.add_noise(&mut out, seeder);
         Ok(out)

@@ -173,7 +173,8 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
   - The picture is read from the input's active window, where there is no sync, and matrixed to U/V (BT.601); RGB
     goes through Y'PbPr first.
   - U/V (or I/Q) are low-passed by Gaussian filters (`analog_out::filter::Lowpass`); luma optionally too, and
-    optionally notched at fsc.
+    optionally notched at fsc. A chroma/luma delay error samples the chroma filters late or early
+    (`Lowpass::fir_delayed`), so only the colour-difference envelope moves.
   - Chroma is `encode::modulate` at the exact phase plus the hue error, so on PAL a phase error shows the way the V
     switch makes it.
   - The output blanking gate, setup (a pedestal under the gate; without setup, black-to-white spans the full 100 IRE)
@@ -181,7 +182,9 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
     error levels.
 - **Link errors** (composite or S-Video in): composite chroma is split out of the active window with a band-pass
   around fsc (±1.3 MHz) and rotated and scaled through its analytic signal (`mrvs_dsp::hilbert`), then put back;
-  S-Video's C is rotated directly. The burst window is scaled, the video level and black level apply under the
+  S-Video's C is rotated directly. A chroma/luma delay brings that analytic signal to baseband with the exact
+  subcarrier phase, delays it there (`mrvs_dsp::resample::Interpolator`) and puts it back on the subcarrier, so the
+  envelope moves and the phase against the burst (the hue) doesn't. The burst window is scaled, the video level and black level apply under the
   gate, the luma bandwidth low-passes the whole signal (Y on S-Video), and extra sync is added or taken away. With no
   errors the module passes the input on untouched.
 - **Noise** is white Gaussian from the node's seeder, one generator per line and channel. Its level is set so the

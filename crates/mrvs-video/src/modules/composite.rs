@@ -217,6 +217,15 @@ fn params() -> Vec<ParamSpec> {
             0.0,
         ),
         float(
+            "chroma_delay",
+            "Chroma/luma delay",
+            "Chroma later than luma (negative: earlier), as unequal filter delays in an encoder \
+             or link gave: colour bleeds to one side of edges. The hue stays.",
+            ERR,
+            (-1000.0, 1000.0, Unit::Nanoseconds),
+            0.0,
+        ),
+        float(
             "burst_level",
             "Burst level",
             "Burst gain.",
@@ -357,6 +366,7 @@ pub fn encoder_spec(params: &Params, kind: Kind) -> Result<EncoderSpec, ModuleEr
             black_level_ire: params.f64("black_level"),
             chroma_level: pct("chroma_level"),
             hue_deg: params.f64("hue"),
+            chroma_delay_ns: params.f64("chroma_delay"),
             burst_level: pct("burst_level"),
             sync_level: pct("sync_level"),
             snr_db: (snr > 0.0).then_some(snr),
@@ -439,6 +449,7 @@ mod tests {
                 &[
                     ("system", ParamValue::Enum("ntsc_443".into())),
                     ("hue", ParamValue::Float(5.0)),
+                    ("chroma_delay", ParamValue::Float(-120.0)),
                     ("snr_db", ParamValue::Float(42.0)),
                     ("setup", ParamValue::Enum("off".into())),
                 ],
@@ -455,5 +466,6 @@ mod tests {
             (s.errors.hue_deg, s.errors.snr_db, s.setup),
             (5.0, Some(42.0), Some(false))
         );
+        assert_eq!(s.errors.chroma_delay_ns, -120.0);
     }
 }
