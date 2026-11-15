@@ -26,14 +26,14 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 ```
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
-  mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
+  mrvs-dsp       FIR (real and complex)/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
                  tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
                  decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
                  errors) and its modules, the ADC, the converter modules (A2A, ADC, DAC), test patterns and
-                 their source modules, and SECAM; RF (#16)
+                 their source modules, SECAM, and the RF modulator and receiver
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -66,7 +66,7 @@ progressive material.
 - **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL; for YPbPr also the Pb/Pr peak, ±350 mV on N10 and different on Betacam and MII), and sync type (embedded, tri-level, sync on green, separate, separate H and V).
 - **Normalising** a channel: Y' and R'G'B' are (v − gate·black)/(white − black), where the blanking gate takes a setup pedestal with it; Pb and Pr are v / (2 × the Pb/Pr peak) (`Levels::volts_to_colour_difference`).
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
-- **RF** is simulated as a complex baseband envelope. The real carriers (VHF/UHF) are never sampled; tuning offset becomes a frequency shift of the envelope.
+- **RF** is simulated as a complex baseband envelope (I and Q), in volts at a 75 Ω input, with the vision carrier at 0 Hz, on the composite signal's grid. The real carriers (VHF/UHF) are never sampled; a tuning offset moves the receiver's IF response along the envelope's spectrum. See "RF" below.
 
 ### `[RAW-DIGITAL]`
 Encoded packets, codec parameters and container hints. Damage is applied here, in the format's real unit (DIF
@@ -149,8 +149,8 @@ block, TS packet or DVD sector), before decoding.
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
   - SECAM patterns are the YPbPr pattern through the SECAM encoder (`composite::Encoder`, default settings), so the subcarrier-locked content the QAM systems draw directly isn't there.
-  - RF (#16) isn't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
-- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
+  - RF patterns are the composite pattern through the modulator at its defaults (`rf::Modulator`). HD analog test patterns aren't generated: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
+- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr, RGB or RF on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
 ### HD analog raster (`mrvs_video::raster`)
 `Raster` describes every line of a field: its sync, blanking and which picture row it carries. SD follows BT.470 and
@@ -199,7 +199,7 @@ colour field sequences hold. A2A and the DAC reuse it.
 - **Noise** is white Gaussian from the node's seeder, one generator per line and channel. Its level is set so the
   unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
 - **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
-- **Refused:** HD, RF (#16), a colour system on the wrong lines (SECAM is 625-line only), I/Q on PAL or SECAM,
+- **Refused:** HD, RF (it needs a receiver: `convert.a2a` or `convert.adc`), a colour system on the wrong lines (SECAM is 625-line only), I/Q on PAL or SECAM,
   changing an encoded input's system (`convert.a2a`, or the standards converter, #66), and a sample rate below four
   times the top of the chroma band. Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
 - **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
@@ -393,6 +393,55 @@ link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
   fs/4.
 - A checksum test in `mrvs-video/tests/component.rs` locks the output.
 
+### RF (`mrvs_video::rf`)
+A composite signal on a vision carrier, as a transmitter or an RF modulator sent it and a TV's tuner received it.
+`signal.rf` is the modulator's module; the receiver is the front of A2A and the ADC.
+- **Representation:** an RF field has the composite format with `form: Rf` and two channels, I and Q: the complex
+  envelope in volts, as the r.m.s. carrier voltage at a 75 Ω input (60 dBµV of peak envelope is |I + jQ| = 1 mV),
+  with the vision carrier at 0 Hz and the main sideband at positive frequencies. The sample rate holds the channel
+  (at 13.5 MHz the band is ±6.75 MHz, enough for D/K's sound at 6.5 MHz). `levels` keep the composite levels.
+- **Systems** (`RfSystem`, ITU-R BT.1701-1 Table 1, the middle of each range):
+
+  | | M | N | B | G | I | D/K | L |
+  |---|---|---|---|---|---|---|---|
+  | Lines | 525 | 625 | 625 | 625 | 625 | 625 | 625 |
+  | Channel (MHz) | 6 | 6 | 7 | 8 | 8 | 8 | 8 |
+  | Main / vestigial sideband (MHz) | 4.2 / 0.75 | 4.2 / 0.75 | 5 / 0.75 | 5 / 0.75 | 5.5 / 1.25 | 6 / 0.75 | 6 / 1.25 |
+  | Sound carrier (MHz) | +4.5 | +4.5 | +5.5 | +5.5 | +5.9996 | +6.5 | +6.5 |
+  | Vision/sound power | 10/1 | 10/1 | 20/1 | 20/1 | 20/1 | 10/1 | 10/1 |
+  | Sync / blanking / peak white (%) | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 76 / 20 | 100 / 75 / 12.5 | 5 / 30 / 100 |
+
+  The sound ratios are the weaker end of each range (I's 20/1 is the UK's since NICAM); L's 5% sync is the residual
+  carrier of note 8. `auto`: M on 525 lines, N for PAL-N, D/K for SECAM, G for PAL and the 625-line hybrids.
+- **Modulator:** the levels map to carrier amplitude along two straight lines, sync tip to blanking and blanking to
+  peak white (one line on M and I), cut off at zero carrier. The double-sideband envelope goes through the
+  transmitter's sideband filter, flat from the vestige to the main sideband with raised-cosine edges (to nothing
+  0.5 MHz past the vestige, which meets BT.1701's 20 dB at −1.25 MHz, and 0.25 MHz past the main sideband). The
+  unmodulated sound carrier is added with a continuous phase (cycles per line from the absolute line), and the
+  whole scaled to the strength. S-Video is summed first.
+- **Receiver**, field by field in order:
+  1. **Noise:** complex white Gaussian, N0 = k·T0·F·75 Ω (T0 = 290 K, F the noise figure), so σ² = N0·fs/2 per I
+     and Q sample; one generator per line from the node's seeder (its stream 0x5246).
+  2. **IF:** a Nyquist slope rising linearly through ½ at the carrier over ±0.75 MHz, flat, a raised-cosine edge
+     0.6 MHz wide centred 0.2 MHz below the main sideband's width (so the skirt is well down at the sound carrier, as
+     real IFs' were), and a Gaussian sound trap (σ 150 kHz, 40 dB). Fine tuning Δ shifts it: H(f − Δ). With the carrier PLL following the carrier, that is the same as shifting the signal through a
+     fixed IF and back.
+  3. **Detector:** synchronous (the carrier's phase is each line's mean, which the sidebands' quadrature part has
+     none of, followed by a 4-line loop; then the in-phase part), or the envelope |z|.
+  4. **AGC:** each line's mean over 0.5–1.8 µs from 0H (inside every pulse, equalising ones too), followed with a
+     time constant (20 ms), starting from the first field's mean. The gain brings the sync tip back to the system's
+     sync level (on L the 5% residual carrier), down to a floor at −20 dBµV.
+  5. **Composite:** the inverse level map, at the input's composite levels. Sync is as received.
+- **Filters** are `mrvs_dsp::cfir::ComplexFir`, designed by frequency sampling (a complex inverse FFT of the
+  response, Kaiser-windowed) with 40 µs of taps, run over the whole field as one stream.
+- **Expected SNR** (`Receiver::expected_snr_db`), as `measure::snr` reads it (black to white over the noise to the
+  main sideband's width B): the signal is the strength × |H(−Δ)| × the black-to-white depth of the level map; the
+  noise is N0/2 · ∫₀ᴮ |H(f)|² + |H(−f)|² df, the in-phase part of the IF's noise. #16's acceptance tests the
+  measured SNR against it from 30 to 70 dBµV (within ±2 dB; it agrees to 0.1), and the chroma against
+  |H(fsc − Δ)| / 2|H(−Δ)| across −600…+300 kHz of fine tuning (within ±1 dB; it agrees to 0.2).
+- **Refused:** component inputs to the modulator (encode first), a system with the other line count, and a sound
+  carrier above half the sample rate. A checksum test in `mrvs-video/tests/rf.rs` locks the output.
+
 ### Converters (`mrvs_video::modules::{a2a, adc, dac}`, `mrvs_video::adc`)
 Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
 - **A2A** (`convert.a2a`) wires the engines together by the input's and output's forms:
@@ -405,12 +454,13 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
   | S-Video → composite, or the same form and system | the encoder's link |
   | encoded → component | `Decoder`, then `ComponentLink` |
   | encoded → another system on the same lines | `Decoder`, then `Encoder` |
+  | RF → anything | `rf::Receiver`, then as from composite |
 
-  A stateful front (splitter or decoder) feeds a stateless stage. Fields come out in order with their own indices,
+  A stateful front (splitter, decoder, or the receiver and the front after it) feeds a stateless stage. Fields come out in order with their own indices,
   and the held ones are drained in `finish`. A stage that changes nothing passes the unit on shared.
 - **DAC** (`convert.dac`): `AnalogRenderer`, then the `Encoder` for composite and S-Video (rendering YPbPr with sync
   on Y). An `auto` raster is chosen from the input's size and rate in `configure`. One frame in gives its fields out.
-- **ADC** (`convert.adc`): A2A's front (the `Decoder` for composite and S-Video), a convert-only `ComponentLink` to
+- **ADC** (`convert.adc`): A2A's front (the `Receiver` for RF, the `Decoder` for composite and S-Video), a convert-only `ComponentLink` to
   N10 YPbPr with sync on Y when the signal isn't that already, then `adc::Adc`:
   - **Grid:** line-locked, centred on the BT.601 window (720 samples from `zero_h_to_active` at 13.5 MHz). Sample k
     is read at `t·fs_in − δ`, δ being the line's timing offset (`Line::from_field`'s convention), so a decoder's
@@ -428,8 +478,8 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
     `adc::clock_mhz` recovers the clock from a frame's format, and `adc::geometry` gives the test harness its
     geometry.
 - **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
-  settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice and the decoder's settings
-  (A2A and the ADC). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
+  settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice, the decoder's and the
+  receiver's settings (A2A and the ADC) and the RF systems (also `signal.rf`). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
   `input.analog_video` in mrvs-io uses the same ones as the DAC.
 
 ### Digital conversion (`mrvs_video::digital`)
@@ -568,7 +618,7 @@ emphasis, track model) for one of them.
 
 ## 6. References
 
-**Standards:** ITU-R BT.470 and BT.1700 (analog TV systems and composite), BT.601, BT.709, SMPTE 170M (NTSC),
+**Standards:** ITU-R BT.470 and BT.1700 (analog TV systems and composite), BT.1701 (radiated signals), BT.601, BT.709, SMPTE 170M (NTSC),
 IEC 60774 (VHS), IEC 60843 (8 mm), IEC 61834 (DV), SMPTE 314M (DV25/DV50), SMPTE 370M (DVCPRO HD), SMPTE 356M
 (D-10/IMX), SMPTE 367M (HDCAM/D-11), ISO/IEC 11172-2 (MPEG-1), ISO/IEC 13818-2 (MPEG-2), DVD-Video Book, VCD
 White Book, IEC 62107 (SVCD).
