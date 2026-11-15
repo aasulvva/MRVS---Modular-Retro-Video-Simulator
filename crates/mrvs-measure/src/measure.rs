@@ -13,6 +13,7 @@ use std::f64::consts::TAU;
 use mrvs_core::signal::{AnalogField, SignalForm};
 use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::fir::Fir;
+use mrvs_video::colour::pbpr_to_uv;
 use mrvs_video::encode::{burst_angle_deg, v_switch};
 use mrvs_video::pattern::{Channel, Geometry, Pattern};
 use mrvs_video::raster::Raster;
@@ -452,6 +453,58 @@ pub fn bar_vectors(g: &Geometry, field: &AnalogField, n: u32, bars: usize) -> Ve
             demodulate(field, 0, n, centre - 0.3 * width, centre + 0.3 * width)
         })
         .collect()
+}
+
+/// The vectors of the seven SMPTE (or the first seven EBU) bars on line `n` of a component
+/// (YPbPr) field, such as a decoder's output: the mean Y, Pb and Pr over the middle 60% of each
+/// bar, with Pb/Pr turned into U/V, so they compare with [`bar_vectors`] on the encoded signal.
+pub fn component_vectors(g: &Geometry, field: &AnalogField, n: u32, bars: usize) -> Vec<Vector> {
+    let raster = Raster::new(*field.format()).expect("a field's format is valid");
+    let [y, pb, pr] = [0, 1, 2].map(|ch| Line::from_field_with(&raster, field, ch, n));
+    let width = g.width_us / bars as f64;
+    (0..bars.min(7))
+        .map(|k| {
+            let centre = (k as f64 + 0.5) * width;
+            let (a, b) = (centre - 0.3 * width, centre + 0.3 * width);
+            let (u, v) = pbpr_to_uv(pb.mean(a, b), pr.mean(a, b));
+            Vector {
+                luma: y.mean(a, b),
+                u,
+                v,
+            }
+        })
+        .collect()
+}
+
+/// PSNR of channel `ch` of `field` against `reference`, in dB, over `lines` between `from_us`
+/// and `to_us` of the active line, with black-to-white (or a colour-difference channel's full
+/// range) as the peak.
+pub fn psnr_db(
+    reference: &AnalogField,
+    field: &AnalogField,
+    ch: usize,
+    lines: &[u32],
+    from_us: f64,
+    to_us: f64,
+) -> f64 {
+    let raster = Raster::new(*field.format()).expect("a field's format is valid");
+    let reference_raster = Raster::new(*reference.format()).expect("a field's format is valid");
+    let (mut sum, mut count) = (0.0, 0usize);
+    for &n in lines {
+        let a = Line::from_field_with(&reference_raster, reference, ch, n);
+        let b = Line::from_field_with(&raster, field, ch, n);
+        for i in a.range(from_us, to_us) {
+            let d = f64::from(a.samples[i]) - f64::from(b.samples[i]);
+            sum += d * d;
+            count += 1;
+        }
+    }
+    let mse = sum / count.max(1) as f64;
+    if mse == 0.0 {
+        f64::INFINITY
+    } else {
+        -10.0 * libm::log10(mse)
+    }
 }
 
 /// Differential gain and phase.

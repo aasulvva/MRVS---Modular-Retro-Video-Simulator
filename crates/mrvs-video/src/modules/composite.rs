@@ -1,8 +1,10 @@
 //! `signal.composite` and `signal.svideo`: the Composite and S-Video signal modules (SPEC §2.2).
 //!
 //! A component input (YPbPr or RGB) is encoded by [`crate::composite::Encoder`]; a composite or
-//! S-Video input gets the link errors only, and S-Video can be summed into composite. One unit in
-//! gives one unit out, with the same field index.
+//! S-Video input gets the link errors only, and S-Video can be summed into composite.
+//! `signal.svideo` splits a composite input with [`crate::decode::YcSplitter`] first. One unit
+//! in gives one unit out, with the same field index (the adaptive comb holds a few back and
+//! sends them at the end).
 
 use std::sync::Arc;
 
@@ -14,6 +16,7 @@ use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
 use super::{opt, system_of};
 use crate::composite::{Axes, Encoder, EncoderSpec, Errors};
+use crate::decode::{Separation, YcSplitter};
 
 pub const COMPOSITE_TYPE_ID: &str = "signal.composite";
 pub const SVIDEO_TYPE_ID: &str = "signal.svideo";
@@ -50,6 +53,22 @@ const SYSTEMS: &[EnumOption] = &[
 ];
 
 const AXES: &[EnumOption] = &[opt("uv", "U/V, equiband"), opt("iq", "I/Q (NTSC only)")];
+
+const SEPARATIONS: &[EnumOption] = &[
+    opt(
+        "notch",
+        "Notch / band-pass (cheap: dot crawl, cross-colour)",
+    ),
+    opt(
+        "comb_1h",
+        "1H comb (hanging dots on vertical colour changes)",
+    ),
+    opt("comb_2h", "2H comb (three lines)"),
+    opt(
+        "adaptive_3d",
+        "3D motion-adaptive comb (frame comb on still areas)",
+    ),
+];
 
 const SETUPS: &[EnumOption] = &[
     opt(
@@ -115,10 +134,10 @@ fn choice(
     )
 }
 
-fn params() -> Vec<ParamSpec> {
+fn params(kind: Kind) -> Vec<ParamSpec> {
     const ENC: &str = "Encoder";
     const ERR: &str = "Errors";
-    vec![
+    let mut params = vec![
         choice(
             "system",
             "Colour system",
@@ -250,7 +269,33 @@ fn params() -> Vec<ParamSpec> {
             (0.0, 80.0, Unit::Db),
             0.0,
         ),
-    ]
+    ];
+    if kind == Kind::SVideo {
+        params.insert(
+            1,
+            choice(
+                "separation",
+                "Y/C separation",
+                "A composite input: how luma and chroma are split apart. The combs take their \
+                 lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel \
+                 against, so they get the notch, as on real multi-standard sets.",
+                ENC,
+                SEPARATIONS,
+                "comb_2h",
+            ),
+        );
+    }
+    params
+}
+
+/// The Y/C separation `params` choose (`signal.svideo` only).
+pub fn separation(params: &Params) -> Separation {
+    match params.enum_id("separation") {
+        "notch" => Separation::Notch,
+        "comb_1h" => Separation::Comb2Line,
+        "adaptive_3d" => Separation::Adaptive3D,
+        _ => Separation::Comb3Line,
+    }
 }
 
 fn presets() -> Vec<Preset> {
@@ -323,7 +368,7 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
         name,
         category: Category::Signal,
         description,
-        params: params(),
+        params: params(kind),
         presets: presets(),
         factory: match kind {
             Kind::Composite => |p| factory(p, Kind::Composite),
@@ -377,13 +422,42 @@ pub fn encoder_spec(params: &Params, kind: Kind) -> Result<EncoderSpec, ModuleEr
 fn factory(params: &Params, kind: Kind) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(SignalModule {
         spec: encoder_spec(params, kind)?,
+        separation: (kind == Kind::SVideo).then(|| separation(params)),
+        splitter: None,
         encoder: None,
     }))
 }
 
 struct SignalModule {
     spec: EncoderSpec,
+    /// `signal.svideo`: how a composite input is split.
+    separation: Option<Separation>,
+    /// Splits a composite input into S-Video before the encoder (link errors) sees it.
+    splitter: Option<YcSplitter>,
     encoder: Option<Encoder>,
+}
+
+impl SignalModule {
+    /// Sends one field through the encoder (or on as it is, with no errors to apply).
+    fn emit(
+        &self,
+        field: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        let encoder = self.encoder.as_ref().expect("configured");
+        if encoder.passes_through() {
+            out.push_shared(0, field);
+            return Ok(());
+        }
+        let Signal::Analog(field) = &*field else {
+            return Err(ModuleError::InvalidInput(
+                "expected an [ANALOG] field".into(),
+            ));
+        };
+        out.push(0, Signal::Analog(encoder.process(field, &ctx.seeder)?));
+        Ok(())
+    }
 }
 
 impl Module for SignalModule {
@@ -400,7 +474,22 @@ impl Module for SignalModule {
                 "one [ANALOG] input (YPbPr, RGB, composite or S-Video)".into(),
             ));
         };
-        let encoder = Encoder::new(*input, &self.spec)?;
+        let mut input = *input;
+        self.splitter = None;
+        if let (Some(separation), SignalForm::Composite) = (self.separation, input.form) {
+            // Keep the encoder's refusals (a system change, SECAM) ahead of the separator's.
+            Encoder::new(
+                input,
+                &EncoderSpec {
+                    form: SignalForm::Composite,
+                    ..self.spec
+                },
+            )?;
+            let splitter = YcSplitter::new(input, separation)?;
+            input = splitter.format();
+            self.splitter = Some(splitter);
+        }
+        let encoder = Encoder::new(input, &self.spec)?;
         let out = encoder.format();
         self.encoder = Some(encoder);
         Ok(vec![SignalFormat::Analog(out)])
@@ -413,17 +502,27 @@ impl Module for SignalModule {
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        let encoder = self.encoder.as_ref().expect("configured");
-        if encoder.passes_through() {
-            out.push_shared(0, input);
-            return Ok(());
-        }
+        let Some(splitter) = self.splitter.as_mut() else {
+            return self.emit(input, out, ctx);
+        };
         let Signal::Analog(field) = &*input else {
             return Err(ModuleError::InvalidInput(
                 "expected an [ANALOG] field".into(),
             ));
         };
-        out.push(0, Signal::Analog(encoder.process(field, &ctx.seeder)?));
+        for split in splitter.push(field.clone()) {
+            self.emit(Arc::new(Signal::Analog(split)), out, ctx)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        let Some(splitter) = self.splitter.as_mut() else {
+            return Ok(());
+        };
+        for split in splitter.finish() {
+            self.emit(Arc::new(Signal::Analog(split)), out, ctx)?;
+        }
         Ok(())
     }
 }
@@ -467,5 +566,23 @@ mod tests {
             (5.0, Some(42.0), Some(false))
         );
         assert_eq!(s.errors.chroma_delay_ns, -120.0);
+        // Only S-Video has a separator; it defaults to the 2H comb.
+        let has = |id| {
+            r.get(id)
+                .unwrap()
+                .params
+                .iter()
+                .any(|p| p.id == "separation")
+        };
+        assert!(has(SVIDEO_TYPE_ID) && !has(COMPOSITE_TYPE_ID));
+        assert_eq!(separation(&p), Separation::Comb3Line);
+        let p = r
+            .params_for(
+                SVIDEO_TYPE_ID,
+                None,
+                &[("separation", ParamValue::Enum("adaptive_3d".into()))],
+            )
+            .unwrap();
+        assert_eq!(separation(&p), Separation::Adaptive3D);
     }
 }

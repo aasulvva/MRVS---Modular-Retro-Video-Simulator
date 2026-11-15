@@ -3,11 +3,11 @@
 use mrvs_core::signal::{AnalogField, SignalForm};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::hilbert::Hilbert;
-use mrvs_dsp::math::sin_cos_turns;
 use mrvs_dsp::resample::Interpolator;
 use rayon::prelude::*;
 
 use super::Encoder;
+use super::baseband::{Carrier, modulate_uv, rotate, to_uv};
 
 impl Encoder {
     /// Applies the errors to encoded `input`, into `out` (which is blank).
@@ -129,40 +129,24 @@ impl Encoder {
             }
             return;
         }
-        // The active window's chroma, its analytic signal, and that at baseband.
+        // The active window's chroma, at baseband against the exact subcarrier (V with the PAL
+        // switch still in: only the envelope moves), delayed there and put back.
         let system = self.output.color_system.expect("an encoded signal");
-        let spl_u = spl as u32;
-        let carrier: Vec<(f32, f32)> = (0..spl)
-            .map(|i| {
-                let turns = system
-                    .subcarrier_phase_at(abs, i as u32, spl_u)
-                    .expect("a QAM system");
-                sin_cos_turns(turns as f32)
-            })
-            .collect();
+        let carrier = Carrier::for_line(system, abs, spl as u32);
         let x: Vec<f32> = chroma.iter().zip(gate).map(|(c, g)| c * g).collect();
         let mut h = vec![0.0f32; spl];
         hilbert.apply(&x, &mut h, scratch);
-        let (mut re, mut im) = (vec![0.0f32; spl], vec![0.0f32; spl]);
-        for i in 0..spl {
-            let (s, c) = carrier[i];
-            // a · e^{−jωt}
-            re[i] = x[i] * c + h[i] * s;
-            im[i] = h[i] * c - x[i] * s;
-        }
+        let (mut u, mut v) = (vec![0.0f32; spl], vec![0.0f32; spl]);
+        to_uv(&x, &h, &carrier, 1.0, &mut u, &mut v);
         let delay = e.chroma_delay_ns / 1000.0 * self.raster.fs_mhz();
-        let (mut dre, mut dim) = (vec![0.0f32; spl], vec![0.0f32; spl]);
-        interpolator.fractional_delay(&re, delay, &mut dre);
-        interpolator.fractional_delay(&im, delay, &mut dim);
+        let (mut du, mut dv) = (vec![0.0f32; spl], vec![0.0f32; spl]);
+        interpolator.fractional_delay(&u, delay, &mut du);
+        interpolator.fractional_delay(&v, delay, &mut dv);
+        rotate(&mut du, &mut dv, e.hue_deg, e.chroma_level);
+        let mut changed = vec![0.0f32; spl];
+        modulate_uv(&du, &dv, &carrier, 1.0, &mut changed);
         for i in 0..spl {
-            let (s, c) = carrier[i];
-            // Back on the subcarrier, then the level and phase.
-            let (a_re, a_im) = (
-                f64::from(dre[i] * c - dim[i] * s),
-                f64::from(dre[i] * s + dim[i] * c),
-            );
-            let changed = e.chroma_level * (a_re * cos - a_im * sin);
-            target[i] += changed as f32 - x[i];
+            target[i] += changed[i] - x[i];
         }
     }
 }

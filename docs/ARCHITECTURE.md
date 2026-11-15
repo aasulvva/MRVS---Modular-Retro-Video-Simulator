@@ -26,11 +26,13 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 ```
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
-  mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
+  mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
+                 tracking loops (PLLs)
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
-                 and the realistic composite/S-Video encoders and their modules, test patterns and their
-                 source modules; decoders, component impairments, SECAM, RF (#12–#16)
+                 and the realistic composite/S-Video encoders and their modules, the composite/S-Video
+                 decoder and Y/C separator, test patterns and their source modules; component
+                 impairments, SECAM, RF (#13–#16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -191,13 +193,60 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
   unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
 - **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
 - **Refused:** HD, SECAM (#15), RF (#16), a colour system on the wrong lines, I/Q on PAL, changing an encoded input's
-  system (A2A, #14, or the standards converter, #66), composite → S-Video (#12), and a sample rate below four times
-  the top of the chroma band.
+  system (A2A, #14, or the standards converter, #66), and a sample rate below four times the top of the chroma band.
+  Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
 - **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
-  broadcast_ntsc, broadcast_pal and budget. A checksum test in `mrvs-video/tests/composite.rs` locks the encoder's
+  broadcast_ntsc, broadcast_pal and budget. `signal.svideo` splits a composite input with `YcSplitter` (its
+  `separation` parameter) before the link errors. A checksum test in `mrvs-video/tests/composite.rs` locks the encoder's
   output.
 - **Hybrid systems:** PAL-60, NTSC-4.43 and NTSC-50 have no standard. Each takes its raster's burst start, its
   encoding's burst length and level, and its encoder's levels (PAL-60 PAL's, the NTSC hybrids NTSC-M's).
+
+### Composite and S-Video decoding (`mrvs_video::decode`)
+`Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
+ADC and A2A (#14) will expose it. `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
+Both work on the line-locked grid at the input's sample rate and are stateful: fields go in in order (the PLLs run
+across them) and the adaptive comb holds a few back (`latency`; `finish` drains them).
+- **Chroma at baseband** (`composite::baseband`, shared with the link errors): each line's chroma band (a band-pass
+  around fsc, reaching 0.5 MHz past the decoder's chroma bandwidth) and its Hilbert transform give U and V against the
+  exact subcarrier, with no low-pass. With C = U·sin φ + s·V·cos φ: U = C·sin φ − H{C}·cos φ, s·V = C·cos φ + H{C}·sin φ.
+- **Y/C separation** (`separate`): every separator is a weighted sum of lines' baseband chroma, and luma is the input
+  minus that chroma put back on the subcarrier. On NTSC this is exactly the classic modulated comb.
+  - **Notch:** luma through a 2 MHz notch at fsc, chroma the band-pass alone.
+  - **1H / 2H comb:** the line with the nearest line whose subcarrier is inverted and whose V switch matches (½ ½, or
+    ¼ ½ ¼ with the line after too). The distance comes from the system (`comb_distance`): 1 line on NTSC, 2 on PAL,
+    PAL-M and PAL-N (the "PAL 2D comb"); PAL-60, NTSC-4.43 and NTSC-50 have none within 0.01 cycle, so they fall
+    back to the notch, as multi-standard sets did.
+  - **3D adaptive:** chroma from the frames before and after (¼ ½ ¼) at the nearest frame with inverted subcarrier
+    (`frame_distance`: 2 fields on NTSC, 4 on PAL, PAL-M and PAL-N; none on 240p/288p or the hybrids, which fall back
+    to the line comb); luma is the full-band frame average, so all of the chroma, sidebands too, cancels on a still
+    picture. Motion is the 1 MHz low-passed frame difference, spread over a microsecond; the frame comb fades out
+    between the threshold and twice it.
+  - **Time-base errors:** a comb's delay line is fixed, so a neighbour whose timing offset differs is moved by the
+    difference (`Interpolator::fractional_delay`) and its chroma turned by the subcarrier over that time. An unstable
+    source leaves chroma in the comb's luma, which is why TBCs exist.
+- **Sync separation** (`sync`): the slicer low-passes the signal to 1.5 MHz and finds the leading sync edge at the
+  midpoint of the line's sync tip and back porch, from half the front porch before 0H (not in the previous line's
+  picture), calibrated on clean sync; the reading is that plus the line's timing offset. A second-order H-PLL
+  (`mrvs_dsp::pll::TrackingLoop`, time constant in lines) follows the readings and flywheels through the vertical
+  interval. What it doesn't follow becomes the output's timing offsets: a head-switch step bends the top of the next
+  field (flagging), and noise gives jitter that a slower loop averages out. A vertical integrator (an RC over the
+  sliced sync) finds vertical sync in each field; if it lands half a line or more from where it does on clean sync,
+  the picture moves by whole lines (on clean sources it never does).
+- **Burst lock** (`burst`): each line's burst is fitted at fsc over its flat part. Its phase error is the measured
+  angle less the expected one, less fsc·τ (the real burst arrives τ late), and a wrapping burst PLL (noise bandwidth
+  in Hz) follows it. The chroma is turned by −fsc·τ − the PLL's estimate: a wide loop follows time-base errors line by
+  line, a narrow one gives hue errors. PAL ident compares the measured swing with the decoder's V switch and flips it
+  when 12 of the last 16 lines disagree (the swing is removed through the ident, not filtered by the loop). ACC scales
+  chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4), and the colour killer turns chroma off
+  below its threshold (25% hysteresis).
+- **Demodulation:** the turned chroma is averaged with the previous line on delay-line PAL (so a phase error becomes
+  cos θ of saturation; simple PAL shows Hanover bars), scaled by ACC, low-passed by Gaussian filters on U/V or I/Q,
+  and matrixed to Pb/Pr. Luma is clamped on the back porch after the burst, and the setup (auto, on or off) is taken
+  off.
+- **Refused:** anything but composite or S-Video, HD, SECAM (#15), I/Q on PAL, and a sample rate below four times the
+  top of the chroma band.
+- A checksum test in `mrvs-video/tests/decode.rs` locks the decoder's output.
 
 ### Analog output (`mrvs_video::analog_out`)
 `AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source uses
@@ -283,8 +332,10 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   | Timing jitter | Any `[ANALOG]` field | 0H of every normal line from the interpolated 50% sync crossing, plus its timing offset. Line-to-line r.m.s., r.m.s. and peak-to-peak, in ns |
   | Vectors | Colour bars | Bar amplitude and phase |
   | SC/H | Any composite or S-Video field | The burst fitted at fsc on a time axis from the line's measured 0H, turned back by its nominal angle: the +U reference phase at 0H, without the phase table |
+  | Component vectors | Colour bars on YPbPr | Mean Y, Pb and Pr over the middle of each bar, Pb/Pr turned into U/V, so a decoder's output compares with the encoded bars |
+  | PSNR | Any `[ANALOG]` field against a reference | Over given lines and a window of the active line, in normalised units (peak 1) |
 
-  Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (#12).
+  Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (`chroma_bandwidths` in `mrvs-video/tests/decode.rs`).
 - **Harness** (`harness`):
   - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
   - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files).
