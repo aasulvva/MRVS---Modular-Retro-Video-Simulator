@@ -7,7 +7,9 @@ use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
 use crate::composite::{Axes, EncoderSpec, Errors, Secam};
-use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, Separation};
+use crate::decode::{
+    DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, SecamDecode, SecamIdent, Separation,
+};
 
 pub(crate) fn spec(
     id: &'static str,
@@ -279,6 +281,12 @@ const SEPARATIONS: &[EnumOption] = &[
     ),
 ];
 
+const SECAM_IDENTS: &[EnumOption] = &[
+    opt("horizontal", "Horizontal (back porch)"),
+    opt("vertical", "Vertical (identification lines)"),
+    opt("swapped", "Locked the wrong way (swapped colours)"),
+];
+
 const PAL_DECODERS: &[EnumOption] = &[
     opt(
         "delay_line",
@@ -296,7 +304,8 @@ pub(crate) fn separation_params(group: &'static str) -> [ParamSpec; 2] {
             "A composite input: how luma and chroma are split apart. The combs take their \
              lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel \
              against, so they get the notch, as on real multi-standard sets. Transform PAL \
-             (ld-decode's) works on PAL, PAL-M and PAL-N; elsewhere it is the 2H or 3D comb.",
+             (ld-decode's) works on PAL, PAL-M and PAL-N; elsewhere it is the 2H or 3D comb. \
+             SECAM always gets a trap around its subcarrier.",
             group,
             SEPARATIONS,
             "comb_2h",
@@ -376,7 +385,8 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
             "burst_pll",
             "Burst PLL bandwidth",
             "Noise bandwidth of the burst-locked oscillator. Narrow is steady on a good signal; \
-             wide follows an unstable source (tape) but lets hue jitter through.",
+             wide follows an unstable source (tape) but lets hue jitter through. SECAM has no \
+             burst.",
             group,
             (10.0, 10_000.0, Unit::Hz),
             d.burst_pll_hz,
@@ -384,18 +394,40 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
         boolean(
             "acc",
             "ACC",
-            "Automatic chroma control: scale chroma by the burst's level.",
+            "Automatic chroma control: scale chroma by the burst's level. SECAM's FM needs \
+             none.",
             group,
             d.acc,
         ),
         float(
             "killer",
             "Colour killer",
-            "Turn colour off when the burst falls below this level (0: never).",
+            "Turn colour off when the burst (on SECAM, the subcarrier on the back porch) falls \
+             below this level (0: never).",
             group,
             (0.0, 100.0, Unit::Percent),
             d.killer_percent,
         ),
+        choice(
+            "secam_ident",
+            "SECAM identification",
+            "How a SECAM decoder tells D'R lines from D'B lines: from the rest frequency on \
+             each back porch (later sets), or from the identification lines in the vertical \
+             interval (early sets: without them, no colour). Locked the wrong way, D'R and D'B \
+             trade places and every colour is wrong.",
+            group,
+            SECAM_IDENTS,
+            "horizontal",
+        ),
+        advanced(float(
+            "secam_cloche_q",
+            "SECAM cloche Q",
+            "The quality factor of the cloche that undoes the SECAM bell pre-emphasis (16 in \
+             the standard).",
+            group,
+            (4.0, 32.0, Unit::None),
+            d.secam.cloche_q,
+        )),
         advanced(float(
             "h_pll",
             "H-PLL time constant",
@@ -451,5 +483,13 @@ pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
         v_integrator_us: params.f64("v_integrator"),
         motion_threshold_percent: params.f64("motion_threshold"),
         transform_threshold: params.f64("transform_threshold"),
+        secam: SecamDecode {
+            ident: match e("secam_ident") {
+                "vertical" => SecamIdent::Vertical,
+                "swapped" => SecamIdent::Swapped,
+                _ => SecamIdent::Horizontal,
+            },
+            cloche_q: params.f64("secam_cloche_q"),
+        },
     }
 }

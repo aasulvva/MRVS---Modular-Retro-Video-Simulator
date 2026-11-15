@@ -15,8 +15,12 @@
 //! 4. **Demodulation:** the chroma is turned by what the burst PLL didn't follow, averaged with
 //!    the previous line on delay-line PAL, scaled by ACC, low-passed on U/V or I/Q, and
 //!    matrixed to Pb/Pr. Luma is clamped on the back porch and the setup taken off.
+//!
+//! SECAM has its own path (`decode/secam.rs`): an FM decoder with line identification and a 1H delay
+//! line, and a luma trap in place of the separator.
 
 mod burst;
+mod secam;
 mod separate;
 mod sync;
 mod transform;
@@ -27,6 +31,7 @@ use mrvs_core::standards::{ColorSystem, Levels};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use rayon::prelude::*;
 
+pub use secam::{SecamDecode, SecamIdent};
 pub use separate::{Resolved, comb_distance, frame_distance};
 pub use transform::TransformDims;
 
@@ -37,8 +42,9 @@ use crate::composite::baseband::rotate;
 use crate::encode::v_switch;
 use crate::raster::Raster;
 use burst::{BurstLock, LineChroma};
+use secam::SecamDecoder;
 use separate::{Separator, Split};
-use sync::SyncSeparator;
+use sync::{SyncResult, SyncSeparator};
 
 /// How luma and chroma are separated on a composite input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -102,6 +108,8 @@ pub struct DecoderSpec {
     pub motion_threshold_percent: f64,
     /// Transform PAL: how similar (0–1) a bin and its reflection must be to count as chroma.
     pub transform_threshold: f64,
+    /// SECAM's line identification and cloche.
+    pub secam: SecamDecode,
 }
 
 impl Default for DecoderSpec {
@@ -120,6 +128,7 @@ impl Default for DecoderSpec {
             v_integrator_us: 20.0,
             motion_threshold_percent: 2.0,
             transform_threshold: DEFAULT_TRANSFORM_THRESHOLD,
+            secam: SecamDecode::default(),
         }
     }
 }
@@ -146,7 +155,7 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, CoreError> {
 }
 
 /// Checks that `input` is a decodable SD composite or S-Video signal with room for the chroma
-/// band reaching `band_half_mhz` past fsc.
+/// band reaching `band_half_mhz` past fsc (on SECAM, its own band).
 fn check_input(
     input: &AnalogFormat,
     band_half_mhz: f64,
@@ -163,12 +172,13 @@ fn check_input(
     let Some(system) = input.color_system else {
         return refuse("an encoded signal needs a colour system");
     };
-    if system == ColorSystem::Secam {
-        return refuse("SECAM decoding isn't implemented yet (#15)");
-    }
     let raster = Raster::new(*input)?;
     let fs = raster.fs_mhz();
-    let top = system.fsc().to_f64() / 1e6 + band_half_mhz + 0.3;
+    let top = if system == ColorSystem::Secam {
+        secam::BAND_MHZ.1 + 0.3
+    } else {
+        system.fsc().to_f64() / 1e6 + band_half_mhz + 0.3
+    };
     if top > fs / 4.0 {
         return refuse(format!(
             "the chroma band reaches {top:.2} MHz, which needs a sample rate of at least \
@@ -182,9 +192,23 @@ fn check_input(
 /// A composite or S-Video decoder.
 pub struct Decoder {
     input: AnalogFormat,
-    separator: Separator,
-    state: State,
+    inner: Inner,
 }
+
+enum Inner {
+    Qam {
+        separator: Box<Separator>,
+        state: Box<State>,
+    },
+    Secam(Box<SecamDecoder>),
+}
+
+/// What a SECAM input's separation resolves to: the trap (a notch).
+const NOTCH: Resolved = Resolved {
+    comb: None,
+    frame: None,
+    transform: None,
+};
 
 /// Everything but the separator (which owns the field history).
 struct State {
@@ -210,7 +234,7 @@ impl Decoder {
         };
         let band_half = widest + BAND_MARGIN_MHZ;
         let (raster, system) = check_input(&input, band_half)?;
-        if spec.axes == Axes::Iq && system.is_pal() {
+        if spec.axes == Axes::Iq && (system.is_pal() || system == ColorSystem::Secam) {
             return refuse("I/Q demodulation is NTSC only");
         }
         for (what, v) in [
@@ -250,6 +274,12 @@ impl Decoder {
             levels: Levels::component(),
         };
         output.validate()?;
+        if system == ColorSystem::Secam {
+            return Ok(Decoder {
+                input,
+                inner: Inner::Secam(Box::new(SecamDecoder::new(raster, output, spec)?)),
+            });
+        }
         let levels = input.levels;
         let setup = spec.setup.unwrap_or(system.has_setup());
         let pedestal_v = if setup { 7.5 * levels.ire_v } else { 0.0 };
@@ -257,50 +287,66 @@ impl Decoder {
         let (a, b) = sync::porch_window(&raster);
         let porch = (libm::ceil(a * fs) as usize)..(libm::floor(b * fs) as usize);
         let motion_v = spec.motion_threshold_percent / 100.0 * (levels.white_v - levels.black_v);
+        let separator = Separator::new(
+            raster.clone(),
+            spec.separation,
+            band_half,
+            motion_v,
+            spec.transform_threshold,
+        );
         Ok(Decoder {
             input,
-            separator: Separator::new(
-                raster.clone(),
-                spec.separation,
-                band_half,
-                motion_v,
-                spec.transform_threshold,
-            ),
-            state: State {
-                system,
-                output,
-                out_raster: Raster::new(output)?,
-                sync: SyncSeparator::new(raster.clone(), spec.h_pll_lines, spec.v_integrator_us),
-                burst: BurstLock::new(
-                    raster.clone(),
-                    spec.burst_pll_hz,
-                    spec.acc,
-                    spec.killer_percent / 100.0,
-                ),
-                lowpass,
-                axes: spec.axes,
-                delay_line: system.is_pal() && spec.pal == PalMode::DelayLine,
-                pedestal_v,
-                span_v,
-                porch,
-                in_raster: raster,
+            inner: Inner::Qam {
+                separator: Box::new(separator),
+                state: Box::new(State {
+                    system,
+                    output,
+                    out_raster: Raster::new(output)?,
+                    sync: SyncSeparator::new(
+                        raster.clone(),
+                        spec.h_pll_lines,
+                        spec.v_integrator_us,
+                    ),
+                    burst: BurstLock::new(
+                        raster.clone(),
+                        spec.burst_pll_hz,
+                        spec.acc,
+                        spec.killer_percent / 100.0,
+                    ),
+                    lowpass,
+                    axes: spec.axes,
+                    delay_line: system.is_pal() && spec.pal == PalMode::DelayLine,
+                    pedestal_v,
+                    span_v,
+                    porch,
+                    in_raster: raster,
+                }),
             },
         })
     }
 
     /// The format of the decoded fields: YPbPr at the input's standard and sample rate.
     pub fn format(&self) -> AnalogFormat {
-        self.state.output
+        match &self.inner {
+            Inner::Qam { state, .. } => state.output,
+            Inner::Secam(d) => d.format(),
+        }
     }
 
-    /// What the separator really does on this input (after the fallbacks).
+    /// What the separator really does on this input (after the fallbacks); on SECAM the trap.
     pub fn resolved(&self) -> Resolved {
-        self.separator.resolved()
+        match &self.inner {
+            Inner::Qam { separator, .. } => separator.resolved(),
+            Inner::Secam(_) => NOTCH,
+        }
     }
 
     /// Fields of delay between [`Decoder::push`] and its output.
     pub fn latency(&self) -> usize {
-        self.separator.latency()
+        match &self.inner {
+            Inner::Qam { separator, .. } => separator.latency(),
+            Inner::Secam(_) => 0,
+        }
     }
 
     /// Decodes the next field. Returns the field that is now complete, if any.
@@ -310,22 +356,26 @@ impl Decoder {
             &self.input,
             "the field is not in the format the decoder was made for"
         );
-        let Decoder {
-            separator, state, ..
-        } = self;
-        let mut out = Vec::new();
-        separator.push(field, |f, lines| out.push(state.decode(f, lines)));
-        out
+        match &mut self.inner {
+            Inner::Qam { separator, state } => {
+                let mut out = Vec::new();
+                separator.push(field, |f, lines| out.push(state.decode(f, lines)));
+                out
+            }
+            Inner::Secam(d) => vec![d.decode(&field)],
+        }
     }
 
     /// At the end of the stream: the fields still held back.
     pub fn finish(&mut self) -> Vec<AnalogField> {
-        let Decoder {
-            separator, state, ..
-        } = self;
-        let mut out = Vec::new();
-        separator.finish(|f, lines| out.push(state.decode(f, lines)));
-        out
+        match &mut self.inner {
+            Inner::Qam { separator, state } => {
+                let mut out = Vec::new();
+                separator.finish(|f, lines| out.push(state.decode(f, lines)));
+                out
+            }
+            Inner::Secam(_) => Vec::new(),
+        }
     }
 }
 
@@ -410,29 +460,41 @@ impl State {
                 Some([y_out, pb_out, pr_out])
             })
             .collect();
-        let mut out =
-            AnalogField::new(self.output, field.field_index()).expect("the output format is valid");
-        let count = field.line_count() as i64;
-        for n in 0..count {
-            let from = n + i64::from(sync.shift);
-            if !(0..count).contains(&from) {
-                continue;
-            }
-            // Only picture lines move; the output's own blanking stays where it is.
-            let line = self.out_raster.frame_line(fim, n as u32);
-            if self.out_raster.active(line).is_none() {
-                continue;
-            }
-            if let Some(planes) = &decoded[from as usize] {
-                for (ch, plane) in planes.iter().enumerate() {
-                    out.line_mut(ch, n as u32).copy_from_slice(plane);
-                }
+        assemble(&self.out_raster, self.output, field, &decoded, &sync)
+    }
+}
+
+/// The decoded field: each picture line's planes, moved by the vertical sync's shift (the
+/// output's own blanking stays where it is), the output's sync, and the timing offsets.
+fn assemble(
+    out_raster: &Raster,
+    output: AnalogFormat,
+    field: &AnalogField,
+    decoded: &[Option<[Vec<f32>; 3]>],
+    sync: &SyncResult,
+) -> AnalogField {
+    let fim = field.field_in_frame();
+    let mut out =
+        AnalogField::new(output, field.field_index()).expect("the output format is valid");
+    let count = field.line_count() as i64;
+    for n in 0..count {
+        let from = n + i64::from(sync.shift);
+        if !(0..count).contains(&from) {
+            continue;
+        }
+        let line = out_raster.frame_line(fim, n as u32);
+        if out_raster.active(line).is_none() {
+            continue;
+        }
+        if let Some(planes) = &decoded[from as usize] {
+            for (ch, plane) in planes.iter().enumerate() {
+                out.line_mut(ch, n as u32).copy_from_slice(plane);
             }
         }
-        self.out_raster.write_sync(&mut out);
-        out.timing_offsets_mut().copy_from_slice(&sync.offsets);
-        out
     }
+    out_raster.write_sync(&mut out);
+    out.timing_offsets_mut().copy_from_slice(&sync.offsets);
+    out
 }
 
 /// The Y/C separator alone: composite in, S-Video out, as a comb-filter box or a VCR's S-Video
@@ -440,8 +502,14 @@ impl State {
 pub struct YcSplitter {
     input: AnalogFormat,
     output: AnalogFormat,
-    separator: Separator,
+    kind: SplitKind,
     raster: Raster,
+}
+
+enum SplitKind {
+    Qam(Box<Separator>),
+    /// SECAM: a band split around the FM subcarrier.
+    Secam(Fir),
 }
 
 impl YcSplitter {
@@ -456,24 +524,29 @@ impl YcSplitter {
             return refuse("the Y/C separator takes composite");
         }
         let band_half = 1.3 + BAND_MARGIN_MHZ;
-        let (raster, _) = check_input(&input, band_half)?;
+        let (raster, system) = check_input(&input, band_half)?;
         check_threshold(transform_threshold)?;
         let levels = input.levels;
         let motion_v = DecoderSpec::default().motion_threshold_percent / 100.0
             * (levels.white_v - levels.black_v);
+        let kind = if system == ColorSystem::Secam {
+            SplitKind::Secam(secam::band(raster.fs_mhz() * 1e6))
+        } else {
+            SplitKind::Qam(Box::new(Separator::new(
+                raster.clone(),
+                separation,
+                band_half,
+                motion_v,
+                transform_threshold,
+            )))
+        };
         Ok(YcSplitter {
             input,
             output: AnalogFormat {
                 form: SignalForm::SVideo,
                 ..input
             },
-            separator: Separator::new(
-                raster.clone(),
-                separation,
-                band_half,
-                motion_v,
-                transform_threshold,
-            ),
+            kind,
             raster,
         })
     }
@@ -483,11 +556,17 @@ impl YcSplitter {
     }
 
     pub fn resolved(&self) -> Resolved {
-        self.separator.resolved()
+        match &self.kind {
+            SplitKind::Qam(separator) => separator.resolved(),
+            SplitKind::Secam(_) => NOTCH,
+        }
     }
 
     pub fn latency(&self) -> usize {
-        self.separator.latency()
+        match &self.kind {
+            SplitKind::Qam(separator) => separator.latency(),
+            SplitKind::Secam(_) => 0,
+        }
     }
 
     pub fn push(&mut self, field: AnalogField) -> Vec<AnalogField> {
@@ -497,25 +576,33 @@ impl YcSplitter {
             "not the splitter's input format"
         );
         let YcSplitter {
-            separator,
+            kind,
             raster,
             output,
             ..
         } = self;
-        let mut out = Vec::new();
-        separator.push(field, |f, lines| {
-            out.push(split(raster, *output, separator_band(f, raster), f, lines))
-        });
-        out
+        match kind {
+            SplitKind::Qam(separator) => {
+                let mut out = Vec::new();
+                separator.push(field, |f, lines| {
+                    out.push(split(raster, *output, separator_band(f, raster), f, lines))
+                });
+                out
+            }
+            SplitKind::Secam(band) => vec![secam::split(raster, band, *output, &field)],
+        }
     }
 
     pub fn finish(&mut self) -> Vec<AnalogField> {
         let YcSplitter {
-            separator,
+            kind,
             raster,
             output,
             ..
         } = self;
+        let SplitKind::Qam(separator) = kind else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         separator.finish(|f, lines| {
             out.push(split(raster, *output, separator_band(f, raster), f, lines))

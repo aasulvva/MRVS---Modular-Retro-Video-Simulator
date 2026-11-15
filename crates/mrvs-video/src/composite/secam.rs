@@ -52,8 +52,8 @@ pub const M0: f64 = 0.115;
 pub const DR_PER_PR: f64 = -1.902 * (1.0 - 0.299) / 0.5;
 pub const DB_PER_PB: f64 = 1.505 * (1.0 - 0.114) / 0.5;
 /// The low-frequency pre-emphasis: its zero (85 kHz) and its high-frequency gain (3).
-const LF_ZERO_HZ: f64 = 85e3;
-const LF_GAIN: f64 = 3.0;
+pub(crate) const LF_ZERO_HZ: f64 = 85e3;
+pub(crate) const LF_GAIN: f64 = 3.0;
 /// Where the subcarrier is keyed on, µs after 0H, and its edges' rise time.
 pub const SUBCARRIER_START_US: f64 = 5.6;
 const SUBCARRIER_RISE_US: f64 = 0.3;

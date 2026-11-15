@@ -149,11 +149,17 @@ fn presets_and_refusals() {
     )
     .unwrap_err();
     assert!(err.contains("already"), "{err}");
-    // SECAM composite takes link errors; splitting it into S-Video waits for #15's decoder.
+    // SECAM composite takes link errors, and splits into S-Video.
     let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
     assert!(configure(&r, "signal.composite", None, &[], secam).is_ok());
-    let err = configure(&r, "signal.svideo", None, &[], secam).unwrap_err();
-    assert!(err.contains("#15"), "{err}");
+    let out = configure(&r, "signal.svideo", None, &[], secam).unwrap();
+    assert_eq!(
+        out,
+        SignalFormat::Analog(AnalogFormat {
+            form: SignalForm::SVideo,
+            ..secam
+        })
+    );
     // SECAM is 625-line only.
     let sd525 = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 4);
     assert!(

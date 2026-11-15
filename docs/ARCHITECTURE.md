@@ -33,7 +33,7 @@ crates/
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
                  decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
                  errors) and its modules, the ADC, the converter modules (A2A, ADC, DAC), test patterns and
-                 their source modules, and the SECAM encoder; SECAM decoding and RF (#15, #16)
+                 their source modules, and SECAM; RF (#16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -298,9 +298,47 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   cos θ of saturation; simple PAL shows Hanover bars), scaled by ACC, low-passed by Gaussian filters on U/V or I/Q,
   and matrixed to Pb/Pr. Luma is clamped on the back porch after the burst, and the setup (auto, on or off) is taken
   off.
-- **Refused:** anything but composite or S-Video, HD, SECAM (#15), I/Q on PAL, and a sample rate below four times the
-  top of the chroma band.
+- **Refused:** anything but composite or S-Video, HD, I/Q on PAL or SECAM, and a sample rate below four times the
+  top of the chroma band (on SECAM, 5.4 MHz).
 - Checksum tests in `mrvs-video/tests/decode.rs` lock the decoder's output, and Transform PAL's.
+
+#### SECAM (`decode/secam.rs`)
+`Decoder` and `YcSplitter` hold either the QAM path (separator and state) or SECAM's; both decoders finish through the
+same `assemble` (vertical shift, output blanking, sync and timing offsets). SECAM has no field latency, and its
+separation always resolves to the notch.
+- **Front end**, per line with picture or a bottle, in parallel:
+  - the chroma band is band-passed at 3.3–5.4 MHz (composite, or S-Video's C);
+  - it goes through the cloche, `bell_filter(q, true, fs)`: with the encoder's Q it is the exact inverse of the bell;
+  - then `QuadratureDemod` (centred at 4.328 MHz, ±0.9 MHz) gives the instantaneous frequency. Differentiating phase
+    makes it a limiter that ignores constant phase: a hue error cancels, and noise near the threshold makes clicks.
+- **Line identification** keeps a line switch across fields: a line is D'R when `is_dr_line(absolute_line)` differs
+  from `swap`, so it toggles every line in real time. Each field, before it is decoded:
+  - **Horizontal:** porches with a subcarrier (≥ 5% of nominal) and a frequency at least 40 kHz from 4.328 MHz vote D'R
+    (above) or D'B (below);
+  - **Vertical:** bottle lines vote the same way (near 4.756 or 3.9 MHz);
+  - if most votes disagree, `swap` flips, so even the first field is right. With fewer than three bottle votes,
+    vertical identification fails and there is no colour;
+  - **Swapped** fixes `swap` the wrong way.
+- **Killer:** the mean porch amplitude after the cloche against M0 × black-to-white, with QAM's 1.25× hysteresis.
+- **Colour difference:** D = (f − f0)/Δf at nominal deviation (zero before the porch window), then
+  `LinearEmphasis::de` (the encoder's pre-emphasis inverted), the Gaussian chroma low-pass, and D'R/DR_PER_PR or
+  D'B/DB_PER_PB. Each output line takes its own and, through the 1H delay line, the other from the line before (none on
+  the first picture line).
+- **Luma:** composite goes through a notch at 4.328 MHz (1.2 MHz wide); S-Video's Y is used as it is. Both are clamped
+  on the porch.
+- **Clipped steps:** the encoder's pre-emphasised steps between saturated colours overshoot the deviation limits and
+  are clipped, as in any SECAM encoder. The de-emphasis turns what was clipped off into a tail with a 1.9 µs time
+  constant, so tests measure SECAM bars from 60% to 90% across each bar.
+- **Splitter:** C is the band-passed line from 5.0 µs (before the subcarrier keys on) to the line's end, with sin²
+  edges, on lines with H sync. It keeps the porch for identification, and the bottles. Y = input − C.
+- `mrvs-video/tests/secam_decode.rs` covers:
+  - bars round trips (2°, 3%, 1% luma);
+  - the clipped-step smear;
+  - #15's acceptance: a 30° hue error moves SECAM's colours by under 1°, while NTSC turns and simple PAL gets Hanover
+    bars;
+  - sparkles: none at 30 dB, a few at 24 dB, many times more at 21 dB, and several times PAL's at the same chroma noise;
+  - the 1H delay line's vertical smear;
+  - identification, the killer, fire, the splitter, refusals and a checksum.
 
 ### Analog output (`mrvs_video::analog_out`)
 `AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source and
