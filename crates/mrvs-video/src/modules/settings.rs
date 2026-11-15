@@ -7,7 +7,7 @@ use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
 use crate::composite::{Axes, EncoderSpec, Errors};
-use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation};
+use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, Separation};
 
 pub(crate) fn spec(
     id: &'static str,
@@ -244,6 +244,14 @@ const SEPARATIONS: &[EnumOption] = &[
     ),
 ];
 
+const PAL_DECODERS: &[EnumOption] = &[
+    opt(
+        "delay_line",
+        "Delay line (phase errors become a small saturation loss)",
+    ),
+    opt("simple", "Simple (phase errors show as Hanover bars)"),
+];
+
 /// The Y/C separation choice and Transform PAL's threshold, in `group`.
 pub(crate) fn separation_params(group: &'static str) -> [ParamSpec; 2] {
     [
@@ -280,5 +288,133 @@ pub(crate) fn separation(params: &Params) -> Separation {
         "transform_pal_2d" => Separation::TransformPal2D,
         "transform_pal_3d" => Separation::TransformPal3D,
         _ => Separation::Comb3Line,
+    }
+}
+
+/// The composite/S-Video decoder's settings, in `group`. Read them with [`decoder_spec`].
+pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
+    let d = DecoderSpec::default();
+    let mut params = separation_params(group).to_vec();
+    params.extend([
+        choice(
+            "pal_decoder",
+            "PAL decoder",
+            "Whether a PAL decoder averages each line's colour with the line before (the glass \
+             delay line most sets had) or not.",
+            group,
+            PAL_DECODERS,
+            "delay_line",
+        ),
+        choice(
+            "demod_axes",
+            "Demodulation axes",
+            "Demodulate on equiband U/V, or on NTSC's wide I and narrow Q axes (NTSC only).",
+            group,
+            AXES,
+            "uv",
+        ),
+        float(
+            "demod_bandwidth",
+            "Chroma bandwidth",
+            "−3 dB bandwidth of the demodulated U and V (or I).",
+            group,
+            (0.1, 3.0, Unit::MHz),
+            d.chroma_bandwidth_mhz,
+        ),
+        advanced(float(
+            "demod_q_bandwidth",
+            "Q bandwidth",
+            "With I/Q axes: −3 dB bandwidth of Q.",
+            group,
+            (0.1, 3.0, Unit::MHz),
+            d.q_bandwidth_mhz,
+        )),
+        choice(
+            "decoder_setup",
+            "Setup",
+            "Whether black is taken as 7.5 IRE above blanking.",
+            group,
+            SETUPS,
+            "auto",
+        ),
+        float(
+            "burst_pll",
+            "Burst PLL bandwidth",
+            "Noise bandwidth of the burst-locked oscillator. Narrow is steady on a good signal; \
+             wide follows an unstable source (tape) but lets hue jitter through.",
+            group,
+            (10.0, 10_000.0, Unit::Hz),
+            d.burst_pll_hz,
+        ),
+        boolean(
+            "acc",
+            "ACC",
+            "Automatic chroma control: scale chroma by the burst's level.",
+            group,
+            d.acc,
+        ),
+        float(
+            "killer",
+            "Colour killer",
+            "Turn colour off when the burst falls below this level (0: never).",
+            group,
+            (0.0, 100.0, Unit::Percent),
+            d.killer_percent,
+        ),
+        advanced(float(
+            "h_pll",
+            "H-PLL time constant",
+            "How slowly line sync follows the input. Long is steady but bends after a head \
+             switch (flagging); short follows timing errors.",
+            group,
+            (1.0, 500.0, Unit::Lines),
+            d.h_pll_lines,
+        )),
+        advanced(float(
+            "v_integrator",
+            "V integrator",
+            "Time constant of the vertical sync integrator.",
+            group,
+            (1.0, 100.0, Unit::Microseconds),
+            d.v_integrator_us,
+        )),
+        advanced(float(
+            "motion_threshold",
+            "Motion threshold",
+            "Adaptive comb: the frame difference where the frame comb starts giving way to the \
+             line comb (gone at twice this).",
+            group,
+            (0.1, 50.0, Unit::Percent),
+            d.motion_threshold_percent,
+        )),
+    ]);
+    params
+}
+
+/// What [`decoder_params`] describe.
+pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
+    let e = |id| params.enum_id(id);
+    DecoderSpec {
+        separation: separation(params),
+        pal: if e("pal_decoder") == "simple" {
+            PalMode::Simple
+        } else {
+            PalMode::DelayLine
+        },
+        axes: if e("demod_axes") == "iq" {
+            Axes::Iq
+        } else {
+            Axes::Uv
+        },
+        chroma_bandwidth_mhz: params.f64("demod_bandwidth"),
+        q_bandwidth_mhz: params.f64("demod_q_bandwidth"),
+        setup: setup(e("decoder_setup")),
+        burst_pll_hz: params.f64("burst_pll"),
+        acc: params.bool("acc"),
+        killer_percent: params.f64("killer"),
+        h_pll_lines: params.f64("h_pll"),
+        v_integrator_us: params.f64("v_integrator"),
+        motion_threshold_percent: params.f64("motion_threshold"),
+        transform_threshold: params.f64("transform_threshold"),
     }
 }

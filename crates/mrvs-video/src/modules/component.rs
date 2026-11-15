@@ -3,7 +3,7 @@
 //! Each takes a YPbPr or RGB input, converts it to its own form, levels and sync where they
 //! differ, and applies a component link's errors with [`crate::component::ComponentLink`]. One
 //! field in gives one field out, with the same field index. Composite and S-Video inputs are
-//! refused: they need a decoder (A2A, #14).
+//! refused: they need a decoder (`convert.a2a`).
 
 use std::sync::Arc;
 
@@ -258,26 +258,36 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
     }
 }
 
-/// The link settings `params` describe.
-pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, ModuleError> {
-    let e = |id| params.enum_id(id);
-    let levels = match kind {
-        Kind::Rgb => None,
-        Kind::YPbPr => match e("levels") {
-            "n10" => Some(ComponentLevels::N10),
-            "betacam_us" => Some(ComponentLevels::BetacamUs),
-            "betacam_japan" => Some(ComponentLevels::BetacamJapan),
-            "mii_us" => Some(ComponentLevels::MiiUs),
-            _ => None,
-        },
-    };
-    let sync = match e("sync") {
+/// The levels a `levels` option id names (`None`: as the input).
+pub(crate) fn levels_of(id: &str) -> Option<ComponentLevels> {
+    match id {
+        "n10" => Some(ComponentLevels::N10),
+        "betacam_us" => Some(ComponentLevels::BetacamUs),
+        "betacam_japan" => Some(ComponentLevels::BetacamJapan),
+        "mii_us" => Some(ComponentLevels::MiiUs),
+        _ => None,
+    }
+}
+
+/// The sync a `sync` option id names (`None`: as the input).
+pub(crate) fn sync_of(id: &str) -> Option<SyncType> {
+    match id {
         "embedded" => Some(SyncType::Embedded),
         "sync_on_green" => Some(SyncType::SyncOnGreen),
         "separate" => Some(SyncType::Separate),
         "separate_hv" => Some(SyncType::SeparateHv),
         _ => None,
+    }
+}
+
+/// The link settings `params` describe.
+pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, ModuleError> {
+    let e = |id| params.enum_id(id);
+    let levels = match kind {
+        Kind::Rgb => None,
+        Kind::YPbPr => levels_of(e("levels")),
     };
+    let sync = sync_of(e("sync"));
     let channels = ids(kind).map(|(bw, delay, gain)| {
         let mhz = params.f64(bw);
         ChannelErrors {

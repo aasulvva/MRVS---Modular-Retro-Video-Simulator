@@ -227,7 +227,7 @@ fn presets_and_refusals() {
             AnalogFormat::composite(ColorSystem::NtscM, 4),
         )
         .unwrap_err();
-        assert!(err.contains("#14"), "{err}");
+        assert!(err.contains("convert.a2a"), "{err}");
     }
     // Betacam levels are 525-line only.
     let err = configure(&r, "signal.ypbpr", None, &[("levels", e("mii_us"))], hd).unwrap_err();

@@ -1,0 +1,420 @@
+//! `convert.a2a`: the A2A converter (SPEC §2.2), `[ANALOG]` → `[ANALOG]` of any other form, as
+//! an encoder, decoder, comb-filter or transcoder box did.
+//!
+//! The path follows the input's and output's forms:
+//! - component → component: [`ComponentLink`] (form, levels and sync only);
+//! - component → composite or S-Video: the [`Encoder`];
+//! - composite → S-Video: the [`YcSplitter`];
+//! - S-Video → composite: the encoder's link (Y + C);
+//! - composite or S-Video → component: the [`Decoder`], then [`ComponentLink`];
+//! - composite or S-Video → another colour system on the same lines: the decoder, then the
+//!   encoder (a transcoder).
+//!
+//! It adds no errors: those belong to the signal modules. One field in gives one field out, with
+//! the same field index; the decoder and the separator hold a few back and send them at the end.
+
+use std::sync::Arc;
+
+use mrvs_core::CoreError;
+use mrvs_core::module::{
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    Params, PortSpec, Ports,
+};
+use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+
+use super::component::{LEVELS, levels_of, sync_of};
+use super::opt;
+use super::settings::{choice, decoder_params, decoder_spec, encoder_params, encoding};
+use crate::component::{ComponentLink, ComponentSpec};
+use crate::composite::{Encoder, EncoderSpec};
+use crate::decode::{Decoder, DecoderSpec, YcSplitter};
+
+pub const TYPE_ID: &str = "convert.a2a";
+
+const FORMS: &[EnumOption] = &[
+    opt("ypbpr", "YPbPr"),
+    opt("rgb", "RGB"),
+    opt("composite", "Composite (CVBS)"),
+    opt("svideo", "S-Video (Y/C)"),
+];
+
+const SYNCS: &[EnumOption] = &[
+    opt(
+        "as_input",
+        "As the input (embedded from composite and S-Video)",
+    ),
+    opt("embedded", "Embedded (bi-level on SD, tri-level on HD)"),
+    opt("sync_on_green", "Sync on green (RGB only)"),
+    opt("separate", "Separate composite sync channel (RGBS)"),
+    opt("separate_hv", "Separate H and V sync channels (RGBHV)"),
+];
+
+fn params() -> Vec<ParamSpec> {
+    const COMPONENT: &str = "Component output";
+    let mut params = vec![choice(
+        "form",
+        "Output",
+        "The signal form to convert to.",
+        "Output",
+        FORMS,
+        "ypbpr",
+    )];
+    let mut encoder = encoder_params("Encoder", "Encoder");
+    encoder[0].description = "Composite or S-Video output: the colour encoding. Auto keeps an \
+        encoded input's system, or uses NTSC-M on 525 lines and PAL on 625. Another system on \
+        the same lines decodes and encodes again (a transcoder); another line count needs the \
+        standards converter (#66). SECAM comes with #15.";
+    params.extend(encoder);
+    params.extend(decoder_params("Decoder"));
+    params.push(choice(
+        "levels",
+        "Levels",
+        "YPbPr output: the component levels (Betacam and MII on 525 lines only).",
+        COMPONENT,
+        LEVELS,
+        "as_input",
+    ));
+    params.push(choice(
+        "sync",
+        "Sync",
+        "YPbPr or RGB output: how sync is carried.",
+        COMPONENT,
+        SYNCS,
+        "as_input",
+    ));
+    params
+}
+
+pub fn descriptor() -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id: TYPE_ID,
+        name: "A2A",
+        category: Category::Converter,
+        description: "Analog to analog: converts any signal form to any other, as a box would. \
+                      Component to composite or S-Video encodes; composite to S-Video separates \
+                      Y/C; composite or S-Video to component decodes (with the decoder's \
+                      settings); between colour systems on the same lines it decodes and \
+                      encodes again.",
+        params: params(),
+        presets: Vec::new(),
+        factory,
+    }
+}
+
+/// What the A2A does, from its params.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Settings {
+    form: SignalForm,
+    /// Encoding settings with no errors, of `form` (if encoded).
+    encoder: EncoderSpec,
+    decoder: DecoderSpec,
+    /// Levels and sync of a component output.
+    component: ComponentSpec,
+}
+
+fn settings(params: &Params) -> Result<Settings, ModuleError> {
+    let form = match params.enum_id("form") {
+        "rgb" => SignalForm::Rgb,
+        "composite" => SignalForm::Composite,
+        "svideo" => SignalForm::SVideo,
+        _ => SignalForm::YPbPr,
+    };
+    let levels = match form {
+        SignalForm::YPbPr => levels_of(params.enum_id("levels")),
+        _ => None,
+    };
+    Ok(Settings {
+        form,
+        encoder: encoding(params, form)?,
+        decoder: decoder_spec(params),
+        component: ComponentSpec {
+            levels,
+            sync: sync_of(params.enum_id("sync")),
+            ..ComponentSpec::new(form)
+        },
+    })
+}
+
+fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    Ok(Box::new(A2a {
+        settings: settings(params)?,
+        front: Front::None,
+        stage: None,
+    }))
+}
+
+/// The stateful first step, if any: it may hold fields back.
+enum Front {
+    None,
+    Split(Box<YcSplitter>),
+    Decode(Box<Decoder>),
+}
+
+impl Front {
+    fn push(&mut self, field: AnalogField) -> Vec<AnalogField> {
+        match self {
+            Front::None => vec![field],
+            Front::Split(s) => s.push(field),
+            Front::Decode(d) => d.push(field),
+        }
+    }
+
+    fn finish(&mut self) -> Vec<AnalogField> {
+        match self {
+            Front::None => Vec::new(),
+            Front::Split(s) => s.finish(),
+            Front::Decode(d) => d.finish(),
+        }
+    }
+}
+
+/// The stateless last step.
+enum Stage {
+    Encode(Encoder),
+    Component(ComponentLink),
+}
+
+impl Stage {
+    fn format(&self) -> AnalogFormat {
+        match self {
+            Stage::Encode(e) => e.format(),
+            Stage::Component(c) => c.format(),
+        }
+    }
+
+    fn passes_through(&self) -> bool {
+        match self {
+            Stage::Encode(e) => e.passes_through(),
+            Stage::Component(c) => c.passes_through(),
+        }
+    }
+
+    fn process(&self, field: &AnalogField, ctx: &Context) -> Result<AnalogField, CoreError> {
+        match self {
+            Stage::Encode(e) => e.process(field, &ctx.seeder),
+            Stage::Component(c) => c.process(field, &ctx.seeder),
+        }
+    }
+}
+
+struct A2a {
+    settings: Settings,
+    front: Front,
+    stage: Option<Stage>,
+}
+
+impl A2a {
+    /// Chooses the path from `input` to the output form.
+    fn route(&self, input: AnalogFormat) -> Result<(Front, Stage), CoreError> {
+        let s = &self.settings;
+        let decoder = || Decoder::new(input, &s.decoder).map(Box::new);
+        let (front, stage) = match (input.form.is_encoded(), s.form.is_encoded()) {
+            (false, false) => (
+                Front::None,
+                Stage::Component(ComponentLink::new(input, &s.component)?),
+            ),
+            (false, true) => (Front::None, Stage::Encode(Encoder::new(input, &s.encoder)?)),
+            (true, false) => {
+                let d = decoder()?;
+                let link = ComponentLink::new(d.format(), &s.component)?;
+                (Front::Decode(d), Stage::Component(link))
+            }
+            (true, true) => {
+                let own = input.color_system.expect("validated");
+                let target = s.encoder.system.unwrap_or(own);
+                if target.line_standard() != own.line_standard() {
+                    return Err(CoreError::Incompatible(format!(
+                        "{target:?} is a {}-line system and the input ({own:?}) has {} lines; \
+                         changing the line count needs the standards converter (#66)",
+                        target.line_standard().total_lines(),
+                        own.line_standard().total_lines()
+                    )));
+                }
+                if target != own {
+                    // A transcoder: decode, then encode in the other system.
+                    let d = decoder()?;
+                    let spec = EncoderSpec {
+                        system: Some(target),
+                        ..s.encoder
+                    };
+                    let e = Encoder::new(d.format(), &spec)?;
+                    (Front::Decode(d), Stage::Encode(e))
+                } else {
+                    // The same system: split, sum or pass through, with no encoding.
+                    let link = EncoderSpec::new(s.form);
+                    if input.form == SignalForm::Composite && s.form == SignalForm::SVideo {
+                        let thr = s.decoder.transform_threshold;
+                        // The encoder's refusals (SECAM, RF) ahead of the separator's.
+                        Encoder::new(input, &EncoderSpec::new(SignalForm::Composite))?;
+                        let split = Box::new(YcSplitter::new(input, s.decoder.separation, thr)?);
+                        let e = Encoder::new(split.format(), &link)?;
+                        (Front::Split(split), Stage::Encode(e))
+                    } else {
+                        (Front::None, Stage::Encode(Encoder::new(input, &link)?))
+                    }
+                }
+            }
+        };
+        Ok((front, stage))
+    }
+
+    /// Sends one field through the last step (or on as it is, when it changes nothing).
+    fn emit(
+        &self,
+        field: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        let stage = self.stage.as_ref().expect("configured");
+        if stage.passes_through() {
+            out.push_shared(0, field);
+            return Ok(());
+        }
+        let Signal::Analog(field) = &*field else {
+            return Err(ModuleError::InvalidInput(
+                "expected an [ANALOG] field".into(),
+            ));
+        };
+        out.push(0, Signal::Analog(stage.process(field, ctx)?));
+        Ok(())
+    }
+}
+
+impl Module for A2a {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+        }
+    }
+
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let [SignalFormat::Analog(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        };
+        let (front, stage) = self.route(*input)?;
+        let out = stage.format();
+        self.front = front;
+        self.stage = Some(stage);
+        Ok(vec![SignalFormat::Analog(out)])
+    }
+
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        if matches!(self.front, Front::None) {
+            return self.emit(input, out, ctx);
+        }
+        let Signal::Analog(field) = &*input else {
+            return Err(ModuleError::InvalidInput(
+                "expected an [ANALOG] field".into(),
+            ));
+        };
+        for f in self.front.push(field.clone()) {
+            self.emit(Arc::new(Signal::Analog(f)), out, ctx)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        for f in self.front.finish() {
+            self.emit(Arc::new(Signal::Analog(f)), out, ctx)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::composite::Axes;
+    use crate::decode::{PalMode, Separation};
+    use crate::modules::settings::separation;
+    use mrvs_core::module::{ParamValue, Registry};
+    use mrvs_core::signal::SyncType;
+    use mrvs_core::standards::ColorSystem;
+
+    fn registry() -> Registry {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        r
+    }
+
+    #[test]
+    fn defaults_are_the_engines_defaults() {
+        let r = registry();
+        let p = r.params_for(TYPE_ID, None, &[]).unwrap();
+        let s = settings(&p).unwrap();
+        assert_eq!(s.form, SignalForm::YPbPr);
+        assert_eq!(s.decoder, DecoderSpec::default());
+        assert_eq!(s.encoder, EncoderSpec::new(SignalForm::YPbPr));
+        assert_eq!(s.component, ComponentSpec::new(SignalForm::YPbPr));
+        assert_eq!(separation(&p), Separation::Comb3Line);
+        assert_eq!(r.get(TYPE_ID).unwrap().category, Category::Converter);
+    }
+
+    #[test]
+    fn every_setting_maps() {
+        let r = registry();
+        let e = |id: &str| ParamValue::Enum(id.into());
+        let f = ParamValue::Float;
+        let p = r
+            .params_for(
+                TYPE_ID,
+                None,
+                &[
+                    ("form", e("rgb")),
+                    ("system", e("pal_m")),
+                    ("chroma_axes", e("iq")),
+                    ("luma_notch", ParamValue::Bool(true)),
+                    ("setup", e("off")),
+                    ("separation", e("transform_pal_3d")),
+                    ("transform_threshold", f(0.6)),
+                    ("pal_decoder", e("simple")),
+                    ("demod_axes", e("iq")),
+                    ("demod_bandwidth", f(1.0)),
+                    ("demod_q_bandwidth", f(0.4)),
+                    ("decoder_setup", e("on")),
+                    ("burst_pll", f(2000.0)),
+                    ("acc", ParamValue::Bool(false)),
+                    ("killer", f(0.0)),
+                    ("h_pll", f(5.0)),
+                    ("v_integrator", f(30.0)),
+                    ("motion_threshold", f(4.0)),
+                    ("levels", e("betacam_us")),
+                    ("sync", e("separate_hv")),
+                ],
+            )
+            .unwrap();
+        let s = settings(&p).unwrap();
+        assert_eq!(s.form, SignalForm::Rgb);
+        assert_eq!(s.encoder.system, Some(ColorSystem::PalM));
+        assert_eq!(
+            (s.encoder.axes, s.encoder.luma_notch, s.encoder.setup),
+            (Axes::Iq, true, Some(false))
+        );
+        let want = DecoderSpec {
+            separation: Separation::TransformPal3D,
+            pal: PalMode::Simple,
+            axes: Axes::Iq,
+            chroma_bandwidth_mhz: 1.0,
+            q_bandwidth_mhz: 0.4,
+            setup: Some(true),
+            burst_pll_hz: 2000.0,
+            acc: false,
+            killer_percent: 0.0,
+            h_pll_lines: 5.0,
+            v_integrator_us: 30.0,
+            motion_threshold_percent: 4.0,
+            transform_threshold: 0.6,
+        };
+        assert_eq!(s.decoder, want);
+        // Levels are YPbPr's; RGB ignores them.
+        assert_eq!(s.component.levels, None);
+        assert_eq!(s.component.sync, Some(SyncType::SeparateHv));
+    }
+}

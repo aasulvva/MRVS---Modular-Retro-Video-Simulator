@@ -7,10 +7,13 @@
 //!   and link.
 //! - `signal.ypbpr` and `signal.rgb` ([`component`]): component conversion, levels, sync and
 //!   link errors.
+//! - `convert.a2a` ([`a2a`]): any signal form to any other (encoder, Y/C separator, decoder,
+//!   transcoder).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
 
+pub mod a2a;
 pub mod component;
 pub mod composite;
 mod settings;
@@ -38,6 +41,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(composite::descriptor(composite::Kind::SVideo))?;
     registry.register(component::descriptor(component::Kind::YPbPr))?;
     registry.register(component::descriptor(component::Kind::Rgb))?;
+    registry.register(a2a::descriptor())?;
     Ok(())
 }
 
