@@ -456,9 +456,13 @@ fn modules_lists_every_type() {
             "input.analog_video",
             "input.digital_video",
             "input.test_pattern",
+            "signal.composite",
+            "signal.svideo",
             "output.video_file"
         ]
     );
+    assert!(text.contains("signal.composite  Composite"), "{text}");
+    assert!(text.contains("signal.svideo  S-Video"), "{text}");
     assert!(
         text.contains("input.analog_video  Analog Video Source"),
         "{text}"
@@ -467,7 +471,7 @@ fn modules_lists_every_type() {
         text.contains("pattern (one of smpte_bars, ebu_bars, multiburst,"),
         "{text}"
     );
-    let output = &modules[4];
+    let output = &modules[6];
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");
