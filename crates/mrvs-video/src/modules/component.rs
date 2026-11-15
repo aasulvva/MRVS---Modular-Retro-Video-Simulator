@@ -8,12 +8,13 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 
 use super::opt;
+use super::settings::{advanced, choice, float};
 use crate::analog_out::Shape;
 use crate::component::{
     Cable, CableKind, ChannelErrors, ComponentLevels, ComponentLink, ComponentSpec,
@@ -38,7 +39,7 @@ impl Kind {
     }
 }
 
-const LEVELS: &[EnumOption] = &[
+pub(crate) const LEVELS: &[EnumOption] = &[
     opt("as_input", "As the input (N10 from RGB)"),
     opt("n10", "SMPTE/EBU N10 (700 mV, ±350 mV, no setup)"),
     opt("betacam_us", "Betacam, US (525: 7.5 IRE setup, ±466.7 mV)"),
@@ -46,7 +47,7 @@ const LEVELS: &[EnumOption] = &[
     opt("mii_us", "MII, US (525: 7.5% setup, ±323.75 mV)"),
 ];
 
-const YPBPR_SYNCS: &[EnumOption] = &[
+pub(crate) const YPBPR_SYNCS: &[EnumOption] = &[
     opt(
         "as_input",
         "As the input (on Y if the input had sync on green)",
@@ -56,7 +57,7 @@ const YPBPR_SYNCS: &[EnumOption] = &[
     opt("separate_hv", "Separate H and V sync channels"),
 ];
 
-const RGB_SYNCS: &[EnumOption] = &[
+pub(crate) const RGB_SYNCS: &[EnumOption] = &[
     opt("as_input", "As the input"),
     opt(
         "embedded",
@@ -107,61 +108,6 @@ fn ids(kind: Kind) -> [(&'static str, &'static str, &'static str); 3] {
         Kind::YPbPr => YPBPR_IDS,
         Kind::Rgb => RGB_IDS,
     }
-}
-
-fn spec(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    kind: ParamKind,
-    default: ParamValue,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced: false,
-        kind,
-        default,
-    }
-}
-
-fn float(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    (min, max, unit): (f64, f64, Unit),
-    default: f64,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Float { min, max, unit },
-        ParamValue::Float(default),
-    )
-}
-
-fn choice(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    options: &'static [EnumOption],
-    default: &str,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Enum { options },
-        ParamValue::Enum(default.into()),
-    )
 }
 
 fn params(kind: Kind) -> Vec<ParamSpec> {
@@ -223,17 +169,14 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
             100.0,
         ));
     }
-    params.push(ParamSpec {
-        advanced: true,
-        ..choice(
-            "filter_shape",
-            "Filter shape",
-            "The shape of the channel bandwidth filters.",
-            FORMAT,
-            SHAPES,
-            "gaussian",
-        )
-    });
+    params.push(advanced(choice(
+        "filter_shape",
+        "Filter shape",
+        "The shape of the channel bandwidth filters.",
+        FORMAT,
+        SHAPES,
+        "gaussian",
+    )));
     params.push(choice(
         "cable",
         "Cable",

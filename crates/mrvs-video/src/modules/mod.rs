@@ -13,6 +13,7 @@
 
 pub mod component;
 pub mod composite;
+mod settings;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{

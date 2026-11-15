@@ -9,14 +9,14 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, ParamValue,
+    Params, PortSpec, Ports, Preset, Unit,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
-use super::{opt, system_of};
-use crate::composite::{Axes, Encoder, EncoderSpec, Errors};
-use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
+use super::settings::{self, encoder_params, encoding, float, separation_params};
+use crate::composite::{Encoder, EncoderSpec, Errors};
+use crate::decode::{Separation, YcSplitter};
 
 pub const COMPOSITE_TYPE_ID: &str = "signal.composite";
 pub const SVIDEO_TYPE_ID: &str = "signal.svideo";
@@ -37,179 +37,10 @@ impl Kind {
     }
 }
 
-const SYSTEMS: &[EnumOption] = &[
-    opt(
-        "auto",
-        "Auto (NTSC-M on 525 lines, PAL on 625; an encoded input keeps its own)",
-    ),
-    opt("ntsc_m", "NTSC-M (7.5 IRE setup)"),
-    opt("ntsc_j", "NTSC-J (no setup)"),
-    opt("pal", "PAL-B/G/D/K/I"),
-    opt("pal_m", "PAL-M"),
-    opt("pal_n", "PAL-N"),
-    opt("pal_60", "PAL-60 (PAL at 4.43 MHz on 525 lines)"),
-    opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
-    opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
-];
-
-const AXES: &[EnumOption] = &[opt("uv", "U/V, equiband"), opt("iq", "I/Q (NTSC only)")];
-
-const SEPARATIONS: &[EnumOption] = &[
-    opt(
-        "notch",
-        "Notch / band-pass (cheap: dot crawl, cross-colour)",
-    ),
-    opt(
-        "comb_1h",
-        "1H comb (hanging dots on vertical colour changes)",
-    ),
-    opt("comb_2h", "2H comb (three lines)"),
-    opt(
-        "adaptive_3d",
-        "3D motion-adaptive comb (frame comb on still areas)",
-    ),
-    opt(
-        "transform_pal_2d",
-        "Transform PAL 2D (PAL only; frequency-domain, within a field)",
-    ),
-    opt(
-        "transform_pal_3d",
-        "Transform PAL 3D (PAL only; across eight fields)",
-    ),
-];
-
-const SETUPS: &[EnumOption] = &[
-    opt(
-        "auto",
-        "As the system (7.5 IRE on NTSC-M, PAL-M, NTSC-4.43, NTSC-50)",
-    ),
-    opt("on", "7.5 IRE"),
-    opt("off", "None"),
-];
-
-fn spec(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    kind: ParamKind,
-    default: ParamValue,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced: false,
-        kind,
-        default,
-    }
-}
-
-fn float(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    (min, max, unit): (f64, f64, Unit),
-    default: f64,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Float { min, max, unit },
-        ParamValue::Float(default),
-    )
-}
-
-fn choice(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    options: &'static [EnumOption],
-    default: &str,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Enum { options },
-        ParamValue::Enum(default.into()),
-    )
-}
-
 fn params(kind: Kind) -> Vec<ParamSpec> {
-    const ENC: &str = "Encoder";
     const ERR: &str = "Errors";
-    let mut params = vec![
-        choice(
-            "system",
-            "Colour system",
-            "The colour encoding. It must match the input's lines (NTSC-M/J, PAL-M, PAL-60 and \
-             NTSC-4.43 are 525-line; PAL, PAL-N and NTSC-50 625-line). An encoded input keeps \
-             its system. SECAM comes with #15.",
-            "System",
-            SYSTEMS,
-            "auto",
-        ),
-        choice(
-            "chroma_axes",
-            "Chroma axes",
-            "Encoding: filter the colour difference as equiband U/V (most encoders) or as \
-             NTSC's wide I and narrow Q (early broadcast encoders).",
-            ENC,
-            AXES,
-            "uv",
-        ),
-        float(
-            "chroma_bandwidth",
-            "Chroma bandwidth",
-            "Encoding: −3 dB bandwidth of U and V (or I).",
-            ENC,
-            (0.1, 3.0, Unit::MHz),
-            1.3,
-        ),
-        ParamSpec {
-            advanced: true,
-            ..float(
-                "q_bandwidth",
-                "Q bandwidth",
-                "Encoding with I/Q axes: −3 dB bandwidth of Q.",
-                ENC,
-                (0.1, 3.0, Unit::MHz),
-                0.5,
-            )
-        },
-        float(
-            "luma_bandwidth",
-            "Luma bandwidth",
-            "−3 dB bandwidth of luma (0: as it comes). On a composite input it limits the whole \
-             signal, as a long cable or a narrow link would.",
-            ENC,
-            (0.0, 10.0, Unit::MHz),
-            0.0,
-        ),
-        spec(
-            "luma_notch",
-            "Luma notch",
-            "Encoding: notch luma at the subcarrier before chroma is added, against \
-             cross-colour. Cheap encoders rarely did.",
-            ENC,
-            ParamKind::Bool,
-            ParamValue::Bool(false),
-        ),
-        choice(
-            "setup",
-            "Setup",
-            "Encoding: black 7.5 IRE above blanking, or not.",
-            ENC,
-            SETUPS,
-            "auto",
-        ),
+    let mut params = encoder_params("System", "Encoder");
+    params.extend([
         float(
             "video_level",
             "Video level",
@@ -277,52 +108,18 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
             (0.0, 80.0, Unit::Db),
             0.0,
         ),
-    ];
+    ]);
     if kind == Kind::SVideo {
-        params.insert(
-            1,
-            choice(
-                "separation",
-                "Y/C separation",
-                "A composite input: how luma and chroma are split apart. The combs take their \
-                 lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel \
-                 against, so they get the notch, as on real multi-standard sets. Transform PAL \
-                 (ld-decode's) works on PAL, PAL-M and PAL-N; elsewhere it is the 2H or 3D comb.",
-                ENC,
-                SEPARATIONS,
-                "comb_2h",
-            ),
-        );
-        params.insert(
-            2,
-            ParamSpec {
-                advanced: true,
-                ..float(
-                    "transform_threshold",
-                    "Transform PAL threshold",
-                    "How alike (0–1) a frequency bin and its mirror about the subcarrier must be \
-                     to count as chroma. Lower lets more luma through as cross-colour; higher \
-                     drops fine chroma.",
-                    ENC,
-                    (0.0, 1.0, Unit::None),
-                    DEFAULT_TRANSFORM_THRESHOLD,
-                )
-            },
-        );
+        let [separation, threshold] = separation_params("Encoder");
+        params.insert(1, separation);
+        params.insert(2, threshold);
     }
     params
 }
 
 /// The Y/C separation `params` choose (`signal.svideo` only).
 pub fn separation(params: &Params) -> Separation {
-    match params.enum_id("separation") {
-        "notch" => Separation::Notch,
-        "comb_1h" => Separation::Comb2Line,
-        "adaptive_3d" => Separation::Adaptive3D,
-        "transform_pal_2d" => Separation::TransformPal2D,
-        "transform_pal_3d" => Separation::TransformPal3D,
-        _ => Separation::Comb3Line,
-    }
+    settings::separation(params)
 }
 
 fn presets() -> Vec<Preset> {
@@ -406,33 +203,9 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
 
 /// The encoder settings `params` describe.
 pub fn encoder_spec(params: &Params, kind: Kind) -> Result<EncoderSpec, ModuleError> {
-    let e = |id| params.enum_id(id);
     let pct = |id| params.f64(id) / 100.0;
-    let system = match e("system") {
-        "auto" => None,
-        id => Some(
-            system_of(id).ok_or_else(|| ModuleError::Other(format!("unknown system `{id}`")))?,
-        ),
-    };
-    let luma = params.f64("luma_bandwidth");
     let snr = params.f64("snr_db");
     Ok(EncoderSpec {
-        system,
-        form: kind.form(),
-        axes: if e("chroma_axes") == "iq" {
-            Axes::Iq
-        } else {
-            Axes::Uv
-        },
-        chroma_bandwidth_mhz: params.f64("chroma_bandwidth"),
-        q_bandwidth_mhz: params.f64("q_bandwidth"),
-        luma_bandwidth_mhz: (luma > 0.0).then_some(luma),
-        luma_notch: params.bool("luma_notch"),
-        setup: match e("setup") {
-            "on" => Some(true),
-            "off" => Some(false),
-            _ => None,
-        },
         errors: Errors {
             video_level: pct("video_level"),
             black_level_ire: params.f64("black_level"),
@@ -443,6 +216,7 @@ pub fn encoder_spec(params: &Params, kind: Kind) -> Result<EncoderSpec, ModuleEr
             sync_level: pct("sync_level"),
             snr_db: (snr > 0.0).then_some(snr),
         },
+        ..encoding(params, kind.form())?
     })
 }
 
@@ -560,6 +334,8 @@ impl Module for SignalModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::composite::Axes;
+    use crate::decode::DEFAULT_TRANSFORM_THRESHOLD;
     use mrvs_core::module::Registry;
 
     #[test]
