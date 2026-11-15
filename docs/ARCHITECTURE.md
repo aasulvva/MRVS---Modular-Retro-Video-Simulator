@@ -32,7 +32,8 @@ crates/
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
                  decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
-                 errors) and its modules, test patterns and their source modules; SECAM, RF (#15, #16)
+                 errors) and its modules, the ADC, the converter modules (A2A, ADC, DAC), test patterns and
+                 their source modules; SECAM, RF (#15, #16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -147,7 +148,7 @@ block, TS packet or DVD sector), before decoding.
 - **Simplifications:**
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
-  - SECAM (#15) and RF (#16) aren't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through a DAC (#14). The source modules refuse them with a pointer to the issue.
+  - SECAM (#15) and RF (#16) aren't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
 - **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
 ### HD analog raster (`mrvs_video::raster`)
@@ -175,7 +176,7 @@ patterns and the analog output.
 ### Composite and S-Video encoding (`mrvs_video::composite`)
 `Encoder` turns component `[ANALOG]` fields into composite or S-Video, or applies a link's errors to encoded ones. It
 works at the input's sample rate on the same line-locked grid, so the subcarrier comes from the exact phase and the
-colour field sequences hold. A2A reuses it, and so will the DAC (#14).
+colour field sequences hold. A2A and the DAC reuse it.
 - **Encoding** (YPbPr or RGB in), line by line in parallel:
   - The picture is read from the input's active window, where there is no sync, and matrixed to U/V (BT.601); RGB
     goes through Y'PbPr first.
@@ -209,7 +210,7 @@ colour field sequences hold. A2A reuses it, and so will the DAC (#14).
 
 ### Composite and S-Video decoding (`mrvs_video::decode`)
 `Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
-A2A exposes it, and so will the ADC (#14). `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
+A2A and the ADC expose it. `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
 Both work on the line-locked grid at the input's sample rate and are stateful: fields go in in order (the PLLs run
 across them) and the adaptive comb and Transform PAL 3D hold a few back (`latency`; `finish` drains them).
 - **Chroma at baseband** (`composite::baseband`, shared with the link errors): each line's chroma band (a band-pass
@@ -275,8 +276,8 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
 - Checksum tests in `mrvs-video/tests/decode.rs` lock the decoder's output, and Transform PAL's.
 
 ### Analog output (`mrvs_video::analog_out`)
-`AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source uses
-it, and so will the DAC module (#14).
+`AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source and
+the DAC use it, with the same settings (`modules::analog`).
 - **Picture raster.** Frames first go through `digital::Converter` to a picture whose rows are the analog raster's
   active rows, at the raster's frame rate and scan, matrixed to BT.601 (SD) or BT.709 (HD), 4:4:4.
   - **Pure analog:** the picture is sampled on the analog grid itself, `active × m` samples wide (720 × m on SD,
@@ -327,7 +328,7 @@ link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
   fs/4.
 - A checksum test in `mrvs-video/tests/component.rs` locks the output.
 
-### Converters (`mrvs_video::modules::a2a`)
+### Converters (`mrvs_video::modules::{a2a, adc, dac}`, `mrvs_video::adc`)
 Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
 - **A2A** (`convert.a2a`) wires the engines together by the input's and output's forms:
 
@@ -342,9 +343,29 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
 
   A stateful front (splitter or decoder) feeds a stateless stage. Fields come out in order with their own indices,
   and the held ones are drained in `finish`. A stage that changes nothing passes the unit on shared.
+- **DAC** (`convert.dac`): `AnalogRenderer`, then the `Encoder` for composite and S-Video (rendering YPbPr with sync
+  on Y). An `auto` raster is chosen from the input's size and rate in `configure`. One frame in gives its fields out.
+- **ADC** (`convert.adc`): A2A's front (the `Decoder` for composite and S-Video), a convert-only `ComponentLink` to
+  N10 YPbPr with sync on Y when the signal isn't that already, then `adc::Adc`:
+  - **Grid:** line-locked, centred on the BT.601 window (720 samples from `zero_h_to_active` at 13.5 MHz). Sample k
+    is read at `t·fs_in − δ`, δ being the line's timing offset (`Line::from_field`'s convention), so a decoder's
+    H-PLL error shows as it would on a capture.
+  - **Anti-alias:** `Interpolator::sample_at_bw` at `min(1, fs/fs_in · (2 − s))` of the input's Nyquist frequency;
+    off, `sample_at`, which leaves the ADC's band unfiltered.
+  - **Clamp and AGC:** each picture line's back porch (from half to 15% of it before the picture) is pulled to
+    blanking; other lines take the field's mean. AGC: nominal sync depth over the field's mean measured depth (the
+    positive half of the tri-level pulse on HD).
+  - **Frames:** rows come from `Raster::active` (480 on 525 are rows 4–483, still bottom field first); a full raster
+    puts line n of a field on row 2n + its parity, with the height rounded up to even (526 on 525). Fields pair by
+    `field_index − field_in_frame`; a frame missing a field goes out when the next starts (or at `finish`) with that
+    field black. Values are rounded through the integer codes at 8 or 10 bits, limited range.
+  - **PAR:** BT.601's (10/11, 12/11; halved on 240p/288p) × 13.5 MHz / fs, so 4fsc NTSC is 6/7; HD is 1/1.
+    `adc::clock_mhz` recovers the clock from a frame's format, and `adc::geometry` gives the test harness its
+    geometry.
 - **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
-  settings (`signal.composite`, `signal.svideo`, A2A), the Y/C separation choice and the decoder's settings (A2A and
-  the ADC).
+  settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice and the decoder's settings
+  (A2A and the ADC). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
+  `input.analog_video` in mrvs-io uses the same ones as the DAC.
 
 ### Digital conversion (`mrvs_video::digital`)
 `Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and
