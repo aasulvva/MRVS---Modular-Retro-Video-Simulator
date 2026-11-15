@@ -461,6 +461,7 @@ fn modules_lists_every_type() {
             "signal.svideo",
             "signal.ypbpr",
             "convert.a2a",
+            "convert.dac",
             "output.video_file"
         ]
     );
@@ -470,6 +471,7 @@ fn modules_lists_every_type() {
     assert!(text.contains("signal.rgb  RGB"), "{text}");
     assert!(text.contains("Converter"), "{text}");
     assert!(text.contains("convert.a2a  A2A"), "{text}");
+    assert!(text.contains("convert.dac  DAC"), "{text}");
     assert!(
         text.contains("input.analog_video  Analog Video Source"),
         "{text}"
@@ -478,7 +480,7 @@ fn modules_lists_every_type() {
         text.contains("pattern (one of smpte_bars, ebu_bars, multiburst,"),
         "{text}"
     );
-    let output = &modules[9];
+    let output = &modules[10];
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");

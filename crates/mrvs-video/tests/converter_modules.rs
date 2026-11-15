@@ -349,3 +349,115 @@ fn refusals() {
     assert!(err.contains("#16"), "{err}");
     assert!(configure(&r, &[], rf).is_err());
 }
+
+// --- convert.dac -----------------------------------------------------------------------------
+
+const DAC: &str = "convert.dac";
+
+/// Digital bars through the DAC land on the analog pattern source's bars, in every form.
+#[test]
+fn dac_renders_every_form() {
+    let r = test_registry();
+    for (raster, standard, system, pattern, id, bars) in [
+        (
+            "480i",
+            LineStandard::Sd525,
+            ColorSystem::NtscM,
+            Pattern::SmpteBars,
+            "smpte_bars",
+            7,
+        ),
+        (
+            "576i",
+            LineStandard::Sd625,
+            ColorSystem::Pal,
+            Pattern::EbuBars,
+            "ebu_bars",
+            8,
+        ),
+    ] {
+        let source = Source::digital(raster);
+        let got = run(&r, source, id, &[], DAC, &[]);
+        let field = got.fields()[0];
+        assert_eq!(field.format().form, SignalForm::YPbPr);
+        assert_eq!(field.format().line_standard, standard);
+        let want = render_field(
+            &pattern,
+            &AnalogFormat::component(standard, SignalForm::YPbPr, 4),
+            0,
+        )
+        .unwrap();
+        close(
+            &component_vectors(&got.geometry, field, 100, bars),
+            &component_vectors(&got.geometry, &want, 100, bars),
+            &format!("{raster} YPbPr"),
+        );
+        for form in ["composite", "svideo"] {
+            let got = run(&r, source, id, &[], DAC, &[("form", e(form))]);
+            let field = got.fields()[0];
+            assert_eq!(field.format().color_system, Some(system));
+            if form == "composite" {
+                let want = render_field(&pattern, &AnalogFormat::composite(system, 4), 0).unwrap();
+                close(
+                    &bar_vectors(&got.geometry, field, 100, bars),
+                    &bar_vectors(&got.geometry, &want, 100, bars),
+                    &format!("{raster} composite"),
+                );
+            } else {
+                assert_eq!(field.format().form, SignalForm::SVideo);
+            }
+        }
+        let got = run(
+            &r,
+            source,
+            id,
+            &[],
+            DAC,
+            &[("form", e("rgb")), ("sync", e("separate_hv"))],
+        );
+        let fmt = got.fields()[0].format();
+        assert_eq!(
+            (fmt.form, fmt.sync, fmt.channel_count()),
+            (SignalForm::Rgb, SyncType::SeparateHv, 5)
+        );
+    }
+}
+
+/// Two fields per interlaced frame, in order.
+#[test]
+fn dac_sends_both_fields() {
+    let r = test_registry();
+    let got = run(
+        &r,
+        Source::digital("576i"),
+        "ebu_bars",
+        &[duration(0.1)],
+        DAC,
+        &[],
+    );
+    let indices: Vec<u64> = got.fields().iter().map(|f| f.field_index()).collect();
+    assert!(indices.len() >= 4);
+    assert_eq!(indices, (0..indices.len() as u64).collect::<Vec<_>>());
+}
+
+#[test]
+fn dac_refusals() {
+    let r = test_registry();
+    let configure = |raster: &str, params: &[(&str, ParamValue)]| -> Result<SignalFormat, String> {
+        let p = r.params_for(DAC, None, params).map_err(|e| e.to_string())?;
+        let mut m = r.instantiate(DAC, &p).map_err(|e| e.to_string())?;
+        let input = mrvs_video::generate::DigitalRaster::find(raster)
+            .unwrap()
+            .format(false, 10);
+        let out = m
+            .configure(&[SignalFormat::Digital(input)])
+            .map_err(|e| e.to_string())?;
+        Ok(out[0].clone())
+    };
+    assert!(configure("1080i50", &[]).is_ok());
+    assert!(configure("1080i50", &[("form", e("composite"))]).is_err());
+    let SignalFormat::Analog(out) = configure("576i", &[("raster", e("480i"))]).unwrap() else {
+        panic!("analog out");
+    };
+    assert_eq!(out.line_standard, LineStandard::Sd525);
+}
