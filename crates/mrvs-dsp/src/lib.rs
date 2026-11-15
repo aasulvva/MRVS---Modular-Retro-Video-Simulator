@@ -3,8 +3,9 @@
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 //!
-//! - Filters: [`fir`] (windowed-sinc design, direct or FFT application), [`iir`] (RBJ biquads,
-//!   cascades, analog prototypes), [`pulse`] (Gaussian, raised cosine, 2T/T), [`hilbert`].
+//! - Filters: [`fir`] (windowed-sinc design, direct or FFT application), [`cfir`] (complex taps,
+//!   for I/Q signals), [`iir`] (RBJ biquads, cascades, analog prototypes), [`pulse`] (Gaussian,
+//!   raised cosine, 2T/T), [`hilbert`].
 //! - [`fft`]: 2D and 3D FFTs over small real tiles.
 //! - [`resample`]: band-limited reads at any position, fractional delays, rate changes.
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
@@ -26,6 +27,7 @@
 //!   runtime CPU dispatch, no `unsafe`);
 //! - FFTs use rustfft's scalar code path (its AVX/SSE/NEON paths, chosen at run time, are off).
 
+pub mod cfir;
 pub mod clip;
 pub mod delay;
 pub mod emphasis;
@@ -42,6 +44,7 @@ pub mod resample;
 pub mod response;
 pub mod window;
 
+pub use cfir::{ComplexFir, ComplexFirScratch};
 pub use fir::{Fir, FirScratch, FirStream};
 pub use fm::{FmMap, FmModulator, QuadratureDemod, ZeroCrossingDemod};
 pub use iir::{Biquad, Cascade};
