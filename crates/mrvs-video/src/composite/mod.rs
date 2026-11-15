@@ -16,10 +16,13 @@
 //!   Composite chroma is band-split around fsc to change its level, phase and delay; S-Video's
 //!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite becomes S-Video
 //!   through a Y/C separator first ([`crate::decode::YcSplitter`]).
+//! - **SECAM** (`secam`): line-sequential D'R and D'B, each frequency-modulated on its own
+//!   subcarrier with low- and high-frequency (bell) pre-emphasis, per ITU-R BT.470/BT.1700.
 
 pub(crate) mod baseband;
 mod encoder;
 mod link;
+pub mod secam;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::Seeder;
@@ -112,7 +115,32 @@ pub struct EncoderSpec {
     /// Whether black is raised 7.5 IRE above blanking; `None` follows the system (NTSC-M and
     /// PAL-M yes, the others no).
     pub setup: Option<bool>,
+    /// SECAM's settings (used only when the system is SECAM).
+    pub secam: Secam,
     pub errors: Errors,
+}
+
+/// How a SECAM encoder modulates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Secam {
+    /// The frequency deviation against the standard's (280 kHz per unit D'R, 230 kHz per unit
+    /// D'B): 1 is nominal.
+    pub deviation: f64,
+    /// The quality factor of the bell (anti-cloche) pre-emphasis: 16 in the standard.
+    pub bell_q: f64,
+    /// Whether the vertical identification ("bottle") signals are sent on lines 7–15 and
+    /// 320–328.
+    pub bottles: bool,
+}
+
+impl Default for Secam {
+    fn default() -> Self {
+        Secam {
+            deviation: 1.0,
+            bell_q: 16.0,
+            bottles: true,
+        }
+    }
 }
 
 impl EncoderSpec {
@@ -127,6 +155,7 @@ impl EncoderSpec {
             luma_bandwidth_mhz: None,
             luma_notch: false,
             setup: None,
+            secam: Secam::default(),
             errors: Errors::default(),
         }
     }
@@ -142,6 +171,17 @@ pub fn default_system(standard: LineStandard) -> ColorSystem {
 
 /// Half-width of the chroma band split out of composite, MHz.
 const BAND_HALF_MHZ: f64 = 1.3;
+
+/// The chroma band a link splits out of composite, MHz: fsc ± 1.3 MHz, or SECAM's whole FM
+/// band (3.9–4.756 MHz and its sidebands).
+fn chroma_band(system: ColorSystem) -> (f64, f64) {
+    if system == ColorSystem::Secam {
+        (3.3, 5.4)
+    } else {
+        let fsc = system.fsc().to_f64() / 1e6;
+        (fsc - BAND_HALF_MHZ, fsc + BAND_HALF_MHZ)
+    }
+}
 
 /// Turns component fields into composite or S-Video, or applies link errors to encoded ones.
 #[derive(Debug, Clone)]
@@ -163,6 +203,11 @@ enum Mode {
     Encode {
         /// Low-passes for U and V (or I and Q).
         chroma: [Fir; 2],
+        luma: Option<Fir>,
+        notch: Option<Fir>,
+    },
+    Secam {
+        tools: Box<secam::Tools>,
         luma: Option<Fir>,
         notch: Option<Fir>,
     },
@@ -221,11 +266,9 @@ impl Encoder {
                 own
             }
         };
-        if system == ColorSystem::Secam {
-            return refuse("SECAM comes with the SECAM encoder (#15)".into());
-        }
-        if spec.axes == Axes::Iq && system.is_pal() {
-            return refuse("I/Q axes are NTSC only; PAL is equiband U/V".into());
+        let is_secam = system == ColorSystem::Secam;
+        if spec.axes == Axes::Iq && (system.is_pal() || is_secam) {
+            return refuse("I/Q axes are NTSC only; PAL is equiband U/V and SECAM D'R/D'B".into());
         }
         let output = AnalogFormat {
             line_standard: standard,
@@ -240,12 +283,12 @@ impl Encoder {
         let fs = raster.fs_mhz();
         let fsc = system.fsc().to_f64() / 1e6;
         let encoding = !input.form.is_encoded();
-        let chroma_top = fsc
-            + if encoding {
-                spec.chroma_bandwidth_mhz
-            } else {
-                BAND_HALF_MHZ
-            };
+        let chroma_top = match (encoding, is_secam) {
+            // The FM band's top and its first sidebands.
+            (true, true) => secam::F_MAX_MHZ + spec.chroma_bandwidth_mhz.min(0.5),
+            (true, false) => fsc + spec.chroma_bandwidth_mhz,
+            (false, _) => chroma_band(system).1,
+        };
         if chroma_top > fs / 4.0 {
             return refuse(format!(
                 "chroma reaches {chroma_top:.2} MHz, which needs a sample rate of at least \
@@ -268,7 +311,27 @@ impl Encoder {
             .luma_bandwidth_mhz
             .map(|mhz| lowpass(mhz, 0.0))
             .transpose()?;
-        let mode = if encoding {
+        let notch_at = if is_secam { secam::BELL_MHZ } else { fsc };
+        let notch = spec
+            .luma_notch
+            .then(|| Fir::notch(fs * 1e6, notch_at * 1e6, 2.0e6, 1.0e6, 40.0));
+        let mode = if encoding && is_secam {
+            if !(spec.secam.deviation > 0.0 && spec.secam.bell_q > 1.26) {
+                return Err(CoreError::InvalidFormat(format!(
+                    "SECAM needs a positive deviation and a bell Q above 1.26 (got {} and {})",
+                    spec.secam.deviation, spec.secam.bell_q
+                )));
+            }
+            Mode::Secam {
+                tools: Box::new(secam::Tools::new(
+                    fs,
+                    lowpass(spec.chroma_bandwidth_mhz, delay_us)?,
+                    &spec.secam,
+                )),
+                luma,
+                notch,
+            }
+        } else if encoding {
             let second = match spec.axes {
                 Axes::Uv => spec.chroma_bandwidth_mhz,
                 Axes::Iq => spec.q_bandwidth_mhz,
@@ -279,21 +342,13 @@ impl Encoder {
                     lowpass(second, delay_us)?,
                 ],
                 luma,
-                notch: spec
-                    .luma_notch
-                    .then(|| Fir::notch(fs * 1e6, fsc * 1e6, 2.0e6, 1.0e6, 40.0)),
+                notch,
             }
         } else {
+            let (low, high) = chroma_band(system);
             Mode::Link {
-                band: (input.form == SignalForm::Composite).then(|| {
-                    Fir::bandpass(
-                        fs * 1e6,
-                        (fsc - BAND_HALF_MHZ) * 1e6,
-                        (fsc + BAND_HALF_MHZ) * 1e6,
-                        0.6e6,
-                        50.0,
-                    )
-                }),
+                band: (input.form == SignalForm::Composite)
+                    .then(|| Fir::bandpass(fs * 1e6, low * 1e6, high * 1e6, 0.6e6, 50.0)),
                 hilbert: Hilbert::new(fs * 1e6, 0.5e6, 50.0),
                 luma,
                 interpolator: Interpolator::new(),
@@ -353,6 +408,9 @@ impl Encoder {
                 luma,
                 notch,
             } => self.encode(field, &mut out, chroma, luma.as_ref(), notch.as_ref()),
+            Mode::Secam { tools, luma, notch } => {
+                self.encode_secam(field, &mut out, tools, luma.as_ref(), notch.as_ref())
+            }
             Mode::Link {
                 band,
                 hilbert,

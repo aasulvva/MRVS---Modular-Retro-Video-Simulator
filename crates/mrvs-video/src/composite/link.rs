@@ -1,6 +1,7 @@
 //! Errors on an encoded (composite or S-Video) signal.
 
 use mrvs_core::signal::{AnalogField, SignalForm};
+use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::hilbert::Hilbert;
 use mrvs_dsp::resample::Interpolator;
@@ -100,7 +101,8 @@ impl Encoder {
     ///
     /// With the analytic signal a = x + j·H{x}, a phase change θ is Re{a·e^{jθ}}. A delay moves
     /// the envelope only: a is brought to baseband with the exact subcarrier phase, delayed
-    /// there, and put back, so the phase against the burst (the hue) doesn't change.
+    /// there, and put back, so the phase against the burst (the hue) doesn't change. SECAM's FM
+    /// chroma is delayed whole.
     fn change_chroma(
         &self,
         target: &mut [f32],
@@ -129,16 +131,30 @@ impl Encoder {
             }
             return;
         }
+        let system = self.output.color_system.expect("an encoded signal");
+        let delay = e.chroma_delay_ns / 1000.0 * self.raster.fs_mhz();
+        if system == ColorSystem::Secam {
+            // FM carries the colour in its frequency, so the whole chroma band moves.
+            let x: Vec<f32> = chroma.iter().zip(gate).map(|(c, g)| c * g).collect();
+            let mut d = vec![0.0f32; spl];
+            interpolator.fractional_delay(&x, delay, &mut d);
+            let mut h = vec![0.0f32; spl];
+            hilbert.apply(&d, &mut h, scratch);
+            for i in 0..spl {
+                let (x1, hx) = (f64::from(d[i]), f64::from(h[i]));
+                let rotated = e.chroma_level * (x1 * cos - hx * sin);
+                target[i] += rotated as f32 - x[i];
+            }
+            return;
+        }
         // The active window's chroma, at baseband against the exact subcarrier (V with the PAL
         // switch still in: only the envelope moves), delayed there and put back.
-        let system = self.output.color_system.expect("an encoded signal");
         let carrier = Carrier::for_line(system, abs, spl as u32);
         let x: Vec<f32> = chroma.iter().zip(gate).map(|(c, g)| c * g).collect();
         let mut h = vec![0.0f32; spl];
         hilbert.apply(&x, &mut h, scratch);
         let (mut u, mut v) = (vec![0.0f32; spl], vec![0.0f32; spl]);
         to_uv(&x, &h, &carrier, 1.0, &mut u, &mut v);
-        let delay = e.chroma_delay_ns / 1000.0 * self.raster.fs_mhz();
         let (mut du, mut dv) = (vec![0.0f32; spl], vec![0.0f32; spl]);
         interpolator.fractional_delay(&u, delay, &mut du);
         interpolator.fractional_delay(&v, delay, &mut dv);

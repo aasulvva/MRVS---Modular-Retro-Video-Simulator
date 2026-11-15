@@ -6,7 +6,7 @@ use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValu
 use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
-use crate::composite::{Axes, EncoderSpec, Errors};
+use crate::composite::{Axes, EncoderSpec, Errors, Secam};
 use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, Separation};
 
 pub(crate) fn spec(
@@ -206,6 +206,7 @@ pub(crate) fn encoding(params: &Params, form: SignalForm) -> Result<EncoderSpec,
         luma_bandwidth_mhz: (luma > 0.0).then_some(luma),
         luma_notch: params.bool("luma_notch"),
         setup: setup(e("setup")),
+        secam: Secam::default(),
         errors: Errors::default(),
     })
 }

@@ -701,14 +701,17 @@ fn impossible_encodings_are_refused() {
         ..AnalogFormat::component(hd, SignalForm::YPbPr, 2)
     };
     assert!(new(hd_fmt, c).is_err());
-    // SECAM, a system on the wrong lines, I/Q on PAL.
+    // A system on the wrong lines, I/Q on PAL or SECAM (SECAM itself is fine on 625).
     let sd = component(ColorSystem::Pal, SignalForm::YPbPr);
     let with = |system, axes| EncoderSpec {
         system: Some(system),
         axes,
         ..c
     };
-    assert!(new(sd, with(ColorSystem::Secam, Axes::Uv)).is_err());
+    assert!(new(sd, with(ColorSystem::Secam, Axes::Uv)).is_ok());
+    assert!(new(sd, with(ColorSystem::Secam, Axes::Iq)).is_err());
+    let sd525 = component(ColorSystem::NtscM, SignalForm::YPbPr);
+    assert!(new(sd525, with(ColorSystem::Secam, Axes::Uv)).is_err());
     assert!(new(sd, with(ColorSystem::NtscM, Axes::Uv)).is_err());
     assert!(new(sd, with(ColorSystem::Pal, Axes::Iq)).is_err());
     assert!(new(sd, with(ColorSystem::Ntsc50, Axes::Uv)).is_ok());
