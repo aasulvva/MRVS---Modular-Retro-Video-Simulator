@@ -1,5 +1,5 @@
 //! DSP building blocks: FIR/IIR filters, resampling, FM modulation and demodulation, Hilbert
-//! transform, emphasis, clipping, noise generators and delay lines.
+//! transform, emphasis, clipping, noise generators, delay lines and tracking loops.
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 //!
@@ -8,7 +8,7 @@
 //! - [`resample`]: band-limited reads at any position, fractional delays, rate changes.
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
 //! - [`emphasis`]: linear and level-dependent pre-/de-emphasis.
-//! - [`clip`], [`noise`], [`delay`].
+//! - [`clip`], [`noise`], [`delay`], [`pll`] (tracking loops).
 //! - [`response`]: designed and measured frequency responses; [`math`]: deterministic maths.
 //!
 //! # Conventions
@@ -34,6 +34,7 @@ pub mod hilbert;
 pub mod iir;
 pub mod math;
 pub mod noise;
+pub mod pll;
 pub mod pulse;
 pub mod resample;
 pub mod response;
