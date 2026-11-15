@@ -149,9 +149,92 @@ fn presets_and_refusals() {
     )
     .unwrap_err();
     assert!(err.contains("already"), "{err}");
-    // SECAM waits for #15.
+    // SECAM composite takes link errors; splitting it into S-Video waits for #15's decoder.
     let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
-    assert!(configure(&r, "signal.composite", None, &[], secam).is_err());
+    assert!(configure(&r, "signal.composite", None, &[], secam).is_ok());
+    let err = configure(&r, "signal.svideo", None, &[], secam).unwrap_err();
+    assert!(err.contains("#15"), "{err}");
+    // SECAM is 625-line only.
+    let sd525 = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 4);
+    assert!(
+        configure(
+            &r,
+            "signal.composite",
+            None,
+            &[("system", e("secam"))],
+            sd525
+        )
+        .is_err()
+    );
+}
+
+/// The SECAM pattern source is the YPbPr pattern through the SECAM encoder; `signal.composite`
+/// and `signal.svideo` make the same from YPbPr or RGB, and its settings reach the encoder.
+#[test]
+fn secam_from_the_modules() {
+    let r = test_registry();
+    let reference = render_field(
+        &Pattern::EbuBars,
+        &AnalogFormat::composite(ColorSystem::Secam, 4),
+        0,
+    )
+    .unwrap();
+    let pattern = [("pattern", e("ebu_bars"))];
+    let source = capture(
+        &r,
+        Source::analog("625", "composite", "secam"),
+        &pattern,
+        None,
+    );
+    assert_eq!(source.fields()[0], &reference);
+    let secam = [("system", e("secam"))];
+    for (source, module) in [
+        (Source::YPBPR_625, "signal.composite"),
+        (Source::analog("625", "rgb", "pal"), "signal.composite"),
+        (Source::YPBPR_625, "signal.svideo"),
+    ] {
+        let stage = Stage {
+            module,
+            preset: None,
+            params: &secam,
+        };
+        let got = capture(&r, source, &pattern, Some(&stage));
+        let field = got.fields()[0];
+        assert_eq!(field.format().color_system, Some(ColorSystem::Secam));
+        if module == "signal.composite" {
+            let worst = field
+                .channel(0)
+                .iter()
+                .zip(reference.channel(0))
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(worst < 1e-3, "{module}: {worst}");
+        }
+    }
+    // The SECAM settings change the signal.
+    let mut wide = secam.to_vec();
+    wide.push(("secam_deviation", ParamValue::Float(140.0)));
+    let stage = Stage {
+        module: "signal.composite",
+        preset: None,
+        params: &wide,
+    };
+    let got = capture(&r, Source::YPBPR_625, &pattern, Some(&stage));
+    assert_ne!(got.fields()[0], &reference);
+    // Link errors on SECAM composite.
+    let hue = [("hue", ParamValue::Float(45.0))];
+    let stage = Stage {
+        module: "signal.composite",
+        preset: None,
+        params: &hue,
+    };
+    let got = capture(
+        &r,
+        Source::analog("625", "composite", "secam"),
+        &pattern,
+        Some(&stage),
+    );
+    assert_ne!(got.fields()[0], &reference);
 }
 
 #[test]

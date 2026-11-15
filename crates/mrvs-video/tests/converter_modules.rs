@@ -325,11 +325,21 @@ fn configure(
 #[test]
 fn refusals() {
     let r = test_registry();
+    // Decoding or splitting SECAM waits for #15's decoder; SECAM composite passes through, and
+    // a component signal encodes to SECAM.
     let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
-    for form in ["ypbpr", "composite", "svideo"] {
+    for form in ["ypbpr", "svideo"] {
         let err = configure(&r, &[("form", e(form))], secam).unwrap_err();
         assert!(err.contains("#15"), "{form}: {err}");
     }
+    let out = configure(&r, &[("form", e("composite"))], secam).unwrap();
+    assert_eq!(out, SignalFormat::Analog(secam));
+    let ypbpr = AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, 4);
+    let params = [("form", e("composite")), ("system", e("secam"))];
+    assert_eq!(
+        configure(&r, &params, ypbpr).unwrap(),
+        SignalFormat::Analog(secam)
+    );
     let hd = AnalogFormat::component(
         LineStandard::Hd1080 {
             rate: HdRate::R25,

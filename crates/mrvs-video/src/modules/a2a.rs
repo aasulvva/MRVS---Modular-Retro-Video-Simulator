@@ -63,7 +63,7 @@ fn params() -> Vec<ParamSpec> {
     encoder[0].description = "Composite or S-Video output: the colour encoding. Auto keeps an \
         encoded input's system, or uses NTSC-M on 525 lines and PAL on 625. Another system on \
         the same lines decodes and encodes again (a transcoder); another line count needs the \
-        standards converter (#66). SECAM comes with #15.";
+        standards converter (#66).";
     params.extend(encoder);
     params.extend(decoder_params("Decoder"));
     params.push(choice(
@@ -244,7 +244,7 @@ impl A2a {
                     let link = EncoderSpec::new(s.form);
                     if input.form == SignalForm::Composite && s.form == SignalForm::SVideo {
                         let thr = s.decoder.transform_threshold;
-                        // The encoder's refusals (SECAM, RF) ahead of the separator's.
+                        // The encoder's refusals (RF) ahead of the separator's.
                         Encoder::new(input, &EncoderSpec::new(SignalForm::Composite))?;
                         let split = Box::new(YcSplitter::new(input, s.decoder.separation, thr)?);
                         let e = Encoder::new(split.format(), &link)?;

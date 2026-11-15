@@ -63,7 +63,7 @@ fn params() -> Vec<ParamSpec> {
     let mut params = analog::params(&VARIANT);
     let mut encoder = encoder_params("Encoder", "Encoder");
     encoder[0].description = "Composite or S-Video output: the colour encoding. Auto uses \
-        NTSC-M on 525 lines and PAL on 625. SECAM comes with #15.";
+        NTSC-M on 525 lines and PAL on 625.";
     params.extend(encoder);
     params
 }

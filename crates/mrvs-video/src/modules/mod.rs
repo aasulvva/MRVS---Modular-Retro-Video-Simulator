@@ -116,6 +116,7 @@ pub(crate) const SYSTEMS: &[EnumOption] = &[
     opt("pal_60", "PAL-60 (PAL at 4.43 MHz on 525 lines)"),
     opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
     opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
+    opt("secam", "SECAM-B/G/D/K/L (625 lines)"),
 ];
 
 /// The colour system of a `system` option id.
@@ -129,6 +130,7 @@ pub(crate) fn system_of(id: &str) -> Option<ColorSystem> {
         "pal_60" => ColorSystem::Pal60,
         "ntsc_443" => ColorSystem::Ntsc443,
         "ntsc_50" => ColorSystem::Ntsc50,
+        "secam" => ColorSystem::Secam,
         _ => return None,
     })
 }
@@ -510,8 +512,8 @@ pub fn analog_descriptor() -> ModuleDescriptor {
             "system",
             "Colour system",
             "Composite and S-Video: the colour encoding. Must match the line standard \
-             (NTSC-M/J, PAL-M, PAL-60 and NTSC-4.43 are 525-line; PAL, PAL-N and NTSC-50 \
-             625-line). SECAM comes with #15.",
+             (NTSC-M/J, PAL-M, PAL-60 and NTSC-4.43 are 525-line; PAL, PAL-N, NTSC-50 and \
+             SECAM 625-line). SECAM is made by the SECAM encoder with its default settings.",
             "Format",
             SYSTEMS,
             "ntsc_m",

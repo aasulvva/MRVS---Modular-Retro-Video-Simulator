@@ -281,7 +281,7 @@ impl Module for SignalModule {
         if let (Some((separation, threshold)), SignalForm::Composite) =
             (self.separation, input.form)
         {
-            // Keep the encoder's refusals (a system change, SECAM) ahead of the separator's.
+            // Keep the encoder's refusals (a system change) ahead of the separator's.
             Encoder::new(
                 input,
                 &EncoderSpec {
