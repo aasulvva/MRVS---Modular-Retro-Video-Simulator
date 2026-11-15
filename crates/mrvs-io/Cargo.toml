@@ -16,5 +16,8 @@ thiserror.workspace = true
 # For EAGAIN; already a dependency of ffmpeg-the-third.
 libc.workspace = true
 
+[dev-dependencies]
+mrvs-measure.workspace = true
+
 [lints]
 workspace = true

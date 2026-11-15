@@ -13,11 +13,11 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use mrvs_core::graph::Graph;
-use mrvs_core::graph::exec::{ExecMode, RunOptions};
+use mrvs_core::graph::exec::{ExecMode, Progress, RunOptions};
+use mrvs_core::graph::{BuildOptions, Graph, NodeId};
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, Unit,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, TimeRange, Unit,
 };
 use mrvs_core::signal::{AnalogField, Frame, Signal, SignalFormat, SignalKind};
 use mrvs_video::generate::{DigitalRaster, analog_geometry};
@@ -355,6 +355,63 @@ pub fn capture(
         (Source::Analog { .. }, _) => panic!("measuring an ADC's output needs its raster"),
     };
     Captured { units, geometry }
+}
+
+/// What [`capture_graph`] collected.
+#[derive(Debug, Clone)]
+pub struct GraphCapture {
+    pub units: Vec<Arc<Signal>>,
+    /// What the sources said they would produce (`expected_units`), if they all knew.
+    pub expected: Option<u64>,
+}
+
+/// Connects a `test.capture` sink for `kind` to output 0 of `node` in `graph`, runs it
+/// sequentially (with `range`, as `mrvs render --range` would) and returns what arrived. For
+/// testing source modules that read files. Panics on any error.
+pub fn capture_graph(
+    registry: &Registry,
+    mut graph: Graph,
+    node: NodeId,
+    kind: SignalKind,
+    range: Option<TimeRange>,
+) -> GraphCapture {
+    let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed);
+    let kind_id = match kind {
+        SignalKind::Analog => "analog",
+        _ => "digital",
+    };
+    let sink_params = registry
+        .params_for(
+            CAPTURE_TYPE_ID,
+            None,
+            &[
+                ("kind", ParamValue::Enum(kind_id.into())),
+                ("slot", ParamValue::Int(slot)),
+            ],
+        )
+        .expect("register the test modules (mrvs_measure::register_test_modules)");
+    let sink = graph.add_node(CAPTURE_TYPE_ID, "Capture", sink_params);
+    graph.connect(node, 0, sink, 0).expect("nodes exist");
+    let pipeline = graph
+        .build_with(registry, &BuildOptions { range })
+        .unwrap_or_else(|e| panic!("building the test pipeline: {e}"));
+    let expected = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&expected);
+    let options = RunOptions {
+        mode: ExecMode::Sequential,
+        threads: 1,
+        progress: Some(Arc::new(move |p: Progress| {
+            *seen.lock().unwrap_or_else(|e| e.into_inner()) = p.source_total;
+        })),
+        ..RunOptions::default()
+    };
+    let result = pipeline.run(&options);
+    let units = lock().remove(&slot).unwrap_or_default();
+    if let Err(e) = result {
+        panic!("running the test pipeline: {e}");
+    }
+    let expected = *expected.lock().unwrap_or_else(|e| e.into_inner());
+    GraphCapture { units, expected }
 }
 
 // --- assert_response -------------------------------------------------------------------------

@@ -5,29 +5,25 @@
 //! sets the path gets the decoded frames untouched (as the first version of this module did).
 //! The conversion itself is [`mrvs_video::digital::Converter`].
 
-use std::path::PathBuf;
-
 use mrvs_core::Rational;
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, TimeRange, Unit,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup, TimeRange, Unit,
 };
 use mrvs_core::signal::{
     ChromaSiting, ColorModel, Colorimetry, FieldOrder, FrameFormat, Scan, Signal, SignalFormat,
     SignalKind, Subsampling,
 };
 use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9, par_for};
-use mrvs_video::digital::{Converter, Fit, ParConvention, RateMode, Scaling, Spec};
+use mrvs_video::digital::{Converter, Fit, Spec};
 use mrvs_video::generate::{DIGITAL_RASTERS, DigitalRaster};
 
-use super::frame_span;
-use crate::{Input, InputOverrides};
+use super::file_source::{
+    ASPECTS, COLORIMETRIES, Common, Reader, aspect_of, choice, colorimetry_of, convention_param,
+    fit_of, opt, pan_param, scaling_param, scan_of, source_params, timing_params,
+};
 
 pub const TYPE_ID: &str = "input.digital_video";
-
-const fn opt(id: &'static str, label: &'static str) -> EnumOption {
-    EnumOption { id, label }
-}
 
 /// `source`, the preset rasters (the ids of [`DIGITAL_RASTERS`]) and `custom`.
 const RASTERS: &[EnumOption] = &[
@@ -65,13 +61,6 @@ const SCANS: &[EnumOption] = &[
     opt("bff", "Interlaced, bottom field first"),
 ];
 
-const SOURCE_SCANS: &[EnumOption] = &[
-    opt("auto", "As the file says"),
-    opt("progressive", "Progressive"),
-    opt("tff", "Interlaced, top field first"),
-    opt("bff", "Interlaced, bottom field first"),
-];
-
 const FIELD_ORDERS: &[EnumOption] = &[
     opt("raster", "The raster's"),
     opt("tff", "Top field first"),
@@ -94,58 +83,12 @@ const BIT_DEPTHS: &[EnumOption] = &[
     opt("10", "10-bit"),
 ];
 
-const COLORIMETRIES: &[EnumOption] = &[
-    opt("auto", "Auto"),
-    opt("bt601_525", "BT.601 (525 lines)"),
-    opt("bt601_625", "BT.601 (625 lines)"),
-    opt("bt709", "BT.709"),
-];
-
-const SCALINGS: &[EnumOption] = &[
-    opt("bicubic", "Bicubic"),
-    opt("bilinear", "Bilinear"),
-    opt("nearest", "Nearest"),
-];
-
-const ASPECTS: &[EnumOption] = &[opt("auto", "Auto"), opt("4_3", "4:3"), opt("16_9", "16:9")];
-
 const FITS: &[EnumOption] = &[
     opt("pad", "Pad (letterbox or pillarbox)"),
     opt("crop", "Crop (centre-cut)"),
     opt("14_9", "14:9 (part crop, part pad)"),
     opt("stretch", "Stretch"),
 ];
-
-const CONVENTIONS: &[EnumOption] = &[
-    opt("itu", "ITU: 704 active samples (BT.601)"),
-    opt("mpeg", "MPEG/DVD: all 720 samples"),
-];
-
-const RATE_MODES: &[EnumOption] = &[
-    opt("drop_dup", "Drop or repeat frames"),
-    opt("blend", "Blend neighbouring frames"),
-    opt("pulldown", "Per field (2:3 pulldown, bob)"),
-];
-
-fn choice(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    advanced: bool,
-    options: &'static [EnumOption],
-    default: &str,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced,
-        kind: ParamKind::Enum { options },
-        default: ParamValue::Enum(default.into()),
-    }
-}
 
 fn int(id: &'static str, name: &'static str, description: &'static str, default: i64) -> ParamSpec {
     ParamSpec {
@@ -163,71 +106,9 @@ fn int(id: &'static str, name: &'static str, description: &'static str, default:
     }
 }
 
-fn float(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    (min, max): (f64, f64),
-    default: f64,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced: false,
-        kind: ParamKind::Float {
-            min,
-            max,
-            unit: Unit::None,
-        },
-        default: ParamValue::Float(default),
-    }
-}
-
 pub fn descriptor() -> ModuleDescriptor {
-    let params = vec![
-        ParamSpec {
-            id: "path",
-            name: "File",
-            description: "The video file to read. `mrvs render -i` sets it.",
-            group: "Source",
-            advanced: false,
-            kind: ParamKind::Path {
-                role: PathRole::Input,
-            },
-            default: ParamValue::Path(String::new()),
-        },
-        choice(
-            "source_scan",
-            "Source scan",
-            "Overrides the file's progressive/interlaced flag and field order, for files that \
-             are flagged wrongly.",
-            "Source",
-            true,
-            SOURCE_SCANS,
-            "auto",
-        ),
-        choice(
-            "source_aspect",
-            "Source aspect",
-            "The shape of the file's picture: as its flags say, or forced 4:3 or 16:9 (for \
-             anamorphic files flagged 4:3, for example).",
-            "Source",
-            true,
-            ASPECTS,
-            "auto",
-        ),
-        choice(
-            "source_colorimetry",
-            "Source colorimetry",
-            "Overrides the file's colour matrix.",
-            "Source",
-            true,
-            COLORIMETRIES,
-            "auto",
-        ),
+    let mut params = source_params();
+    params.extend([
         choice(
             "raster",
             "Raster",
@@ -307,16 +188,7 @@ pub fn descriptor() -> ModuleDescriptor {
             COLORIMETRIES,
             "auto",
         ),
-        choice(
-            "scaling",
-            "Scaling",
-            "The resampling kernel. Bilinear and bicubic are widened when downscaling, so \
-             nothing aliases; nearest doesn't filter.",
-            "Scaling and aspect",
-            false,
-            SCALINGS,
-            "bicubic",
-        ),
+        scaling_param(),
         choice(
             "aspect",
             "Aspect",
@@ -338,45 +210,10 @@ pub fn descriptor() -> ModuleDescriptor {
             FITS,
             "pad",
         ),
-        float(
-            "pan",
-            "Pan",
-            "Where a crop is taken: −1 left or top, 0 centre, 1 right or bottom.",
-            "Scaling and aspect",
-            (-1.0, 1.0),
-            0.0,
-        ),
-        choice(
-            "par_convention",
-            "SD pixel aspect",
-            "Which part of a 720-sample SD line the aspect ratio refers to: the 704-sample \
-             active picture (BT.601, so a 4:3 picture is 704 wide) or all 720 (MPEG and DVD).",
-            "Scaling and aspect",
-            false,
-            CONVENTIONS,
-            "itu",
-        ),
-        choice(
-            "rate_conversion",
-            "Rate conversion",
-            "How frames are made at another frame rate or scan: drop or repeat whole frames, \
-             blend neighbours, or per field (2:3 pulldown for 23.976 → 59.94i; one field per \
-             frame for interlaced → progressive).",
-            "Timing",
-            false,
-            RATE_MODES,
-            "drop_dup",
-        ),
-        float(
-            "anti_flicker",
-            "Anti-flicker",
-            "Vertical filtering when fields are cut from progressive frames (0 off, 1 full), \
-             against interline twitter.",
-            "Timing",
-            (0.0, 1.0),
-            0.5,
-        ),
-    ];
+        pan_param(),
+        convention_param(),
+    ]);
+    params.extend(timing_params());
     let presets = DIGITAL_RASTERS
         .iter()
         .map(|r| Preset {
@@ -404,9 +241,7 @@ pub fn descriptor() -> ModuleDescriptor {
 /// The conversion settings, as chosen (resolved against the file in `configure`).
 #[derive(Debug, Clone)]
 struct Settings {
-    source_scan: Option<Scan>,
-    source_aspect: Option<Rational>,
-    source_colorimetry: Option<Colorimetry>,
+    common: Common,
     raster: String,
     width: u32,
     height: u32,
@@ -416,48 +251,15 @@ struct Settings {
     format: String,
     bit_depth: Option<u8>,
     colorimetry: Option<Colorimetry>,
-    scaling: Scaling,
     aspect: Option<Rational>,
     fit: Fit,
-    pan: f64,
-    convention: ParConvention,
-    rate: RateMode,
-    anti_flicker: f64,
-}
-
-fn scan_of(id: &str) -> Option<Scan> {
-    match id {
-        "progressive" => Some(Scan::Progressive),
-        "tff" => Some(Scan::Interlaced(FieldOrder::Tff)),
-        "bff" => Some(Scan::Interlaced(FieldOrder::Bff)),
-        _ => None,
-    }
-}
-
-fn aspect_of(id: &str) -> Option<Rational> {
-    match id {
-        "4_3" => Some(ASPECT_4_3),
-        "16_9" => Some(ASPECT_16_9),
-        _ => None,
-    }
-}
-
-fn colorimetry_of(id: &str) -> Option<Colorimetry> {
-    match id {
-        "bt601_525" => Some(Colorimetry::Bt601_525),
-        "bt601_625" => Some(Colorimetry::Bt601_625),
-        "bt709" => Some(Colorimetry::Bt709),
-        _ => None,
-    }
 }
 
 impl Settings {
     fn from_params(params: &Params) -> Settings {
         let e = |id| params.enum_id(id);
         Settings {
-            source_scan: scan_of(e("source_scan")),
-            source_aspect: aspect_of(e("source_aspect")),
-            source_colorimetry: colorimetry_of(e("source_colorimetry")),
+            common: Common::from_params(params),
             raster: e("raster").to_owned(),
             width: params.i64("width") as u32,
             height: params.i64("height") as u32,
@@ -479,49 +281,8 @@ impl Settings {
             format: e("format").to_owned(),
             bit_depth: e("bit_depth").parse().ok(),
             colorimetry: colorimetry_of(e("colorimetry")),
-            scaling: match e("scaling") {
-                "nearest" => Scaling::Nearest,
-                "bilinear" => Scaling::Bilinear,
-                _ => Scaling::Bicubic,
-            },
             aspect: aspect_of(e("aspect")),
-            fit: match e("fit") {
-                "crop" => Fit::Crop,
-                "14_9" => Fit::Pad14x9,
-                "stretch" => Fit::Stretch,
-                _ => Fit::Pad,
-            },
-            pan: params.f64("pan"),
-            convention: if e("par_convention") == "mpeg" {
-                ParConvention::Mpeg
-            } else {
-                ParConvention::Itu
-            },
-            rate: match e("rate_conversion") {
-                "blend" => RateMode::Blend,
-                "pulldown" => RateMode::PerField,
-                _ => RateMode::DropDup,
-            },
-            anti_flicker: params.f64("anti_flicker"),
-        }
-    }
-
-    fn overrides(&self) -> InputOverrides {
-        InputOverrides {
-            scan: self.source_scan,
-            colorimetry: self.source_colorimetry,
-            ..InputOverrides::default()
-        }
-    }
-
-    /// The source format as the conversion sees it (with a forced aspect ratio).
-    fn source(&self, file: FrameFormat) -> FrameFormat {
-        match self.source_aspect {
-            Some(aspect) => FrameFormat {
-                par: par_for(file.width, file.height, aspect, self.convention),
-                ..file
-            },
-            None => file,
+            fit: fit_of(e("fit")).unwrap_or_default(),
         }
     }
 
@@ -583,7 +344,7 @@ impl Settings {
             (scan, _) => scan,
         };
         let par = match self.aspect.or(aspect) {
-            Some(aspect) => par_for(width, height, aspect, self.convention),
+            Some(aspect) => par_for(width, height, aspect, self.common.convention),
             // The source raster with an automatic aspect: keep the source's.
             None => src.par,
         };
@@ -613,68 +374,33 @@ impl Settings {
             colorimetry: self.colorimetry.unwrap_or(colorimetry),
             bit_depth: self.bit_depth.unwrap_or(src.bit_depth),
             fit: self.fit,
-            pan: self.pan,
-            convention: self.convention,
-            scaling: self.scaling,
-            rate: self.rate,
-            anti_flicker: self.anti_flicker,
+            pan: self.common.pan,
+            convention: self.common.convention,
+            scaling: self.common.scaling,
+            rate: self.common.rate,
+            anti_flicker: self.common.anti_flicker,
+            target_picture: None,
         })
     }
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(DigitalVideoSource {
-        path: params.path("path").map(PathBuf::from),
         settings: Settings::from_params(params),
         range: None,
-        input: None,
+        reader: None,
         converter: None,
-        first: 0,
-        end: None,
-        next: 0,
         drained: false,
     }))
 }
 
 struct DigitalVideoSource {
-    path: Option<PathBuf>,
     settings: Settings,
     range: Option<TimeRange>,
-    input: Option<Input>,
+    reader: Option<Reader>,
     converter: Option<Converter>,
-    /// Index of the first source frame to use.
-    first: u64,
-    /// Index of the first source frame not to use.
-    end: Option<u64>,
-    /// Index in the file of the next frame to decode.
-    next: u64,
     /// Whether every source frame has gone into the converter.
     drained: bool,
-}
-
-impl DigitalVideoSource {
-    /// The next source frame in the range, or `None` at its end.
-    fn next_source(
-        &mut self,
-        ctx: &Context,
-    ) -> Result<Option<mrvs_core::signal::Frame>, ModuleError> {
-        let input = self
-            .input
-            .as_mut()
-            .ok_or_else(|| ModuleError::Other("not configured".into()))?;
-        while self.next < self.first {
-            if ctx.cancel.is_cancelled() || !input.skip_frame()? {
-                return Ok(None);
-            }
-            self.next += 1;
-        }
-        if self.end.is_some_and(|end| self.next >= end) {
-            return Ok(None);
-        }
-        let frame = input.next_frame()?;
-        self.next += u64::from(frame.is_some());
-        Ok(frame)
-    }
 }
 
 impl Module for DigitalVideoSource {
@@ -690,43 +416,22 @@ impl Module for DigitalVideoSource {
     }
 
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let path = self.path.as_ref().ok_or_else(|| {
-            ModuleError::Other("no input file: pass -i or set the `path` parameter".into())
-        })?;
-        let input = Input::open(path, &self.settings.overrides())?;
-        let source = self.settings.source(*input.format());
-        (self.first, self.end) = frame_span(self.range, source.frame_rate);
-        if let Some(range) = self.range {
-            let fps = source.frame_rate.to_f64();
-            if self.end.is_some_and(|end| end <= self.first) {
-                return Err(ModuleError::Other(format!(
-                    "the range {} contains no frames at {fps:.3} fps",
-                    describe(range)
-                )));
-            }
-            if let Some(total) = input.expected_frames().filter(|&t| t <= self.first) {
-                return Err(ModuleError::Other(format!(
-                    "the range starts at {} s, after the end of {} ({:.3} s)",
-                    range.start,
-                    path.display(),
-                    total as f64 / fps
-                )));
-            }
-        }
+        let reader = Reader::open(&self.settings.common, self.range)?;
+        let source = reader.format();
         let spec = self.settings.spec(&source)?;
         let converter = Converter::new(source, &spec)?;
         let output = converter.output();
-        self.input = Some(input);
+        self.reader = Some(reader);
         self.converter = Some(converter);
         Ok(vec![SignalFormat::Digital(output)])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let (Some(reader), Some(converter)) = (self.reader.as_mut(), self.converter.as_mut())
+        else {
+            return Err(ModuleError::Other("not configured".into()));
+        };
         loop {
-            let converter = self
-                .converter
-                .as_mut()
-                .ok_or_else(|| ModuleError::Other("not configured".into()))?;
             if let Some(frame) = converter.pop()? {
                 out.push(0, Signal::Digital(frame));
                 return Ok(Flow::Continue);
@@ -734,28 +439,19 @@ impl Module for DigitalVideoSource {
             if self.drained {
                 return Ok(Flow::Done);
             }
-            match self.next_source(ctx)? {
-                Some(frame) => self.converter.as_mut().expect("configured").push(frame)?,
+            match reader.next(ctx)? {
+                Some(frame) => converter.push(frame)?,
                 None => {
                     self.drained = true;
-                    self.converter.as_mut().expect("configured").finish();
+                    converter.finish();
                 }
             }
         }
     }
 
     fn expected_units(&self) -> Option<u64> {
-        let total = self.input.as_ref()?.expected_frames()?;
-        let end = self.end.map_or(total, |end| end.min(total));
-        let frames = end.saturating_sub(self.first);
+        let frames = self.reader.as_ref()?.expected_frames()?;
         Some(self.converter.as_ref()?.output_count(frames))
-    }
-}
-
-fn describe(range: TimeRange) -> String {
-    match range.end {
-        Some(end) => format!("{}–{} s", range.start, end),
-        None => format!("from {} s", range.start),
     }
 }
 

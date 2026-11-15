@@ -275,6 +275,13 @@ pub fn render_frame(
 /// Checks that `format` can carry a test pattern: an SD raster, and no SECAM or RF yet.
 pub fn check_analog(format: &AnalogFormat) -> Result<(), CoreError> {
     Raster::new(*format)?;
+    if format.line_standard.is_hd() {
+        return Err(CoreError::Incompatible(
+            "analog test patterns are SD only; render an HD digital pattern and convert it \
+             with a DAC (#14)"
+                .into(),
+        ));
+    }
     if format.form == SignalForm::Rf {
         return Err(CoreError::Incompatible(
             "RF test signals come with the RF module (#16); generate composite and modulate it"
@@ -316,10 +323,8 @@ pub fn render_field(
     let mut field = AnalogField::new(*format, field_index)?;
     let spl = raster.samples_per_line();
     let fim = field.field_in_frame();
-    let sync_channels = raster.sync_channels();
-    let sync_depth = -levels.sync_tip_v;
+    raster.write_sync(&mut field);
     let mut buf = LineBuf::default();
-    let mut sync = vec![0.0f32; spl as usize];
     let burst_samples = raster.burst_samples();
     let dt = 1.0 / raster.fs_mhz();
 
@@ -334,17 +339,6 @@ pub fn render_field(
             let (s, c) = sin_cos_turns(turns as f32);
             (f64::from(s), f64::from(c))
         };
-
-        // Sync.
-        for (i, s) in sync.iter_mut().enumerate() {
-            *s = -(sync_depth * raster.sync(line, raster.time_us(i as u32))) as f32;
-        }
-        for &ch in &sync_channels {
-            let row = field.line_mut(ch, n);
-            for (o, s) in row.iter_mut().zip(&sync) {
-                *o += *s;
-            }
-        }
 
         // Picture.
         if let Some(active) = raster.active(line) {

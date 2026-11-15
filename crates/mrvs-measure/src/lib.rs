@@ -22,7 +22,7 @@ pub mod waveform;
 
 pub use golden::{Tolerance, assert_golden, check_golden};
 pub use harness::{
-    Captured, ResponseTest, Source, Stage, Stimulus, assert_response, capture,
-    register_test_modules, test_registry,
+    Captured, GraphCapture, ResponseTest, Source, Stage, Stimulus, assert_response, capture,
+    capture_graph, register_test_modules, test_registry,
 };
 pub use waveform::Line;

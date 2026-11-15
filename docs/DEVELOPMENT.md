@@ -97,8 +97,9 @@ the references and review them before committing:
 MRVS_UPDATE_GOLDEN=1 cargo test -p mrvs-video --test golden
 ```
 
-The pattern generators also have a bit-exact checksum (`generator_checksum` in `crates/mrvs-video/tests/analog.rs`),
-and so does the digital converter (`deterministic_checksum` in `crates/mrvs-video/src/digital/convert.rs`).
+The pattern generators have a bit-exact checksum (`generator_checksum` in `crates/mrvs-video/tests/analog.rs`), and so do
+the digital converter (`deterministic_checksum` in `crates/mrvs-video/src/digital/convert.rs`) and the analog
+output (`deterministic_checksum` in `crates/mrvs-video/tests/analog_out.rs`).
 A change to their output means updating them too: the tests print the new value.
 
 ## Layout

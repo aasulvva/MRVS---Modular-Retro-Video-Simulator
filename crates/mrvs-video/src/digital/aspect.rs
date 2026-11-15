@@ -135,10 +135,20 @@ pub fn place(
     fit: Fit,
     pan: f64,
 ) -> Placement {
-    let (sn, dn) = (
+    place_in(
+        src,
         nominal(src.width, src.height, convention),
+        dst,
         nominal(dst.width, dst.height, convention),
-    );
+        fit,
+        pan,
+    )
+}
+
+/// [`place`] with explicit nominal pictures: `sn` in the source and `dn` in the target, in
+/// their own pixels. `dn` may reach outside the target frame (an analog line whose picture is
+/// wider than a DAC's pixels, say); what falls outside is cut off.
+pub fn place_in(src: Geometry, sn: Rect, dst: Geometry, dn: Rect, fit: Fit, pan: f64) -> Placement {
     let (par_s, par_d) = (src.par.to_f64(), dst.par.to_f64());
     let r_s = sn.w * par_s / sn.h;
     let r_d = dn.w * par_d / dn.h;
