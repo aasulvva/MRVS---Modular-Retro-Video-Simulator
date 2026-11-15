@@ -6,7 +6,7 @@ use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValu
 use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
-use crate::composite::{Axes, EncoderSpec, Errors};
+use crate::composite::{Axes, EncoderSpec, Errors, Secam};
 use crate::decode::{DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, Separation};
 
 pub(crate) fn spec(
@@ -103,6 +103,7 @@ const SYSTEMS: &[EnumOption] = &[
     opt("pal_60", "PAL-60 (PAL at 4.43 MHz on 525 lines)"),
     opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
     opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
+    opt("secam", "SECAM-B/G/D/K/L (625 lines)"),
 ];
 
 const AXES: &[EnumOption] = &[opt("uv", "U/V, equiband"), opt("iq", "I/Q (NTSC only)")];
@@ -124,8 +125,8 @@ pub(crate) fn encoder_params(system_group: &'static str, group: &'static str) ->
             "system",
             "Colour system",
             "The colour encoding. It must match the input's lines (NTSC-M/J, PAL-M, PAL-60 and \
-             NTSC-4.43 are 525-line; PAL, PAL-N and NTSC-50 625-line). An encoded input keeps \
-             its system. SECAM comes with #15.",
+             NTSC-4.43 are 525-line; PAL, PAL-N, NTSC-50 and SECAM 625-line). An encoded input \
+             keeps its system.",
             system_group,
             SYSTEMS,
             "auto",
@@ -180,6 +181,35 @@ pub(crate) fn encoder_params(system_group: &'static str, group: &'static str) ->
             SETUPS,
             "auto",
         ),
+        advanced(float(
+            "secam_deviation",
+            "SECAM deviation",
+            "SECAM encoding: the FM deviation against the standard's 280 kHz (D'R) and 230 kHz \
+             (D'B) per unit. More gives a cleaner, more saturated picture until the 3.9–4.756 \
+             MHz limits clip it.",
+            "SECAM",
+            (50.0, 150.0, Unit::Percent),
+            100.0,
+        )),
+        advanced(float(
+            "secam_bell_q",
+            "SECAM bell Q",
+            "SECAM encoding: the quality factor of the bell (anti-cloche) pre-emphasis around \
+             4.286 MHz, 16 in the standard. Higher boosts the subcarrier more where it is far \
+             from 4.286 MHz (saturated colours).",
+            "SECAM",
+            (4.0, 32.0, Unit::None),
+            16.0,
+        )),
+        advanced(boolean(
+            "secam_bottles",
+            "SECAM identification lines",
+            "SECAM encoding: send the vertical identification (\"bottle\") signals on lines \
+             7–15 and 320–328, which older decoders need. Broadcasters dropped them in the \
+             1980s.",
+            "SECAM",
+            true,
+        )),
     ]
 }
 
@@ -206,6 +236,11 @@ pub(crate) fn encoding(params: &Params, form: SignalForm) -> Result<EncoderSpec,
         luma_bandwidth_mhz: (luma > 0.0).then_some(luma),
         luma_notch: params.bool("luma_notch"),
         setup: setup(e("setup")),
+        secam: Secam {
+            deviation: params.f64("secam_deviation") / 100.0,
+            bell_q: params.f64("secam_bell_q"),
+            bottles: params.bool("secam_bottles"),
+        },
         errors: Errors::default(),
     })
 }

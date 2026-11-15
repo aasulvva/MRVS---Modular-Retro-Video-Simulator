@@ -3,6 +3,8 @@
 
 use mrvs_core::CoreError;
 use mrvs_core::Rational;
+use mrvs_core::graph::NodeId;
+use mrvs_core::module::Seeder;
 use mrvs_core::signal::{
     AnalogField, AnalogFormat, ChromaSiting, ColorModel, Colorimetry, FieldOrder, Frame,
     FrameFormat, Range, Scan, SignalForm, Subsampling,
@@ -11,6 +13,7 @@ use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::math::sin_cos_turns;
 
 use crate::colour::{Matrix, pbpr_to_uv};
+use crate::composite::{Encoder, EncoderSpec};
 use crate::encode::{modulate, v_switch};
 use crate::pattern::{Family, Geometry, LineBuf, Pattern, Point};
 use crate::raster::Raster;
@@ -272,7 +275,7 @@ pub fn render_frame(
     Ok(out)
 }
 
-/// Checks that `format` can carry a test pattern: an SD raster, and no SECAM or RF yet.
+/// Checks that `format` can carry a test pattern: an SD raster, and no RF yet.
 pub fn check_analog(format: &AnalogFormat) -> Result<(), CoreError> {
     Raster::new(*format)?;
     if format.line_standard.is_hd() {
@@ -286,11 +289,6 @@ pub fn check_analog(format: &AnalogFormat) -> Result<(), CoreError> {
         return Err(CoreError::Incompatible(
             "RF test signals come with the RF module (#16); generate composite and modulate it"
                 .into(),
-        ));
-    }
-    if format.color_system == Some(ColorSystem::Secam) {
-        return Err(CoreError::Incompatible(
-            "SECAM test signals come with the SECAM encoder (#15)".into(),
         ));
     }
     Ok(())
@@ -307,6 +305,34 @@ pub fn analog_geometry(raster: &Raster) -> Geometry {
     }
 }
 
+/// SECAM can't be drawn line by line like the QAM systems (FM needs filtering), so the pattern
+/// is drawn as YPbPr and put through the SECAM encoder at its default settings. Subcarrier-locked
+/// pattern content (QAM only) isn't drawn.
+fn render_secam(
+    pattern: &Pattern,
+    format: &AnalogFormat,
+    field_index: u64,
+) -> Result<AnalogField, CoreError> {
+    let component = AnalogFormat {
+        sample_rate: format.sample_rate,
+        ..AnalogFormat::component(format.line_standard, SignalForm::YPbPr, 1)
+    };
+    let picture = render_field(pattern, &component, field_index)?;
+    let spec = EncoderSpec {
+        system: Some(ColorSystem::Secam),
+        ..EncoderSpec::new(format.form)
+    };
+    let encoder = Encoder::new(component, &spec)?;
+    if encoder.format() != *format {
+        return Err(CoreError::Incompatible(format!(
+            "SECAM test signals are {:?}, not {format:?}",
+            encoder.format()
+        )));
+    }
+    // No noise, so the seeder is never used.
+    encoder.process(&picture, &Seeder::new(0, NodeId(0)))
+}
+
 /// Renders field `field_index` (frame, if progressive) of `pattern` as a complete analog
 /// signal: sync, blanking, burst and picture, in volts.
 pub fn render_field(
@@ -315,6 +341,9 @@ pub fn render_field(
     field_index: u64,
 ) -> Result<AnalogField, CoreError> {
     check_analog(format)?;
+    if format.color_system == Some(ColorSystem::Secam) && format.form.is_encoded() {
+        return render_secam(pattern, format, field_index);
+    }
     let raster = Raster::new(*format)?;
     let g = analog_geometry(&raster);
     let levels = format.levels;
@@ -491,8 +520,11 @@ mod tests {
 
     #[test]
     fn refused_formats() {
+        // SECAM is drawn (through the encoder), but not at 13.5 MHz.
         let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
-        assert!(render_field(&Pattern::EbuBars, &secam, 0).is_err());
+        assert!(render_field(&Pattern::EbuBars, &secam, 0).is_ok());
+        let slow = AnalogFormat::composite(ColorSystem::Secam, 1);
+        assert!(render_field(&Pattern::EbuBars, &slow, 0).is_err());
         let hd = LineStandard::Hd720 {
             rate: mrvs_core::standards::HdRate::R50,
         };

@@ -8,8 +8,46 @@ use rayon::prelude::*;
 use super::{Axes, Encoder};
 use crate::colour::{Matrix, iq_to_uv, pbpr_to_uv, uv_to_iq};
 use crate::encode::{modulate, v_switch};
+use crate::raster::ActiveLine;
 
 impl Encoder {
+    /// Y′, Pb and Pr (normalised) at each sample of line `n`'s active window, from the
+    /// component input (matrixed from RGB).
+    pub(super) fn picture(
+        &self,
+        input: &AnalogField,
+        n: u32,
+        active: &ActiveLine,
+    ) -> Vec<(usize, [f64; 3])> {
+        let levels = self.input.levels;
+        let in_span = levels.white_v - levels.black_v;
+        let rgb = self.input.form == SignalForm::Rgb;
+        let read = |ch: usize, i: usize| f64::from(input.line(ch, n)[i]);
+        self.raster
+            .gate_samples(active)
+            .map(|i| {
+                // A pedestal (setup) rises and falls with the blanking gate.
+                let black = if levels.black_v == 0.0 {
+                    0.0
+                } else {
+                    levels.black_v * self.raster.gate(active, self.raster.time_us(i))
+                };
+                let i = i as usize;
+                let ypbpr = if rgb {
+                    let c = |ch| (read(ch, i) - black) / in_span;
+                    Matrix::BT601.to_ypbpr([c(0), c(1), c(2)])
+                } else {
+                    [
+                        (read(0, i) - black) / in_span,
+                        levels.volts_to_colour_difference(read(1, i)),
+                        levels.volts_to_colour_difference(read(2, i)),
+                    ]
+                };
+                (i, ypbpr)
+            })
+            .collect()
+    }
+
     /// Encodes component `input` into `out` (which is blank): picture, burst and sync.
     pub(super) fn encode(
         &self,
@@ -22,9 +60,6 @@ impl Encoder {
         let system = self.output.color_system.expect("an encoded output");
         let fim = input.field_in_frame();
         let spl = input.samples_per_line() as usize;
-        let levels = self.input.levels;
-        let in_span = levels.white_v - levels.black_v;
-        let rgb = self.input.form == SignalForm::Rgb;
         let iq = self.spec.axes == Axes::Iq;
         let e = self.spec.errors;
         let hue = e.hue_deg / 360.0;
@@ -39,25 +74,7 @@ impl Encoder {
                 let active = self.raster.active(line)?;
                 // The picture, from the input's active window (which has no sync).
                 let (mut y, mut a, mut b) = (vec![0.0f32; spl], vec![0.0f32; spl], vec![0.0; spl]);
-                let read = |ch: usize, i: usize| f64::from(input.line(ch, n)[i]);
-                for i in self.raster.gate_samples(&active) {
-                    // A pedestal (setup) rises and falls with the blanking gate.
-                    let black = if levels.black_v == 0.0 {
-                        0.0
-                    } else {
-                        levels.black_v * self.raster.gate(&active, self.raster.time_us(i))
-                    };
-                    let i = i as usize;
-                    let ypbpr = if rgb {
-                        let c = |ch| (read(ch, i) - black) / in_span;
-                        Matrix::BT601.to_ypbpr([c(0), c(1), c(2)])
-                    } else {
-                        [
-                            (read(0, i) - black) / in_span,
-                            levels.volts_to_colour_difference(read(1, i)),
-                            levels.volts_to_colour_difference(read(2, i)),
-                        ]
-                    };
+                for (i, ypbpr) in self.picture(input, n, &active) {
                     let (u, v) = pbpr_to_uv(ypbpr[1], ypbpr[2]);
                     let (p, q) = if iq { uv_to_iq(u, v) } else { (u, v) };
                     y[i] = ypbpr[0] as f32;

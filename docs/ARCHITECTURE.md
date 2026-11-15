@@ -33,7 +33,7 @@ crates/
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
                  decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
                  errors) and its modules, the ADC, the converter modules (A2A, ADC, DAC), test patterns and
-                 their source modules; SECAM, RF (#15, #16)
+                 their source modules, and the SECAM encoder; SECAM decoding and RF (#15, #16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -148,7 +148,8 @@ block, TS packet or DVD sector), before decoding.
 - **Simplifications:**
   - Burst is present on every line that starts with normal sync, so PAL's Bruch blanking is reduced to the vertical interval.
   - 240p/288p use the field-1 vertical structure without the half line.
-  - SECAM (#15) and RF (#16) aren't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
+  - SECAM patterns are the YPbPr pattern through the SECAM encoder (`composite::Encoder`, default settings), so the subcarrier-locked content the QAM systems draw directly isn't there.
+  - RF (#16) isn't generated yet. HD analog test patterns aren't either: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
 - **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
 ### HD analog raster (`mrvs_video::raster`)
@@ -198,15 +199,41 @@ colour field sequences hold. A2A and the DAC reuse it.
 - **Noise** is white Gaussian from the node's seeder, one generator per line and channel. Its level is set so the
   unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
 - **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
-- **Refused:** HD, SECAM (#15), RF (#16), a colour system on the wrong lines, I/Q on PAL, changing an encoded input's
-  system (`convert.a2a`, or the standards converter, #66), and a sample rate below four times the top of the chroma band.
-  Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
+- **Refused:** HD, RF (#16), a colour system on the wrong lines (SECAM is 625-line only), I/Q on PAL or SECAM,
+  changing an encoded input's system (`convert.a2a`, or the standards converter, #66), and a sample rate below four
+  times the top of the chroma band. Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
 - **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
   broadcast_ntsc, broadcast_pal and budget. `signal.svideo` splits a composite input with `YcSplitter` (its
   `separation` parameter) before the link errors. A checksum test in `mrvs-video/tests/composite.rs` locks the encoder's
   output.
 - **Hybrid systems:** PAL-60, NTSC-4.43 and NTSC-50 have no standard. Each takes its raster's burst start, its
   encoding's burst length and level, and its encoder's levels (PAL-60 PAL's, the NTSC hybrids NTSC-M's).
+
+#### SECAM (`composite::secam`)
+SECAM goes through the same `Encoder` (`Mode::Secam`), line by line in parallel, from the same picture reading as QAM
+(`Encoder::picture`). It follows BT.470-6 and BT.1700.
+- **Line sequence:** D'R goes on lines whose `absolute_line` is even, D'B on odd ones. 625 is odd, so a frame line
+  swaps colours every frame: the system's four-field sequence, with no extra state.
+- **Colour differences:** D'R = −1.902 (R'−Y') and D'B = 1.505 (B'−Y'), from Pr and Pb. Each is low-passed (the chroma
+  bandwidth), then given the low-frequency pre-emphasis (`mrvs_dsp::emphasis::LinearEmphasis`, 85 kHz, ×3), from zero
+  state at 0H where D is 0.
+- **FM:** the instantaneous frequency is f0 + deviation × Δf × D, limited to 3.900–4.756 MHz, into
+  `mrvs_dsp::fm::FmModulator` over the whole line. Its phase at 0H is set per line: ½ cycle when `abs % 3 == 2`, the
+  whole pattern inverted on odd fields (plus the hue error).
+- **Bell:** G(f) = M0 (1 + j16F)/(1 + j1.26F), F = f/f0 − f0/f, f0 = 4.286 MHz, is the band transform of a first-order
+  shelf, so it is exactly one analog second-order section, bilinear-transformed (`bell_filter`). The bilinear warp
+  squeezes the band around f0; prewarping fixes f0 itself, and dividing both Qs by the mean warp stretch at 3.9 and
+  4.756 MHz keeps the bell within 1% of the analog curve at 54 MHz and 2% at 27 MHz. The decoder's cloche will be the
+  same section inverted (`bell_filter(q, true, fs)`). It runs over the whole line from zero state, and the result is
+  keyed with a sin² gate from 5.6 µs after 0H to the end of the active line, scaled by M0 × black-to-white (2 M0 = 23%).
+- **Bottles** (lines 7–15 and 320–328): D'R lines ramp from the rest frequency up to 4.756 MHz, D'B lines down to
+  3.900 MHz, over 15 µs from the start of the active window, then hold to the end of the line.
+- **Luma** is as on QAM, with the optional notch at 4.286 MHz. No burst and no setup; sync and noise as before.
+- **Link errors:** the band split is 3.3–5.4 MHz instead of fsc ± 1.3 MHz. Chroma level and hue use the same Hilbert
+  path. A chroma/luma delay delays the band-passed subcarrier itself (a fractional delay), since there is no
+  continuous subcarrier phase to hold.
+- A checksum test in `mrvs-video/tests/secam.rs` locks the output; its tests measure the frequencies with
+  `QuadratureDemod`, the bell's amplitude per bar, the phase pattern, the line sequence and the bottles.
 
 ### Composite and S-Video decoding (`mrvs_video::decode`)
 `Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;

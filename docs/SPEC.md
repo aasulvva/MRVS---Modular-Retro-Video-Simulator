@@ -106,17 +106,28 @@ Any video file FFmpeg can decode is a valid input.
   - 7.5 IRE setup on NTSC-M and PAL-M (switchable);
   - an optional luma low-pass, and an optional notch at the subcarrier before chroma is added (cheap encoders rarely
     notched).
+- **SECAM** (625 lines) is encoded per BT.470/BT.1700: D'R and D'B on alternate lines, each low-passed and given the
+  low-frequency pre-emphasis, then frequency-modulated around 4.406 25 MHz (D'R, 280 kHz deviation) and 4.25 MHz
+  (D'B, 230 kHz), limited to 3.900–4.756 MHz. The subcarrier's phase follows the standard's 0°, 0°, 180° line pattern,
+  inverted every field, and the bell ("anti-cloche") pre-emphasis around 4.286 MHz sets its amplitude: smallest at 4.286 MHz,
+  growing with saturation. It runs from 5.6 µs after 0H, so the back porch carries the rest frequency for horizontal
+  identification. **Settings:** deviation (50–150% of nominal), bell Q (16) and the vertical identification
+  ("bottle") lines 7–15 and 320–328, where D'R lines ramp up to 4.756 MHz and D'B lines down to 3.900 MHz. There is no
+  burst and no setup, and U/V only. Decoding SECAM (the FM decoder with its identification and 1H delay line, and the
+  "fire" and sparkles of a weak signal) comes with the second part of #15.
 - A composite or S-Video input gets the **link errors** only, as a proc amp or a long cable would. S-Video can be
   summed into composite. **S-Video from composite** goes through a Y/C separator first, as a comb-filter box or a
   VCR's S-Video output did: notch, 1H comb, 2H comb (the default), 3D motion-adaptive comb, or on PAL ld-decode's
   Transform PAL in 2D or 3D (with its similarity threshold; elsewhere it is the 2H or 3D comb).
 - **Errors:** video level, black level, chroma level, chroma phase (hue on NTSC; on PAL a saturation loss, or
   Hanover bars on a simple decoder), chroma/luma delay (colour bleeding to one side of edges; the hue stays), burst
-  level, sync level and noise (unweighted SNR in the video band).
+  level, sync level and noise (unweighted SNR in the video band). On SECAM, a chroma phase error leaves the colour
+  alone (it is in the FM subcarrier's frequency), a chroma/luma delay moves the whole subcarrier, and burst level does
+  nothing.
 - **Presets:** consumer (equiband 1.3 MHz), NTSC broadcast (I/Q, 4.2 MHz luma, notch), PAL broadcast (5.0 MHz luma,
   notch) and budget (0.6 MHz chroma, 3 MHz luma).
 - The sample rate is kept from the input. It must be at least four times the top of the chroma band (×2, 27 MHz, is
-  enough). SECAM comes with #15.
+  enough), SECAM's band included (up to 4.756 MHz plus at most 0.5 MHz of chroma bandwidth).
 
 **YPbPr and RGB** (`[ANALOG]` → `[ANALOG]`)
 - A YPbPr or RGB input is **converted** to the module's form, levels and sync where they differ: Y'PbPr ↔ R'G'B' with
@@ -145,7 +156,7 @@ Any video file FFmpeg can decode is a valid input.
   - composite → S-Video: the Y/C separator; S-Video → composite: Y + C;
   - composite or S-Video → component: the decoder, with the decoder settings below (shared with the ADC), then the chosen levels and sync;
   - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the standards converter (#66).
-  - SECAM (#15) and RF (#16) are refused for now. The decoder and the 3D separators hold a few fields back and send them at the end.
+  - Encoding to SECAM works; decoding or splitting SECAM waits for the SECAM decoder (#15), and RF for #16. The decoder and the 3D separators hold a few fields back and send them at the end.
 - **ADC** (`convert.adc`, `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
   - **Sample rate:** 13.5 MHz (720 active samples, the SD default), 4×fsc (768 active on NTSC, 948 on PAL; the pixel aspect ratio follows the clock), or a custom clock (the width follows it). HD samples at its own clock (74.25 MHz, or 148.5 for 1080p50/60).
   - **Area:** the digital active line (720), its nominal 704, or the full raster with blanking and sync (sync and anything below black clip at the lowest code). 525 lines keep 480 rows (lines 23–262 and 285–524, as DV and DVD) or all 486.
