@@ -1,9 +1,12 @@
 //! The modulator: composite or S-Video to the RF envelope.
 
 use mrvs_core::CoreError;
+use mrvs_core::module::Seeder;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_dsp::cfir::{ComplexFir, ComplexFirScratch};
+use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::math::sin_cos_turns;
+use mrvs_dsp::noise::gaussian_pair;
 use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 
@@ -19,6 +22,20 @@ pub struct ModulatorSpec {
     pub sound_carrier: bool,
     /// The sound carrier's level relative to the system's, in dB.
     pub sound_level_db: f64,
+    /// The video level into the modulator, in dB: above 0 the whites over-modulate (negative
+    /// modulation runs out of carrier) and the sync tips go past 100%.
+    pub video_gain_db: f64,
+    /// How much later the chroma band leaves the modulator's video stage than the luma, in ns.
+    pub chroma_delay_ns: f64,
+    /// The chroma band's gain in the video stage, in dB.
+    pub chroma_level_db: f64,
+    /// Programme-like modulation of the sound carrier: the r.m.s. deviation (FM) or depth (AM)
+    /// as a fraction of a third of the system's peak deviation (or of full AM depth).
+    pub sound_noise: f64,
+    /// Video leaking into the sound modulator (a cheap modulator's buzz): each line's mean level
+    /// deviates the sound carrier by this fraction of the system's peak deviation per volt of
+    /// white.
+    pub sound_buzz: f64,
 }
 
 impl Default for ModulatorSpec {
@@ -28,9 +45,21 @@ impl Default for ModulatorSpec {
             strength_dbuv: 70.0,
             sound_carrier: true,
             sound_level_db: 0.0,
+            video_gain_db: 0.0,
+            chroma_delay_ns: 0.0,
+            chroma_level_db: 0.0,
+            sound_noise: 0.0,
+            sound_buzz: 0.0,
         }
     }
 }
+
+/// The random stream of the sound modulation.
+const SOUND_STREAM: u32 = 0x534E;
+/// The modulator's chroma band: flat this far either side of the subcarrier, then a raised
+/// cosine this wide down to the luma.
+const CHROMA_FLAT_HZ: f64 = 1.0e6;
+const CHROMA_EDGE_HZ: f64 = 0.6e6;
 
 /// The width of the transmitter's sideband edges.
 const EDGE_HZ: f64 = 0.5e6;
@@ -45,17 +74,24 @@ pub struct Modulator {
     system: RfSystem,
     map: LevelMap,
     vsb: ComplexFir,
+    /// The video stage's chroma delay and level, when they aren't neutral.
+    video: Option<Fir>,
+    video_gain: f64,
     peak_v: f64,
     sound: Option<Sound>,
 }
 
-/// An unmodulated carrier: its amplitude (of the peak envelope), and its cycles per sample and
-/// per line.
+/// The sound carrier: its amplitude (of the peak envelope), its cycles per sample and per line,
+/// and its modulation.
 #[derive(Debug, Clone, Copy)]
 struct Sound {
     amplitude: f64,
     per_sample: f64,
     per_line: f64,
+    /// The peak deviation in cycles per sample (FM), or 0 for AM.
+    deviation: f64,
+    noise: f64,
+    buzz: f64,
 }
 
 impl Modulator {
@@ -88,7 +124,19 @@ impl Modulator {
                 amplitude: libm::pow(10.0, (spec.sound_level_db - rf.sound_ratio_db) / 20.0),
                 per_sample,
                 per_line: (per_sample * spl).fract(),
+                deviation: rf.sound_deviation_hz / fs,
+                noise: spec.sound_noise.max(0.0),
+                buzz: spec.sound_buzz.max(0.0),
             }
+        });
+        let video = (spec.chroma_delay_ns != 0.0 || spec.chroma_level_db != 0.0).then(|| {
+            let fsc = colour_centre_hz(&input);
+            let gain = libm::pow(10.0, spec.chroma_level_db / 20.0);
+            let tau = spec.chroma_delay_ns * 1.0e-9;
+            let filter = ComplexFir::from_response(fs, filter_len(fs), 60.0, |f| {
+                video_response(fsc, gain, tau, f)
+            });
+            filter.parts().0.clone()
         });
         Ok(Modulator {
             input,
@@ -100,6 +148,8 @@ impl Modulator {
             system,
             map: LevelMap::new(&input.levels, &rf),
             vsb,
+            video,
+            video_gain: libm::pow(10.0, spec.video_gain_db / 20.0),
             peak_v: dbuv_to_volts(spec.strength_dbuv),
             sound,
         })
@@ -113,8 +163,8 @@ impl Modulator {
         self.system
     }
 
-    /// Modulates one field.
-    pub fn process(&self, field: &AnalogField) -> Result<AnalogField, CoreError> {
+    /// Modulates one field. `seeder` serves the sound carrier's noise modulation.
+    pub fn process(&self, field: &AnalogField, seeder: &Seeder) -> Result<AnalogField, CoreError> {
         if *field.format() != self.input {
             return Err(CoreError::Incompatible(format!(
                 "the modulator was set up for {:?}, not {:?}",
@@ -122,7 +172,7 @@ impl Modulator {
                 field.format()
             )));
         }
-        let composite: Vec<f32> = match self.input.form {
+        let mut composite: Vec<f32> = match self.input.form {
             SignalForm::SVideo => field
                 .channel(0)
                 .iter()
@@ -131,6 +181,15 @@ impl Modulator {
                 .collect(),
             _ => field.channel(0).to_vec(),
         };
+        if let Some(video) = &self.video {
+            let mut out = vec![0.0f32; composite.len()];
+            video.apply(&composite, &mut out, &mut FirScratch::default());
+            composite = out;
+        }
+        if self.video_gain != 1.0 {
+            let g = self.video_gain as f32;
+            composite.iter_mut().for_each(|v| *v *= g);
+        }
         // Carrier amplitude, cut off at zero (a transmitter can't go below no carrier).
         let envelope: Vec<f32> = composite
             .iter()
@@ -147,16 +206,30 @@ impl Modulator {
         );
         if let Some(s) = self.sound {
             let spl = field.samples_per_line() as usize;
-            let a = s.amplitude as f32;
-            for n in 0..field.line_count() {
-                let start = (field.absolute_line(n) as f64 * s.per_line).fract();
-                let range = n as usize * spl..(n as usize + 1) * spl;
+            let lines = field.line_count() as usize;
+            let modulation = self.sound_modulation(&s, &composite, field, seeder);
+            let a = s.amplitude;
+            // The FM phase (turns) from the field's start: it restarts in vertical sync.
+            let mut fm = 0.0f64;
+            for n in 0..lines {
+                let (m0, m1) = (modulation[n], modulation[(n + 1).min(lines - 1)]);
+                let slope = (m1 - m0) / spl as f64;
+                let start = (field.absolute_line(n as u32) as f64 * s.per_line).fract();
+                let range = n * spl..(n + 1) * spl;
                 for (k, (x, y)) in i[range.clone()].iter_mut().zip(&mut q[range]).enumerate() {
-                    let turns = (start + k as f64 * s.per_sample).fract();
-                    let (sin, cos) = sin_cos_turns(turns as f32);
-                    *x += a * cos;
-                    *y += a * sin;
+                    let k = k as f64;
+                    let m = m0 + slope * k;
+                    let (turns, amplitude) = if s.deviation > 0.0 {
+                        let phase = fm + s.deviation * (m0 * k + slope * k * k / 2.0);
+                        (start + k * s.per_sample + phase, a)
+                    } else {
+                        (start + k * s.per_sample, a * (1.0 + m).max(0.0))
+                    };
+                    let (sin, cos) = sin_cos_turns(turns.fract() as f32);
+                    *x += amplitude as f32 * cos;
+                    *y += amplitude as f32 * sin;
                 }
+                fm = (fm + s.deviation * (m0 + m1) / 2.0 * spl as f64).fract();
             }
         }
         let peak = self.peak_v as f32;
@@ -168,6 +241,71 @@ impl Modulator {
         }
         Ok(out)
     }
+}
+
+impl Modulator {
+    /// The sound carrier's modulation at each line's start, as a fraction of the peak deviation
+    /// (or of full AM depth): programme-like noise and the picture's buzz.
+    fn sound_modulation(
+        &self,
+        s: &Sound,
+        composite: &[f32],
+        field: &AnalogField,
+        seeder: &Seeder,
+    ) -> Vec<f64> {
+        let spl = field.samples_per_line() as usize;
+        let white = self.input.levels.white_v;
+        let seeder = seeder.stream(SOUND_STREAM);
+        composite
+            .chunks_exact(spl)
+            .enumerate()
+            .map(|(n, line)| {
+                let mut m = 0.0;
+                if s.noise > 0.0 {
+                    let mut rng = seeder.rng(field.field_index(), n as u32);
+                    // Linear interpolation between the lines takes the r.m.s. to √⅔ of
+                    // the points'; this puts it back.
+                    m += f64::from(gaussian_pair(&mut rng).0) * s.noise / 3.0 * libm::sqrt(1.5);
+                }
+                if s.buzz > 0.0 {
+                    let mean = line.iter().map(|v| f64::from(*v)).sum::<f64>() / spl as f64;
+                    m += s.buzz * mean / white;
+                }
+                m
+            })
+            .collect()
+    }
+}
+
+/// Where the chroma band is centred: the subcarrier, or SECAM's D'B rest frequency.
+fn colour_centre_hz(format: &AnalogFormat) -> f64 {
+    format.color_system.map_or(3.58e6, |c| c.fsc().to_f64())
+}
+
+/// The ∫ of [`cosine_edge`] from −∞ to `x`.
+fn cosine_edge_integral(x: f64) -> f64 {
+    if x <= -0.5 {
+        0.0
+    } else if x >= 0.5 {
+        x
+    } else {
+        0.5 * (x + 0.5) - libm::cos(std::f64::consts::PI * x) / (2.0 * std::f64::consts::PI)
+    }
+}
+
+/// The modulator's video stage: gain `gain` and group delay `tau` (s) in a band around `fsc`
+/// (flat ±[`CHROMA_FLAT_HZ`], raised-cosine edges [`CHROMA_EDGE_HZ`] wide), unity elsewhere.
+/// The phase is −2π·τ·∫w, odd in f, so the filter is real; burst and chroma share it, so the hue
+/// holds.
+pub(crate) fn video_response(fsc: f64, gain: f64, tau: f64, f: f64) -> Complex<f64> {
+    let (e, u) = (CHROMA_EDGE_HZ, f.abs());
+    let a = fsc - CHROMA_FLAT_HZ - e / 2.0;
+    let b = fsc + CHROMA_FLAT_HZ + e / 2.0;
+    let w = cosine_edge((u - a) / e) * cosine_edge((b - u) / e);
+    let integral = e * (cosine_edge_integral((u - a) / e) - cosine_edge_integral((u - b) / e));
+    let phase = -std::f64::consts::TAU * tau * integral * f.signum();
+    let magnitude = 1.0 + (gain - 1.0) * w;
+    Complex::new(magnitude * libm::cos(phase), magnitude * libm::sin(phase))
 }
 
 /// The transmitter's sideband filter: flat from the vestige's edge to the main sideband's, with

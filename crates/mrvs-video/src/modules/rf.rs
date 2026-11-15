@@ -85,6 +85,7 @@ fn settings(params: &Params) -> (ModulatorSpec, f64) {
             strength_dbuv: params.f64("strength_dbuv"),
             sound_carrier: params.bool("sound_carrier"),
             sound_level_db: params.f64("sound_level_db"),
+            ..ModulatorSpec::default()
         },
         libm::pow(10.0, params.f64("level_change_db") / 20.0),
     )
@@ -135,7 +136,7 @@ impl Module for RfModule {
         _: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
-        _: &Context,
+        ctx: &Context,
     ) -> Result<(), ModuleError> {
         if self.modulator.is_none() && self.gain == 1.0 {
             out.push_shared(0, input);
@@ -147,7 +148,7 @@ impl Module for RfModule {
             ));
         };
         let mut rf: AnalogField = match &self.modulator {
-            Some(m) => m.process(field)?,
+            Some(m) => m.process(field, &ctx.seeder)?,
             None => field.clone(),
         };
         if self.gain != 1.0 {
@@ -195,6 +196,7 @@ mod tests {
                 strength_dbuv: 40.0,
                 sound_carrier: false,
                 sound_level_db: -6.0,
+                ..ModulatorSpec::default()
             }
         );
         assert!((gain - 0.1).abs() < 1e-12);

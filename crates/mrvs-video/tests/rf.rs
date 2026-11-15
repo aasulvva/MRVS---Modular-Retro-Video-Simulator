@@ -52,7 +52,10 @@ fn composite(system: ColorSystem, pattern: &Pattern, count: u64) -> Vec<AnalogFi
 
 fn modulate(fields: &[AnalogField], spec: &ModulatorSpec) -> Vec<AnalogField> {
     let m = Modulator::new(*fields[0].format(), spec).unwrap();
-    fields.iter().map(|f| m.process(f).unwrap()).collect()
+    fields
+        .iter()
+        .map(|f| m.process(f, &seeder()).unwrap())
+        .collect()
 }
 
 fn receive(fields: &[AnalogField], spec: &ReceiverSpec) -> (Vec<AnalogField>, Receiver) {
@@ -73,11 +76,14 @@ fn on(system: RfSystem, strength_dbuv: f64, sound: bool) -> ModulatorSpec {
     }
 }
 
+/// A receiver for `system`. These tests use strong signals (up to 100 dBµV) to keep the snow
+/// out, so the front end's overload is moved out of the way (`rf_channel.rs` tests it).
 fn tuned(system: RfSystem, fine_tuning_khz: f64, detector: Detector) -> ReceiverSpec {
     ReceiverSpec {
         system: Some(system),
         fine_tuning_hz: fine_tuning_khz * 1.0e3,
         detector,
+        overload_dbuv: 160.0,
         ..ReceiverSpec::default()
     }
 }
@@ -491,7 +497,7 @@ fn refusals() {
     // Fields of another format.
     let m = Modulator::new(pal, &ModulatorSpec::default()).unwrap();
     let ntsc_field = AnalogField::new(ntsc, 0).unwrap();
-    assert!(m.process(&ntsc_field).is_err());
+    assert!(m.process(&ntsc_field, &seeder()).is_err());
     let mut r = Receiver::new(m.format(), &ReceiverSpec::default()).unwrap();
     assert!(r.process(&ntsc_field, &seeder()).is_err());
     // The usual systems.
@@ -529,5 +535,5 @@ fn deterministic_checksum() {
     }
     let sum = mrvs_dsp::math::checksum(&all);
     println!("RF checksum: {sum:#018x}");
-    assert_eq!(sum, 0x73be_2af2_1c04_53e4);
+    assert_eq!(sum, 0xbc7c_9dd7_8fd4_61be);
 }

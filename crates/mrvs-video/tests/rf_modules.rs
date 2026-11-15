@@ -1,7 +1,8 @@
 //! RF in a pipeline (#16): `signal.rf` against the modulator, the RF pattern source, the level
 //! change, the receiver in `convert.a2a` and `convert.adc`, its settings, and the refusals.
 
-use mrvs_core::module::{ParamValue, Registry};
+use mrvs_core::graph::NodeId;
+use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::harness::{Captured, Source, Stage, capture};
@@ -74,7 +75,9 @@ fn signal_rf_is_the_modulator() {
     let composite = AnalogFormat::composite(ColorSystem::NtscM, 4);
     let picture = render_field(&Pattern::SmpteBars, &composite, 0).unwrap();
     let modulator = Modulator::new(composite, &ModulatorSpec::default()).unwrap();
-    let want = modulator.process(&picture).unwrap();
+    let want = modulator
+        .process(&picture, &Seeder::new(0, NodeId(0)))
+        .unwrap();
     assert_eq!(field(&got), &want);
     let svideo = Source::analog("525", "svideo", "ntsc_m");
     let from_svideo = run(&r, svideo, &bars(), RF, &[]);
@@ -104,7 +107,7 @@ fn settings_and_level_change() {
     };
     let want = Modulator::new(composite, &spec)
         .unwrap()
-        .process(&picture)
+        .process(&picture, &Seeder::new(0, NodeId(0)))
         .unwrap();
     assert_eq!(field(&got), &want);
 
