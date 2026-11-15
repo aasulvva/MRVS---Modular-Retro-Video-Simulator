@@ -139,7 +139,13 @@ Any video file FFmpeg can decode is a valid input.
   are refused, as everywhere.
 
 **Converters**
-- **A2A** (`[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder or decoder box: decoding uses the same decoder options as the ADC.
+- **A2A** (`convert.a2a`, `[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder, decoder or comb-filter box, and adds no errors (the signal modules do that):
+  - component → component: form, levels and sync (as `signal.ypbpr` / `signal.rgb` without their errors);
+  - component → composite or S-Video: the encoder, with its settings (system, U/V or I/Q, bandwidths, luma filter and notch, setup);
+  - composite → S-Video: the Y/C separator; S-Video → composite: Y + C;
+  - composite or S-Video → component: the decoder, with the decoder settings below (shared with the ADC), then the chosen levels and sync;
+  - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the standards converter (#66).
+  - SECAM (#15) and RF (#16) are refused for now. The decoder and the 3D separators hold a few fields back and send them at the end.
 - **ADC** (`[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): sets the sample rate (13.5 MHz, 720 active samples, is the default for SD). Composite inputs get a Y/C separation choice: notch, 1H comb, 2H comb, 3D adaptive, and for PAL (and PAL-M and PAL-N) also Transform PAL 2D or 3D with its threshold; PAL decodes simple or with a delay line. SECAM uses its own FM decoder. The decoder's other settings: U/V or I/Q demodulation and its bandwidths, setup, burst PLL bandwidth (hue drift on unstable sources), ACC, colour killer threshold, H-PLL time constant (flagging and bending after a head switch) and the vertical integrator. The combs take their lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel against and get the notch, as on real multi-standard sets.
 - **DAC** (`[DIGITAL]` → `[ANALOG]`): outputs any signal form, with the same options as the Analog Video Source.
 - **TBC / Frame Sync** (`[ANALOG]` → `[ANALOG]`, *addition*): time-base correction (none, line TBC or full TBC with frame sync). Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting.
