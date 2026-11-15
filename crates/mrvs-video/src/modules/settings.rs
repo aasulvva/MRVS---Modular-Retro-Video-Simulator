@@ -1,6 +1,7 @@
 //! Parameter sets shared between modules: the composite/S-Video encoder's settings (used by
-//! `signal.composite`, `signal.svideo` and `convert.a2a`), the decoder's (`convert.a2a`, and the
-//! ADC to come), and the helpers that build parameter specs.
+//! `signal.composite`, `signal.svideo` and `convert.a2a`), the decoder's and the RF receiver's
+//! (`convert.a2a` and `convert.adc`), the RF systems (with `signal.rf`), and the helpers that
+//! build parameter specs.
 
 use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
 use mrvs_core::signal::SignalForm;
@@ -10,6 +11,7 @@ use crate::composite::{Axes, EncoderSpec, Errors, Secam};
 use crate::decode::{
     DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, SecamDecode, SecamIdent, Separation,
 };
+use crate::rf::{Detector, ReceiverSpec, RfSystem};
 
 pub(crate) fn spec(
     id: &'static str,
@@ -491,5 +493,104 @@ pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
             },
             cloche_q: params.f64("secam_cloche_q"),
         },
+    }
+}
+
+// --- RF ----------------------------------------------------------------------------------------
+
+pub(crate) const RF_SYSTEMS: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto (M on 525 lines, N for PAL-N, D/K for SECAM, G for PAL)",
+    ),
+    opt("m", "M (6 MHz, sound +4.5 MHz)"),
+    opt("n", "N (6 MHz, sound +4.5 MHz)"),
+    opt("b", "B (7 MHz, sound +5.5 MHz)"),
+    opt("g", "G (8 MHz, sound +5.5 MHz)"),
+    opt("i", "I (8 MHz, sound +6.0 MHz)"),
+    opt("dk", "D/K (8 MHz, sound +6.5 MHz)"),
+    opt("l", "L (8 MHz, positive modulation, sound +6.5 MHz)"),
+];
+
+/// The RF system an `rf_system` option chooses (`None`: auto).
+pub(crate) fn rf_system(params: &Params) -> Option<RfSystem> {
+    RfSystem::from_id(params.enum_id("rf_system"))
+}
+
+pub(crate) fn rf_system_param(description: &'static str, group: &'static str) -> ParamSpec {
+    choice(
+        "rf_system",
+        "RF system",
+        description,
+        group,
+        RF_SYSTEMS,
+        "auto",
+    )
+}
+
+const DETECTORS: &[EnumOption] = &[
+    opt("synchronous", "Synchronous (carrier PLL)"),
+    opt("envelope", "Envelope (diode)"),
+];
+
+/// The receiver's settings, for an RF input.
+pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
+    let d = ReceiverSpec::default();
+    vec![
+        rf_system_param(
+            "RF input: the system the receiver's IF is built for. Set it to the transmitter's: \
+             another one puts its sound carrier outside the trap.",
+            group,
+        ),
+        float(
+            "fine_tuning_khz",
+            "Fine tuning",
+            "RF input: how far above the vision carrier the receiver is tuned. Low loses \
+             colour and detail down the Nyquist slope; high lets the sound carrier in as a fine \
+             pattern (and, with an envelope detector, the beat with the chroma).",
+            group,
+            (-2000.0, 2000.0, Unit::KHz),
+            d.fine_tuning_hz / 1.0e3,
+        ),
+        choice(
+            "detector",
+            "Detector",
+            "RF input: synchronous, against the recovered carrier, or envelope, which adds \
+             quadrature distortion on edges (worse off tune).",
+            group,
+            DETECTORS,
+            "synchronous",
+        ),
+        float(
+            "agc_ms",
+            "AGC",
+            "RF input: the AGC's time constant. It holds the sync tip at its level.",
+            group,
+            (1.0, 1000.0, Unit::Milliseconds),
+            d.agc_ms,
+        ),
+        advanced(float(
+            "noise_figure_db",
+            "Noise figure",
+            "RF input: the tuner's noise figure, which with the signal strength sets the snow.",
+            group,
+            (0.0, 20.0, Unit::Db),
+            d.noise_figure_db,
+        )),
+    ]
+}
+
+/// What [`receiver_params`] describe.
+pub(crate) fn receiver_spec(params: &Params) -> ReceiverSpec {
+    ReceiverSpec {
+        system: rf_system(params),
+        fine_tuning_hz: params.f64("fine_tuning_khz") * 1.0e3,
+        detector: if params.enum_id("detector") == "envelope" {
+            Detector::Envelope
+        } else {
+            Detector::Synchronous
+        },
+        agc_ms: params.f64("agc_ms"),
+        noise_figure_db: params.f64("noise_figure_db"),
     }
 }

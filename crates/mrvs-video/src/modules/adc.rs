@@ -1,7 +1,8 @@
 //! `convert.adc`: the ADC (SPEC §2.2), `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4.
 //!
-//! Composite and S-Video are decoded first (with the decoder's settings, so the Y/C separation
-//! shows in the picture); other component signals (RGB, separate sync, Betacam or MII levels)
+//! RF is received first (with the receiver's settings), and composite and S-Video are decoded
+//! (with the decoder's settings, so the Y/C separation shows in the picture); other component
+//! signals (RGB, separate sync, Betacam or MII levels)
 //! are converted to YPbPr at N10 levels. Then the [`Adc`] samples them.
 
 use std::sync::Arc;
@@ -18,10 +19,13 @@ use mrvs_core::standards::{ColorSystem, LineStandard};
 
 use super::a2a::Front;
 use super::opt;
-use super::settings::{advanced, boolean, choice, decoder_params, decoder_spec, float};
+use super::settings::{
+    advanced, boolean, choice, decoder_params, decoder_spec, float, receiver_params, receiver_spec,
+};
 use crate::adc::{Adc, AdcSpec, Clock, Rows525, Width};
 use crate::component::{ComponentLevels, ComponentLink, ComponentSpec};
 use crate::decode::{Decoder, DecoderSpec};
+use crate::rf::ReceiverSpec;
 
 pub const TYPE_ID: &str = "convert.adc";
 
@@ -131,6 +135,7 @@ fn params() -> Vec<ParamSpec> {
         )),
     ];
     params.extend(decoder_params("Decoder"));
+    params.extend(receiver_params("Receiver"));
     params
 }
 
@@ -141,8 +146,8 @@ pub fn descriptor() -> ModuleDescriptor {
         category: Category::Converter,
         description: "Analog to digital: samples an [ANALOG] signal into Y'CbCr 4:4:4 frames at \
                       13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch \
-                      clamp, AGC and 8- or 10-bit quantisation. Composite and S-Video are \
-                      decoded first, with the decoder's settings.",
+                      clamp, AGC and 8- or 10-bit quantisation. RF is received and composite \
+                      and S-Video decoded first, with the receiver's and decoder's settings.",
         params: params(),
         presets: Vec::new(),
         factory,
@@ -181,6 +186,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(AdcModule {
         spec: adc_spec(params),
         decoder: decoder_spec(params),
+        receiver: receiver_spec(params),
         front: Front::None,
         link: None,
         adc: None,
@@ -190,6 +196,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 struct AdcModule {
     spec: AdcSpec,
     decoder: DecoderSpec,
+    receiver: ReceiverSpec,
     front: Front,
     /// To YPbPr at N10 levels with sync on Y, unless the signal already is.
     link: Option<ComponentLink>,
@@ -199,9 +206,11 @@ struct AdcModule {
 impl AdcModule {
     fn route(&self, input: AnalogFormat) -> Result<(Front, Option<ComponentLink>, Adc), CoreError> {
         if input.form == SignalForm::Rf {
-            return Err(CoreError::Incompatible(
-                "an RF signal needs demodulating first, which comes with #16".into(),
-            ));
+            let (front, (link, adc)) = Front::receive(input, &self.receiver, |composite| {
+                let (front, link, adc) = self.route(composite)?;
+                Ok((front, (link, adc)))
+            })?;
+            return Ok((front, link, adc));
         }
         let (front, ypbpr) = if input.form.is_encoded() {
             let d = Decoder::new(input, &self.decoder)?;
@@ -291,7 +300,7 @@ impl Module for AdcModule {
         if matches!(self.front, Front::None) {
             return self.sample(field, out, ctx);
         }
-        for f in self.front.push(field.clone()) {
+        for f in self.front.push(field.clone(), &ctx.seeder)? {
             self.sample(&f, out, ctx)?;
         }
         Ok(())
@@ -327,6 +336,7 @@ mod tests {
         let p = r.params_for(TYPE_ID, None, &[]).unwrap();
         assert_eq!(adc_spec(&p), AdcSpec::default());
         assert_eq!(decoder_spec(&p), DecoderSpec::default());
+        assert_eq!(receiver_spec(&p), ReceiverSpec::default());
         let e = |id: &str| ParamValue::Enum(id.into());
         let p = r
             .params_for(

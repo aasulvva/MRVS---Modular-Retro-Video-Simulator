@@ -457,6 +457,7 @@ fn modules_lists_every_type() {
             "input.digital_video",
             "input.test_pattern",
             "signal.composite",
+            "signal.rf",
             "signal.rgb",
             "signal.svideo",
             "signal.ypbpr",
@@ -470,6 +471,7 @@ fn modules_lists_every_type() {
     assert!(text.contains("signal.svideo  S-Video"), "{text}");
     assert!(text.contains("signal.ypbpr  YPbPr"), "{text}");
     assert!(text.contains("signal.rgb  RGB"), "{text}");
+    assert!(text.contains("signal.rf  RF"), "{text}");
     assert!(text.contains("Converter"), "{text}");
     assert!(text.contains("convert.a2a  A2A"), "{text}");
     assert!(text.contains("convert.adc  ADC"), "{text}");
@@ -482,7 +484,10 @@ fn modules_lists_every_type() {
         text.contains("pattern (one of smpte_bars, ebu_bars, multiburst,"),
         "{text}"
     );
-    let output = &modules[11];
+    let output = modules
+        .iter()
+        .find(|m| m["type_id"] == "output.video_file")
+        .unwrap();
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");

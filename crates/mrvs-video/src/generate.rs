@@ -17,6 +17,7 @@ use crate::composite::{Encoder, EncoderSpec};
 use crate::encode::{modulate, v_switch};
 use crate::pattern::{Family, Geometry, LineBuf, Pattern, Point};
 use crate::raster::Raster;
+use crate::rf::{Modulator, ModulatorSpec};
 
 /// A digital picture raster: the frame format a `[DIGITAL]` pattern is drawn in, and the sample
 /// clock that maps its pixels to time.
@@ -275,19 +276,13 @@ pub fn render_frame(
     Ok(out)
 }
 
-/// Checks that `format` can carry a test pattern: an SD raster, and no RF yet.
+/// Checks that `format` can carry a test pattern: an SD raster.
 pub fn check_analog(format: &AnalogFormat) -> Result<(), CoreError> {
     Raster::new(*format)?;
     if format.line_standard.is_hd() {
         return Err(CoreError::Incompatible(
             "analog test patterns are SD only; render an HD digital pattern and convert it \
              with a DAC (#14)"
-                .into(),
-        ));
-    }
-    if format.form == SignalForm::Rf {
-        return Err(CoreError::Incompatible(
-            "RF test signals come with the RF module (#16); generate composite and modulate it"
                 .into(),
         ));
     }
@@ -333,6 +328,27 @@ fn render_secam(
     encoder.process(&picture, &Seeder::new(0, NodeId(0)))
 }
 
+/// RF is drawn as composite and put through the modulator at its default settings (the
+/// colour system's usual RF system, 70 dBµV, with the sound carrier).
+fn render_rf(
+    pattern: &Pattern,
+    format: &AnalogFormat,
+    field_index: u64,
+) -> Result<AnalogField, CoreError> {
+    let composite = AnalogFormat {
+        form: SignalForm::Composite,
+        ..*format
+    };
+    let modulator = Modulator::new(composite, &ModulatorSpec::default())?;
+    if modulator.format() != *format {
+        return Err(CoreError::Incompatible(format!(
+            "RF test signals are {:?}, not {format:?}",
+            modulator.format()
+        )));
+    }
+    modulator.process(&render_field(pattern, &composite, field_index)?)
+}
+
 /// Renders field `field_index` (frame, if progressive) of `pattern` as a complete analog
 /// signal: sync, blanking, burst and picture, in volts.
 pub fn render_field(
@@ -341,6 +357,9 @@ pub fn render_field(
     field_index: u64,
 ) -> Result<AnalogField, CoreError> {
     check_analog(format)?;
+    if format.form == SignalForm::Rf {
+        return render_rf(pattern, format, field_index);
+    }
     if format.color_system == Some(ColorSystem::Secam) && format.form.is_encoded() {
         return render_secam(pattern, format, field_index);
     }
@@ -419,7 +438,7 @@ pub fn render_field(
                             put(ch, levels.black_v + span * c);
                         }
                     }
-                    SignalForm::Rf => unreachable!("refused by check_analog"),
+                    SignalForm::Rf => unreachable!("rendered as composite and modulated"),
                 }
             }
         }

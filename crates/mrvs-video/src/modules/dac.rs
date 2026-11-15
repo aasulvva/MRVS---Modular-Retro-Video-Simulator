@@ -2,7 +2,7 @@
 //!
 //! The picture is rendered as the Analog Video Source renders a file
 //! ([`AnalogRenderer`], with the same options: [`super::analog`]); composite and S-Video are then
-//! encoded with the encoder's settings, without errors. RF comes with #16.
+//! encoded with the encoder's settings, without errors. For RF, `signal.rf` modulates the output.
 
 use std::sync::Arc;
 
@@ -56,7 +56,7 @@ const VARIANT: analog::Variant = analog::Variant {
                          the input's rate and scan.",
     forms: FORMS,
     form_description: "Component YPbPr or RGB, or encoded as composite or S-Video (with the \
-                       encoder settings). RF comes with #16.",
+                       encoder settings). For RF, send the output through signal.rf.",
 };
 
 fn params() -> Vec<ParamSpec> {

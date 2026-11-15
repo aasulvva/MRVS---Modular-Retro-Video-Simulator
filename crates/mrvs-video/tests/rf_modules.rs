@@ -1,0 +1,272 @@
+//! RF in a pipeline (#16): `signal.rf` against the modulator, the RF pattern source, the level
+//! change, the receiver in `convert.a2a` and `convert.adc`, its settings, and the refusals.
+
+use mrvs_core::module::{ParamValue, Registry};
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
+use mrvs_core::standards::ColorSystem;
+use mrvs_measure::harness::{Captured, Source, Stage, capture};
+use mrvs_measure::measure::{component_vectors, fit_tone};
+use mrvs_measure::{Line, test_registry};
+use mrvs_video::generate::render_field;
+use mrvs_video::pattern::Pattern;
+use mrvs_video::rf::{Modulator, ModulatorSpec, Receiver, ReceiverSpec};
+
+const RF: &str = "signal.rf";
+const A2A: &str = "convert.a2a";
+const ADC: &str = "convert.adc";
+const RF_525: Source = Source::analog("525", "rf", "ntsc_m");
+const RF_625: Source = Source::analog("625", "rf", "pal");
+
+fn e(id: &str) -> ParamValue {
+    ParamValue::Enum(id.into())
+}
+
+fn f(v: f64) -> ParamValue {
+    ParamValue::Float(v)
+}
+
+fn run(
+    r: &Registry,
+    source: Source,
+    pattern: &[(&str, ParamValue)],
+    module: &str,
+    params: &[(&str, ParamValue)],
+) -> Captured {
+    let stage = Stage {
+        module,
+        preset: None,
+        params,
+    };
+    capture(r, source, pattern, Some(&stage))
+}
+
+fn bars() -> Vec<(&'static str, ParamValue)> {
+    vec![("pattern", e("smpte_bars"))]
+}
+
+fn flat_colour() -> Vec<(&'static str, ParamValue)> {
+    vec![("pattern", e("flat")), ("flat_pb", f(0.2))]
+}
+
+fn field(c: &Captured) -> &AnalogField {
+    c.fields()[0]
+}
+
+/// The biggest difference between two fields' channels, against the largest sample.
+fn relative_difference(a: &AnalogField, b: &AnalogField) -> f64 {
+    assert_eq!(a.format(), b.format());
+    let (mut diff, mut peak) = (0.0f32, 0.0f32);
+    for ch in 0..a.format().channel_count() {
+        for (x, y) in a.channel(ch).iter().zip(b.channel(ch)) {
+            diff = diff.max((x - y).abs());
+            peak = peak.max(x.abs());
+        }
+    }
+    f64::from(diff / peak)
+}
+
+/// `signal.rf` is the modulator, from composite and from S-Video (summed); the RF pattern
+/// source is composite through `signal.rf`'s defaults.
+#[test]
+fn signal_rf_is_the_modulator() {
+    let r = test_registry();
+    let got = run(&r, Source::NTSC, &bars(), RF, &[]);
+    let composite = AnalogFormat::composite(ColorSystem::NtscM, 4);
+    let picture = render_field(&Pattern::SmpteBars, &composite, 0).unwrap();
+    let modulator = Modulator::new(composite, &ModulatorSpec::default()).unwrap();
+    let want = modulator.process(&picture).unwrap();
+    assert_eq!(field(&got), &want);
+    let svideo = Source::analog("525", "svideo", "ntsc_m");
+    let from_svideo = run(&r, svideo, &bars(), RF, &[]);
+    assert!(relative_difference(&want, field(&from_svideo)) < 1e-5);
+    let source = capture(&r, RF_525, &bars(), None);
+    assert_eq!(field(&source), &want);
+    assert_eq!(field(&got).format().form, SignalForm::Rf);
+}
+
+/// The settings reach the modulator, and an RF input gets the level change only.
+#[test]
+fn settings_and_level_change() {
+    let r = test_registry();
+    let params = [
+        ("rf_system", e("i")),
+        ("strength_dbuv", f(40.0)),
+        ("sound_carrier", ParamValue::Bool(false)),
+    ];
+    let got = run(&r, Source::PAL, &bars(), RF, &params);
+    let composite = AnalogFormat::composite(ColorSystem::Pal, 4);
+    let picture = render_field(&Pattern::SmpteBars, &composite, 0).unwrap();
+    let spec = ModulatorSpec {
+        system: Some(mrvs_video::rf::RfSystem::I),
+        strength_dbuv: 40.0,
+        sound_carrier: false,
+        ..ModulatorSpec::default()
+    };
+    let want = Modulator::new(composite, &spec)
+        .unwrap()
+        .process(&picture)
+        .unwrap();
+    assert_eq!(field(&got), &want);
+
+    let source = capture(&r, RF_625, &bars(), None);
+    let same = run(&r, RF_625, &bars(), RF, &[]);
+    assert_eq!(field(&same), field(&source));
+    let down = run(&r, RF_625, &bars(), RF, &[("level_change_db", f(-20.0))]);
+    for ch in 0..2 {
+        for (a, b) in field(&source)
+            .channel(ch)
+            .iter()
+            .zip(field(&down).channel(ch))
+        {
+            assert!((a * 0.1 - b).abs() <= a.abs() * 1e-6 + 1e-12, "{a} {b}");
+        }
+    }
+}
+
+/// A2A receives RF: bars come out as the composite source's do.
+#[test]
+fn a2a_receives_rf() {
+    let r = test_registry();
+    for (rf, composite) in [(RF_525, Source::NTSC), (RF_625, Source::PAL)] {
+        let want = run(&r, composite, &bars(), A2A, &[]);
+        let got = run(&r, rf, &bars(), A2A, &[]);
+        let g = &want.geometry;
+        let vectors = |c: &Captured| component_vectors(g, field(c), 100, 7);
+        for (a, b) in vectors(&got).iter().zip(&vectors(&want)) {
+            assert!((a.luma - b.luma).abs() < 0.01, "{a:?} vs {b:?}");
+            assert!(
+                (a.amplitude() - b.amplitude()).abs() < 0.02,
+                "{a:?} vs {b:?}"
+            );
+        }
+        let cvbs = run(&r, rf, &bars(), A2A, &[("form", e("composite"))]);
+        assert_eq!(field(&cvbs).format().form, SignalForm::Composite);
+    }
+}
+
+/// The chroma level of a received flat colour field (luma units), line 100.
+fn chroma(c: &Captured) -> f64 {
+    let fsc = ColorSystem::NtscM.fsc().to_f64() / 1.0e6;
+    fit_tone(&Line::from_field(field(c), 0, 100), 10.0, 45.0, fsc).amplitude
+}
+
+/// The receiver's settings: fine tuning low loses colour down the Nyquist slope, and a weak
+/// signal brings snow.
+#[test]
+fn receiver_settings() {
+    let r = test_registry();
+    let to_cvbs = [("form", e("composite"))];
+    let tuned = run(&r, RF_525, &flat_colour(), A2A, &to_cvbs);
+    let low = run(
+        &r,
+        RF_525,
+        &flat_colour(),
+        A2A,
+        &[("form", e("composite")), ("fine_tuning_khz", f(-600.0))],
+    );
+    let loss = 20.0 * libm::log10(chroma(&low) / chroma(&tuned));
+    let rf = AnalogFormat {
+        form: SignalForm::Rf,
+        ..AnalogFormat::composite(ColorSystem::NtscM, 4)
+    };
+    let gain = |khz: f64| {
+        let spec = ReceiverSpec {
+            fine_tuning_hz: khz * 1.0e3,
+            ..ReceiverSpec::default()
+        };
+        let r = Receiver::new(rf, &spec).unwrap();
+        r.if_response(ColorSystem::NtscM.fsc().to_f64()) / r.if_response(0.0)
+    };
+    let want = 20.0 * libm::log10(gain(-600.0) / gain(0.0));
+    assert!(
+        want < -15.0 && (loss - want).abs() < 1.0,
+        "{loss} dB, not {want}"
+    );
+    let envelope = run(
+        &r,
+        RF_525,
+        &flat_colour(),
+        A2A,
+        &[("form", e("composite")), ("detector", e("envelope"))],
+    );
+    assert_ne!(field(&envelope), field(&tuned));
+    // Noise against the source's 70 dBµV: a 20 dB worse noise figure is 20 dB more snow.
+    let rms = |c: &Captured| {
+        let l = Line::from_field(field(c), 0, 100);
+        let r = l.range(10.0, 45.0);
+        let mean = l.mean(10.0, 45.0);
+        let sum: f64 = r
+            .clone()
+            .map(|k| (f64::from(l.samples[k]) - mean).powi(2))
+            .sum();
+        libm::sqrt(sum / r.len() as f64)
+    };
+    let flat = [("pattern", e("flat"))];
+    let quiet = run(&r, RF_525, &flat, A2A, &to_cvbs);
+    let noisy = run(
+        &r,
+        RF_525,
+        &flat,
+        A2A,
+        &[("form", e("composite")), ("noise_figure_db", f(20.0))],
+    );
+    let more = 20.0 * libm::log10(rms(&noisy) / rms(&quiet));
+    assert!((more - 14.0).abs() < 1.5, "{more} dB");
+}
+
+/// The ADC receives RF as A2A does, then samples.
+#[test]
+fn adc_receives_rf() {
+    let r = test_registry();
+    let want = run(&r, Source::PAL, &bars(), ADC, &[]);
+    let got = run(&r, RF_625, &bars(), ADC, &[]);
+    let (a, b) = (want.frames()[0], got.frames()[0]);
+    assert_eq!(a.format(), b.format());
+    for plane in 0..3 {
+        let (pa, pb) = (a.plane(plane), b.plane(plane));
+        let (mut worst, mut sum, mut count) = (0.0f32, 0.0f64, 0usize);
+        for row in 50..250 {
+            for (x, y) in pa.row(row)[40..680].iter().zip(&pb.row(row)[40..680]) {
+                worst = worst.max((x - y).abs());
+                sum += f64::from((x - y).abs());
+                count += 1;
+            }
+        }
+        // The IF's upper edge softens chroma edges and trims the burst, which ACC makes up
+        // on the chroma (a few per cent); the rest matches.
+        let mean = sum / count as f64;
+        assert!(worst < 0.1 && mean < 0.01, "plane {plane}: {worst} {mean}");
+    }
+}
+
+#[test]
+fn refusals() {
+    let r = test_registry();
+    let configure = |module: &str, params: &[(&str, ParamValue)], input: AnalogFormat| {
+        let p = r.params_for(module, None, params).unwrap();
+        let mut m = r.instantiate(module, &p).unwrap();
+        m.configure(&[SignalFormat::Analog(input)])
+            .map_err(|e| e.to_string())
+    };
+    let ypbpr = AnalogFormat::component(
+        mrvs_core::standards::LineStandard::Sd625,
+        SignalForm::YPbPr,
+        4,
+    );
+    let err = configure(RF, &[], ypbpr).unwrap_err();
+    assert!(err.contains("encode it first"), "{err}");
+    let pal = AnalogFormat::composite(ColorSystem::Pal, 4);
+    let err = configure(RF, &[("rf_system", e("m"))], pal).unwrap_err();
+    assert!(err.contains("525-line"), "{err}");
+    let rf = AnalogFormat {
+        form: SignalForm::Rf,
+        ..pal
+    };
+    let err = configure("signal.composite", &[], rf).unwrap_err();
+    assert!(err.contains("convert.a2a"), "{err}");
+    // RF passes through signal.rf with its format.
+    assert_eq!(
+        configure(RF, &[], rf).unwrap(),
+        vec![SignalFormat::Analog(rf)]
+    );
+}
