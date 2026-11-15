@@ -27,8 +27,9 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines
-  mrvs-video     colour maths (BT.601/709), the SD sync generator, the ideal encoder, test patterns and their
-                 source modules; composite, S-Video and component encoders and decoders, SECAM, RF (#11–#16)
+  mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
+                 sync generator, the ideal encoder, test patterns and their source modules; composite, S-Video
+                 and component encoders and decoders, SECAM, RF (#11–#16)
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
   mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
@@ -145,6 +146,44 @@ block, TS packet or DVD sector), before decoding.
   - SECAM (#15), RF (#16) and HD analog (#13) aren't generated yet, and the source modules refuse them with a pointer to the issue.
 - **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr or RGB on 525/625 or 240p/288p, with embedded, sync-on-green or separate sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
+### Digital conversion (`mrvs_video::digital`)
+`Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and
+colorimetry. The Digital Video Source uses it, and the utility modules, the Video File Output and the digital
+formats will reuse its parts. `Spec::keep(format)` is the identity, and a converter whose target differs only in
+labels passes the samples through untouched.
+
+- **Order:** each source frame is upsampled to 4:4:4 (`chroma::Upsampler`) and matrixed to the target colour model
+  and colorimetry (`matrix`). Each output frame is then assembled from source pictures (`temporal`), scaled onto its
+  rows (`scale`) and decimated to the target subsampling (`chroma::Decimator`). Working at 4:4:4 means chroma is
+  filtered once on the way in and once on the way out, never between steps.
+- **Pictures and parts** (`temporal::Timing`): the source is a sequence of pictures (frames, or fields at their own
+  times for interlaced material); each output frame has one part (progressive) or two field parts in temporal order.
+  A part takes the source picture covering the midpoint of its display interval, all in exact `Rational` time, so
+  there is no drift and 23.976p → 29.97i per field gives the 2:3 cadence (AABBBCCDDD fields).
+  - `DropDup` (default) repeats or drops whole frames: an interlaced source keeps its own two fields, and a
+    progressive one fills both fields from the same instant. Interlaced → progressive weaves.
+  - `Blend` mixes the two neighbouring pictures in proportion to time, as field-blending standards converters did.
+  - `PerField` picks a picture per output field (pulldown, and field-accurate motion from interlaced sources);
+    interlaced → progressive bobs.
+- **Scaling** (`kernel`, `scale`): separable weight tables for nearest, bilinear and bicubic (Catmull-Rom). When
+  downscaling, the kernel widens by the scale factor, so it filters what the new raster can't hold. Edges fold.
+  A field is scaled as a field: source and target rows can be all rows or one parity, so a field lands on the
+  other parity's rows when the field order changes (1080i TFF → 576i BFF). Rows run in parallel with `rayon` in a
+  fixed summation order, so output is the same on every machine (a checksum test in `convert.rs` locks it).
+- **Anti-flicker:** when progressive pictures are cut into fields, the vertical weights are mixed with
+  [s/4, 1 − s/2, s/4] (s = 0–1, default 0.5), the vertical lowpass interlaced cameras and character generators
+  applied to stop one-line detail twittering at the field rate.
+- **Chroma** (`chroma`): decimation uses Kaiser-windowed sinc lowpasses (60 dB, −6 dB at the subsampled Nyquist
+  frequency, ±20% transition), so the passband is flat to 0.8 × Nyquist; tests measure this on the chroma
+  multiburst. Filters follow the siting (co-sited or centred), and vertical subsampling of interlaced material
+  works per field with MPEG-2's ¼/¾ offsets.
+- **Colorimetry** (`matrix`): BT.601 ↔ BT.709 is a change of Y'CbCr matrix only, without a primaries conversion, as
+  broadcast up/down converters did.
+- **Aspect** (`aspect`): `place` works out the source rectangle and where it lands for pad, crop (with pan), 14:9 and
+  stretch. Under the ITU convention a 720-sample SD line holds a 704-sample picture at x = 8; the source's full width
+  is placed on that scale, so a source that covers the margins keeps them. The MPEG convention spreads the picture
+  over all 720 samples. HD is square-pixel.
+
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
 real format's published figures. `mrvs-measure` is a dev-dependency only; it never ships in a binary.
@@ -199,7 +238,10 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
     | DV | 16-bit PCM, 48 kHz, stereo |
     | VOB | AC-3, 48 kHz |
     | MPG, MPEG-TS | MP2 |
-- **Modules** (`mrvs_io::modules`): `input.digital_video` reads a file in its own format and `output.video_file` encodes with a preset (lossless x264, ProRes 422 HQ, x264 CRF 16, x264 web, x265 Main 10). These are minimal first versions; #9 and #23 extend them and must keep existing pipeline files behaving the same.
+- **Modules** (`mrvs_io::modules`):
+  - `input.digital_video` (the Digital Video Source, SPEC §2.1) decodes a file and converts it with `mrvs_video::digital::Converter`: a raster preset or custom size and rate, the colour model and subsampling, colorimetry, aspect fitting and the rate-conversion mode. Advanced parameters override what the file says about its scan, aspect and colorimetry. Every parameter defaults to `source`/pass-through, so pipeline files saved before #9 behave the same; the raster presets set 4:4:4.
+  - `output.video_file` encodes with a preset (lossless x264, ProRes 422 HQ, x264 CRF 16, x264 web, x265 Main 10). It is a minimal first version; #23 extends it and must keep existing pipeline files behaving the same.
+  - The source's `expected_units` counts output frames at the output rate, so a render range with rate conversion keeps the running time and `AudioMode::Copy` stays in sync.
   - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
 - **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.

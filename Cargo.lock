@@ -610,6 +610,7 @@ dependencies = [
  "ffmpeg-the-third",
  "libc",
  "mrvs-core",
+ "mrvs-video",
  "thiserror",
 ]
 
@@ -638,6 +639,7 @@ dependencies = [
  "mrvs-core",
  "mrvs-dsp",
  "mrvs-measure",
+ "rayon",
 ]
 
 [[package]]

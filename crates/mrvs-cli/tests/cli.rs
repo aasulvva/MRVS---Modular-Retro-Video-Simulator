@@ -191,11 +191,13 @@ fn every_example_renders() {
             continue;
         }
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();
-        let (input, out, codec) = match name.as_str() {
-            "archive-prores" => (Some(s422), dir.join("archive.mov"), "prores"),
-            "bars-x264" => (None, dir.join("bars.mkv"), "h264"),
-            "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264"),
-            "web-x264" => (Some(s420), dir.join("web.mp4"), "h264"),
+        // The clips are 2 s at 25 fps; the NTSC example converts them to 29.97 fps.
+        let (input, out, codec, want) = match name.as_str() {
+            "archive-prores" => (Some(s422), dir.join("archive.mov"), "prores", FRAMES),
+            "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
+            "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
+            "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
+            "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
         let mut args = vec!["render", s(&path), "-o", s(&out)];
@@ -203,15 +205,16 @@ fn every_example_renders() {
             args.extend(["-i", s(input)]);
         }
         let stdout = ok(&args);
-        assert!(stdout.starts_with("Rendered 50 frames to "), "{stdout}");
+        let rendered = format!("Rendered {want} frames to ");
+        assert!(stdout.starts_with(&rendered), "{stdout}");
         let (video, n, audio) = probe(&out);
-        assert_eq!((video.as_str(), n), (codec, FRAMES), "{name}");
+        assert_eq!((video.as_str(), n), (codec, want), "{name}");
         // Test patterns have no audio; files pass theirs through.
         assert_eq!(audio.is_some(), input.is_some(), "{name}: audio");
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 4);
+    assert_eq!(count, 5);
 }
 
 #[test]
@@ -222,7 +225,13 @@ fn examples_are_saved_canonically() {
         mrvs_video::modules::register(&mut r).unwrap();
         r
     };
-    for name in ["archive-prores", "bars-x264", "lossless-x264", "web-x264"] {
+    for name in [
+        "archive-prores",
+        "bars-x264",
+        "lossless-x264",
+        "ntsc-480i-x264",
+        "web-x264",
+    ] {
         let path = example(name);
         let json = std::fs::read_to_string(&path)
             .unwrap()

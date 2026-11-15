@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 mrvs-core.workspace = true
+mrvs-video.workspace = true
 ffmpeg-the-third.workspace = true
 thiserror.workspace = true
 # For EAGAIN; already a dependency of ffmpeg-the-third.

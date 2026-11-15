@@ -9,15 +9,21 @@ renders a Test Pattern instead and needs no input.
 | `archive-prores.json` | ProRes 422 HQ in MOV | Y'CbCr 4:2:2 (10-bit coded) |
 | `bars-x264.json` | 2 s of SMPTE bars, 1080i50, lossless H.264 in MKV | none |
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
+| `ntsc-480i-x264.json` | The source converted to 720×480 29.97i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
 | `web-x264.json` | H.264 High, CRF 20, 8-bit, in MP4 | Y'CbCr 4:2:0 |
 
 The minimal output module doesn't convert chroma yet (that comes with the full Video File Output),
-so the archive and web presets refuse other subsamplings with a message saying so.
+so the archive and web presets refuse other subsamplings with a message saying so. The Digital
+Video Source can convert for them: `--set Source.format=ycbcr422` or `ycbcr420`. Its parameters
+all default to keeping the file as it is; `ntsc-480i-x264.json` shows a raster preset, which
+scales, fits the aspect (pad by default), converts the frame rate and interlaces.
 
 ```bash
 mrvs render examples/web-x264.json -i tape.mov -o tape-web.mp4
 mrvs render examples/lossless-x264.json -i tape.mov -o part.mkv --range 1:00..1:30
 mrvs render examples/web-x264.json -i tape.mov -o tape.mkv --set Output.preset=small
+mrvs render examples/archive-prores.json -i phone.mp4 -o phone.mov --set Source.format=ycbcr422
+mrvs render examples/ntsc-480i-x264.json -i film.mkv -o ntsc.mkv --set Source.rate_conversion=pulldown
 mrvs inspect examples/archive-prores.json -i tape.mov     # nodes, parameters, negotiated formats
 mrvs render examples/bars-x264.json -o zone.mkv --set Bars.pattern=zone_plate --set Bars.raster=576i
 ```

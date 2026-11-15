@@ -36,9 +36,16 @@ consoles), and 720p and 1080i/p HD for component and digital paths only.
 Any video file FFmpeg can decode is a valid input.
 
 **Digital Video Source → `[DIGITAL]`**
-- Format: RGB 8-bit, or Y'CbCr 4:4:4 (default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0.
-- Scaling: Nearest, Bilinear or Bicubic. Frame-rate conversion. Interlacing: TFF or BFF.
-- Presets (720×480 can also carry a 704×480 active image):
+- Format: RGB 8-bit, or Y'CbCr 4:4:4 (the presets' default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0, with real chroma filtering.
+- Scaling: Nearest, Bilinear or Bicubic. Frame-rate conversion: drop/duplicate, blend, or per-field (2:3 pulldown from film rates). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
+- Colorimetry follows the raster (BT.601 for SD, BT.709 for HD) unless set; the conversion is matrix only, as broadcast up/down converters did.
+- Aspect ratio:
+  - The input's aspect comes from the file, or is forced to 4:3 or 16:9.
+  - The output is 4:3 or 16:9; SD 16:9 is anamorphic. HD defaults to 16:9 and SD to 4:3.
+  - When they differ, the picture is padded (letterbox or pillarbox), cropped (with a pan), fitted at 14:9 (half way), or stretched.
+  - SD pixel aspect follows the ITU convention (a 704-sample picture in the 720-sample line: 10:11 and 40:33 at 480 lines, 12:11 and 16:11 at 576) or the MPEG one (all 720 samples: 8:9, 32:27, 16:15, 64:45).
+- Every option defaults to keeping the file as it is: raster, rate, format and aspect pass through until set.
+- Presets (720×480 carries a 704×480 active image under the ITU convention):
 
 | Resolution | Rates |
 |---|---|
