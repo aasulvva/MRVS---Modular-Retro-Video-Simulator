@@ -21,7 +21,7 @@
 //!
 //! Time-base errors (`AnalogField::timing_offsets`) are carried through.
 //!
-//! Composite, S-Video and RF inputs are refused: they need a decoder first (A2A, #14).
+//! Composite, S-Video and RF inputs are refused: they need a decoder first (`convert.a2a`).
 
 use mrvs_core::CoreError;
 use mrvs_core::module::Seeder;
@@ -299,7 +299,7 @@ impl ComponentLink {
         let invalid = |msg: String| Err(CoreError::InvalidFormat(msg));
         if input.form.is_encoded() {
             return refuse(format!(
-                "{:?} carries encoded colour; decode it to component first (A2A, #14)",
+                "{:?} carries encoded colour; decode it to component first (convert.a2a)",
                 input.form
             ));
         }

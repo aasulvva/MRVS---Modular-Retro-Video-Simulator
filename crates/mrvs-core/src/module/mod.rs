@@ -44,6 +44,8 @@ pub use seed::{Rng, Seeder};
 pub enum Category {
     Input,
     Signal,
+    /// Between signal types: A2A, ADC and DAC.
+    Converter,
     Camera,
     Format,
     Output,

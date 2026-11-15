@@ -655,7 +655,7 @@ fn pass_through_and_refusals() {
     // Encoded inputs need a decoder.
     let cvbs = AnalogFormat::composite(mrvs_core::standards::ColorSystem::Pal, 4);
     let err = ComponentLink::new(cvbs, &spec(SignalForm::YPbPr)).unwrap_err();
-    assert!(err.to_string().contains("#14"), "{err}");
+    assert!(err.to_string().contains("convert.a2a"), "{err}");
     assert!(ComponentLink::new(fmt, &spec(SignalForm::Composite)).is_err());
     // Bandwidths the sample rate can't carry, negative gains and lengths.
     let mut s = spec(SignalForm::YPbPr);

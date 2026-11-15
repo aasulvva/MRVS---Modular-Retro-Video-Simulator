@@ -3,17 +3,18 @@
 //! Each takes a YPbPr or RGB input, converts it to its own form, levels and sync where they
 //! differ, and applies a component link's errors with [`crate::component::ComponentLink`]. One
 //! field in gives one field out, with the same field index. Composite and S-Video inputs are
-//! refused: they need a decoder (A2A, #14).
+//! refused: they need a decoder (`convert.a2a`).
 
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 
 use super::opt;
+use super::settings::{advanced, choice, float};
 use crate::analog_out::Shape;
 use crate::component::{
     Cable, CableKind, ChannelErrors, ComponentLevels, ComponentLink, ComponentSpec,
@@ -38,7 +39,7 @@ impl Kind {
     }
 }
 
-const LEVELS: &[EnumOption] = &[
+pub(crate) const LEVELS: &[EnumOption] = &[
     opt("as_input", "As the input (N10 from RGB)"),
     opt("n10", "SMPTE/EBU N10 (700 mV, ±350 mV, no setup)"),
     opt("betacam_us", "Betacam, US (525: 7.5 IRE setup, ±466.7 mV)"),
@@ -46,7 +47,7 @@ const LEVELS: &[EnumOption] = &[
     opt("mii_us", "MII, US (525: 7.5% setup, ±323.75 mV)"),
 ];
 
-const YPBPR_SYNCS: &[EnumOption] = &[
+pub(crate) const YPBPR_SYNCS: &[EnumOption] = &[
     opt(
         "as_input",
         "As the input (on Y if the input had sync on green)",
@@ -56,7 +57,7 @@ const YPBPR_SYNCS: &[EnumOption] = &[
     opt("separate_hv", "Separate H and V sync channels"),
 ];
 
-const RGB_SYNCS: &[EnumOption] = &[
+pub(crate) const RGB_SYNCS: &[EnumOption] = &[
     opt("as_input", "As the input"),
     opt(
         "embedded",
@@ -107,61 +108,6 @@ fn ids(kind: Kind) -> [(&'static str, &'static str, &'static str); 3] {
         Kind::YPbPr => YPBPR_IDS,
         Kind::Rgb => RGB_IDS,
     }
-}
-
-fn spec(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    kind: ParamKind,
-    default: ParamValue,
-) -> ParamSpec {
-    ParamSpec {
-        id,
-        name,
-        description,
-        group,
-        advanced: false,
-        kind,
-        default,
-    }
-}
-
-fn float(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    (min, max, unit): (f64, f64, Unit),
-    default: f64,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Float { min, max, unit },
-        ParamValue::Float(default),
-    )
-}
-
-fn choice(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    group: &'static str,
-    options: &'static [EnumOption],
-    default: &str,
-) -> ParamSpec {
-    spec(
-        id,
-        name,
-        description,
-        group,
-        ParamKind::Enum { options },
-        ParamValue::Enum(default.into()),
-    )
 }
 
 fn params(kind: Kind) -> Vec<ParamSpec> {
@@ -223,17 +169,14 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
             100.0,
         ));
     }
-    params.push(ParamSpec {
-        advanced: true,
-        ..choice(
-            "filter_shape",
-            "Filter shape",
-            "The shape of the channel bandwidth filters.",
-            FORMAT,
-            SHAPES,
-            "gaussian",
-        )
-    });
+    params.push(advanced(choice(
+        "filter_shape",
+        "Filter shape",
+        "The shape of the channel bandwidth filters.",
+        FORMAT,
+        SHAPES,
+        "gaussian",
+    )));
     params.push(choice(
         "cable",
         "Cable",
@@ -315,26 +258,36 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
     }
 }
 
-/// The link settings `params` describe.
-pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, ModuleError> {
-    let e = |id| params.enum_id(id);
-    let levels = match kind {
-        Kind::Rgb => None,
-        Kind::YPbPr => match e("levels") {
-            "n10" => Some(ComponentLevels::N10),
-            "betacam_us" => Some(ComponentLevels::BetacamUs),
-            "betacam_japan" => Some(ComponentLevels::BetacamJapan),
-            "mii_us" => Some(ComponentLevels::MiiUs),
-            _ => None,
-        },
-    };
-    let sync = match e("sync") {
+/// The levels a `levels` option id names (`None`: as the input).
+pub(crate) fn levels_of(id: &str) -> Option<ComponentLevels> {
+    match id {
+        "n10" => Some(ComponentLevels::N10),
+        "betacam_us" => Some(ComponentLevels::BetacamUs),
+        "betacam_japan" => Some(ComponentLevels::BetacamJapan),
+        "mii_us" => Some(ComponentLevels::MiiUs),
+        _ => None,
+    }
+}
+
+/// The sync a `sync` option id names (`None`: as the input).
+pub(crate) fn sync_of(id: &str) -> Option<SyncType> {
+    match id {
         "embedded" => Some(SyncType::Embedded),
         "sync_on_green" => Some(SyncType::SyncOnGreen),
         "separate" => Some(SyncType::Separate),
         "separate_hv" => Some(SyncType::SeparateHv),
         _ => None,
+    }
+}
+
+/// The link settings `params` describe.
+pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, ModuleError> {
+    let e = |id| params.enum_id(id);
+    let levels = match kind {
+        Kind::Rgb => None,
+        Kind::YPbPr => levels_of(e("levels")),
     };
+    let sync = sync_of(e("sync"));
     let channels = ids(kind).map(|(bw, delay, gain)| {
         let mhz = params.f64(bw);
         ChannelErrors {

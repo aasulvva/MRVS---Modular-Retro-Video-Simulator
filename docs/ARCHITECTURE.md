@@ -175,7 +175,7 @@ patterns and the analog output.
 ### Composite and S-Video encoding (`mrvs_video::composite`)
 `Encoder` turns component `[ANALOG]` fields into composite or S-Video, or applies a link's errors to encoded ones. It
 works at the input's sample rate on the same line-locked grid, so the subcarrier comes from the exact phase and the
-colour field sequences hold. A2A and the DAC (#14) will reuse it.
+colour field sequences hold. A2A reuses it, and so will the DAC (#14).
 - **Encoding** (YPbPr or RGB in), line by line in parallel:
   - The picture is read from the input's active window, where there is no sync, and matrixed to U/V (BT.601); RGB
     goes through Y'PbPr first.
@@ -198,7 +198,7 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
   unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
 - **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
 - **Refused:** HD, SECAM (#15), RF (#16), a colour system on the wrong lines, I/Q on PAL, changing an encoded input's
-  system (A2A, #14, or the standards converter, #66), and a sample rate below four times the top of the chroma band.
+  system (`convert.a2a`, or the standards converter, #66), and a sample rate below four times the top of the chroma band.
   Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
 - **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
   broadcast_ntsc, broadcast_pal and budget. `signal.svideo` splits a composite input with `YcSplitter` (its
@@ -209,7 +209,7 @@ colour field sequences hold. A2A and the DAC (#14) will reuse it.
 
 ### Composite and S-Video decoding (`mrvs_video::decode`)
 `Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
-ADC and A2A (#14) will expose it. `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
+A2A exposes it, and so will the ADC (#14). `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
 Both work on the line-locked grid at the input's sample rate and are stateful: fields go in in order (the PLLs run
 across them) and the adaptive comb and Transform PAL 3D hold a few back (`latency`; `finish` drains them).
 - **Chroma at baseband** (`composite::baseband`, shared with the link errors): each line's chroma band (a band-pass
@@ -323,9 +323,28 @@ link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
   one line; the rest is folded into the kernel's second half, so DC is unchanged. It acts on every channel, the sync
   channels too.
 - **Noise:** white Gaussian per video channel, one generator per line and channel (`seeder.stream(ch)`).
-- **Refused:** encoded inputs (A2A, #14), Betacam/MII off 525 lines, sync on green on YPbPr, and bandwidths above
+- **Refused:** encoded inputs (→ `convert.a2a`), Betacam/MII off 525 lines, sync on green on YPbPr, and bandwidths above
   fs/4.
 - A checksum test in `mrvs-video/tests/component.rs` locks the output.
+
+### Converters (`mrvs_video::modules::a2a`)
+Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
+- **A2A** (`convert.a2a`) wires the engines together by the input's and output's forms:
+
+  | input → output | path |
+  |---|---|
+  | component → component | `ComponentLink` |
+  | component → encoded | `Encoder` |
+  | composite → S-Video | `YcSplitter`, then the encoder's link (which passes through) |
+  | S-Video → composite, or the same form and system | the encoder's link |
+  | encoded → component | `Decoder`, then `ComponentLink` |
+  | encoded → another system on the same lines | `Decoder`, then `Encoder` |
+
+  A stateful front (splitter or decoder) feeds a stateless stage. Fields come out in order with their own indices,
+  and the held ones are drained in `finish`. A stage that changes nothing passes the unit on shared.
+- **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
+  settings (`signal.composite`, `signal.svideo`, A2A), the Y/C separation choice and the decoder's settings (A2A and
+  the ADC).
 
 ### Digital conversion (`mrvs_video::digital`)
 `Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and
