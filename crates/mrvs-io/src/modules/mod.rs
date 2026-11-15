@@ -8,6 +8,8 @@
 //! the output encodes it as it is. Scaling and format conversion come with the full modules
 //! (issues #9 and #23), which must keep the behaviour of existing pipeline files.
 
+pub mod analog_source;
+mod file_source;
 pub mod output;
 pub mod source;
 
@@ -19,6 +21,7 @@ use crate::IoError;
 /// Registers the module types of this crate.
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(source::descriptor())?;
+    registry.register(analog_source::descriptor())?;
     registry.register(output::descriptor())?;
     Ok(())
 }

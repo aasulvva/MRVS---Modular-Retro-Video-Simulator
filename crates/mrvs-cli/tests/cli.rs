@@ -453,16 +453,21 @@ fn modules_lists_every_type() {
         ids,
         [
             "input.analog_test_pattern",
+            "input.analog_video",
             "input.digital_video",
             "input.test_pattern",
             "output.video_file"
         ]
     );
     assert!(
+        text.contains("input.analog_video  Analog Video Source"),
+        "{text}"
+    );
+    assert!(
         text.contains("pattern (one of smpte_bars, ebu_bars, multiburst,"),
         "{text}"
     );
-    let output = &modules[3];
+    let output = &modules[4];
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");
