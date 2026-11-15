@@ -1,0 +1,23 @@
+[package]
+name = "mrvs-measure"
+description = "MRVS validation: video measurements, the response test harness and golden snapshots."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+mrvs-core.workspace = true
+mrvs-dsp.workspace = true
+mrvs-video.workspace = true
+libm.workspace = true
+png.workspace = true
+realfft.workspace = true
+
+[dev-dependencies]
+rand_pcg.workspace = true
+
+[lints]
+workspace = true
