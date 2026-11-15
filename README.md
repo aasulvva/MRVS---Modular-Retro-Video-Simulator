@@ -7,8 +7,9 @@ bandwidths, colour-under, codecs and their failure modes) to reproduce their loo
 
 Pipelines are built in a node-graph GUI and can be rendered from the command line. MRVS targets Windows and Linux.
 
-> **Status:** early development. The pipeline engine, FFmpeg I/O and the CLI work, with a file source, file
-> output and test-pattern sources (digital and analog), plus a measurement harness for validating modules. The
+> **Status:** early development. The pipeline engine, FFmpeg I/O and the CLI work, with a file source (scaling,
+> chroma subsampling, aspect fitting and frame-rate conversion to the SD and HD rasters), a file output and
+> test-pattern sources (digital and analog), plus a measurement harness for validating modules. The
 > simulation modules are being built in the order in the
 > [issue tracker](https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator/milestones).
 
