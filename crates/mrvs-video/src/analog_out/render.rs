@@ -392,7 +392,17 @@ impl AnalogRenderer {
         let mut field = AnalogField::new(self.format, index)?;
         let fim = field.field_in_frame();
         let spl = field.samples_per_line() as usize;
-        let span = (self.format.levels.white_v - self.format.levels.black_v) as f32;
+        let levels = self.format.levels;
+        let span = (levels.white_v - levels.black_v) as f32;
+        let black = levels.black_v as f32;
+        // Per channel: volts per unit and the offset of a luma (or R'G'B') channel's black.
+        let scale = |ch: usize| -> (f32, f32) {
+            if self.format.form == SignalForm::YPbPr && ch > 0 {
+                (levels.colour_difference_to_volts(1.0) as f32, 0.0)
+            } else {
+                (span, black)
+            }
+        };
         let height = self.picture.height;
         let rendered: Vec<Option<[Vec<f32>; 3]>> = (0..field.line_count())
             .into_par_iter()
@@ -409,14 +419,18 @@ impl AnalogRenderer {
                 }
                 // Blanking.
                 let gate = self.raster.gate_samples(&active);
-                for o in &mut out {
+                for (ch, o) in out.iter_mut().enumerate() {
+                    let (k, offset) = scale(ch);
                     for (i, v) in o.iter_mut().enumerate() {
                         let g = if gate.contains(&(i as u32)) {
                             self.raster.gate(&active, self.raster.time_us(i as u32)) as f32
                         } else {
                             0.0
                         };
-                        *v *= g * span;
+                        *v *= g * k;
+                        if offset != 0.0 {
+                            *v += g * offset;
+                        }
                     }
                 }
                 Some(out)

@@ -46,7 +46,12 @@ impl Line {
     pub fn from_field_with(raster: &Raster, field: &AnalogField, ch: usize, n: u32) -> Line {
         let fmt = field.format();
         let levels = fmt.levels;
-        let span = levels.white_v - levels.black_v;
+        let colour_difference = fmt.form == SignalForm::YPbPr && (ch == 1 || ch == 2);
+        let span = if colour_difference {
+            2.0 * levels.chroma_peak_v
+        } else {
+            levels.white_v - levels.black_v
+        };
         let offset = if carries_luma(fmt.form, fmt.sync, ch) {
             levels.black_v
         } else {
