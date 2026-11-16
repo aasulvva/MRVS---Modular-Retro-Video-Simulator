@@ -14,6 +14,7 @@ use super::opt;
 use crate::analog_out::{
     AnalogSpec, Dac, Horizontal, Shape, default_bandwidths, default_multiplier,
 };
+use crate::colour::Monochrome;
 use crate::digital::aspect::{ASPECT_4_3, ASPECT_16_9};
 use crate::digital::{Fit, ParConvention, RateMode, Scaling};
 
@@ -48,6 +49,17 @@ const SYNCS: &[EnumOption] = &[
     opt("sync_on_green", "Sync on green (RGB)"),
     opt("separate", "Separate composite sync channel (RGBS)"),
     opt("separate_hv", "Separate H and V sync channels (RGBHV)"),
+];
+
+const MONOCHROME: &[EnumOption] = &[
+    opt("off", "Off (colour)"),
+    opt("luma", "B/W: luma (BT.601 / BT.709)"),
+    opt(
+        "orthochromatic",
+        "B/W: orthochromatic (red-blind, approximate)",
+    ),
+    opt("panchromatic", "B/W: panchromatic (approximate)"),
+    opt("custom", "B/W: custom weights"),
 ];
 
 const MODES: &[EnumOption] = &[
@@ -361,6 +373,45 @@ pub fn params(variant: &Variant) -> Vec<ParamSpec> {
             "embedded",
         ),
         choice(
+            "monochrome",
+            "Black and white",
+            "Renders the picture in B/W: luma only (Pb = Pr = 0, or R = G = B). Luma is a colour \
+             signal with its colour taken away; orthochromatic and panchromatic weigh the \
+             scene's light as early tubes and film did (orthochromatic is blind to red, so reds \
+             go dark and blues light). Encode it with a B/W system for a burst-less signal.",
+            "Signal",
+            false,
+            MONOCHROME,
+            "off",
+        ),
+        number(
+            "mono_red",
+            "B/W weight: red",
+            "Custom B/W: the weight of the scene's red light (the three are scaled to sum to 1).",
+            "Signal",
+            true,
+            (0.0, 1.0, Unit::None),
+            0.2126,
+        ),
+        number(
+            "mono_green",
+            "B/W weight: green",
+            "Custom B/W: the weight of the scene's green light.",
+            "Signal",
+            true,
+            (0.0, 1.0, Unit::None),
+            0.7152,
+        ),
+        number(
+            "mono_blue",
+            "B/W weight: blue",
+            "Custom B/W: the weight of the scene's blue light.",
+            "Signal",
+            true,
+            (0.0, 1.0, Unit::None),
+            0.0722,
+        ),
+        choice(
             "mode",
             "Horizontal",
             "Pure analog: no pixels, only bandwidth. DAC: a digital picture of a set width at a \
@@ -599,5 +650,26 @@ pub fn spec(params: &Params, standard: LineStandard) -> Result<AnalogSpec, Modul
         scaling: scaling_of(e("scaling")),
         rate: rate_of(e("rate_conversion")),
         anti_flicker: params.f64("anti_flicker"),
+        monochrome: monochrome(params)?,
     })
+}
+
+/// The B/W rendering `params` set (`None`: colour).
+fn monochrome(params: &Params) -> Result<Option<Monochrome>, ModuleError> {
+    let spectral = |w| {
+        Monochrome::spectral(w)
+            .map(Some)
+            .map_err(ModuleError::Other)
+    };
+    match params.enum_id("monochrome") {
+        "luma" => Ok(Some(Monochrome::Luma)),
+        "orthochromatic" => spectral(Monochrome::ORTHOCHROMATIC),
+        "panchromatic" => spectral(Monochrome::PANCHROMATIC),
+        "custom" => spectral([
+            params.f64("mono_red"),
+            params.f64("mono_green"),
+            params.f64("mono_blue"),
+        ]),
+        _ => Ok(None),
+    }
 }

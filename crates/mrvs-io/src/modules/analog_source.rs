@@ -203,6 +203,39 @@ mod tests {
     }
 
     #[test]
+    fn black_and_white_options() {
+        use mrvs_video::colour::Monochrome;
+        let mono = |set: &[(&str, ParamValue)]| spec_from(&params(set)).map(|s| s.monochrome);
+        assert_eq!(mono(&[]).unwrap(), None);
+        assert_eq!(
+            mono(&[("monochrome", e("luma"))]).unwrap(),
+            Some(Monochrome::Luma)
+        );
+        assert_eq!(
+            mono(&[("monochrome", e("orthochromatic"))]).unwrap(),
+            Some(Monochrome::Spectral(Monochrome::ORTHOCHROMATIC))
+        );
+        let f = ParamValue::Float;
+        assert_eq!(
+            mono(&[
+                ("monochrome", e("custom")),
+                ("mono_red", f(0.5)),
+                ("mono_green", f(0.5)),
+                ("mono_blue", f(1.0)),
+            ])
+            .unwrap(),
+            Some(Monochrome::Spectral([0.25, 0.25, 0.5]))
+        );
+        let zero = [
+            ("monochrome", e("custom")),
+            ("mono_red", f(0.0)),
+            ("mono_green", f(0.0)),
+            ("mono_blue", f(0.0)),
+        ];
+        assert!(mono(&zero).is_err());
+    }
+
+    #[test]
     fn refused_settings() {
         let p = params(&[("sync", e("sync_on_green"))]);
         assert!(spec_from(&p).is_err());
