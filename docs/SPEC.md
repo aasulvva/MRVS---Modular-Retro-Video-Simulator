@@ -284,7 +284,20 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - Interlaced material is scaled field by field. Turned off, the woven frame is scaled as one picture, as cheap
     scalers did: the fields bleed into each other and moving edges comb.
   - **Presets:** 720×576, 720×480, 1280×720, 1920×1080.
-- Standards conversion between 50 Hz and 59.94 Hz (field-based, like a period standards converter).
+- **Standards Converter** (`utility.standards_converter`): between 50 Hz and 59.94 Hz, field by field, like a period
+  standards converter. The running time is kept (25 frames become 29.97), so the audio stays in sync.
+  - **Target:** auto (the other one), 625/50 or 525/59.94. SD changes between 576 and 480 lines (486 counts as 480;
+    480i is bottom field first, 576i top field first) and keeps its shape (PAR 12:11 ↔ 10:11, 16:11 ↔ 40:33); other
+    sizes only change their rate. Interlaced stays interlaced at 25 or 29.97 frames, progressive at 25/29.97 or
+    50/59.94.
+  - **Method:** field drop/repeat (the oldest: each output field is the nearest source field, so motion judders);
+    field blend (1980s electronic converters: the two nearest fields mixed by time, smooth, but every moving edge
+    shows twice, the familiar double image); motion-compensated (late 1990s: the two fields interpolated along
+    their motion, so moving objects stay whole; where the motion can't be found, it falls back to the blend).
+  - **Vertical interpolation:** line repeat, 2-line, 4-line (the default) or 6-line. Advanced: the motion search
+    range (±32 samples across, half that down).
+  - **Presets:** early field drop/repeat converter, 1980s electronic converter, late-1990s motion-compensated
+    converter (approximate).
 
 ## 3. Pipelines
 

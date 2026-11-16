@@ -101,8 +101,9 @@ The pattern generators have a bit-exact checksum (`generator_checksum` in `crate
 the digital converter (`deterministic_checksum` in `crates/mrvs-video/src/digital/convert.rs`), the analog
 output (`deterministic_checksum` in `crates/mrvs-video/tests/analog_out.rs`), the composite encoder
 (`deterministic_checksum` in `crates/mrvs-video/tests/composite.rs`), the decoder (`deterministic_checksum` and
-`transform_checksum` in `crates/mrvs-video/tests/decode.rs`) and the component link (`deterministic_checksum` in
-`crates/mrvs-video/tests/component.rs`).
+`transform_checksum` in `crates/mrvs-video/tests/decode.rs`), the component link (`deterministic_checksum` in
+`crates/mrvs-video/tests/component.rs`) and the motion-compensated standards converter (`deterministic_checksum`
+in `crates/mrvs-video/tests/standards.rs`).
 A change to their output means updating them too: the tests print the new value.
 
 ## Layout
