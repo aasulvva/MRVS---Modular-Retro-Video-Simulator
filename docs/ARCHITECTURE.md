@@ -569,9 +569,29 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
   - **Conversion behaviour:** the renderer numbers fields from 0, so the subcarrier sequences restart cleanly at the
     target rate. Nothing calls `copy_playback_from` across line counts: timing offsets and dropouts end at the store.
     `finish` drains the chain in order: the digitiser's held fields, the converter, then the renderer.
-  - **Tests:** `mrvs-video/tests/analog_standards.rs` holds the acceptance and a checksum (`deterministic_checksum`).
-    It covers PAL → NTSC-M end to end with the bars' vectors, field blend's ghosts against MC on moving edges, and
-    PAL → SECAM → PAL keeping every field while losing chroma on the multiburst.
+  - **Optical method:** `method = optical` runs a `FieldBlend` `StandardsConverter`, then `digital::optical::Optical`,
+    between the converter and the renderer. `Optical` is built with the output format and the source's field rate,
+    and works field by field in time order, on every plane (Y' is 0 at black and chroma is centred on 0, so gains
+    and black borders apply alike):
+    1. **Geometry:** `src = c + d·(1 + k·r²)/(1 + k·q)`. Here r² is 1 at the corners (aspect-correct) and
+       q = a²/(a² + 1) is the side midpoints' r², so those stay put. `k = g/(1 − (1 + g)·q)` moves the corners by
+       `geometry`. Sampling is bilinear within the field's own rows, with black outside.
+    2. **Softness:** a separable Gaussian, σ from the −3 dB bandwidth at BT.601's 13.5 MHz across. It is the same
+       size on the picture down (σ_rows = σ_x · aspect · rows / width), within the field.
+    3. **Flicker:** row y of output field n is read at `t_c = (n + 1 + v)·T_out` (v = row/height). The monitor
+       refreshed it at `k·T_in + v·T_in` with phosphor decay τ. The stored light over `(t_c − T_out, t_c]` is
+       integrated exactly (`stored_light`: the periodic exponential, piecewise) and divided by its mean
+       `T_out·τ/T_in` to give `g`. The gain is `1 + flicker·(g − 1)`. With τ = 10 ms, g runs 0.81–1.13.
+    4. **Lag:** `(1 − lag)·field + lag·previous field` (after its lag), the previous field moved onto this field's
+       rows by averaging the two neighbouring rows.
+  - **Tests:** `mrvs-video/tests/analog_standards.rs` holds the acceptance and two checksums
+    (`deterministic_checksum` for field blend and `optical_checksum`). They cover:
+    - PAL → NTSC-M end to end with the bars' vectors;
+    - field blend's ghosts against MC on moving edges;
+    - PAL → SECAM → PAL keeping every field while losing chroma on the multiburst;
+    - the optical beat (field brightness pulsing at about 10 Hz, with a bar edge in some fields), lag, softness
+      (multiburst) and geometry (dark corners, a fixed middle);
+    - `digital::optical`'s own unit tests: identity with everything off, the gain's mean of 1, and the barrel.
 - **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
   settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice, the decoder's and the
   receiver's settings (A2A and the ADC) and the RF systems (also `signal.rf`). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
