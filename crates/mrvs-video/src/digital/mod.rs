@@ -25,6 +25,7 @@ pub mod crop;
 pub mod kernel;
 pub mod matrix;
 pub mod motion;
+pub mod optical;
 pub mod scale;
 pub mod standards;
 pub mod temporal;

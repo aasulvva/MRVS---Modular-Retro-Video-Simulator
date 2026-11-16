@@ -7,7 +7,8 @@
 //!   same field index, timing and dropouts;
 //! - **another line count** (525/59.94 ↔ 625/50): the ADC's path ([`Digitiser`]: receiver,
 //!   decoder, [`Adc`](crate::adc::Adc)) into a field store of `store_bits`, #18's
-//!   [`StandardsConverter`] (drop/repeat, field blend or motion-compensated), then the
+//!   [`StandardsConverter`] (drop/repeat, field blend or motion-compensated; for the optical
+//!   method field blend, then [`Optical`]: a camera filming a monitor), then the
 //!   [`AnalogRenderer`] and the encoder (or [`ComponentLink`](crate::component::ComponentLink))
 //!   on the target's lines. The output's field indices count from 0 at the target rate, and its
 //!   sync is new: the input's timing errors and dropouts are not carried over.
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -28,13 +29,16 @@ use super::a2a::{self, A2a, FORMS, SYNCS, Stage};
 use super::adc::Digitiser;
 use super::component::LEVELS;
 use super::opt;
-use super::settings::{SYSTEMS, advanced, choice, decoder_params, encoder_params, receiver_params};
-use super::standards::{method_params, method_spec};
+use super::settings::{
+    SYSTEMS, advanced, choice, decoder_params, encoder_params, float, receiver_params,
+};
+use super::standards::{METHODS, method_params, method_spec};
 use crate::adc::AdcSpec;
 use crate::analog_out::{AnalogRenderer, AnalogSpec, default_multiplier};
 use crate::colour::Monochrome;
 use crate::component::ComponentLink;
 use crate::composite::{Encoder, EncoderSpec};
+use crate::digital::optical::{Optical, OpticalSpec};
 use crate::digital::standards::{StandardsConverter, StandardsSpec, Target};
 
 pub const TYPE_ID: &str = "convert.standards_converter";
@@ -63,7 +67,73 @@ const STORE_BITS: &[EnumOption] = &[
     opt("8", "8-bit (1970s and 1980s field stores)"),
 ];
 
+/// The digital converter's methods, and the optical one.
+const ANALOG_METHODS: &[EnumOption] = &[
+    opt(
+        "optical",
+        "Optical (1960s: a camera pointed at a monitor; soft, flickering, lagging)",
+    ),
+    METHODS[0],
+    METHODS[1],
+    METHODS[2],
+];
+
 const CONVERSION: &str = "Conversion";
+const OPTICAL: &str = "Optical";
+
+/// The optical method's settings (they do nothing for the others).
+fn optical_params() -> Vec<ParamSpec> {
+    let d = OpticalSpec::default();
+    vec![
+        float(
+            "phosphor_ms",
+            "Monitor phosphor decay",
+            "Optical method: the monitor phosphor's decay time constant. The camera stores the \
+             light of each line over its own field, so how much it gets depends on when the \
+             monitor last refreshed that line; that drifts at the difference of the rates (about \
+             10 Hz) and rolls a dark band through the picture. A longer decay evens it out.",
+            OPTICAL,
+            (1.0, 40.0, Unit::Milliseconds),
+            d.phosphor_ms,
+        ),
+        float(
+            "flicker",
+            "Flicker",
+            "Optical method: how much of that beat shows (100%: as the phosphor gives it).",
+            OPTICAL,
+            (0.0, 100.0, Unit::Percent),
+            d.flicker * 100.0,
+        ),
+        float(
+            "lag",
+            "Tube lag",
+            "Optical method: how much of the last field the camera tube keeps, so moving \
+             things smear.",
+            OPTICAL,
+            (0.0, 90.0, Unit::Percent),
+            d.lag * 100.0,
+        ),
+        float(
+            "optical_bandwidth",
+            "Optical bandwidth",
+            "Optical method: the softness of the monitor's spot and the lens, as a −3 dB \
+             bandwidth across the picture (the same spot size down).",
+            OPTICAL,
+            (1.0, 5.5, Unit::MHz),
+            d.bandwidth_mhz,
+        ),
+        float(
+            "geometry",
+            "Geometry",
+            "Optical method: barrel distortion of the monitor and the lens, how far the corners \
+             move in (negative: pincushion). The camera is framed on the monitor's \
+             width, so the corners go dark.",
+            OPTICAL,
+            (-10.0, 10.0, Unit::Percent),
+            d.geometry * 100.0,
+        ),
+    ]
+}
 
 fn params() -> Vec<ParamSpec> {
     const COMPONENT: &str = "Component output";
@@ -87,7 +157,7 @@ fn params() -> Vec<ParamSpec> {
         "auto",
     );
     params.extend(encoder);
-    params.extend(method_params(CONVERSION));
+    params.extend(method_params(CONVERSION, ANALOG_METHODS));
     params.push(advanced(choice(
         "store_bits",
         "Field store",
@@ -96,6 +166,7 @@ fn params() -> Vec<ParamSpec> {
         STORE_BITS,
         "10",
     )));
+    params.extend(optical_params());
     params.extend(decoder_params("Decoder"));
     params.extend(receiver_params("Receiver"));
     params.push(choice(
@@ -130,6 +201,13 @@ fn presets() -> Vec<Preset> {
     };
     vec![
         preset(
+            "optical_1960s",
+            "1960s optical converter (a camera filming a monitor)",
+            "optical",
+            "2_line",
+            "10",
+        ),
+        preset(
             "drop_repeat",
             "Early field drop/repeat converter",
             "drop_repeat",
@@ -161,8 +239,9 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Converts an analog signal between NTSC, PAL and SECAM. On the same lines \
                       it transcodes the colour (decode, then encode again) and keeps every \
                       field; between 525/59.94 and 625/50 it decodes, converts the fields in a \
-                      digital field store (drop/repeat, field blend or motion-compensated) and \
-                      encodes on the other standard, with new sync. Composite, S-Video or \
+                      digital field store (drop/repeat, field blend or motion-compensated, or \
+                      optically: a camera filming a monitor) and encodes on the other standard, \
+                      with new sync. Composite, S-Video or \
                       component out; RF is received first.",
         params: params(),
         presets: presets(),
@@ -180,6 +259,8 @@ struct Settings {
     standards: StandardsSpec,
     /// The field store's quantisation.
     bits: u8,
+    /// The optical method (field blend, then the camera and the monitor).
+    optical: Option<OpticalSpec>,
 }
 
 fn settings(params: &Params) -> Result<Settings, ModuleError> {
@@ -191,6 +272,13 @@ fn settings(params: &Params) -> Result<Settings, ModuleError> {
         } else {
             10
         },
+        optical: (params.enum_id("method") == "optical").then(|| OpticalSpec {
+            phosphor_ms: params.f64("phosphor_ms"),
+            flicker: params.f64("flicker") / 100.0,
+            lag: params.f64("lag") / 100.0,
+            bandwidth_mhz: params.f64("optical_bandwidth"),
+            geometry: params.f64("geometry") / 100.0,
+        }),
     })
 }
 
@@ -221,6 +309,8 @@ pub fn target_system(set: Option<ColorSystem>, input: &AnalogFormat) -> ColorSys
 struct Conversion {
     digitiser: Digitiser,
     converter: StandardsConverter,
+    /// The optical method's camera and monitor.
+    optical: Option<Optical>,
     renderer: AnalogRenderer,
     stage: Stage,
 }
@@ -255,6 +345,10 @@ impl Conversion {
             ..s.standards
         };
         let converter = StandardsConverter::new(digitiser.format(), &spec)?;
+        let optical = match &s.optical {
+            Some(o) => Some(Optical::new(converter.output(), source.field_rate(), o)?),
+            None => None,
+        };
         // Rendered as YPbPr with sync on Y, as the DAC does for its encoder.
         let format =
             AnalogFormat::component(standard, SignalForm::YPbPr, default_multiplier(standard));
@@ -276,6 +370,7 @@ impl Conversion {
         Ok(Conversion {
             digitiser,
             converter,
+            optical,
             renderer,
             stage,
         })
@@ -306,6 +401,10 @@ impl Conversion {
     /// Renders every converted frame and sends every field.
     fn drain(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         while let Some(frame) = self.converter.pop()? {
+            let frame = match &mut self.optical {
+                Some(o) => o.process(frame),
+                None => frame,
+            };
             self.renderer.push(frame)?;
         }
         while let Some(field) = self.renderer.pop() {
@@ -428,6 +527,13 @@ mod tests {
         );
         let s = preset("drop_repeat");
         assert_eq!(s.standards.method, Method::DropRepeat);
+        assert_eq!(s.optical, None);
+        let s = preset("optical_1960s");
+        assert_eq!(
+            (s.standards.method, s.standards.vertical, s.bits),
+            (Method::FieldBlend, Scaling::Bilinear, 10)
+        );
+        assert_eq!(s.optical, Some(OpticalSpec::default()));
     }
 
     #[test]
