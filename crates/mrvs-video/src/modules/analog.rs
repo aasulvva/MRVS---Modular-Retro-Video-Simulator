@@ -102,6 +102,7 @@ const SCALINGS: &[EnumOption] = &[
     opt("bicubic", "Bicubic"),
     opt("bilinear", "Bilinear"),
     opt("nearest", "Nearest"),
+    opt("lanczos", "Lanczos (3 lobes)"),
 ];
 
 const CONVENTIONS: &[EnumOption] = &[
@@ -192,8 +193,8 @@ pub fn scaling_param() -> ParamSpec {
     choice(
         "scaling",
         "Scaling",
-        "The resampling kernel. Bilinear and bicubic are widened when downscaling, so nothing \
-         aliases; nearest doesn't filter.",
+        "The resampling kernel. Bilinear, bicubic and Lanczos are widened when downscaling, so \
+         nothing aliases; nearest doesn't filter. Lanczos is the sharpest and rings a little.",
         "Scaling and aspect",
         false,
         SCALINGS,
@@ -275,6 +276,7 @@ pub fn scaling_of(id: &str) -> Scaling {
     match id {
         "nearest" => Scaling::Nearest,
         "bilinear" => Scaling::Bilinear,
+        "lanczos" => Scaling::Lanczos,
         _ => Scaling::Bicubic,
     }
 }
