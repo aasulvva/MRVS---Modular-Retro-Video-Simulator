@@ -35,14 +35,14 @@ use crate::rf::{Receiver, ReceiverSpec};
 
 pub const TYPE_ID: &str = "convert.a2a";
 
-const FORMS: &[EnumOption] = &[
+pub(crate) const FORMS: &[EnumOption] = &[
     opt("ypbpr", "YPbPr"),
     opt("rgb", "RGB"),
     opt("composite", "Composite (CVBS)"),
     opt("svideo", "S-Video (Y/C)"),
 ];
 
-const SYNCS: &[EnumOption] = &[
+pub(crate) const SYNCS: &[EnumOption] = &[
     opt(
         "as_input",
         "As the input (embedded from composite and S-Video)",
@@ -67,7 +67,7 @@ fn params() -> Vec<ParamSpec> {
     encoder[0].description = "Composite or S-Video output: the colour encoding. Auto keeps an \
         encoded input's system, or uses NTSC-M on 525 lines and PAL on 625. Another system on \
         the same lines decodes and encodes again (a transcoder); another line count needs the \
-        standards converter (#66).";
+        analog standards converter (convert.standards_converter).";
     params.extend(encoder);
     params.extend(decoder_params("Decoder"));
     params.extend(receiver_params("Receiver"));
@@ -109,17 +109,17 @@ pub fn descriptor() -> ModuleDescriptor {
 
 /// What the A2A does, from its params.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Settings {
-    form: SignalForm,
+pub(crate) struct Settings {
+    pub(crate) form: SignalForm,
     /// Encoding settings with no errors, of `form` (if encoded).
-    encoder: EncoderSpec,
-    decoder: DecoderSpec,
-    receiver: ReceiverSpec,
+    pub(crate) encoder: EncoderSpec,
+    pub(crate) decoder: DecoderSpec,
+    pub(crate) receiver: ReceiverSpec,
     /// Levels and sync of a component output.
-    component: ComponentSpec,
+    pub(crate) component: ComponentSpec,
 }
 
-fn settings(params: &Params) -> Result<Settings, ModuleError> {
+pub(crate) fn settings(params: &Params) -> Result<Settings, ModuleError> {
     let form = match params.enum_id("form") {
         "rgb" => SignalForm::Rgb,
         "composite" => SignalForm::Composite,
@@ -144,11 +144,7 @@ fn settings(params: &Params) -> Result<Settings, ModuleError> {
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
-    Ok(Box::new(A2a {
-        settings: settings(params)?,
-        front: Front::None,
-        stage: None,
-    }))
+    Ok(Box::new(A2a::new(settings(params)?)))
 }
 
 /// The stateful first step, if any: it may hold fields back.
@@ -206,27 +202,31 @@ impl Front {
 }
 
 /// The stateless last step.
-enum Stage {
+pub(crate) enum Stage {
     Encode(Encoder),
     Component(ComponentLink),
 }
 
 impl Stage {
-    fn format(&self) -> AnalogFormat {
+    pub(crate) fn format(&self) -> AnalogFormat {
         match self {
             Stage::Encode(e) => e.format(),
             Stage::Component(c) => c.format(),
         }
     }
 
-    fn passes_through(&self) -> bool {
+    pub(crate) fn passes_through(&self) -> bool {
         match self {
             Stage::Encode(e) => e.passes_through(),
             Stage::Component(c) => c.passes_through(),
         }
     }
 
-    fn process(&self, field: &AnalogField, ctx: &Context) -> Result<AnalogField, CoreError> {
+    pub(crate) fn process(
+        &self,
+        field: &AnalogField,
+        ctx: &Context,
+    ) -> Result<AnalogField, CoreError> {
         match self {
             Stage::Encode(e) => e.process(field, &ctx.seeder),
             Stage::Component(c) => c.process(field, &ctx.seeder),
@@ -234,13 +234,22 @@ impl Stage {
     }
 }
 
-struct A2a {
+/// The A2A converter; `convert.standards_converter` runs one for its transcodes.
+pub(crate) struct A2a {
     settings: Settings,
     front: Front,
     stage: Option<Stage>,
 }
 
 impl A2a {
+    pub(crate) fn new(settings: Settings) -> A2a {
+        A2a {
+            settings,
+            front: Front::None,
+            stage: None,
+        }
+    }
+
     /// Chooses the path from `input` to the output form.
     fn route(&self, input: AnalogFormat) -> Result<(Front, Stage), CoreError> {
         let s = &self.settings;
@@ -265,7 +274,8 @@ impl A2a {
                 if target.line_standard() != own.line_standard() {
                     return Err(CoreError::Incompatible(format!(
                         "{target:?} is a {}-line system and the input ({own:?}) has {} lines; \
-                         changing the line count needs the standards converter (#66)",
+                         changing the line count needs the analog standards converter \
+                         (convert.standards_converter)",
                         target.line_standard().total_lines(),
                         own.line_standard().total_lines()
                     )));

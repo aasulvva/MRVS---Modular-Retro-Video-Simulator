@@ -259,7 +259,7 @@ impl Encoder {
                 if spec.system.is_some_and(|s| s != own) {
                     return refuse(format!(
                         "the input is already {own:?}; changing the colour system needs a \
-                         decoder and an encoder (convert.a2a) or the standards converter (#66)"
+                         decoder and an encoder (convert.a2a or convert.standards_converter)"
                     ));
                 }
                 if input.form == SignalForm::Composite && spec.form == SignalForm::SVideo {

@@ -11,6 +11,7 @@ renders a Test Pattern instead and needs no input.
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
 | `ntsc-480i-x264.json` | The source converted to 720×480 29.97i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
+| `pal-to-ntsc-analog-x264.json` | 0.4 s of moving edges as PAL composite, converted to NTSC-M composite by a 1970s-style field-store converter (8-bit store, field blend), digitised by the ADC, lossless H.264 in MKV | none |
 | `pal-to-ntsc-x264.json` | 2 s of moving edges on 576i converted to 480i 29.97 by a field-blending standards converter (the double image on motion), lossless H.264 in MKV | none |
 | `web-x264.json` | H.264 High, CRF 20, 8-bit, in MP4 | Y'CbCr 4:2:0 |
 
@@ -29,6 +30,7 @@ mrvs render examples/ntsc-480i-x264.json -i film.mkv -o ntsc.mkv --set Source.ra
 mrvs inspect examples/archive-prores.json -i tape.mov     # nodes, parameters, negotiated formats
 mrvs render examples/bars-x264.json -o zone.mkv --set Bars.pattern=zone_plate --set Bars.raster=576i
 mrvs render examples/pal-to-ntsc-x264.json -o mc.mkv --set Converter.method=motion_compensated
+mrvs render examples/pal-to-ntsc-analog-x264.json -o analog.mkv --set Converter.system=secam
 mrvs render examples/bw-composite-x264.json -i film.mkv -o bw.mkv --set Source.monochrome=panchromatic
 ```
 

@@ -50,22 +50,29 @@ const VERTICAL: &[EnumOption] = &[
 
 fn params() -> Vec<ParamSpec> {
     const CONVERSION: &str = "Conversion";
+    let mut params = vec![choice(
+        "target",
+        "Target",
+        "The standard to convert to. SD changes between 576 and 480 lines (486 counts as 480); \
+         other sizes only change their rate.",
+        CONVERSION,
+        TARGETS,
+        "auto",
+    )];
+    params.extend(method_params(CONVERSION));
+    params
+}
+
+/// `method`, `vertical` and `search_range`, in `group` (shared with
+/// `convert.standards_converter`; [`standards_spec`] reads them).
+pub(crate) fn method_params(group: &'static str) -> Vec<ParamSpec> {
     let d = StandardsSpec::default();
     vec![
-        choice(
-            "target",
-            "Target",
-            "The standard to convert to. SD changes between 576 and 480 lines (486 counts as \
-             480); other sizes only change their rate.",
-            CONVERSION,
-            TARGETS,
-            "auto",
-        ),
         choice(
             "method",
             "Method",
             "How each output field is made from the source fields around its time.",
-            CONVERSION,
+            group,
             METHODS,
             "field_blend",
         ),
@@ -74,7 +81,7 @@ fn params() -> Vec<ParamSpec> {
             "Vertical interpolation",
             "How fields are moved onto the other standard's lines: more lines in the \
              interpolator keep more vertical detail.",
-            CONVERSION,
+            group,
             VERTICAL,
             "4_line",
         ),
@@ -83,7 +90,7 @@ fn params() -> Vec<ParamSpec> {
             "Motion search range",
             "How far the motion-compensated converter looks for moving objects, ± samples \
              across per field (half that down). Faster motion falls back to a blend.",
-            CONVERSION,
+            group,
             (4, 96, Unit::Samples),
             i64::from(d.search_range),
         )),
@@ -142,6 +149,14 @@ pub fn standards_spec(params: &Params) -> StandardsSpec {
             "525_59.94" => Target::Hz59_94,
             _ => Target::Auto,
         },
+        ..method_spec(params)
+    }
+}
+
+/// What [`method_params`] describe, with an automatic target.
+pub(crate) fn method_spec(params: &Params) -> StandardsSpec {
+    StandardsSpec {
+        target: Target::Auto,
         method: match params.enum_id("method") {
             "drop_repeat" => Method::DropRepeat,
             "motion_compensated" => Method::MotionCompensated,

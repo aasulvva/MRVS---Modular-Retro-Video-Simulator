@@ -15,7 +15,8 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 > RGBS/RGBHV sync, per-channel bandwidth, skew and gain, cable loss and noise), RF (vestigial-sideband modulation on
 > systems M to L, signal strength and snow, ghosts, co-channel, adjacent-channel and impulse interference, modulator
 > quality, and a receiver with fine tuning, synchronous or envelope detection, AGC and overload), a TBC and frame
-> synchroniser (line or full correction, dropout compensation, a frame store), A2A, ADC and DAC converters (receiver, encoder, Y/C separator, decoder and transcoder box; 13.5 MHz/4fsc
+> synchroniser (line or full correction, dropout compensation, a frame store), an analog standards converter (NTSC ↔ PAL ↔
+> SECAM: colour transcoding, or 525 ↔ 625 through a field store with period presets), A2A, ADC and DAC converters (receiver, encoder, Y/C separator, decoder and transcoder box; 13.5 MHz/4fsc
 > sampling with anti-aliasing, clamp, AGC and 8/10-bit quantisation; digital to any analog form), crop/pad, resize
 > and standards conversion utilities (field drop/repeat, field blend, motion-compensated), a file output and test-pattern sources (digital and analog), plus a
 > measurement harness for validating modules. The simulation modules are being built in the order in the

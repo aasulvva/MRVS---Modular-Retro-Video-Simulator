@@ -202,7 +202,7 @@ colour field sequences hold. A2A and the DAC reuse it.
   unweighted SNR in the video band (4.2 MHz on 525 lines, 5.0 on 625) is what was asked, as `measure::snr` measures it.
 - **Time-base errors** stay in `timing_offsets` and are copied through, so sync, burst and chroma move together.
 - **Refused:** HD, RF (it needs a receiver: `convert.a2a` or `convert.adc`), a colour system on the wrong lines (SECAM is 625-line only), I/Q on PAL or SECAM,
-  changing an encoded input's system (`convert.a2a`, or the standards converter, #66), and a sample rate below four
+  changing an encoded input's system (`convert.a2a` or `convert.standards_converter`), and a sample rate below four
   times the top of the chroma band. Composite → S-Video needs the Y/C separator first (`decode::YcSplitter`).
 - **Modules** (`modules::composite`): `signal.composite` and `signal.svideo`, with the presets consumer,
   broadcast_ntsc, broadcast_pal and budget. `signal.svideo` splits a composite input with `YcSplitter` (its
@@ -520,7 +520,7 @@ gives one field out.
 - **Refused:** RF, HD and separate H and V sync. `mrvs-video/tests/tbc.rs` holds the acceptance (under 5 ns r.m.s.
   left of VHS-like errors in full mode) and a checksum.
 
-### Converters (`mrvs_video::modules::{a2a, adc, dac}`, `mrvs_video::adc`)
+### Converters (`mrvs_video::modules::{a2a, adc, dac, analog_standards}`, `mrvs_video::adc`)
 Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
 - **A2A** (`convert.a2a`) wires the engines together by the input's and output's forms:
 
@@ -555,6 +555,23 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
   - **PAR:** BT.601's (10/11, 12/11; halved on 240p/288p) × 13.5 MHz / fs, so 4fsc NTSC is 6/7; HD is 1/1.
     `adc::clock_mhz` recovers the clock from a frame's format, and `adc::geometry` gives the test harness its
     geometry.
+- **Analog Standards Converter** (`convert.standards_converter`, `modules::analog_standards`) picks its path in
+  `configure`. The target system is `system`, or for auto the usual one on the other lines.
+  - **Target on the input's lines:** a transcode. It runs an `a2a::A2a` with the encoder's system set to the target,
+    so the path, field indices and playback data are exactly A2A's.
+  - **Another line standard** (SD 525 ↔ 625 only): `adc::Digitiser`, then `StandardsConverter`, then
+    `AnalogRenderer`, then `a2a::Stage`. `adc::Digitiser` is the ADC module's path: receiver, decoder, N10 link and
+    `Adc` at 13.5 MHz, active width, 480 rows, with `store_bits` as its quantisation. The `StandardsConverter` targets
+    `Hz50` or `Hz59_94` from the target's lines, with `method`, `vertical` and `search_range` shared with
+    `utility.standards_converter` through `standards::method_params`. `AnalogRenderer` is pure analog,
+    `AnalogSpec::new` at ×4, YPbPr with sync on Y, and luma-only for a B/W target. `a2a::Stage` is the `Encoder` in
+    the target system, or a `ComponentLink` with the output's levels and sync.
+  - **Conversion behaviour:** the renderer numbers fields from 0, so the subcarrier sequences restart cleanly at the
+    target rate. Nothing calls `copy_playback_from` across line counts: timing offsets and dropouts end at the store.
+    `finish` drains the chain in order: the digitiser's held fields, the converter, then the renderer.
+  - **Tests:** `mrvs-video/tests/analog_standards.rs` holds the acceptance and a checksum (`deterministic_checksum`).
+    It covers PAL → NTSC-M end to end with the bars' vectors, field blend's ghosts against MC on moving edges, and
+    PAL → SECAM → PAL keeping every field while losing chroma on the multiburst.
 - **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
   settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice, the decoder's and the
   receiver's settings (A2A and the ADC) and the RF systems (also `signal.rf`). `modules::analog` holds the analog output settings (raster to rate conversion), public so that

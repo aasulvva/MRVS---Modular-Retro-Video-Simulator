@@ -358,7 +358,7 @@ fn refusals() {
         pal,
     )
     .unwrap_err();
-    assert!(err.contains("#66"), "{err}");
+    assert!(err.contains("convert.standards_converter"), "{err}");
     let rf = AnalogFormat {
         form: SignalForm::Rf,
         ..pal

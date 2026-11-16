@@ -1,0 +1,455 @@
+//! `convert.standards_converter`: the analog standards converter (SPEC §2.2), `[ANALOG]` →
+//! `[ANALOG]` between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's box did.
+//!
+//! The path follows the input's lines and the target colour system's:
+//! - **the same lines** (PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): a colour transcode, run by
+//!   the A2A ([`A2a`]): the decoder, then the encoder. One field in gives one field out, with the
+//!   same field index, timing and dropouts;
+//! - **another line count** (525/59.94 ↔ 625/50): the ADC's path ([`Digitiser`]: receiver,
+//!   decoder, [`Adc`](crate::adc::Adc)) into a field store of `store_bits`, #18's
+//!   [`StandardsConverter`] (drop/repeat, field blend or motion-compensated), then the
+//!   [`AnalogRenderer`] and the encoder (or [`ComponentLink`](crate::component::ComponentLink))
+//!   on the target's lines. The output's field indices count from 0 at the target rate, and its
+//!   sync is new: the input's timing errors and dropouts are not carried over.
+//!
+//! Like A2A, it adds no errors of its own beyond the decode, the store and the re-encode.
+
+use std::sync::Arc;
+
+use mrvs_core::CoreError;
+use mrvs_core::module::{
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset,
+};
+use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::standards::{ColorSystem, LineStandard};
+
+use super::a2a::{self, A2a, FORMS, SYNCS, Stage};
+use super::adc::Digitiser;
+use super::component::LEVELS;
+use super::opt;
+use super::settings::{SYSTEMS, advanced, choice, decoder_params, encoder_params, receiver_params};
+use super::standards::{method_params, method_spec};
+use crate::adc::AdcSpec;
+use crate::analog_out::{AnalogRenderer, AnalogSpec, default_multiplier};
+use crate::colour::Monochrome;
+use crate::component::ComponentLink;
+use crate::composite::{Encoder, EncoderSpec};
+use crate::digital::standards::{StandardsConverter, StandardsSpec, Target};
+
+pub const TYPE_ID: &str = "convert.standards_converter";
+
+/// The encoder's systems, with `auto` meaning the other line standard.
+const TARGET_SYSTEMS: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto (the other line standard: PAL from 525 lines, NTSC-M from 625; B/W stays B/W)",
+    ),
+    SYSTEMS[1],
+    SYSTEMS[2],
+    SYSTEMS[3],
+    SYSTEMS[4],
+    SYSTEMS[5],
+    SYSTEMS[6],
+    SYSTEMS[7],
+    SYSTEMS[8],
+    SYSTEMS[9],
+    SYSTEMS[10],
+    SYSTEMS[11],
+];
+
+const STORE_BITS: &[EnumOption] = &[
+    opt("10", "10-bit (1990s digital converters)"),
+    opt("8", "8-bit (1970s and 1980s field stores)"),
+];
+
+const CONVERSION: &str = "Conversion";
+
+fn params() -> Vec<ParamSpec> {
+    const COMPONENT: &str = "Component output";
+    let mut params = vec![choice(
+        "form",
+        "Output",
+        "The signal form to send out. A component output takes the target system's lines.",
+        "Output",
+        FORMS,
+        "composite",
+    )];
+    let mut encoder = encoder_params(CONVERSION, "Encoder");
+    encoder[0] = choice(
+        "system",
+        "Target system",
+        "The colour system to convert to. On the input's own lines it decodes and encodes \
+         again (a transcoder: PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N); on the other lines \
+         (525/59.94 ↔ 625/50) it converts the standard with the method below.",
+        CONVERSION,
+        TARGET_SYSTEMS,
+        "auto",
+    );
+    params.extend(encoder);
+    params.extend(method_params(CONVERSION));
+    params.push(advanced(choice(
+        "store_bits",
+        "Field store",
+        "Standards conversion: the quantisation of the converter's digital field store.",
+        CONVERSION,
+        STORE_BITS,
+        "10",
+    )));
+    params.extend(decoder_params("Decoder"));
+    params.extend(receiver_params("Receiver"));
+    params.push(choice(
+        "levels",
+        "Levels",
+        "YPbPr output: the component levels (Betacam and MII on 525 lines only).",
+        COMPONENT,
+        LEVELS,
+        "as_input",
+    ));
+    params.push(choice(
+        "sync",
+        "Sync",
+        "YPbPr or RGB output: how sync is carried.",
+        COMPONENT,
+        SYNCS,
+        "as_input",
+    ));
+    params
+}
+
+fn presets() -> Vec<Preset> {
+    let e = |s: &str| ParamValue::Enum(s.into());
+    let preset = |id, name, method: &str, vertical: &str, bits: &str| Preset {
+        id,
+        name,
+        values: vec![
+            ("method", e(method)),
+            ("vertical", e(vertical)),
+            ("store_bits", e(bits)),
+        ],
+    };
+    vec![
+        preset(
+            "drop_repeat",
+            "Early field drop/repeat converter",
+            "drop_repeat",
+            "2_line",
+            "8",
+        ),
+        preset(
+            "field_store_1970s",
+            "1970s electronic field-store converter",
+            "field_blend",
+            "2_line",
+            "8",
+        ),
+        preset(
+            "motion_compensated_1990s",
+            "Late-1990s motion-compensated converter",
+            "motion_compensated",
+            "6_line",
+            "10",
+        ),
+    ]
+}
+
+pub fn descriptor() -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id: TYPE_ID,
+        name: "Analog Standards Converter",
+        category: Category::Converter,
+        description: "Converts an analog signal between NTSC, PAL and SECAM. On the same lines \
+                      it transcodes the colour (decode, then encode again) and keeps every \
+                      field; between 525/59.94 and 625/50 it decodes, converts the fields in a \
+                      digital field store (drop/repeat, field blend or motion-compensated) and \
+                      encodes on the other standard, with new sync. Composite, S-Video or \
+                      component out; RF is received first.",
+        params: params(),
+        presets: presets(),
+        factory,
+    }
+}
+
+/// What the converter does, from its params.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Settings {
+    /// Output form, encoder (its `system` is the target, `None` for auto), decoder, receiver and
+    /// component settings, as A2A's.
+    a2a: a2a::Settings,
+    /// The method and interpolation; the target follows the system.
+    standards: StandardsSpec,
+    /// The field store's quantisation.
+    bits: u8,
+}
+
+fn settings(params: &Params) -> Result<Settings, ModuleError> {
+    Ok(Settings {
+        a2a: a2a::settings(params)?,
+        standards: method_spec(params),
+        bits: if params.enum_id("store_bits") == "8" {
+            8
+        } else {
+            10
+        },
+    })
+}
+
+fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    Ok(Box::new(ConverterModule {
+        settings: settings(params)?,
+        path: None,
+    }))
+}
+
+/// The system `input` converts to: `set`, or for auto the usual one on the other lines (B/W
+/// stays B/W).
+pub fn target_system(set: Option<ColorSystem>, input: &AnalogFormat) -> ColorSystem {
+    if let Some(system) = set {
+        return system;
+    }
+    match input.color_system {
+        Some(ColorSystem::Mono525) => ColorSystem::Mono625,
+        Some(ColorSystem::Mono625) => ColorSystem::Mono525,
+        _ => match input.line_standard {
+            LineStandard::Sd625 | LineStandard::P288 { .. } => ColorSystem::NtscM,
+            _ => ColorSystem::Pal,
+        },
+    }
+}
+
+/// The digital path between line standards.
+struct Conversion {
+    digitiser: Digitiser,
+    converter: StandardsConverter,
+    renderer: AnalogRenderer,
+    stage: Stage,
+}
+
+impl Conversion {
+    fn new(input: AnalogFormat, target: ColorSystem, s: &Settings) -> Result<Self, CoreError> {
+        let standard = target.line_standard();
+        let source = input.line_standard;
+        if !matches!(source, LineStandard::Sd525 | LineStandard::Sd625) {
+            return Err(CoreError::Incompatible(format!(
+                "the standards converter changes between 525/59.94 and 625/50 interlaced; the \
+                 input has {} lines{}",
+                source.total_lines(),
+                if source.is_hd() {
+                    " (HD)"
+                } else {
+                    ", progressive"
+                }
+            )));
+        }
+        let a = &s.a2a;
+        let adc = AdcSpec {
+            bits: s.bits,
+            ..AdcSpec::default()
+        };
+        let digitiser = Digitiser::new(input, &adc, &a.decoder, &a.receiver)?;
+        let spec = StandardsSpec {
+            target: match standard {
+                LineStandard::Sd625 => Target::Hz50,
+                _ => Target::Hz59_94,
+            },
+            ..s.standards
+        };
+        let converter = StandardsConverter::new(digitiser.format(), &spec)?;
+        // Rendered as YPbPr with sync on Y, as the DAC does for its encoder.
+        let format =
+            AnalogFormat::component(standard, SignalForm::YPbPr, default_multiplier(standard));
+        let mut render = AnalogSpec::new(format);
+        if target.is_monochrome() {
+            render.monochrome = Some(Monochrome::Luma);
+        }
+        let renderer = AnalogRenderer::new(converter.output(), &render)?;
+        let rendered = renderer.format();
+        let stage = if a.form.is_encoded() {
+            let spec = EncoderSpec {
+                system: Some(target),
+                ..a.encoder
+            };
+            Stage::Encode(Encoder::new(rendered, &spec)?)
+        } else {
+            Stage::Component(ComponentLink::new(rendered, &a.component)?)
+        };
+        Ok(Conversion {
+            digitiser,
+            converter,
+            renderer,
+            stage,
+        })
+    }
+
+    fn push(
+        &mut self,
+        field: &AnalogField,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        for frame in self.digitiser.push(field, &ctx.seeder)? {
+            self.converter.push(frame)?;
+        }
+        self.drain(out, ctx)
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        for frame in self.digitiser.finish(&ctx.seeder)? {
+            self.converter.push(frame)?;
+        }
+        self.converter.finish();
+        self.drain(out, ctx)?;
+        self.renderer.finish()?;
+        self.drain(out, ctx)
+    }
+
+    /// Renders every converted frame and sends every field.
+    fn drain(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        while let Some(frame) = self.converter.pop()? {
+            self.renderer.push(frame)?;
+        }
+        while let Some(field) = self.renderer.pop() {
+            let field = if self.stage.passes_through() {
+                field
+            } else {
+                self.stage.process(&field, ctx)?
+            };
+            out.push(0, Signal::Analog(field));
+        }
+        Ok(())
+    }
+}
+
+enum Path {
+    /// The same lines: the A2A transcodes.
+    Transcode(Box<A2a>),
+    Convert(Box<Conversion>),
+}
+
+struct ConverterModule {
+    settings: Settings,
+    path: Option<Path>,
+}
+
+impl Module for ConverterModule {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+        }
+    }
+
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let [SignalFormat::Analog(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        };
+        let s = &self.settings;
+        let target = target_system(s.a2a.encoder.system, input);
+        if target.supports(input.line_standard) {
+            let mut a2a = A2a::new(a2a::Settings {
+                encoder: EncoderSpec {
+                    system: Some(target),
+                    ..s.a2a.encoder
+                },
+                ..s.a2a
+            });
+            let out = a2a.configure(inputs)?;
+            self.path = Some(Path::Transcode(Box::new(a2a)));
+            return Ok(out);
+        }
+        let c = Conversion::new(*input, target, s)?;
+        let out = c.stage.format();
+        self.path = Some(Path::Convert(Box::new(c)));
+        Ok(vec![SignalFormat::Analog(out)])
+    }
+
+    fn process(
+        &mut self,
+        port: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        match self.path.as_mut().expect("configured") {
+            Path::Transcode(a2a) => a2a.process(port, input, out, ctx),
+            Path::Convert(c) => {
+                let Signal::Analog(field) = &*input else {
+                    return Err(ModuleError::InvalidInput(
+                        "expected an [ANALOG] field".into(),
+                    ));
+                };
+                c.push(field, out, ctx)
+            }
+        }
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        match self.path.as_mut().expect("configured") {
+            Path::Transcode(a2a) => a2a.finish(out, ctx),
+            Path::Convert(c) => c.finish(out, ctx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mrvs_core::module::Registry;
+
+    use super::*;
+    use crate::digital::Scaling;
+    use crate::digital::standards::Method;
+
+    fn registry() -> Registry {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        r
+    }
+
+    #[test]
+    fn defaults_and_presets() {
+        let r = registry();
+        assert_eq!(r.get(TYPE_ID).unwrap().category, Category::Converter);
+        let p = r.params_for(TYPE_ID, None, &[]).unwrap();
+        let s = settings(&p).unwrap();
+        assert_eq!(s.a2a.form, SignalForm::Composite);
+        assert_eq!(s.a2a.encoder.system, None);
+        assert_eq!(s.standards, StandardsSpec::default());
+        assert_eq!(s.bits, 10);
+        let preset = |id| settings(&r.params_for(TYPE_ID, Some(id), &[]).unwrap()).unwrap();
+        let s = preset("field_store_1970s");
+        assert_eq!(
+            (s.standards.method, s.standards.vertical, s.bits),
+            (Method::FieldBlend, Scaling::Bilinear, 8)
+        );
+        let s = preset("motion_compensated_1990s");
+        assert_eq!(
+            (s.standards.method, s.standards.vertical, s.bits),
+            (Method::MotionCompensated, Scaling::Lanczos, 10)
+        );
+        let s = preset("drop_repeat");
+        assert_eq!(s.standards.method, Method::DropRepeat);
+    }
+
+    #[test]
+    fn auto_targets_the_other_lines() {
+        let composite = |s| AnalogFormat::composite(s, 4);
+        for (from, to) in [
+            (ColorSystem::Pal, ColorSystem::NtscM),
+            (ColorSystem::Secam, ColorSystem::NtscM),
+            (ColorSystem::PalN, ColorSystem::NtscM),
+            (ColorSystem::NtscM, ColorSystem::Pal),
+            (ColorSystem::PalM, ColorSystem::Pal),
+            (ColorSystem::Mono525, ColorSystem::Mono625),
+            (ColorSystem::Mono625, ColorSystem::Mono525),
+        ] {
+            assert_eq!(target_system(None, &composite(from)), to, "{from:?}");
+        }
+        let ypbpr = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 4);
+        assert_eq!(target_system(None, &ypbpr), ColorSystem::Pal);
+        let set = Some(ColorSystem::Secam);
+        assert_eq!(
+            target_system(set, &composite(ColorSystem::Pal)),
+            ColorSystem::Secam
+        );
+    }
+}

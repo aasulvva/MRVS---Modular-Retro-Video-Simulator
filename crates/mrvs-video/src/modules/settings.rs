@@ -112,7 +112,7 @@ pub(crate) fn advanced(p: ParamSpec) -> ParamSpec {
 
 // --- Encoder -----------------------------------------------------------------------------------
 
-const SYSTEMS: &[EnumOption] = &[
+pub(crate) const SYSTEMS: &[EnumOption] = &[
     opt(
         "auto",
         "Auto (NTSC-M on 525 lines, PAL on 625; an encoded input keeps its own)",
