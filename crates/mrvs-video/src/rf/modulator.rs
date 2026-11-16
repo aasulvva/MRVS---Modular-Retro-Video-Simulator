@@ -196,8 +196,7 @@ impl Modulator {
             .map(|v| self.map.envelope(f64::from(*v)).max(0.0) as f32)
             .collect();
         let mut out = AnalogField::new(self.output, field.field_index())?;
-        out.timing_offsets_mut()
-            .copy_from_slice(field.timing_offsets());
+        out.copy_playback_from(field);
         let (mut i, mut q) = (vec![0.0f32; envelope.len()], vec![0.0f32; envelope.len()]);
         self.vsb.apply_real(
             &envelope,

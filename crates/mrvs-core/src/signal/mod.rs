@@ -6,7 +6,7 @@ pub mod raw;
 
 use std::fmt;
 
-pub use analog::{AnalogField, AnalogFormat, SignalForm, SyncType};
+pub use analog::{AnalogField, AnalogFormat, Dropout, SignalForm, SyncType};
 pub use digital::{
     ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame, FrameFormat,
     Parity, Plane, PlaneKind, Range, Scan, Subsampling,

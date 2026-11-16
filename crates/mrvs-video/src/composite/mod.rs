@@ -404,8 +404,7 @@ impl Encoder {
             "the field is not in the format the encoder was made for"
         );
         let mut out = AnalogField::new(self.output, field.field_index())?;
-        out.timing_offsets_mut()
-            .copy_from_slice(field.timing_offsets());
+        out.copy_playback_from(field);
         match &self.mode {
             Mode::Encode {
                 chroma,

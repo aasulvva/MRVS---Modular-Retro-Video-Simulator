@@ -496,8 +496,7 @@ impl ComponentLink {
     /// The input's active window at the output's form and levels, with fresh sync.
     fn convert(&self, field: &AnalogField) -> Result<AnalogField, CoreError> {
         let mut out = AnalogField::new(self.output, field.field_index())?;
-        out.timing_offsets_mut()
-            .copy_from_slice(field.timing_offsets());
+        out.copy_playback_from(field);
         let fim = field.field_in_frame();
         let spl = field.samples_per_line() as usize;
         let (li, lo) = (self.input.levels, self.output.levels);

@@ -236,8 +236,7 @@ impl Receiver {
         );
 
         let mut out = AnalogField::new(self.output, index)?;
-        out.timing_offsets_mut()
-            .copy_from_slice(field.timing_offsets());
+        out.copy_playback_from(field);
         let floor = dbuv_to_volts(AGC_FLOOR_DBUV) * self.map.sync() * 0.5;
         let mut detected = vec![0.0f32; yi.len()];
         let mut tips = Vec::with_capacity(field.line_count() as usize);
