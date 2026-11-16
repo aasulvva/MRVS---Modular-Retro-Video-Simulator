@@ -14,6 +14,7 @@
 //!   RF and decoding composite and S-Video first.
 //! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
 //!   Analog Video Source's settings ([`analog`]).
+//! - `utility.tbc` ([`tbc`]): the time-base corrector and frame synchroniser ([`crate::tbc`]).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
@@ -26,6 +27,7 @@ pub mod composite;
 pub mod dac;
 pub mod rf;
 mod settings;
+pub mod tbc;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
@@ -54,6 +56,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(a2a::descriptor())?;
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
+    registry.register(tbc::descriptor())?;
     Ok(())
 }
 

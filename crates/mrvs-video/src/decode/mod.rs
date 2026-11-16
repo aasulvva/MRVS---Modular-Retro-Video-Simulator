@@ -19,10 +19,10 @@
 //! SECAM has its own path (`decode/secam.rs`): an FM decoder with line identification and a 1H delay
 //! line, and a luma trap in place of the separator.
 
-mod burst;
+pub(crate) mod burst;
 mod secam;
 mod separate;
-mod sync;
+pub(crate) mod sync;
 mod transform;
 
 use mrvs_core::CoreError;
@@ -494,6 +494,7 @@ fn assemble(
     }
     out_raster.write_sync(&mut out);
     out.timing_offsets_mut().copy_from_slice(&sync.offsets);
+    out.copy_dropouts_shifted(field, sync.shift);
     out
 }
 
@@ -666,7 +667,6 @@ fn split(
         out.line_mut(0, n).copy_from_slice(&y);
         out.line_mut(1, n).copy_from_slice(&c);
     }
-    out.timing_offsets_mut()
-        .copy_from_slice(field.timing_offsets());
+    out.copy_playback_from(field);
     out
 }

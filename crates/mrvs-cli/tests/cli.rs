@@ -464,7 +464,8 @@ fn modules_lists_every_type() {
             "convert.a2a",
             "convert.adc",
             "convert.dac",
-            "output.video_file"
+            "output.video_file",
+            "utility.tbc"
         ]
     );
     assert!(text.contains("signal.composite  Composite"), "{text}");

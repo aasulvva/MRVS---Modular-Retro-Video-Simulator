@@ -270,8 +270,7 @@ impl Channel {
             self.add_impulses(source, wanted, seeder, &mut i, &mut q);
         }
         let mut out = AnalogField::new(self.format, wanted.field_index())?;
-        out.timing_offsets_mut()
-            .copy_from_slice(wanted.timing_offsets());
+        out.copy_playback_from(wanted);
         for (o, v) in out.channel_mut(0).iter_mut().zip(&i) {
             *o = v * self.gain;
         }

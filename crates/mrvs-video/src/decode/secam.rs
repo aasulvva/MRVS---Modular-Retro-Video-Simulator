@@ -410,7 +410,6 @@ pub(super) fn split(
         out.line_mut(0, n as u32).copy_from_slice(&y);
         out.line_mut(1, n as u32).copy_from_slice(&c);
     }
-    out.timing_offsets_mut()
-        .copy_from_slice(field.timing_offsets());
+    out.copy_playback_from(field);
     out
 }

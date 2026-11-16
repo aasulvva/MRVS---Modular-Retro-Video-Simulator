@@ -165,6 +165,16 @@ impl AnalogFormat {
     }
 }
 
+/// A dropout: samples `start..end` of line `line` (0-based within the field) that the playback
+/// lost. A tape engine marks them as a deck's dropout detector would, for a TBC's dropout
+/// compensator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Dropout {
+    pub line: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
 /// One field (interlaced) or frame (progressive) of an `[ANALOG]` signal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalogField {
@@ -174,6 +184,7 @@ pub struct AnalogField {
     line_count: u32,
     channels: Vec<Vec<f32>>,
     timing_offsets: Vec<f32>,
+    dropouts: Vec<Dropout>,
 }
 
 impl AnalogField {
@@ -192,6 +203,7 @@ impl AnalogField {
             line_count,
             channels: vec![vec![0.0; len]; format.channel_count()],
             timing_offsets: vec![0.0; line_count as usize],
+            dropouts: Vec::new(),
         })
     }
 
@@ -268,6 +280,92 @@ impl AnalogField {
         &mut self.timing_offsets
     }
 
+    /// The dropout map: the spans the playback lost, sorted by line and start, never
+    /// overlapping or touching.
+    pub fn dropouts(&self) -> &[Dropout] {
+        &self.dropouts
+    }
+
+    /// Marks samples `range` of line `line` as a dropout, merged with any span it overlaps or
+    /// touches. Refuses a line outside the field and an empty or out-of-line range.
+    pub fn add_dropout(&mut self, line: u32, range: std::ops::Range<u32>) -> Result<(), CoreError> {
+        if line >= self.line_count {
+            return Err(invalid(format!(
+                "dropout on line {line}, but the field has {} lines",
+                self.line_count
+            )));
+        }
+        if range.start >= range.end || range.end > self.samples_per_line {
+            return Err(invalid(format!(
+                "dropout samples {}..{} are not inside a line of {} samples",
+                range.start, range.end, self.samples_per_line
+            )));
+        }
+        let mut new = Dropout {
+            line,
+            start: range.start,
+            end: range.end,
+        };
+        self.dropouts.retain(|d| {
+            let touches = d.line == line && d.start <= new.end && new.start <= d.end;
+            if touches {
+                new.start = new.start.min(d.start);
+                new.end = new.end.max(d.end);
+            }
+            !touches
+        });
+        let at = self.dropouts.partition_point(|d| *d < new);
+        self.dropouts.insert(at, new);
+        Ok(())
+    }
+
+    /// Removes every dropout (after a dropout compensator, or a module that rebuilds the lines).
+    pub fn clear_dropouts(&mut self) {
+        self.dropouts.clear();
+    }
+
+    /// Copies `other`'s playback information: its timing offsets and its dropout map. Modules
+    /// that make a new field from an input with the same lines use it, so time-base errors and
+    /// dropouts travel with the signal. At another sample rate the dropouts are rescaled to it
+    /// (and the offsets are left in the input's samples, as they always were).
+    ///
+    /// # Panics
+    /// If the fields have different line counts.
+    pub fn copy_playback_from(&mut self, other: &AnalogField) {
+        assert_eq!(
+            self.line_count, other.line_count,
+            "playback information needs the same lines"
+        );
+        self.timing_offsets.copy_from_slice(&other.timing_offsets);
+        self.dropouts = rescaled(
+            &other.dropouts,
+            other.samples_per_line,
+            self.samples_per_line,
+        );
+    }
+
+    /// Copies `other`'s dropout map with its lines moved up by `shift` (a dropout on line
+    /// n + shift lands on line n; those moved out of the field are dropped), as a decoder's
+    /// vertical sync moves the picture.
+    pub fn copy_dropouts_shifted(&mut self, other: &AnalogField, shift: i32) {
+        self.dropouts = rescaled(
+            &other.dropouts,
+            other.samples_per_line,
+            self.samples_per_line,
+        )
+        .into_iter()
+        .filter_map(|d| {
+            let line = i64::from(d.line) - i64::from(shift);
+            (0..i64::from(self.line_count))
+                .contains(&line)
+                .then_some(Dropout {
+                    line: line as u32,
+                    ..d
+                })
+        })
+        .collect();
+    }
+
     fn line_bounds(&self, n: u32) -> (usize, usize) {
         assert!(
             n < self.line_count,
@@ -277,6 +375,27 @@ impl AnalogField {
         let spl = self.samples_per_line as usize;
         (n as usize * spl, (n as usize + 1) * spl)
     }
+}
+
+/// `dropouts` on lines of `from` samples, moved to lines of `to` samples.
+fn rescaled(dropouts: &[Dropout], from: u32, to: u32) -> Vec<Dropout> {
+    if from == to {
+        return dropouts.to_vec();
+    }
+    let scale = |i: u32, up: bool| {
+        let v = u64::from(i) * u64::from(to);
+        let q = v / u64::from(from) + u64::from(up && v % u64::from(from) != 0);
+        q.min(u64::from(to)) as u32
+    };
+    dropouts
+        .iter()
+        .map(|d| Dropout {
+            line: d.line,
+            start: scale(d.start, false),
+            end: scale(d.end, true),
+        })
+        .filter(|d| d.start < d.end)
+        .collect()
 }
 
 fn field_in_frame(format: &AnalogFormat, field_index: u64) -> usize {
@@ -302,6 +421,7 @@ mod tests {
         assert_eq!(f0.line(0, 262).len(), 1716);
         assert_eq!(f1.first_frame_line(), 264);
         assert_eq!(f0.timing_offsets().len(), 263);
+        assert!(f0.dropouts().is_empty());
     }
 
     #[test]
@@ -385,5 +505,37 @@ mod tests {
             ..AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, 1)
         };
         assert!(sog_on_ypbpr.validate().is_err());
+    }
+
+    #[test]
+    fn dropout_map() {
+        let fmt = AnalogFormat::composite(ColorSystem::NtscM, 2);
+        let mut f = AnalogField::new(fmt, 0).unwrap();
+        let spl = f.samples_per_line();
+        f.add_dropout(40, 300..320).unwrap();
+        f.add_dropout(12, 10..20).unwrap();
+        f.add_dropout(40, 100..110).unwrap();
+        // Overlapping and touching spans merge.
+        f.add_dropout(40, 315..330).unwrap();
+        f.add_dropout(40, 110..115).unwrap();
+        let d = |line, start, end| Dropout { line, start, end };
+        assert_eq!(
+            f.dropouts(),
+            &[d(12, 10, 20), d(40, 100, 115), d(40, 300, 330)]
+        );
+        assert!(f.add_dropout(263, 0..1).is_err());
+        assert!(f.add_dropout(1, 5..5).is_err());
+        assert!(f.add_dropout(1, 0..spl + 1).is_err());
+
+        let mut g = AnalogField::new(fmt, 0).unwrap();
+        f.timing_offsets_mut()[7] = 0.5;
+        g.copy_playback_from(&f);
+        assert_eq!(g.dropouts(), f.dropouts());
+        assert_eq!(g.timing_offsets()[7], 0.5);
+        let mut h = AnalogField::new(fmt, 0).unwrap();
+        h.copy_dropouts_shifted(&f, 20);
+        assert_eq!(h.dropouts(), &[d(20, 100, 115), d(20, 300, 330)]);
+        g.clear_dropouts();
+        assert!(g.dropouts().is_empty());
     }
 }
