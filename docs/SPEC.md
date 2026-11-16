@@ -207,7 +207,18 @@ Any video file FFmpeg can decode is a valid input.
   - **Colour transcoding** (the target is on the input's lines: PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): decoded and encoded again, as A2A does, with no temporal change. Every field keeps its index, timing and dropouts. The losses are the decode's and the re-encode's: the chroma bandwidth, cross-colour baked in by the first decode, and SECAM's line-sequential colour. PAL → SECAM → PAL loses about 7 dB of chroma at 0.75 MHz.
   - **Standards conversion** (525/59.94 ↔ 625/50): the input is received (RF), decoded with the decoder settings and digitised (13.5 MHz, 720 × 480 or 576) into a field store of 8 or 10 bits. It is converted with the Standards Converter's methods and vertical interpolation (§2.6: drop/repeat, field blend, motion-compensated) and rendered on the target's lines. Then it is encoded with the encoder settings. The output has new sync from the converter's own reference, so the input's timing errors and dropouts don't come through. Its fields count from 0 at the target rate, and the running time is kept (about 6/5 or 5/6 as many fields).
   - **Output:** composite (the default), S-Video or component (YPbPr or RGB, with levels and sync as A2A's). A component output takes the target system's lines.
-  - **Presets:** early field drop/repeat converter (8-bit), 1970s electronic field-store converter (field blend, 2-line, 8-bit: the double image on motion), late-1990s motion-compensated converter (6-line, 10-bit). The 1960s optical converter (a camera pointed at a monitor) follows in #66 part 2.
+  - **Optical method** (the 1960s: a camera on the target standard pointed at a monitor on the source's). Its tube integrates the monitor's fields (field blend), then:
+    - **Geometry:** the monitor's and the lens's barrel distortion, with the camera framed on the monitor's width. The middle of each side stays, and the corners move in by the geometry setting (3% of the half-diagonal; negative is pincushion) and go dark.
+    - **Softness:** a round Gaussian spot for the CRT and the lens, −3 dB at the optical bandwidth across (2.5 MHz).
+    - **Beat flicker:** the camera stores each line's light over its own field, and the monitor refreshes that line once per input field with a decaying phosphor (10 ms). How much light a line gets depends on where the refresh falls in the camera's window. That drifts at the difference of the rates (about 10 Hz), so the picture pulses about ±12% over six fields, and a bar edge crosses it when the refresh gap comes into view. Flicker (100%) scales it.
+    - **Lag:** the camera tube keeps part of the last field (30%), so moving things smear.
+
+    These settings do nothing for the other methods or for a transcode (on the same lines there is nothing to film).
+  - **Presets:**
+    - 1960s optical converter (optical, 2-line, 10-bit);
+    - early field drop/repeat converter (8-bit);
+    - 1970s electronic field-store converter (field blend, 2-line, 8-bit: the double image on motion);
+    - late-1990s motion-compensated converter (6-line, 10-bit).
   - Refused: HD and 240p/288p inputs to another line standard (a transcode on their own lines works).
 - **ADC** (`convert.adc`, `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
   - **Sample rate:** 13.5 MHz (720 active samples, the SD default), 4×fsc (768 active on NTSC, 948 on PAL; the pixel aspect ratio follows the clock), or a custom clock (the width follows it). HD samples at its own clock (74.25 MHz, or 148.5 for 1080p50/60).

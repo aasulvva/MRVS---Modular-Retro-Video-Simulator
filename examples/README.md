@@ -31,6 +31,7 @@ mrvs inspect examples/archive-prores.json -i tape.mov     # nodes, parameters, n
 mrvs render examples/bars-x264.json -o zone.mkv --set Bars.pattern=zone_plate --set Bars.raster=576i
 mrvs render examples/pal-to-ntsc-x264.json -o mc.mkv --set Converter.method=motion_compensated
 mrvs render examples/pal-to-ntsc-analog-x264.json -o analog.mkv --set Converter.system=secam
+mrvs render examples/pal-to-ntsc-analog-x264.json -o optical.mkv --set Converter.method=optical
 mrvs render examples/bw-composite-x264.json -i film.mkv -o bw.mkv --set Source.monochrome=panchromatic
 ```
 

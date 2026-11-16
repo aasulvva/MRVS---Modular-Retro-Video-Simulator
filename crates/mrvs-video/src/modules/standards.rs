@@ -26,7 +26,7 @@ const TARGETS: &[EnumOption] = &[
     ),
 ];
 
-const METHODS: &[EnumOption] = &[
+pub(crate) const METHODS: &[EnumOption] = &[
     opt(
         "drop_repeat",
         "Field drop/repeat (the oldest: sharp, but motion judders)",
@@ -59,13 +59,13 @@ fn params() -> Vec<ParamSpec> {
         TARGETS,
         "auto",
     )];
-    params.extend(method_params(CONVERSION));
+    params.extend(method_params(CONVERSION, METHODS));
     params
 }
 
 /// `method`, `vertical` and `search_range`, in `group` (shared with
 /// `convert.standards_converter`; [`standards_spec`] reads them).
-pub(crate) fn method_params(group: &'static str) -> Vec<ParamSpec> {
+pub(crate) fn method_params(group: &'static str, methods: &'static [EnumOption]) -> Vec<ParamSpec> {
     let d = StandardsSpec::default();
     vec![
         choice(
@@ -73,7 +73,7 @@ pub(crate) fn method_params(group: &'static str) -> Vec<ParamSpec> {
             "Method",
             "How each output field is made from the source fields around its time.",
             group,
-            METHODS,
+            methods,
             "field_blend",
         ),
         choice(
