@@ -66,6 +66,7 @@ progressive material.
 - **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL; for YPbPr also the Pb/Pr peak, ±350 mV on N10 and different on Betacam and MII), and sync type (embedded, tri-level, sync on green, separate, separate H and V).
 - **Normalising** a channel: Y' and R'G'B' are (v − gate·black)/(white − black), where the blanking gate takes a setup pedestal with it; Pb and Pr are v / (2 × the Pb/Pr peak) (`Levels::volts_to_colour_difference`).
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
+- **Dropouts** are a map of spans (line, first sample, end) on the field, sorted and merged: what a deck's dropout detector would flag, for a TBC's dropout compensator. Modules that make a field from an input with the same lines carry it with the timing offsets (`AnalogField::copy_playback_from`; rescaled to another sample rate), the decoder moves it with its vertical sync, and the ADC drops it. It is carried through RF too, a simplification (a real flag needed its own cable).
 - **RF** is simulated as a complex baseband envelope (I and Q), in volts at a 75 Ω input, with the vision carrier at 0 Hz, on the composite signal's grid. The real carriers (VHF/UHF) are never sampled; a tuning offset moves the receiver's IF response along the envelope's spectrum. See "RF" below.
 
 ### `[RAW-DIGITAL]`
@@ -467,6 +468,38 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
 - **`signal.rf`** has an `interferer` input only with interference on (ports come from the instance). Wanted and
   interferer fields pair up in order; wanted fields left over at the end go out without one.
 
+### TBC (`mrvs_video::tbc`)
+`utility.tbc` is its module. Fields go in in order (the reference loop and the frame store are state); one field in
+gives one field out.
+- **Measurement:** each line with H sync is read by the decoder's slicer (`decode::sync::SyncSlicer`, shared): its
+  edge, less a clean edge's, plus the line's offset, so noise on the sync is measurement noise. A line whose sync is
+  less than half as deep as it should be has no reading. A full TBC on a QAM system refines it by the burst
+  (`decode::burst::fit_burst`): the real burst lags by fsc·τ less what the samples show, which gives the timing modulo
+  a subcarrier cycle; the sync reading picks the cycle. Lines without a reading take their neighbours' (linear between
+  readings).
+- **Correction** c: a line TBC's is the reading less a `TrackingLoop` over the readings (time constant 100 lines), a
+  full TBC's the reading itself, both clamped to the window. The output offset is τ − c.
+- **Velocity compensation off:** the change of correction to the next line, Δ, is left in the samples as a ramp
+  (`Interpolator::warp`: sample i reads i − Δ·i/spl), a hue shift of fsc·Δ·360° at the line's end. The representation
+  has no timing change within a line otherwise, so this is where velocity errors appear.
+- **Sync loss:** fewer than half the H-sync lines read. With the frame store (full TBC) the output is the stored field
+  at the same place in the colour sequence (the fewest fields after which the subcarrier phase, the parity and PAL's
+  V switch repeat: 4 on NTSC, 8 on PAL, PAL-M and PAL-N, 2 otherwise), re-indexed, with no offsets; or black with sync
+  and burst. Without it the field is corrected as far as its readings go.
+- **DOC:** each span plus 0.2 µs either side is copied from the output's line d back (d forward at the top), so a long
+  dropout recirculates. d and the chroma come from the cycles per line: the nearest d in {1, 2} (even on PAL) where
+  d·cycles is a whole or half number of cycles (within 0.01); half inverts the chroma (S-Video: C; composite: the
+  band fsc ± 1.3 MHz, by `Fir::bandpass`). NTSC is 1H inverted; PAL, PAL-M and PAL-N 2H inverted (PAL's 2H is 1.15°
+  off a half cycle, the 25 Hz offset, which each recirculation adds); SECAM 2H; component 1H; the hybrids 1H as is.
+- **Sync regeneration:** a clean raster's samples replace the input's on equalising and broad half-lines, and on
+  H-sync lines from 0H to 0.2 µs before the picture less the burst (SECAM: the sync plus 0.5 µs, keeping the porch's
+  rest frequency), and the front porch from 0.2 µs after the picture.
+- **Quantisation:** codes on SMPTE 244M's 525-line scale (sync tip 4, blanking 60, white 200) or EBU Tech 3280's
+  625-line one (1, 64, 211), ×4 at 10 bits, clamped to 1–254 (4–1019). Other forms keep the step and the sync tip's
+  code; Pb, Pr and C are centred on 128 (512).
+- **Refused:** RF, HD and separate H and V sync. `mrvs-video/tests/tbc.rs` holds the acceptance (under 5 ns r.m.s.
+  left of VHS-like errors in full mode) and a checksum.
+
 ### Converters (`mrvs_video::modules::{a2a, adc, dac}`, `mrvs_video::adc`)
 Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
 - **A2A** (`convert.a2a`) wires the engines together by the input's and output's forms:
@@ -644,6 +677,7 @@ emphasis, track model) for one of them.
 ## 6. References
 
 **Standards:** ITU-R BT.470 and BT.1700 (analog TV systems and composite), BT.1701 (radiated signals), BT.601, BT.709, SMPTE 170M (NTSC),
+SMPTE 244M and EBU Tech 3280 (4fsc composite digital, for the TBC's codes),
 IEC 60774 (VHS), IEC 60843 (8 mm), IEC 61834 (DV), SMPTE 314M (DV25/DV50), SMPTE 370M (DVCPRO HD), SMPTE 356M
 (D-10/IMX), SMPTE 367M (HDCAM/D-11), ISO/IEC 11172-2 (MPEG-1), ISO/IEC 13818-2 (MPEG-2), DVD-Video Book, VCD
 White Book, IEC 62107 (SVCD).

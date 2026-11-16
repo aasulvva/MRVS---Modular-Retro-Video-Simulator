@@ -196,7 +196,13 @@ Any video file FFmpeg can decode is a valid input.
   - RF is received first, with the receiver settings (as A2A).
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
 - **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
-- **TBC / Frame Sync** (`[ANALOG]` → `[ANALOG]`, *addition*): time-base correction (none, line TBC or full TBC with frame sync). Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting.
+- **TBC / Frame Sync** (`utility.tbc`, `[ANALOG]` → `[ANALOG]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
+  - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
+  - **What it can't fix:** a correction window (±1 line for a line TBC, ±16 for a full one, settable); errors beyond it stay. **Velocity compensation** (on by default): off, the timing change along each line stays as hue banding, as on decks that only corrected at the line's start.
+  - **Frame store** (full TBC): a field that has lost its sync is replaced by a stored one at the same place in the colour sequence (freeze), or by black.
+  - **Dropout compensation** (DOC): the dropouts the playback marked are filled from an earlier line (1H; 2H on PAL, PAL-M, PAL-N and SECAM so the colour matches, with the chroma inverted where the subcarrier is in antiphase), recirculating down a long dropout.
+  - **Output:** the reference's clean sync replaces the input's (the burst and the VBI stay); quantisation at 8 bits (the 1980s TBCs) or 10, on the 4fsc composite codes.
+  - **Presets:** in-deck line TBC (S-VHS), 1980s broadcast TBC, frame synchroniser (approximate values).
 
 ### 2.3 Camera modules → `[ANALOG]` or `[DIGITAL]`
 
