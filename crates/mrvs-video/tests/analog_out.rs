@@ -1,6 +1,6 @@
 //! `[DIGITAL]` → `[ANALOG]` component output, measured: DAC pixels at high and low bandwidth,
 //! 240p timing, pure-analog bandwidths, field order, levels and sync, aspect on the line, and the
-//! DAC's non-idealities.
+//! DAC's non-idealities, and B/W rendering (#64).
 
 use mrvs_core::Rational;
 use mrvs_core::signal::{
@@ -12,6 +12,7 @@ use mrvs_dsp::math::db;
 use mrvs_measure::Line;
 use mrvs_measure::measure::fit_tone;
 use mrvs_video::analog_out::{AnalogRenderer, AnalogSpec, Dac, Horizontal, Lowpass, Shape};
+use mrvs_video::colour::{Matrix, Monochrome};
 use mrvs_video::digital::Fit;
 use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9};
 use mrvs_video::raster::Raster;
@@ -494,6 +495,66 @@ fn dac_non_idealities() {
     let (big, small, none) = (energy(100), energy(200), energy(150));
     assert!(none < 1e-6, "{none}");
     assert!((big / small - 8.0).abs() < 0.1, "{big} / {small}");
+}
+
+/// B/W (#64): a red | blue picture comes out as luma only (YPbPr with Pb = Pr = 0, or RGB with
+/// R = G = B), at the level the B/W response gives each colour.
+#[test]
+fn black_and_white() {
+    let src = source(
+        720,
+        480,
+        Scan::Interlaced(FieldOrder::Bff),
+        Rational::new(30_000, 1001),
+        Rational::new(10, 11),
+    );
+    let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let m = Matrix::BT601;
+    let picture = frame(src, |p, x, _| {
+        m.to_ypbpr(if x < 360 { red } else { blue })[p] as f32
+    });
+    let ortho = Monochrome::spectral(Monochrome::ORTHOCHROMATIC).unwrap();
+    let pan = Monochrome::spectral(Monochrome::PANCHROMATIC).unwrap();
+    for form in [SignalForm::YPbPr, SignalForm::Rgb] {
+        for mono in [Monochrome::Luma, ortho, pan] {
+            let what = format!("{form:?} {mono:?}");
+            let spec = AnalogSpec {
+                monochrome: Some(mono),
+                ..AnalogSpec::new(format(LineStandard::Sd525, form, 4))
+            };
+            let fields = render(&spec, src, vec![picture.clone()]);
+            let field = &fields[0];
+            let raster = Raster::new(*field.format()).unwrap();
+            let w = raster.active_width_us();
+            let n = line_of(&raster, field, 240)
+                .or(line_of(&raster, field, 241))
+                .unwrap();
+            let mean = |ch, a: f64, b: f64| Line::from_field(field, ch, n).mean(a * w, b * w);
+            for (colour, (a, b)) in [(red, (0.15, 0.35)), (blue, (0.65, 0.85))] {
+                let want = mono.luma(colour, m);
+                let got = mean(0, a, b);
+                assert!((got - want).abs() < 0.005, "{what}: {got} vs {want}");
+                if form == SignalForm::Rgb {
+                    for ch in 1..3 {
+                        assert!((mean(ch, a, b) - got).abs() < 1e-6, "{what}: R ≠ G ≠ B");
+                    }
+                }
+            }
+            if form == SignalForm::YPbPr {
+                for f in &fields {
+                    for n in 0..f.line_count() {
+                        assert!(
+                            f.line(1, n).iter().chain(f.line(2, n)).all(|v| *v == 0.0),
+                            "{what}: colour on line {n}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Orthochromatic is blind to red and lighter on blue than luma.
+    assert_eq!(ortho.luma(red, m), 0.0);
+    assert!(ortho.luma(blue, m) > Monochrome::Luma.luma(blue, m));
 }
 
 #[test]

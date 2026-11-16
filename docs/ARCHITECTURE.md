@@ -63,8 +63,8 @@ progressive material.
 - **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
 - Sampling is **line-locked at N × 13.5 MHz** for SD (858 samples per line at 525/59.94, 864 at 625/50). HD uses N × 74.25 MHz (or 148.5 MHz for 1080p50/60, and /1.001 for the 59.94 family). N is chosen per module: 2× (27 MHz) is enough for composite and S-Video, 4× (54 MHz) or more for FM tape and disc channels.
 - **Line timing:** sample 0 of every line is **0H**, the 50% point of the sync's leading edge, which is also where the subcarrier phase is defined. Active video starts `zero_h_to_active` later. In the vertical interval, the equalising and broad pulses are positioned from line 1's 0H.
-- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500; the hybrids PAL-60 and NTSC-4.43 101441197/360000, NTSC-50 2520/11). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length. The origin, phase 0 of the +U reference at 0H of the stream's first line, is SMPTE 170M's colour field I (SC/H 0°) and EBU D 23's PAL field 1.
-- **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M, 0 for NTSC-J and PAL; for YPbPr also the Pb/Pr peak, ±350 mV on N10 and different on Betacam and MII), and sync type (embedded, tri-level, sync on green, separate, separate H and V).
+- The colour subcarrier is generated from a **continuous analytic phase**, so it is not tied to the sample grid. The phase at any sample is computed **exactly in integers** from the absolute line number and the subcarrier's cycles per line as a fraction (NTSC 455/2, PAL 709379/2500, PAL-M 909/4, PAL-N 573129/2500; the hybrids PAL-60 and NTSC-4.43 101441197/360000, NTSC-50 2520/11; B/W 525 and B/W 625 have none: `ColorSystem::subcarrier` and `fsc` are `None`, as `burst` is for them and SECAM). This keeps the NTSC 4-field and PAL 8-field sequences and the PAL 25 Hz offset exact over any stream length. The origin, phase 0 of the +U reference at 0H of the stream's first line, is SMPTE 170M's colour field I (SC/H 0°) and EBU D 23's PAL field 1.
+- **Metadata:** line standard, colour system, signal form, sample rate, field index (for the subcarrier phase), levels (7.5 IRE setup for NTSC-M and B/W 525, 0 for NTSC-J, PAL and B/W 625; for YPbPr also the Pb/Pr peak, ±350 mV on N10 and different on Betacam and MII), and sync type (embedded, tri-level, sync on green, separate, separate H and V).
 - **Normalising** a channel: Y' and R'G'B' are (v − gate·black)/(white − black), where the blanking gate takes a setup pedestal with it; Pb and Pr are v / (2 × the Pb/Pr peak) (`Levels::volts_to_colour_difference`).
 - **Timebase errors** are per-line fractional delays, applied by windowed-sinc resampling.
 - **Dropouts** are a map of spans (line, first sample, end) on the field, sorted and merged: what a deck's dropout detector would flag, for a TBC's dropout compensator. Modules that make a field from an input with the same lines carry it with the timing offsets (`AnalogField::copy_playback_from`; rescaled to another sample rate), the decoder moves it with its vertical sync, and the ADC drops it. It is carried through RF too, a simplification (a real flag needed its own cable).
@@ -210,6 +210,10 @@ colour field sequences hold. A2A and the DAC reuse it.
   output.
 - **Hybrid systems:** PAL-60, NTSC-4.43 and NTSC-50 have no standard. Each takes its raster's burst start, its
   encoding's burst length and level, and its encoder's levels (PAL-60 PAL's, the NTSC hybrids NTSC-M's).
+- **B/W** (`ColorSystem::Mono525`/`Mono625`): `Mode::Encode` with no chroma filters, so only luma, setup and sync are
+  written; `Raster::write_burst` has no burst to write, and S-Video's C stays at 0 V. The luma notch and the
+  chroma-band sample-rate check are skipped. On a B/W link, composite has no chroma band to split, so the chroma
+  errors are skipped. The pattern generator (`generate`) makes B/W the same way.
 
 #### SECAM (`composite::secam`)
 SECAM goes through the same `Encoder` (`Mode::Secam`), line by line in parallel, from the same picture reading as QAM
@@ -245,6 +249,9 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
 - **Chroma at baseband** (`composite::baseband`, shared with the link errors): each line's chroma band (a band-pass
   around fsc, reaching 0.5 MHz past the decoder's chroma bandwidth) and its Hilbert transform give U and V against the
   exact subcarrier, with no low-pass. With C = U·sin φ + s·V·cos φ: U = C·sin φ − H{C}·cos φ, s·V = C·cos φ + H{C}·sin φ.
+- **B/W** (`Inner::Mono`): the sync separator and the porch clamp only. Luma is the whole signal (Y on S-Video), with
+  the setup taken off, and Pb and Pr are zero; there is no separator, burst lock or latency. `YcSplitter` on B/W
+  copies the signal to Y and leaves C silent.
 - **Y/C separation** (`separate`): every separator is a weighted sum of lines' baseband chroma, and luma is the input
   minus that chroma put back on the subcarrier. On NTSC this is exactly the classic modulated comb.
   - **Notch:** luma through a 2 MHz notch at fsc, chroma the band-pass alone.
@@ -364,6 +371,11 @@ the DAC use it, with the same settings (`modules::analog`).
   aliasing. The picture is centred on the nominal picture's centre, plus an offset. Non-idealities happen in the
   digital domain: codes are quantised to `bits` over black…white, a reference error scales every level, and a glitch
   impulse (the filter's impulse response, scaled by the bits toggled) is added at each code change.
+- **B/W** (`AnalogSpec::monochrome`, `colour::Monochrome`): each picture-raster frame is made B/W before rendering.
+  `Luma` keeps Y′ and zeroes Cb/Cr (R = G = B = Y′ on RGB). `Spectral` weights take the R′G′B′ through the inverse
+  BT.709 OETF (`colour::inverse_oetf`), weight the linear light (normalised to sum to 1, so greys stay), and apply
+  the OETF again (`colour::oetf`). Presets: orthochromatic (0, 0.5, 0.5) and panchromatic (0.30, 0.45, 0.25),
+  approximate.
 - Then each line is gated by the blanking (sin² edges), scaled to 700 mV (Y, R, G, B) or ±350 mV (Pb, Pr), and gets
   its sync. Lines are rendered in parallel with `rayon`; a checksum test in `mrvs-video/tests/analog_out.rs` locks
   the output.
@@ -414,7 +426,7 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
   | Sync / blanking / peak white (%) | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 75 / 12.5 | 100 / 76 / 20 | 100 / 75 / 12.5 | 5 / 30 / 100 |
 
   The sound ratios are the weaker end of each range (I's 20/1 is the UK's since NICAM); L's 5% sync is the residual
-  carrier of note 8. `auto`: M on 525 lines, N for PAL-N, D/K for SECAM, G for PAL and the 625-line hybrids.
+  carrier of note 8. `auto`: M on 525 lines, N for PAL-N, D/K for SECAM, G for PAL, the 625-line hybrids and B/W 625.
 - **Modulator:** the levels map to carrier amplitude along two straight lines, sync tip to blanking and blanking to
   peak white (one line on M and I), cut off at zero carrier. The double-sideband envelope goes through the
   transmitter's sideband filter, flat from the vestige to the main sideband with raised-cosine edges (to nothing
@@ -491,7 +503,7 @@ gives one field out.
   dropout recirculates. d and the chroma come from the cycles per line: the nearest d in {1, 2} (even on PAL) where
   d·cycles is a whole or half number of cycles (within 0.01); half inverts the chroma (S-Video: C; composite: the
   band fsc ± 1.3 MHz, by `Fir::bandpass`). NTSC is 1H inverted; PAL, PAL-M and PAL-N 2H inverted (PAL's 2H is 1.15°
-  off a half cycle, the 25 Hz offset, which each recirculation adds); SECAM 2H; component 1H; the hybrids 1H as is.
+  off a half cycle, the 25 Hz offset, which each recirculation adds); SECAM 2H; component and B/W 1H; the hybrids 1H as is.
 - **Sync regeneration:** a clean raster's samples replace the input's on equalising and broad half-lines, and on
   H-sync lines from 0H to 0.2 µs before the picture less the burst (SECAM: the sync plus 0.5 µs, keeping the porch's
   rest frequency), and the front porch from 0.2 µs after the picture.

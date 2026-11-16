@@ -18,6 +18,10 @@
 //!
 //! SECAM has its own path (`decode/secam.rs`): an FM decoder with line identification and a 1H delay
 //! line, and a luma trap in place of the separator.
+//!
+//! B/W (`ColorSystem::Mono525`/`Mono625`) has sync separation and the porch clamp only: luma is
+//! the whole signal (Y on S-Video), as on a B/W monitor or a colour set that switches its trap
+//! out, and Pb/Pr are zero.
 
 pub(crate) mod burst;
 mod secam;
@@ -173,11 +177,14 @@ fn check_input(
         return refuse("an encoded signal needs a colour system");
     };
     let raster = Raster::new(*input)?;
+    if system.is_monochrome() {
+        return Ok((raster, system));
+    }
     let fs = raster.fs_mhz();
     let top = if system == ColorSystem::Secam {
         secam::BAND_MHZ.1 + 0.3
     } else {
-        system.fsc().to_f64() / 1e6 + band_half_mhz + 0.3
+        system.fsc().expect("a colour system").to_f64() / 1e6 + band_half_mhz + 0.3
     };
     if top > fs / 4.0 {
         return refuse(format!(
@@ -201,6 +208,18 @@ enum Inner {
         state: Box<State>,
     },
     Secam(Box<SecamDecoder>),
+    Mono(Box<MonoDecoder>),
+}
+
+/// A B/W decoder: sync separation and the porch clamp, luma only.
+struct MonoDecoder {
+    output: AnalogFormat,
+    in_raster: Raster,
+    out_raster: Raster,
+    sync: SyncSeparator,
+    pedestal_v: f64,
+    span_v: f64,
+    porch: std::ops::Range<usize>,
 }
 
 /// What a SECAM input's separation resolves to: the trap (a notch).
@@ -286,6 +305,24 @@ impl Decoder {
         let span_v = levels.white_v - pedestal_v;
         let (a, b) = sync::porch_window(&raster);
         let porch = (libm::ceil(a * fs) as usize)..(libm::floor(b * fs) as usize);
+        if system.is_monochrome() {
+            return Ok(Decoder {
+                input,
+                inner: Inner::Mono(Box::new(MonoDecoder {
+                    output,
+                    out_raster: Raster::new(output)?,
+                    sync: SyncSeparator::new(
+                        raster.clone(),
+                        spec.h_pll_lines,
+                        spec.v_integrator_us,
+                    ),
+                    pedestal_v,
+                    span_v,
+                    porch,
+                    in_raster: raster,
+                })),
+            });
+        }
         let motion_v = spec.motion_threshold_percent / 100.0 * (levels.white_v - levels.black_v);
         let separator = Separator::new(
             raster.clone(),
@@ -330,6 +367,7 @@ impl Decoder {
         match &self.inner {
             Inner::Qam { state, .. } => state.output,
             Inner::Secam(d) => d.format(),
+            Inner::Mono(d) => d.output,
         }
     }
 
@@ -337,7 +375,7 @@ impl Decoder {
     pub fn resolved(&self) -> Resolved {
         match &self.inner {
             Inner::Qam { separator, .. } => separator.resolved(),
-            Inner::Secam(_) => NOTCH,
+            Inner::Secam(_) | Inner::Mono(_) => NOTCH,
         }
     }
 
@@ -345,7 +383,7 @@ impl Decoder {
     pub fn latency(&self) -> usize {
         match &self.inner {
             Inner::Qam { separator, .. } => separator.latency(),
-            Inner::Secam(_) => 0,
+            Inner::Secam(_) | Inner::Mono(_) => 0,
         }
     }
 
@@ -363,6 +401,7 @@ impl Decoder {
                 out
             }
             Inner::Secam(d) => vec![d.decode(&field)],
+            Inner::Mono(d) => vec![d.decode(&field)],
         }
     }
 
@@ -374,8 +413,41 @@ impl Decoder {
                 separator.finish(|f, lines| out.push(state.decode(f, lines)));
                 out
             }
-            Inner::Secam(_) => Vec::new(),
+            Inner::Secam(_) | Inner::Mono(_) => Vec::new(),
         }
+    }
+}
+
+impl MonoDecoder {
+    fn decode(&mut self, field: &AnalogField) -> AnalogField {
+        let sync = self.sync.process(field);
+        let spl = field.samples_per_line() as usize;
+        let fim = field.field_in_frame();
+        let scale = (self.output.levels.white_v - self.output.levels.black_v) / self.span_v;
+        let porch = self.porch.start.min(spl)..self.porch.end.min(spl);
+        let decoded: Vec<Option<[Vec<f32>; 3]>> = (0..field.line_count())
+            .into_par_iter()
+            .map(|n| {
+                let line = self.in_raster.frame_line(fim, n);
+                let active = self.out_raster.active(line)?;
+                let x = field.line(0, n);
+                let clamp = if porch.is_empty() {
+                    0.0
+                } else {
+                    x[porch.clone()].iter().map(|v| f64::from(*v)).sum::<f64>() / porch.len() as f64
+                };
+                let mut y = vec![0.0f32; spl];
+                for i in self.out_raster.gate_samples(&active) {
+                    let i = i as usize;
+                    let g = self
+                        .out_raster
+                        .gate(&active, self.out_raster.time_us(i as u32));
+                    y[i] = (g * (f64::from(x[i]) - clamp - self.pedestal_v) * scale) as f32;
+                }
+                Some([y, vec![0.0f32; spl], vec![0.0f32; spl]])
+            })
+            .collect();
+        assemble(&self.out_raster, self.output, field, &decoded, &sync)
     }
 }
 
@@ -511,6 +583,8 @@ enum SplitKind {
     Qam(Box<Separator>),
     /// SECAM: a band split around the FM subcarrier.
     Secam(Fir),
+    /// B/W: all of it is Y, and C is silent.
+    Mono,
 }
 
 impl YcSplitter {
@@ -530,7 +604,9 @@ impl YcSplitter {
         let levels = input.levels;
         let motion_v = DecoderSpec::default().motion_threshold_percent / 100.0
             * (levels.white_v - levels.black_v);
-        let kind = if system == ColorSystem::Secam {
+        let kind = if system.is_monochrome() {
+            SplitKind::Mono
+        } else if system == ColorSystem::Secam {
             SplitKind::Secam(secam::band(raster.fs_mhz() * 1e6))
         } else {
             SplitKind::Qam(Box::new(Separator::new(
@@ -559,14 +635,14 @@ impl YcSplitter {
     pub fn resolved(&self) -> Resolved {
         match &self.kind {
             SplitKind::Qam(separator) => separator.resolved(),
-            SplitKind::Secam(_) => NOTCH,
+            SplitKind::Secam(_) | SplitKind::Mono => NOTCH,
         }
     }
 
     pub fn latency(&self) -> usize {
         match &self.kind {
             SplitKind::Qam(separator) => separator.latency(),
-            SplitKind::Secam(_) => 0,
+            SplitKind::Secam(_) | SplitKind::Mono => 0,
         }
     }
 
@@ -591,6 +667,15 @@ impl YcSplitter {
                 out
             }
             SplitKind::Secam(band) => vec![secam::split(raster, band, *output, &field)],
+            SplitKind::Mono => {
+                let mut out = AnalogField::new(*output, field.field_index())
+                    .expect("the output format is valid");
+                for n in 0..field.line_count() {
+                    out.line_mut(0, n).copy_from_slice(field.line(0, n));
+                }
+                out.copy_playback_from(&field);
+                vec![out]
+            }
         }
     }
 
@@ -616,7 +701,7 @@ impl YcSplitter {
 fn separator_band(field: &AnalogField, raster: &Raster) -> Vec<Option<Vec<f32>>> {
     let system = field.format().color_system.expect("encoded");
     let fs = raster.fs_mhz() * 1e6;
-    let fsc = system.fsc().to_f64();
+    let fsc = system.fsc().expect("a colour system").to_f64();
     let half = (1.3 + BAND_MARGIN_MHZ) * 1e6;
     let band = Fir::bandpass(fs, fsc - half, fsc + half, 0.6e6, 50.0);
     let fim = field.field_in_frame();

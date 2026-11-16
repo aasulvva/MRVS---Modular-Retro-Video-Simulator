@@ -49,6 +49,70 @@ impl Matrix {
     }
 }
 
+/// The BT.709 (and BT.601) opto-electronic transfer function: scene light (0–1) to signal
+/// (0–1). Odd about 0, so out-of-range values pass through.
+pub fn oetf(l: f64) -> f64 {
+    let a = l.abs();
+    let v = if a < 0.018 {
+        4.5 * a
+    } else {
+        1.099 * libm::pow(a, 0.45) - 0.099
+    };
+    v.copysign(l)
+}
+
+/// The inverse of [`oetf`]: signal back to scene light.
+pub fn inverse_oetf(v: f64) -> f64 {
+    let a = v.abs();
+    let l = if a < 0.081 {
+        a / 4.5
+    } else {
+        libm::pow((a + 0.099) / 1.099, 1.0 / 0.45)
+    };
+    l.copysign(v)
+}
+
+/// How a black-and-white picture is made from a colour one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Monochrome {
+    /// Y' from R'G'B' with the raster's luma coefficients: a colour signal with its chroma taken
+    /// away.
+    Luma,
+    /// A spectral response: weights on the scene's linear-light R, G and B (summing to 1), as a
+    /// pickup tube or a film emulsion saw it, then gamma-corrected again.
+    Spectral([f64; 3]),
+}
+
+impl Monochrome {
+    /// Orthochromatic: blind to red, as early tubes and film were (approximate).
+    pub const ORTHOCHROMATIC: [f64; 3] = [0.0, 0.5, 0.5];
+    /// Panchromatic: all colours, with more blue and less green than the eye (approximate).
+    pub const PANCHROMATIC: [f64; 3] = [0.30, 0.45, 0.25];
+
+    /// A spectral response from weights on R, G and B, scaled to sum to 1 so white stays white.
+    pub fn spectral(weights: [f64; 3]) -> Result<Monochrome, String> {
+        let sum: f64 = weights.iter().sum();
+        if weights.iter().any(|w| !w.is_finite() || *w < 0.0) || sum <= 0.0 {
+            return Err(format!(
+                "B/W weights must be zero or more, and not all zero (got {weights:?})"
+            ));
+        }
+        Ok(Monochrome::Spectral(weights.map(|w| w / sum)))
+    }
+
+    /// The B/W signal (0 black, 1 white) of R'G'B' `rgb`, with luma coefficients `matrix`.
+    pub fn luma(self, rgb: [f64; 3], matrix: Matrix) -> f64 {
+        match self {
+            Monochrome::Luma => matrix.to_ypbpr(rgb)[0],
+            Monochrome::Spectral(w) => oetf(
+                w[0] * inverse_oetf(rgb[0])
+                    + w[1] * inverse_oetf(rgb[1])
+                    + w[2] * inverse_oetf(rgb[2]),
+            ),
+        }
+    }
+}
+
 /// U = 0.492111 (B' − Y') (SMPTE 170M; BT.470 rounds it to 0.493).
 pub const U_SCALE: f64 = 0.492_111;
 /// V = 0.877283 (R' − Y').
@@ -139,5 +203,51 @@ mod tests {
         let [y, pb, pr] = Matrix::BT601.to_ypbpr(rgb);
         let (u, v) = pbpr_to_uv(pb, pr);
         assert!(close(y, 0.0, 1e-12) && close(libm::atan2(v, u).to_degrees(), -57.0, 1e-9));
+    }
+
+    #[test]
+    fn oetf_round_trip() {
+        for l in [-0.2, 0.0, 0.01, 0.018, 0.1, 0.5, 1.0, 1.1] {
+            assert!(close(inverse_oetf(oetf(l)), l, 1e-12), "{l}");
+        }
+        assert!(close(oetf(1.0), 1.0, 1e-12));
+        // The two pieces meet (to the standard's rounding).
+        assert!(close(
+            4.5 * 0.018,
+            1.099 * libm::pow(0.018, 0.45) - 0.099,
+            1e-3
+        ));
+    }
+
+    #[test]
+    fn monochrome() {
+        let m = Matrix::BT601;
+        let red = [1.0, 0.0, 0.0];
+        let blue = [0.0, 0.0, 1.0];
+        // Luma is Y' itself.
+        assert!(close(Monochrome::Luma.luma(red, m), 0.299, 1e-12));
+        let ortho = Monochrome::spectral(Monochrome::ORTHOCHROMATIC).unwrap();
+        let pan = Monochrome::spectral(Monochrome::PANCHROMATIC).unwrap();
+        for mono in [Monochrome::Luma, ortho, pan] {
+            assert!(
+                close(mono.luma([1.0; 3], m), 1.0, 1e-12),
+                "white stays white"
+            );
+            assert!(
+                close(mono.luma([0.0; 3], m), 0.0, 1e-12),
+                "black stays black"
+            );
+            assert!(close(mono.luma([0.4; 3], m), 0.4, 1e-12), "greys stay");
+        }
+        // Orthochromatic: red goes black, blue is lighter than on luma.
+        assert_eq!(ortho.luma(red, m), 0.0);
+        assert!(ortho.luma(blue, m) > Monochrome::Luma.luma(blue, m));
+        // Weights are normalised; negative or all-zero ones are refused.
+        assert_eq!(
+            Monochrome::spectral([2.0, 1.0, 1.0]),
+            Ok(Monochrome::Spectral([0.5, 0.25, 0.25]))
+        );
+        assert!(Monochrome::spectral([0.0; 3]).is_err());
+        assert!(Monochrome::spectral([1.0, -0.1, 0.0]).is_err());
     }
 }

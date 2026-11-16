@@ -9,6 +9,9 @@
 //! PAL-60, NTSC-4.43 and NTSC-50 are not standards: they are the hybrids multi-standard VCRs,
 //! DVD players and game consoles produced, built from their parent systems' parts. They have no
 //! defined SC/H or short colour-field sequence.
+//!
+//! B/W 525 and B/W 625 are monochrome: the line standard's sync and levels with no subcarrier and
+//! no burst (RS-170 on 525 lines, with its 7.5 IRE setup; CCIR's 0.7/0.3 V on 625).
 
 use super::line::LineStandard;
 use crate::Rational;
@@ -39,6 +42,10 @@ pub enum ColorSystem {
     Ntsc443,
     /// NTSC-50: NTSC colour at 3.58 MHz on 625/50. Rare and non-standard.
     Ntsc50,
+    /// Monochrome on 525/59.94 (RS-170: 7.5 IRE setup, no subcarrier, no burst).
+    Mono525,
+    /// Monochrome on 625/50 (CCIR: no setup, no subcarrier, no burst).
+    Mono625,
 }
 
 /// How a colour system carries chroma.
@@ -80,10 +87,13 @@ impl ColorSystem {
             | ColorSystem::NtscJ
             | ColorSystem::PalM
             | ColorSystem::Pal60
-            | ColorSystem::Ntsc443 => LineStandard::Sd525,
-            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam | ColorSystem::Ntsc50 => {
-                LineStandard::Sd625
-            }
+            | ColorSystem::Ntsc443
+            | ColorSystem::Mono525 => LineStandard::Sd525,
+            ColorSystem::Pal
+            | ColorSystem::PalN
+            | ColorSystem::Secam
+            | ColorSystem::Ntsc50
+            | ColorSystem::Mono625 => LineStandard::Sd625,
         }
     }
 
@@ -106,8 +116,17 @@ impl ColorSystem {
     pub const fn has_setup(self) -> bool {
         matches!(
             self,
-            ColorSystem::NtscM | ColorSystem::PalM | ColorSystem::Ntsc443 | ColorSystem::Ntsc50
+            ColorSystem::NtscM
+                | ColorSystem::PalM
+                | ColorSystem::Ntsc443
+                | ColorSystem::Ntsc50
+                | ColorSystem::Mono525
         )
+    }
+
+    /// Whether this is a monochrome (B/W) system: no subcarrier, no burst, no chroma.
+    pub const fn is_monochrome(self) -> bool {
+        matches!(self, ColorSystem::Mono525 | ColorSystem::Mono625)
     }
 
     /// Whether chroma is PAL-encoded (V switched on alternate lines, swinging burst).
@@ -126,7 +145,8 @@ impl ColorSystem {
         )
     }
 
-    pub const fn subcarrier(self) -> Subcarrier {
+    /// How chroma is carried (`None` for the monochrome systems).
+    pub const fn subcarrier(self) -> Option<Subcarrier> {
         let cycles_per_line = match self {
             // 455/2 = 227.5
             ColorSystem::NtscM | ColorSystem::NtscJ => (455, 2),
@@ -142,53 +162,57 @@ impl ColorSystem {
             ColorSystem::Ntsc50 => (2520, 11),
             // 272 fH = 4.250 MHz, 282 fH = 4.40625 MHz
             ColorSystem::Secam => {
-                return Subcarrier::SecamFm {
+                return Some(Subcarrier::SecamFm {
                     db_hz: 4_250_000,
                     dr_hz: 4_406_250,
-                };
+                });
             }
+            ColorSystem::Mono525 | ColorSystem::Mono625 => return None,
         };
-        Subcarrier::Qam { cycles_per_line }
+        Some(Subcarrier::Qam { cycles_per_line })
     }
 
-    /// Subcarrier frequency in Hz (for SECAM, the D'B rest frequency).
-    pub const fn fsc(self) -> Rational {
+    /// Subcarrier frequency in Hz (for SECAM, the D'B rest frequency; `None` for monochrome).
+    pub const fn fsc(self) -> Option<Rational> {
         match self.subcarrier() {
-            Subcarrier::Qam {
+            Some(Subcarrier::Qam {
                 cycles_per_line: (n, d),
-            } => Rational::new(n as i64, d as i64).mul(self.line_standard().line_frequency()),
-            Subcarrier::SecamFm { db_hz, .. } => Rational::integer(db_hz as i64),
+            }) => {
+                Some(Rational::new(n as i64, d as i64).mul(self.line_standard().line_frequency()))
+            }
+            Some(Subcarrier::SecamFm { db_hz, .. }) => Some(Rational::integer(db_hz as i64)),
+            None => None,
         }
     }
 
-    /// Subcarrier cycles per line as a float (`None` for SECAM).
+    /// Subcarrier cycles per line as a float (`None` for SECAM and monochrome).
     pub fn cycles_per_line(self) -> Option<f64> {
         match self.subcarrier() {
-            Subcarrier::Qam {
+            Some(Subcarrier::Qam {
                 cycles_per_line: (n, d),
-            } => Some(n as f64 / d as f64),
-            Subcarrier::SecamFm { .. } => None,
+            }) => Some(n as f64 / d as f64),
+            _ => None,
         }
     }
 
     /// Subcarrier phase, in cycles in [0, 1), at the start (0H) of a line counted from the
     /// start of the stream. Computed in integers, so it is exact for any stream length.
-    /// `None` for SECAM.
+    /// `None` for SECAM and monochrome.
     pub fn subcarrier_phase(self, absolute_line: u64) -> Option<f64> {
         self.subcarrier_phase_at(absolute_line, 0, 1)
     }
 
     /// Subcarrier phase, in cycles in [0, 1), at `sample` within a line of a line-locked signal
-    /// with `samples_per_line` samples. Exact. `None` for SECAM.
+    /// with `samples_per_line` samples. Exact. `None` for SECAM and monochrome.
     pub fn subcarrier_phase_at(
         self,
         absolute_line: u64,
         sample: u32,
         samples_per_line: u32,
     ) -> Option<f64> {
-        let Subcarrier::Qam {
+        let Some(Subcarrier::Qam {
             cycles_per_line: (n, d),
-        } = self.subcarrier()
+        }) = self.subcarrier()
         else {
             return None;
         };
@@ -200,7 +224,8 @@ impl ColorSystem {
         Some(rem as f64 / den as f64)
     }
 
-    /// Colour burst for this system (`None` for SECAM, which has no QAM burst).
+    /// Colour burst for this system (`None` for SECAM, which has no QAM burst, and for
+    /// monochrome).
     pub const fn burst(self) -> Option<BurstSpec> {
         match self {
             // SMPTE 170M: 19 cycles after 0H (5.3 µs), 9 cycles, 40 IRE p-p, 180°.
@@ -262,7 +287,7 @@ impl ColorSystem {
                 amplitude_pp_v: 40.0 / 140.0,
                 phase: BurstPhase::Fixed(180.0),
             }),
-            ColorSystem::Secam => None,
+            ColorSystem::Secam | ColorSystem::Mono525 | ColorSystem::Mono625 => None,
         }
     }
 }
@@ -273,19 +298,19 @@ mod tests {
 
     #[test]
     fn subcarrier_frequencies() {
-        let f = |s: ColorSystem| s.fsc().to_f64();
+        let f = |s: ColorSystem| s.fsc().unwrap().to_f64();
         assert!((f(ColorSystem::NtscM) - 3_579_545.454_5).abs() < 1e-3);
-        assert_eq!(ColorSystem::Pal.fsc(), Rational::new(17_734_475, 4)); // 4 433 618.75 exactly
-        assert_eq!(ColorSystem::PalN.fsc(), Rational::new(14_328_225, 4)); // 3 582 056.25 exactly
+        assert_eq!(ColorSystem::Pal.fsc(), Some(Rational::new(17_734_475, 4))); // 4 433 618.75 exactly
+        assert_eq!(ColorSystem::PalN.fsc(), Some(Rational::new(14_328_225, 4))); // 3 582 056.25 exactly
         // PAL-M: 227.25 × fH(525) = 3 575 611.89 Hz. (The often-quoted 3 575 611.49 Hz comes
         // from a slightly different Brazilian line-frequency definition.)
         assert!((f(ColorSystem::PalM) - 3_575_611.888).abs() < 1e-2);
         assert_eq!(
             ColorSystem::Secam.subcarrier(),
-            Subcarrier::SecamFm {
+            Some(Subcarrier::SecamFm {
                 db_hz: 4_250_000,
                 dr_hz: 4_406_250
-            }
+            })
         );
     }
 
@@ -326,7 +351,7 @@ mod tests {
         ] {
             let b = s.burst().unwrap();
             assert!(
-                b.start_us + b.cycles / (s.fsc().to_f64() / 1e6) < 8.2,
+                b.start_us + b.cycles / (s.fsc().unwrap().to_f64() / 1e6) < 8.2,
                 "{s:?}"
             );
         }
@@ -380,5 +405,25 @@ mod tests {
         assert!(ColorSystem::PalM.has_setup());
         assert!(!ColorSystem::NtscJ.has_setup());
         assert!(ColorSystem::Secam.burst().is_none());
+    }
+
+    #[test]
+    fn monochrome() {
+        for (s, standard) in [
+            (ColorSystem::Mono525, LineStandard::Sd525),
+            (ColorSystem::Mono625, LineStandard::Sd625),
+        ] {
+            assert!(s.is_monochrome() && !s.is_pal() && !s.is_hybrid());
+            assert_eq!(s.line_standard(), standard);
+            assert_eq!(s.subcarrier(), None);
+            assert_eq!(s.fsc(), None);
+            assert_eq!(s.cycles_per_line(), None);
+            assert_eq!(s.subcarrier_phase(100), None);
+            assert!(s.burst().is_none());
+        }
+        assert!(ColorSystem::Mono525.supports(LineStandard::P240_DEFAULT));
+        assert!(ColorSystem::Mono625.supports(LineStandard::P288_DEFAULT));
+        assert!(ColorSystem::Mono525.has_setup() && !ColorSystem::Mono625.has_setup());
+        assert!(!ColorSystem::Secam.is_monochrome());
     }
 }

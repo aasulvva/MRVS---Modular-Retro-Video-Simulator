@@ -485,7 +485,7 @@ impl Raster {
             return 0.0;
         };
         let start = spec.start_us;
-        let end = start + spec.cycles / (system.fsc().to_f64() / 1e6);
+        let end = start + spec.cycles / (system.fsc().expect("a burst").to_f64() / 1e6);
         bar(t_us, start, end, self.burst_rise_us)
     }
 
@@ -496,7 +496,7 @@ impl Raster {
         };
         let system = self.format.color_system.expect("checked above");
         let e = step_extent(self.burst_rise_us);
-        let end = spec.start_us + spec.cycles / (system.fsc().to_f64() / 1e6);
+        let end = spec.start_us + spec.cycles / (system.fsc().expect("a burst").to_f64() / 1e6);
         let a = libm::floor((spec.start_us - e) * self.fs_mhz).max(0.0) as u32;
         let b = (libm::ceil((end + e) * self.fs_mhz) as u32 + 1).min(self.samples_per_line);
         a..b

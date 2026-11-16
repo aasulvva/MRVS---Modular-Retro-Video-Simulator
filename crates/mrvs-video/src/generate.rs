@@ -371,6 +371,8 @@ pub fn render_field(
     let levels = format.levels;
     let span = levels.white_v - levels.black_v;
     let system = format.color_system;
+    // B/W: luma and sync only.
+    let mono = system.is_some_and(ColorSystem::is_monochrome);
     let mut field = AnalogField::new(*format, field_index)?;
     let spl = raster.samples_per_line();
     let fim = field.field_in_frame();
@@ -421,7 +423,11 @@ pub fn render_field(
                             u += f64::from(buf.sc_u[k]);
                             v += f64::from(buf.sc_v[k]);
                         }
-                        let chroma = span * modulate(u, v, phase(i), switch);
+                        let chroma = if mono {
+                            0.0
+                        } else {
+                            span * modulate(u, v, phase(i), switch)
+                        };
                         let luma = levels.black_v + span * y;
                         if format.form == SignalForm::Composite {
                             put(0, luma + chroma);

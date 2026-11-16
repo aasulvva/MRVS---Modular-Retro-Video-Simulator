@@ -195,6 +195,8 @@ fn every_example_renders() {
         let (input, out, codec, want) = match name.as_str() {
             "archive-prores" => (Some(s422), dir.join("archive.mov"), "prores", FRAMES),
             "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
+            // 480i B/W composite, digitised: 29.97 fps.
+            "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
             // 2 s of 576i converted to 29.97i.
@@ -207,8 +209,13 @@ fn every_example_renders() {
             args.extend(["-i", s(input)]);
         }
         let stdout = ok(&args);
-        // The count is the source's units: the standards converter makes more than it gets.
-        let units = if name == "pal-to-ntsc-x264" { 50 } else { want };
+        // The count is the source's units: the standards converter makes more than it gets,
+        // and the analog source counts fields.
+        let units = match name.as_str() {
+            "pal-to-ntsc-x264" => 50,
+            "bw-composite-x264" => 2 * want,
+            _ => want,
+        };
         let rendered = format!("Rendered {units} frames to ");
         assert!(stdout.starts_with(&rendered), "{stdout}");
         let (video, n, audio) = probe(&out);
@@ -218,7 +225,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
 }
 
 #[test]
@@ -232,6 +239,7 @@ fn examples_are_saved_canonically() {
     for name in [
         "archive-prores",
         "bars-x264",
+        "bw-composite-x264",
         "lossless-x264",
         "ntsc-480i-x264",
         "pal-to-ntsc-x264",

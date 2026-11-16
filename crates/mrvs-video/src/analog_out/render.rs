@@ -26,6 +26,7 @@ use mrvs_dsp::fir::{Fir, FirScratch};
 use rayon::prelude::*;
 
 use super::filter::{Lowpass, Shape};
+use crate::colour::{Matrix, Monochrome};
 use crate::digital::aspect::{ASPECT_4_3, ASPECT_16_9, Rect};
 use crate::digital::{Converter, Fit, ParConvention, RateMode, Scaling, Spec};
 use crate::raster::Raster;
@@ -76,6 +77,9 @@ pub struct AnalogSpec {
     pub scaling: Scaling,
     pub rate: RateMode,
     pub anti_flicker: f64,
+    /// Renders the picture in B/W (`None`: colour). The signal stays component: YPbPr with
+    /// Pb = Pr = 0, or RGB with R = G = B.
+    pub monochrome: Option<Monochrome>,
 }
 
 impl AnalogSpec {
@@ -98,6 +102,7 @@ impl AnalogSpec {
             scaling: Scaling::Bicubic,
             rate: RateMode::DropDup,
             anti_flicker: 0.5,
+            monochrome: None,
         }
     }
 }
@@ -165,8 +170,42 @@ pub struct AnalogRenderer {
     /// Active row of picture row 0.
     row_offset: u32,
     fs_mhz: f64,
+    monochrome: Option<Monochrome>,
     fields: VecDeque<AnalogField>,
     next_field: u64,
+}
+
+/// Turns a picture-raster frame (Y'CbCr or R'G'B', 4:4:4) into B/W in place: Y' from `mono`,
+/// with Cb = Cr = 0, or R = G = B.
+fn to_monochrome(frame: &mut Frame, mono: Monochrome, matrix: Matrix) {
+    let rgb_frame = frame.format().color_model == ColorModel::Rgb;
+    if !rgb_frame && mono == Monochrome::Luma {
+        // Y' is already the luma: only the colour goes.
+        for p in 1..3 {
+            frame.plane_mut(p).data_mut().fill(0.0);
+        }
+        return;
+    }
+    let [a, b, c] = frame.planes_mut();
+    for ((x, y), z) in a
+        .data_mut()
+        .iter_mut()
+        .zip(b.data_mut().iter_mut())
+        .zip(c.data_mut().iter_mut())
+    {
+        let (p, q, r) = (f64::from(*x), f64::from(*y), f64::from(*z));
+        let rgb = if rgb_frame {
+            [p, q, r]
+        } else {
+            matrix.to_rgb([p, q, r])
+        };
+        let l = mono.luma(rgb, matrix) as f32;
+        if rgb_frame {
+            (*x, *y, *z) = (l, l, l);
+        } else {
+            (*x, *y, *z) = (l, 0.0, 0.0);
+        }
+    }
 }
 
 impl AnalogRenderer {
@@ -332,6 +371,7 @@ impl AnalogRenderer {
             line,
             row_offset,
             fs_mhz,
+            monochrome: spec.monochrome,
             fields: VecDeque::new(),
             next_field: 0,
         })
@@ -377,7 +417,11 @@ impl AnalogRenderer {
     }
 
     fn drain(&mut self) -> Result<(), CoreError> {
-        while let Some(frame) = self.converter.pop()? {
+        while let Some(mut frame) = self.converter.pop()? {
+            if let Some(mono) = self.monochrome {
+                let matrix = Matrix::of(colorimetry_for(self.format.line_standard));
+                to_monochrome(&mut frame, mono, matrix);
+            }
             for _ in 0..self.fields_per_frame() {
                 let field = self.render_field(&frame, self.next_field)?;
                 self.next_field += 1;

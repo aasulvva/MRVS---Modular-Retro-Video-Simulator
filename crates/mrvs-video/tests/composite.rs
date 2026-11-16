@@ -1,6 +1,7 @@
 //! The composite and S-Video encoder against the ideal encoder and the standards: 75% bars on a
 //! vectorscope (#11's acceptance), burst phase and SC/H over the NTSC 4-field and PAL 8-field
-//! sequences, the filter bandwidths, the errors, encoded inputs, and a checksum.
+//! sequences, the filter bandwidths, the errors, encoded inputs, B/W (#64's acceptance: no
+//! burst on the full raster, no chroma), and a checksum.
 
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::Seeder;
@@ -8,7 +9,7 @@ use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
 use mrvs_core::standards::{ColorSystem, HdRate, LineStandard, SampleRate};
 use mrvs_measure::Line;
 use mrvs_measure::measure::{
-    Vector, chroma_luma_composite, demodulate, least_squares, sch_phase, snr,
+    Vector, chroma_luma_composite, demodulate, fit_tone, least_squares, sch_phase, snr,
 };
 use mrvs_video::colour::{iq_to_uv, uv_to_pbpr};
 use mrvs_video::composite::{Axes, Encoder, EncoderSpec, Errors};
@@ -136,7 +137,7 @@ fn burst(field: &AnalogField, n: u32) -> (Vector, f64) {
     let system = field.format().color_system.unwrap();
     let spec = system.burst().unwrap();
     let raster = Raster::new(*field.format()).unwrap();
-    let fsc = system.fsc().to_f64() / 1e6;
+    let fsc = system.fsc().unwrap().to_f64() / 1e6;
     let a = raster.active_start_us();
     let ch = usize::from(field.format().form == SignalForm::SVideo);
     let v = demodulate(
@@ -222,7 +223,7 @@ fn hybrids_keep_their_subcarrier() {
         ColorSystem::Ntsc443,
         ColorSystem::Ntsc50,
     ] {
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc().unwrap().to_f64() / 1e6;
         let cpl = system.cycles_per_line().unwrap();
         for k in 0..3 {
             let input =
@@ -389,7 +390,7 @@ fn chroma_and_luma_bandwidths() {
             luma_notch: true,
             ..svideo(system)
         };
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc().unwrap().to_f64() / 1e6;
         let depth = db(luma(&notch, system, fsc));
         assert!(depth < -20.0, "{system:?}: {depth} dB at fsc");
         assert!(db(luma(&notch, system, 0.5)).abs() < 0.2);
@@ -688,6 +689,108 @@ fn chroma_delay_moves_the_envelope_only() {
         let (b1, _) = burst(&late, n);
         assert!(angle_diff(b1.angle_deg(), b0.angle_deg()).abs() < 0.01);
     }
+}
+
+/// #64's acceptance: a B/W composite signal has no burst on any line of the full raster, and
+/// no chroma; S-Video's C is silent. Luma is the colour encoder's (BT.601 Y', with NTSC-M's
+/// setup on 525 lines).
+#[test]
+fn black_and_white_has_no_burst_and_no_chroma() {
+    for (mono, colour) in [
+        (ColorSystem::Mono525, ColorSystem::NtscM),
+        (ColorSystem::Mono625, ColorSystem::Pal),
+    ] {
+        let pattern = bars_of(colour);
+        // Where the colour system's burst would be, and at its subcarrier.
+        let b = colour.burst().unwrap();
+        let fsc = colour.fsc().unwrap().to_f64() / 1e6;
+        // On the measuring time axis (from the start of active video).
+        let burst_us = (b.start_us + 0.4, b.start_us + b.cycles / fsc - 0.4);
+        for input_form in [SignalForm::YPbPr, SignalForm::Rgb] {
+            let input = render_field(&pattern, &component(colour, input_form), 0).unwrap();
+            for form in [SignalForm::Composite, SignalForm::SVideo] {
+                let what = format!("{mono:?} {input_form:?} → {form:?}");
+                let out = encode(&input, &spec(mono, form));
+                assert_eq!(out.format().color_system, Some(mono));
+                let raster = Raster::new(*out.format()).unwrap();
+                let a = raster.active_start_us();
+                let window = (burst_us.0 - a, burst_us.1 - a);
+                let fim = out.field_in_frame();
+                let mut lines = 0;
+                for n in 0..out.line_count() {
+                    if !raster.has_hsync(raster.frame_line(fim, n)) {
+                        continue;
+                    }
+                    lines += 1;
+                    let fit = fit_tone(&Line::from_field(&out, 0, n), window.0, window.1, fsc);
+                    assert!(fit.amplitude < 1e-6, "{what} line {n}: {}", fit.amplitude);
+                }
+                assert!(lines > 200, "{what}: {lines} lines with sync");
+                if form == SignalForm::SVideo {
+                    for n in 0..out.line_count() {
+                        assert!(out.line(1, n).iter().all(|v| *v == 0.0), "{what}: C");
+                    }
+                }
+                // Luma matches the colour encoder's Y (S-Video's Y channel) sample for sample.
+                let reference = encode(&input, &spec(colour, SignalForm::SVideo));
+                let n = out.line_count() / 3;
+                let worst = out
+                    .line(0, n)
+                    .iter()
+                    .zip(reference.line(0, n))
+                    .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+                assert!(worst < 1e-5, "{what}: luma off by {worst} V");
+            }
+        }
+    }
+}
+
+/// A B/W signal's link errors: the luma and sync ones act, the chroma ones have nothing to act
+/// on.
+#[test]
+fn black_and_white_link_errors() {
+    let input = render_field(
+        &Pattern::SmpteBars,
+        &component(ColorSystem::NtscM, SignalForm::YPbPr),
+        0,
+    )
+    .unwrap();
+    let bw = encode(&input, &spec(ColorSystem::Mono525, SignalForm::Composite));
+    let chroma_only = Errors {
+        chroma_level: 0.5,
+        hue_deg: 30.0,
+        chroma_delay_ns: 100.0,
+        burst_level: 0.0,
+        ..Errors::default()
+    };
+    let linked = encode(
+        &bw,
+        &EncoderSpec {
+            errors: chroma_only,
+            ..spec(ColorSystem::Mono525, SignalForm::Composite)
+        },
+    );
+    for n in 0..bw.line_count() {
+        assert_eq!(linked.line(0, n), bw.line(0, n), "line {n}");
+    }
+    let darker = encode(
+        &bw,
+        &EncoderSpec {
+            errors: Errors {
+                video_level: 0.5,
+                ..Errors::default()
+            },
+            ..spec(ColorSystem::Mono525, SignalForm::Composite)
+        },
+    );
+    let n = bw.line_count() / 3;
+    let peak = |f: &AnalogField| f.line(0, n).iter().fold(0.0f32, |m, v| m.max(*v));
+    assert!(
+        peak(&darker) < 0.6 * peak(&bw),
+        "{} vs {}",
+        peak(&darker),
+        peak(&bw)
+    );
 }
 
 #[test]

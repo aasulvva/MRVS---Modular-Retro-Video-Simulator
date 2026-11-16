@@ -226,7 +226,7 @@ impl TransformPal {
         let system: ColorSystem = format.color_system?;
         let tile = dims.tile();
         let fs = raster.fs_mhz();
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc()?.to_f64() / 1e6;
         let ratio = 4.0 * fsc / fs;
         let start = raster.active_start_us() * fs;
         let width = libm::ceil(raster.active_width_us() * 4.0 * fsc) as usize;

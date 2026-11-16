@@ -852,6 +852,60 @@ fn acc_and_colour_killer() {
     assert!((weak / want - 4.0).abs() < 0.1, "×{}", weak / want);
 }
 
+/// #64's acceptance: B/W composite and S-Video decode with zero chroma, and luma is the
+/// colour picture's Y' (bars come back as a grey scale at their luma).
+#[test]
+fn black_and_white_decodes_with_zero_chroma() {
+    for (mono, colour) in [
+        (ColorSystem::Mono525, ColorSystem::NtscM),
+        (ColorSystem::Mono625, ColorSystem::Pal),
+    ] {
+        let input = source(&bars_of(colour), colour, 2);
+        let mut want = vectors(&input[0], 100, bar_count(colour));
+        for w in &mut want {
+            (w.u, w.v) = (0.0, 0.0);
+        }
+        for form in [SignalForm::Composite, SignalForm::SVideo] {
+            let what = format!("{mono:?} {form:?}");
+            let encoded = encode(&input, mono, form);
+            for spec in [
+                DecoderSpec::default(),
+                DecoderSpec {
+                    killer_percent: 0.0,
+                    ..spec(Separation::Adaptive3D)
+                },
+            ] {
+                let decoded = decode(&encoded, &spec);
+                for f in &decoded {
+                    for n in 0..f.line_count() {
+                        assert!(
+                            f.line(1, n).iter().chain(f.line(2, n)).all(|v| *v == 0.0),
+                            "{what}: chroma on line {n}"
+                        );
+                    }
+                }
+                let got = vectors(&decoded[0], 100, bar_count(colour));
+                assert_bars(&got, &want, 0.0, 0.0, 0.01, &what);
+            }
+        }
+    }
+}
+
+/// The Y/C separator on B/W: everything is Y, C is silent.
+#[test]
+fn black_and_white_splits_into_y_only() {
+    let input = source(&Pattern::SmpteBars, ColorSystem::NtscM, 1);
+    let bw = encode(&input, ColorSystem::Mono525, SignalForm::Composite);
+    let mut splitter = YcSplitter::new(*bw[0].format(), Separation::default(), 0.4).unwrap();
+    let out = splitter.push(bw[0].clone());
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].format().form, SignalForm::SVideo);
+    for n in 0..out[0].line_count() {
+        assert_eq!(out[0].line(0, n), bw[0].line(0, n));
+        assert!(out[0].line(1, n).iter().all(|v| *v == 0.0));
+    }
+}
+
 /// The H-PLL follows a time-base step with its time constant (flagging); what it hasn't
 /// followed is in the output's timing offsets.
 #[test]

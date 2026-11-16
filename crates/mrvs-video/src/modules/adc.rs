@@ -227,10 +227,12 @@ impl AdcModule {
         let link = ComponentLink::new(ypbpr, &spec)?;
         let sampled = link.format();
         let link = (!link.passes_through()).then_some(link);
-        // SECAM has no single subcarrier: 4fsc is PAL's, as multi-standard digitisers had.
+        // SECAM has no single subcarrier: 4fsc is PAL's, as multi-standard digitisers had. B/W
+        // has none at all: NTSC-M's on 525 lines, PAL's on 625.
         let clock = match self.spec.clock {
             Clock::FourFsc(_) => Clock::FourFsc(match input.color_system {
-                Some(ColorSystem::Secam) => ColorSystem::Pal,
+                Some(ColorSystem::Secam | ColorSystem::Mono625) => ColorSystem::Pal,
+                Some(ColorSystem::Mono525) => ColorSystem::NtscM,
                 Some(system) => system,
                 None => match input.line_standard {
                     LineStandard::Sd625 | LineStandard::P288 { .. } => ColorSystem::Pal,

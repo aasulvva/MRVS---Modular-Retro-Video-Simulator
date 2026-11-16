@@ -10,6 +10,7 @@
 //! 1H as it is, colour error and all.
 
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
+use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::fir::Fir;
 
 use crate::raster::Raster;
@@ -46,7 +47,7 @@ impl Doc {
             .filter(|s| s.burst().is_some())
             .filter(|_| matches!(format.form, SignalForm::Composite | SignalForm::SVideo));
         let Some(system) = qam else {
-            let secam = format.color_system.is_some()
+            let secam = format.color_system == Some(ColorSystem::Secam)
                 && matches!(format.form, SignalForm::Composite | SignalForm::SVideo);
             return Doc {
                 distance: if secam { 2 } else { 1 },
@@ -75,7 +76,7 @@ impl Doc {
             (false, _) => Chroma::Kept,
             (true, SignalForm::SVideo) => Chroma::Channel(1),
             (true, _) => {
-                let fsc = system.fsc().to_f64();
+                let fsc = system.fsc().expect("a QAM system").to_f64();
                 Chroma::Band(Fir::bandpass(
                     raster.fs_mhz() * 1e6,
                     fsc - CHROMA_HALF_BAND_HZ,
@@ -154,5 +155,8 @@ mod tests {
         assert_eq!(plan(ColorSystem::Secam, Composite), (2, false));
         assert_eq!(plan(ColorSystem::Ntsc443, Composite), (1, false));
         assert_eq!(plan(ColorSystem::Pal60, Composite), (1, false));
+        // B/W has no colour to match: the line before.
+        assert_eq!(plan(ColorSystem::Mono525, Composite), (1, false));
+        assert_eq!(plan(ColorSystem::Mono625, Composite), (1, false));
     }
 }

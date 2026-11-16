@@ -124,17 +124,18 @@ impl RfSystem {
     }
 
     /// The system a colour system was usually broadcast on: M on 525 lines, N for PAL-N, D/K
-    /// for SECAM, and G for PAL and the 625-line hybrids.
+    /// for SECAM, and G for PAL, the 625-line hybrids and B/W 625.
     pub const fn auto(system: ColorSystem) -> RfSystem {
         match system {
             ColorSystem::NtscM
             | ColorSystem::NtscJ
             | ColorSystem::PalM
             | ColorSystem::Pal60
-            | ColorSystem::Ntsc443 => RfSystem::M,
+            | ColorSystem::Ntsc443
+            | ColorSystem::Mono525 => RfSystem::M,
             ColorSystem::PalN => RfSystem::N,
             ColorSystem::Secam => RfSystem::DK,
-            ColorSystem::Pal | ColorSystem::Ntsc50 => RfSystem::G,
+            ColorSystem::Pal | ColorSystem::Ntsc50 | ColorSystem::Mono625 => RfSystem::G,
         }
     }
 

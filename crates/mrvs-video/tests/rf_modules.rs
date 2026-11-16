@@ -1,5 +1,5 @@
 //! RF in a pipeline (#16): `signal.rf` against the modulator, the RF pattern source, the level
-//! change, the receiver in `convert.a2a` and `convert.adc`, its settings, and the refusals.
+//! change, the receiver in `convert.a2a` and `convert.adc`, its settings, B/W, and the refusals.
 
 use mrvs_core::graph::Graph;
 use mrvs_core::graph::NodeId;
@@ -152,9 +152,64 @@ fn a2a_receives_rf() {
     }
 }
 
+/// B/W through RF (#64): the pattern source's B/W system, systems M and G by default, received
+/// by A2A and the ADC with no chroma at all, and the same grey scale as the colour picture's
+/// luma.
+#[test]
+fn black_and_white_rf() {
+    let r = test_registry();
+    for (lines, mono, colour, system) in [
+        ("525", "mono_525", RF_525, "m"),
+        ("625", "mono_625", RF_625, "g"),
+    ] {
+        let rf = Source::analog(lines, "rf", mono);
+        let source = capture(&r, rf, &bars(), None);
+        assert_eq!(
+            field(&source)
+                .format()
+                .color_system
+                .map(|s| s.is_monochrome()),
+            Some(true)
+        );
+        let want = run(&r, colour, &bars(), A2A, &[]);
+        for module in [A2A, ADC] {
+            let got = run(&r, rf, &bars(), module, &[("rf_system", e(system))]);
+            let what = format!("{mono} {module}");
+            for f in got.fields() {
+                if module == A2A {
+                    for n in 0..f.line_count() {
+                        assert!(
+                            f.line(1, n).iter().chain(f.line(2, n)).all(|v| *v == 0.0),
+                            "{what}: chroma on line {n}"
+                        );
+                    }
+                }
+            }
+            // The ADC's Cb and Cr are neutral everywhere.
+            assert_eq!(got.frames().is_empty(), module == A2A, "{what}");
+            for f in got.frames() {
+                for p in 1..3 {
+                    assert!(
+                        f.plane(p).data().iter().all(|v| *v == 0.0),
+                        "{what}: plane {p}"
+                    );
+                }
+            }
+            if module == A2A {
+                let g = &want.geometry;
+                let vectors = |c: &Captured| component_vectors(g, field(c), 100, 7);
+                for (a, b) in vectors(&got).iter().zip(&vectors(&want)) {
+                    assert!((a.luma - b.luma).abs() < 0.01, "{what}: {a:?} vs {b:?}");
+                    assert!(a.amplitude() == 0.0, "{what}: {a:?}");
+                }
+            }
+        }
+    }
+}
+
 /// The chroma level of a received flat colour field (luma units), line 100.
 fn chroma(c: &Captured) -> f64 {
-    let fsc = ColorSystem::NtscM.fsc().to_f64() / 1.0e6;
+    let fsc = ColorSystem::NtscM.fsc().unwrap().to_f64() / 1.0e6;
     fit_tone(&Line::from_field(field(c), 0, 100), 10.0, 45.0, fsc).amplitude
 }
 
@@ -183,7 +238,7 @@ fn receiver_settings() {
             ..ReceiverSpec::default()
         };
         let r = Receiver::new(rf, &spec).unwrap();
-        r.if_response(ColorSystem::NtscM.fsc().to_f64()) / r.if_response(0.0)
+        r.if_response(ColorSystem::NtscM.fsc().unwrap().to_f64()) / r.if_response(0.0)
     };
     let want = 20.0 * libm::log10(gain(-600.0) / gain(0.0));
     assert!(
