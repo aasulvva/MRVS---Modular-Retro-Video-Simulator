@@ -136,8 +136,10 @@ impl Scaler {
             && sw == dw
             && h.is_identity()
             && rows.iter().enumerate().all(|(j, &y)| {
-                v.taps(j) == [(((y - src_rows.offset()) / src_rows.step()) as u32, 1.0)]
-                    && src_rows.contains(y)
+                // A row outside the source's field rows can't be a copy (and is checked first,
+                // so the index below doesn't underflow).
+                src_rows.contains(y)
+                    && v.taps(j) == [(((y - src_rows.offset()) / src_rows.step()) as u32, 1.0)]
             });
         Scaler {
             src_rows,

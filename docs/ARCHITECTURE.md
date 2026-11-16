@@ -28,7 +28,8 @@ crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR (real and complex)/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
                  tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses
-  mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate), the SD
+  mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate,
+                 crop and pad, motion-compensated standards conversion), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
                  decoder and Y/C separator, the component link (YPbPr/RGB conversion, levels, sync and
@@ -559,6 +560,9 @@ labels passes the samples through untouched.
   - `Blend` mixes the two neighbouring pictures in proportion to time, as field-blending standards converters did.
   - `PerField` picks a picture per output field (pulldown, and field-accurate motion from interlaced sources);
     interlaced → progressive bobs.
+  - `FieldBlend` mixes the two source pictures (fields of interlaced material) either side of each output field's
+    time, in proportion; a neighbour of the other parity is interpolated onto the output's rows like any field.
+    It is the standards converter's field blend, not offered by the sources.
 - **Scaling** (`kernel`, `scale`): separable weight tables for nearest, bilinear, bicubic (Catmull-Rom) and
   Lanczos (a = 3, exactly one tap at whole-sample positions). When downscaling, the kernel widens by the scale
   factor, so it filters what the new raster can't hold. Edges fold.
@@ -587,6 +591,27 @@ labels passes the samples through untouched.
   `Fit::Stretch` under the MPEG convention (the whole frame onto the whole frame) at the same rate and scan; with
   field-aware scaling off it relabels frames as progressive on the way in and back on the way out. Both pass
   frames through shared when they change nothing.
+- **Standards conversion** (`standards`, `motion`): `StandardsConverter` works out the output format (`output_format`:
+  the other family's rate, 576 ↔ 480 lines on SD with the PAR scaled by the line ratio, BT.601-625 ↔ 525, 480i
+  BFF and 576i TFF) and runs one of two engines:
+  - drop/repeat and field blend are a `Converter` (`RateMode::PerField` or `FieldBlend`) stretching the whole
+    frame onto the whole frame, with the vertical kernel (horizontally it is an identity, since the width stays);
+  - motion compensation keeps 4:4:4 source frames, bobs each field to a whole picture on the source's lines
+    (`Scaler`, field rows → all rows), interpolates the two pictures of each `FieldBlend` part at its weight, moves
+    the result onto the output's rows and decimates the chroma. Bobbed pictures and the last vector field are
+    reused by the next output field.
+  - `motion::estimate`: forward vectors for 8×8 blocks of plane 0 by SAD block matching, with a bias of 5·10⁻⁴ per
+    pixel per pixel of length towards short vectors (flat areas stay still): a full search at half resolution
+    (±R/2 across, ±R/4 down), then at full resolution the best of zero and the parent's and its four neighbours'
+    vectors, refined ±2 pixels and then to half a pixel (bilinear), and a 3×3 median per component.
+  - `motion::interpolate` at α: each output block picks, from zero and the 3×3 forward vectors around it, the one
+    along which `A(q − αv)` and `B(q + (1 − α)v)` agree best. Each pixel mixes the predictions of the four nearest
+    blocks' vectors, weighted bilinearly by distance and by 1/(0.02 + |A − B|) at that pixel, so at an object's
+    edge the vector that fits wins. A block whose mean difference is above 0.03 falls back towards the plain mix,
+    fully at 0.08 (a cut, uncovered background, motion beyond the range).
+  - `mrvs-video/tests/standards.rs` holds the acceptance (a textured bar moving 6 pixels per field: the blend
+    leaves a band of half-and-half samples at both edges, under 25 dB against the picture at that time; MC leaves
+    none, over 30 dB, its edge within half a pixel) and a checksum.
 
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
