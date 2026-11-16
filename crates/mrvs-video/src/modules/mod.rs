@@ -12,6 +12,8 @@
 //!   separator, decoder, transcoder).
 //! - `convert.adc` ([`adc`]): `[ANALOG]` to `[DIGITAL]` Y'CbCr 4:4:4 ([`crate::adc`]), receiving
 //!   RF and decoding composite and S-Video first.
+//! - `convert.standards_converter` ([`analog_standards`]): NTSC ↔ PAL ↔ SECAM, transcoding
+//!   on the same lines or converting between 525/59.94 and 625/50 through a field store.
 //! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
 //!   Analog Video Source's settings ([`analog`]).
 //! - `utility.tbc` ([`tbc`]): the time-base corrector and frame synchroniser ([`crate::tbc`]).
@@ -26,6 +28,7 @@
 pub mod a2a;
 pub mod adc;
 pub mod analog;
+pub mod analog_standards;
 pub mod component;
 pub mod composite;
 pub mod crop;
@@ -63,6 +66,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(a2a::descriptor())?;
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
+    registry.register(analog_standards::descriptor())?;
     registry.register(tbc::descriptor())?;
     registry.register(crop::descriptor())?;
     registry.register(resize::descriptor())?;

@@ -201,6 +201,8 @@ fn every_example_renders() {
             "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
             // 2 s of 576i converted to 29.97i.
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
+            // 0.4 s of PAL composite converted to NTSC-M composite, digitised: 12 frames.
+            "pal-to-ntsc-analog-x264" => (None, dir.join("analog-standards.mkv"), "h264", 12),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
@@ -213,6 +215,7 @@ fn every_example_renders() {
         // and the analog source counts fields.
         let units = match name.as_str() {
             "pal-to-ntsc-x264" => 50,
+            "pal-to-ntsc-analog-x264" => 20,
             "bw-composite-x264" => 2 * want,
             _ => want,
         };
@@ -225,7 +228,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 8);
 }
 
 #[test]
@@ -242,6 +245,7 @@ fn examples_are_saved_canonically() {
         "bw-composite-x264",
         "lossless-x264",
         "ntsc-480i-x264",
+        "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
         "web-x264",
     ] {
@@ -476,6 +480,7 @@ fn modules_lists_every_type() {
             "signal.ypbpr",
             "convert.a2a",
             "convert.adc",
+            "convert.standards_converter",
             "convert.dac",
             "output.video_file",
             "utility.crop_pad",
@@ -493,6 +498,10 @@ fn modules_lists_every_type() {
     assert!(text.contains("convert.a2a  A2A"), "{text}");
     assert!(text.contains("convert.adc  ADC"), "{text}");
     assert!(text.contains("convert.dac  DAC"), "{text}");
+    assert!(
+        text.contains("convert.standards_converter  Analog Standards Converter"),
+        "{text}"
+    );
     assert!(
         text.contains("input.analog_video  Analog Video Source"),
         "{text}"

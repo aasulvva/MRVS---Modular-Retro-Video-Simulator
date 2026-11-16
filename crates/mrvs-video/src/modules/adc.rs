@@ -10,10 +10,11 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Unit,
+    Params, PortSpec, Ports, Seeder, Unit,
 };
 use mrvs_core::signal::{
-    AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType,
+    AnalogField, AnalogFormat, Frame, FrameFormat, Signal, SignalForm, SignalFormat, SignalKind,
+    SyncType,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 
@@ -187,49 +188,51 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         spec: adc_spec(params),
         decoder: decoder_spec(params),
         receiver: receiver_spec(params),
-        front: Front::None,
-        link: None,
-        adc: None,
+        digitiser: None,
     }))
 }
 
-struct AdcModule {
-    spec: AdcSpec,
-    decoder: DecoderSpec,
-    receiver: ReceiverSpec,
+/// The ADC's whole path: the receiver and decoder (if any), the link to N10 YPbPr, and the
+/// [`Adc`]. `convert.standards_converter` digitises its input with one.
+pub(crate) struct Digitiser {
     front: Front,
     /// To YPbPr at N10 levels with sync on Y, unless the signal already is.
     link: Option<ComponentLink>,
-    adc: Option<Adc>,
+    adc: Adc,
 }
 
-impl AdcModule {
-    fn route(&self, input: AnalogFormat) -> Result<(Front, Option<ComponentLink>, Adc), CoreError> {
+impl Digitiser {
+    pub(crate) fn new(
+        input: AnalogFormat,
+        spec: &AdcSpec,
+        decoder: &DecoderSpec,
+        receiver: &ReceiverSpec,
+    ) -> Result<Digitiser, CoreError> {
         if input.form == SignalForm::Rf {
-            let (front, (link, adc)) = Front::receive(input, &self.receiver, |composite| {
-                let (front, link, adc) = self.route(composite)?;
-                Ok((front, (link, adc)))
+            let (front, (link, adc)) = Front::receive(input, receiver, |composite| {
+                let d = Digitiser::new(composite, spec, decoder, receiver)?;
+                Ok((d.front, (d.link, d.adc)))
             })?;
-            return Ok((front, link, adc));
+            return Ok(Digitiser { front, link, adc });
         }
         let (front, ypbpr) = if input.form.is_encoded() {
-            let d = Decoder::new(input, &self.decoder)?;
+            let d = Decoder::new(input, decoder)?;
             let format = d.format();
             (Front::Decode(Box::new(d)), format)
         } else {
             (Front::None, input)
         };
-        let spec = ComponentSpec {
+        let link_spec = ComponentSpec {
             levels: Some(ComponentLevels::N10),
             sync: Some(SyncType::Embedded),
             ..ComponentSpec::new(SignalForm::YPbPr)
         };
-        let link = ComponentLink::new(ypbpr, &spec)?;
+        let link = ComponentLink::new(ypbpr, &link_spec)?;
         let sampled = link.format();
         let link = (!link.passes_through()).then_some(link);
         // SECAM has no single subcarrier: 4fsc is PAL's, as multi-standard digitisers had. B/W
         // has none at all: NTSC-M's on 525 lines, PAL's on 625.
-        let clock = match self.spec.clock {
+        let clock = match spec.clock {
             Clock::FourFsc(_) => Clock::FourFsc(match input.color_system {
                 Some(ColorSystem::Secam | ColorSystem::Mono625) => ColorSystem::Pal,
                 Some(ColorSystem::Mono525) => ColorSystem::NtscM,
@@ -241,30 +244,55 @@ impl AdcModule {
             }),
             c => c,
         };
-        let adc = Adc::new(sampled, &AdcSpec { clock, ..self.spec })?;
-        Ok((front, link, adc))
+        let adc = Adc::new(sampled, &AdcSpec { clock, ..*spec })?;
+        Ok(Digitiser { front, link, adc })
     }
 
-    /// Samples one field, sending the frame it completes.
-    fn sample(
+    /// The frames' format.
+    pub(crate) fn format(&self) -> FrameFormat {
+        self.adc.format()
+    }
+
+    /// Samples one field; returns the frames it completes.
+    pub(crate) fn push(
         &mut self,
         field: &AnalogField,
-        out: &mut Outputs,
-        ctx: &Context,
-    ) -> Result<(), ModuleError> {
-        let converted;
-        let field = match &self.link {
-            Some(link) => {
-                converted = link.process(field, &ctx.seeder)?;
-                &converted
-            }
-            None => field,
-        };
-        if let Some(frame) = self.adc.as_mut().expect("configured").push(field)? {
-            out.push(0, Signal::Digital(frame));
+        seeder: &Seeder,
+    ) -> Result<Vec<Frame>, CoreError> {
+        let mut frames = Vec::new();
+        if matches!(self.front, Front::None) {
+            frames.extend(self.sample(field, seeder)?);
+            return Ok(frames);
         }
-        Ok(())
+        for f in self.front.push(field.clone(), seeder)? {
+            frames.extend(self.sample(&f, seeder)?);
+        }
+        Ok(frames)
     }
+
+    /// Marks the end of the input; returns the frames still held.
+    pub(crate) fn finish(&mut self, seeder: &Seeder) -> Result<Vec<Frame>, CoreError> {
+        let mut frames = Vec::new();
+        for f in self.front.finish() {
+            frames.extend(self.sample(&f, seeder)?);
+        }
+        frames.extend(self.adc.finish());
+        Ok(frames)
+    }
+
+    fn sample(&mut self, field: &AnalogField, seeder: &Seeder) -> Result<Option<Frame>, CoreError> {
+        match &self.link {
+            Some(link) => self.adc.push(&link.process(field, seeder)?),
+            None => self.adc.push(field),
+        }
+    }
+}
+
+struct AdcModule {
+    spec: AdcSpec,
+    decoder: DecoderSpec,
+    receiver: ReceiverSpec,
+    digitiser: Option<Digitiser>,
 }
 
 impl Module for AdcModule {
@@ -279,11 +307,9 @@ impl Module for AdcModule {
         let [SignalFormat::Analog(input)] = inputs else {
             return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
         };
-        let (front, link, adc) = self.route(*input)?;
-        let format = adc.format();
-        self.front = front;
-        self.link = link;
-        self.adc = Some(adc);
+        let d = Digitiser::new(*input, &self.spec, &self.decoder, &self.receiver)?;
+        let format = d.format();
+        self.digitiser = Some(d);
         Ok(vec![SignalFormat::Digital(format)])
     }
 
@@ -299,20 +325,16 @@ impl Module for AdcModule {
                 "expected an [ANALOG] field".into(),
             ));
         };
-        if matches!(self.front, Front::None) {
-            return self.sample(field, out, ctx);
-        }
-        for f in self.front.push(field.clone(), &ctx.seeder)? {
-            self.sample(&f, out, ctx)?;
+        let d = self.digitiser.as_mut().expect("configured");
+        for frame in d.push(field, &ctx.seeder)? {
+            out.push(0, Signal::Digital(frame));
         }
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
-        for f in self.front.finish() {
-            self.sample(&f, out, ctx)?;
-        }
-        if let Some(frame) = self.adc.as_mut().expect("configured").finish() {
+        let d = self.digitiser.as_mut().expect("configured");
+        for frame in d.finish(&ctx.seeder)? {
             out.push(0, Signal::Digital(frame));
         }
         Ok(())
