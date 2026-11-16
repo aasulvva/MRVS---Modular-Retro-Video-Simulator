@@ -1,28 +1,83 @@
 //! `signal.rf`: the RF signal module (SPEC §2.2). A composite or S-Video input is modulated
-//! onto a vision carrier ([`Modulator`]) at a signal strength; an RF input gets the channel's
-//! level change. The receiver is in `convert.a2a` and `convert.adc`.
+//! onto a vision carrier ([`Modulator`]) at a signal strength; then the channel ([`Channel`])
+//! adds ghosts, another station (on a second input), impulse noise and a level change. An RF
+//! input gets the channel only. The receiver is in `convert.a2a` and `convert.adc`.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, Params, PortSpec,
-    Ports, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
 };
-use mrvs_core::signal::{AnalogField, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
-use super::settings::{advanced, boolean, float, rf_system, rf_system_param};
-use crate::rf::{Modulator, ModulatorSpec};
+use super::opt;
+use super::settings::{advanced, boolean, choice, float, integer, rf_system, rf_system_param};
+use crate::rf::{
+    Channel, ChannelSpec, Echo, ImpulseSource, Impulses, Interference, InterfererKind, MAX_ECHOES,
+    Modulator, ModulatorSpec,
+};
 
 pub const TYPE_ID: &str = "signal.rf";
 
+/// Each echo's parameter ids: delay, level and phase.
+const ECHO_IDS: [[&str; 3]; MAX_ECHOES] = [
+    ["ghost1_delay_us", "ghost1_db", "ghost1_phase_deg"],
+    ["ghost2_delay_us", "ghost2_db", "ghost2_phase_deg"],
+    ["ghost3_delay_us", "ghost3_db", "ghost3_phase_deg"],
+    ["ghost4_delay_us", "ghost4_db", "ghost4_phase_deg"],
+];
+const ECHO_NAMES: [[&str; 3]; MAX_ECHOES] = [
+    ["Ghost 1 delay", "Ghost 1 level", "Ghost 1 phase"],
+    ["Ghost 2 delay", "Ghost 2 level", "Ghost 2 phase"],
+    ["Ghost 3 delay", "Ghost 3 level", "Ghost 3 phase"],
+    ["Ghost 4 delay", "Ghost 4 level", "Ghost 4 phase"],
+];
+/// The echoes' defaults: delay (µs), level (dB), phase (°).
+const ECHO_DEFAULTS: [(f64, f64, f64); MAX_ECHOES] = [
+    (2.0, -10.0, 0.0),
+    (5.0, -16.0, 90.0),
+    (12.0, -20.0, 180.0),
+    (25.0, -26.0, -90.0),
+];
+
+const INTERFERENCE: &[EnumOption] = &[
+    opt("none", "None"),
+    opt(
+        "co_channel",
+        "Co-channel: another station on this channel (venetian blinds)",
+    ),
+    opt(
+        "upper_adjacent",
+        "Upper adjacent: the channel above (its vision carrier)",
+    ),
+    opt(
+        "lower_adjacent",
+        "Lower adjacent: the channel below (its sound carrier)",
+    ),
+];
+
+const IMPULSE_SOURCES: &[EnumOption] = &[
+    opt("ignition", "Ignition (car engines: random clicks)"),
+    opt(
+        "appliance",
+        "Appliance (motors, dimmers: bands near the mains peaks)",
+    ),
+];
+
 fn params() -> Vec<ParamSpec> {
     const TX: &str = "Transmitter";
+    const MODULATOR: &str = "Modulator";
+    const GHOSTS: &str = "Ghosting";
+    const INTERFERENCE_GROUP: &str = "Interference";
     const CHANNEL: &str = "Channel";
     let d = ModulatorSpec::default();
-    vec![
+    let mut p = vec![
         rf_system_param(
             "The transmission system: the sidebands, sound carrier and modulation levels \
-             (BT.1701). It must have the signal's lines (M 525, the rest 625).",
+             (BT.1701), and the channel spacing for the neighbours. It must have the signal's \
+             lines (M 525, the rest 625).",
             TX,
         ),
         float(
@@ -37,7 +92,7 @@ fn params() -> Vec<ParamSpec> {
         boolean(
             "sound_carrier",
             "Sound carrier",
-            "The (unmodulated) sound carrier at the system's offset and level.",
+            "The sound carrier at the system's offset and level.",
             TX,
             d.sound_carrier,
         ),
@@ -49,14 +104,197 @@ fn params() -> Vec<ParamSpec> {
             (-20.0, 10.0, Unit::Db),
             d.sound_level_db,
         )),
+        advanced(float(
+            "video_gain_db",
+            "Video gain",
+            "The video level into the modulator. Above 0 the whites over-modulate (negative \
+             modulation runs out of carrier: crushed whites) and the sync tips pass 100%.",
+            MODULATOR,
+            (-6.0, 6.0, Unit::Db),
+            d.video_gain_db,
+        )),
+        advanced(float(
+            "chroma_delay_ns",
+            "Chroma delay",
+            "How much later the modulator's video stage lets the chroma through than the luma \
+             (a cheap modulator's filters).",
+            MODULATOR,
+            (-300.0, 300.0, Unit::Nanoseconds),
+            d.chroma_delay_ns,
+        )),
+        advanced(float(
+            "chroma_level_db",
+            "Chroma level",
+            "The modulator's gain on the chroma band.",
+            MODULATOR,
+            (-6.0, 6.0, Unit::Db),
+            d.chroma_level_db,
+        )),
+        advanced(float(
+            "sound_noise",
+            "Sound modulation",
+            "Programme-like modulation of the sound carrier (FM, or AM on L), as r.m.s. \
+             deviation against a third of the peak. It shows only where the sound carrier \
+             reaches the picture (tuned high, an envelope detector).",
+            MODULATOR,
+            (0.0, 100.0, Unit::Percent),
+            d.sound_noise * 100.0,
+        )),
+        advanced(float(
+            "sound_buzz",
+            "Sound buzz",
+            "The picture leaking into the sound modulator (a cheap modulator's buzz): each \
+             line's level deviates the sound carrier, at the field rate and with the picture.",
+            MODULATOR,
+            (0.0, 100.0, Unit::Percent),
+            d.sound_buzz * 100.0,
+        )),
+        integer(
+            "ghosts",
+            "Ghosts",
+            "How many echoes (multipath: reflections off buildings and hills), up to four.",
+            GHOSTS,
+            (0, MAX_ECHOES as i64, Unit::None),
+            0,
+        ),
+    ];
+    for (k, ((ids, names), (delay, level, phase))) in ECHO_IDS
+        .iter()
+        .zip(&ECHO_NAMES)
+        .zip(ECHO_DEFAULTS)
+        .enumerate()
+    {
+        let first = k == 0;
+        let echo = |spec: ParamSpec| if first { spec } else { advanced(spec) };
+        p.push(echo(float(
+            ids[0],
+            names[0],
+            "How much later the echo arrives (negative: earlier, a pre-ghost from pickup ahead \
+             of a cable feed).",
+            GHOSTS,
+            (-5.0, 40.0, Unit::Microseconds),
+            delay,
+        )));
+        p.push(echo(float(
+            ids[1],
+            names[1],
+            "The echo's level against the direct signal.",
+            GHOSTS,
+            (-40.0, 0.0, Unit::Db),
+            level,
+        )));
+        p.push(echo(float(
+            ids[2],
+            names[2],
+            "The echo's carrier phase: 0° a positive ghost, 180° a negative one, ±90° an \
+             edge-like one.",
+            GHOSTS,
+            (-180.0, 180.0, Unit::Degrees),
+            phase,
+        )));
+    }
+    p.extend([
+        choice(
+            "interference",
+            "Interference",
+            "Another station, received alongside: it adds an `interferer` input for its RF \
+             signal (made by its own signal.rf, whose strength sets how strong it is).",
+            INTERFERENCE_GROUP,
+            INTERFERENCE,
+            "none",
+        ),
+        float(
+            "interferer_offset_khz",
+            "Interferer offset",
+            "The other station's carrier against its nominal place: a co-channel one at 1 kHz \
+             makes about 17–20 blinds per field; 10 kHz (a precision offset) makes them fine.",
+            INTERFERENCE_GROUP,
+            (-50.0, 50.0, Unit::KHz),
+            1.0,
+        ),
+        float(
+            "interferer_timing_lines",
+            "Interferer timing",
+            "How late the other station's fields run: an unsynchronised station's sync and \
+             blanking cross the picture.",
+            INTERFERENCE_GROUP,
+            (0.0, 313.0, Unit::Lines),
+            0.0,
+        ),
+        float(
+            "impulse_rate_hz",
+            "Impulse noise",
+            "Impulses picked up by the antenna, per second (0: none).",
+            INTERFERENCE_GROUP,
+            (0.0, 2000.0, Unit::Hz),
+            0.0,
+        ),
+        float(
+            "impulse_dbuv",
+            "Impulse level",
+            "The impulses' r.m.s. peak at the receiver's input.",
+            INTERFERENCE_GROUP,
+            (0.0, 100.0, Unit::DbMicrovolts),
+            60.0,
+        ),
+        advanced(float(
+            "impulse_us",
+            "Impulse width",
+            "Each impulse's width.",
+            INTERFERENCE_GROUP,
+            (0.05, 5.0, Unit::Microseconds),
+            0.3,
+        )),
+        choice(
+            "impulse_source",
+            "Impulse source",
+            "What makes them: ignition (random), or an appliance (in bands near the mains \
+             peaks, still on 625 lines and creeping on 525).",
+            INTERFERENCE_GROUP,
+            IMPULSE_SOURCES,
+            "ignition",
+        ),
         float(
             "level_change_db",
             "Level change",
-            "Gain (or, negative, loss) on the way, after the modulator or on an RF input: a \
-             splitter, a long cable, an amplifier.",
+            "Gain (or, negative, loss) on the way, after everything else: a splitter, a long \
+             cable, an amplifier.",
             CHANNEL,
             (-60.0, 20.0, Unit::Db),
             0.0,
+        ),
+    ]);
+    p
+}
+
+fn presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let preset = |id, name, values: [f64; 6]| {
+        let [strength, gain, delay, level, buzz, noise] = values;
+        Preset {
+            id,
+            name,
+            values: vec![
+                ("strength_dbuv", f(strength)),
+                ("video_gain_db", f(gain)),
+                ("chroma_delay_ns", f(delay)),
+                ("chroma_level_db", f(level)),
+                ("sound_buzz", f(buzz)),
+                ("sound_noise", f(noise)),
+            ],
+        }
+    };
+    vec![
+        preset(
+            "transmitter",
+            "Broadcast transmitter",
+            [70.0, 0.0, 0.0, 0.0, 0.0, 30.0],
+        ),
+        preset("vcr", "VCR RF out", [75.0, 0.0, 50.0, -1.0, 5.0, 0.0]),
+        preset(
+            "console",
+            "Console or computer RF modulator",
+            [75.0, 2.0, 150.0, -2.0, 30.0, 0.0],
         ),
     ]
 }
@@ -68,96 +306,211 @@ pub fn descriptor() -> ModuleDescriptor {
         category: Category::Signal,
         description: "RF: modulates a composite or S-Video signal onto a vision carrier, as a \
                       transmitter or a VCR's or console's RF modulator did (vestigial \
-                      sideband, negative or positive modulation, the sound carrier), at a \
-                      signal strength in dBµV; or changes an RF signal's level. A2A and the \
-                      ADC receive it.",
+                      sideband, negative or positive modulation, the sound carrier; a cheap \
+                      modulator's chroma delay, over-modulation and buzz), at a signal \
+                      strength in dBµV. On the way: ghosts, another station on the same or a \
+                      neighbouring channel (a second input), impulse noise and a level change. \
+                      An RF input gets those only. A2A and the ADC receive it.",
         params: params(),
-        presets: Vec::new(),
+        presets: presets(),
         factory,
     }
 }
 
-/// What `params` describe: the modulator, and the level change as a gain.
-fn settings(params: &Params) -> (ModulatorSpec, f64) {
-    (
-        ModulatorSpec {
-            system: rf_system(params),
-            strength_dbuv: params.f64("strength_dbuv"),
-            sound_carrier: params.bool("sound_carrier"),
-            sound_level_db: params.f64("sound_level_db"),
-            ..ModulatorSpec::default()
-        },
-        libm::pow(10.0, params.f64("level_change_db") / 20.0),
-    )
+/// What `params` describe.
+fn settings(params: &Params) -> (ModulatorSpec, ChannelSpec) {
+    let system = rf_system(params);
+    let modulator = ModulatorSpec {
+        system,
+        strength_dbuv: params.f64("strength_dbuv"),
+        sound_carrier: params.bool("sound_carrier"),
+        sound_level_db: params.f64("sound_level_db"),
+        video_gain_db: params.f64("video_gain_db"),
+        chroma_delay_ns: params.f64("chroma_delay_ns"),
+        chroma_level_db: params.f64("chroma_level_db"),
+        sound_noise: params.f64("sound_noise") / 100.0,
+        sound_buzz: params.f64("sound_buzz") / 100.0,
+    };
+    let count = params.i64("ghosts").clamp(0, MAX_ECHOES as i64) as usize;
+    let echoes = ECHO_IDS[..count]
+        .iter()
+        .map(|[delay, level, phase]| Echo {
+            delay_us: params.f64(delay),
+            level_db: params.f64(level),
+            phase_deg: params.f64(phase),
+        })
+        .collect();
+    let kind = match params.enum_id("interference") {
+        "co_channel" => Some(InterfererKind::CoChannel),
+        "upper_adjacent" => Some(InterfererKind::UpperAdjacent),
+        "lower_adjacent" => Some(InterfererKind::LowerAdjacent),
+        _ => None,
+    };
+    let rate = params.f64("impulse_rate_hz");
+    let channel = ChannelSpec {
+        system,
+        echoes,
+        interference: kind.map(|kind| Interference {
+            kind,
+            offset_hz: params.f64("interferer_offset_khz") * 1.0e3,
+            timing_lines: params.f64("interferer_timing_lines"),
+        }),
+        impulses: (rate > 0.0).then(|| Impulses {
+            rate_hz: rate,
+            peak_dbuv: params.f64("impulse_dbuv"),
+            width_us: params.f64("impulse_us"),
+            source: if params.enum_id("impulse_source") == "appliance" {
+                ImpulseSource::Appliance
+            } else {
+                ImpulseSource::Ignition
+            },
+        }),
+        level_change_db: params.f64("level_change_db"),
+    };
+    (modulator, channel)
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
-    let (spec, gain) = settings(params);
+    let (spec, channel) = settings(params);
     Ok(Box::new(RfModule {
         spec,
-        gain,
+        channel_spec: channel,
         modulator: None,
+        channel: None,
+        wanted: VecDeque::new(),
+        interferers: VecDeque::new(),
     }))
 }
 
+/// The channel's random stream (the modulator's sound noise uses its own).
+const CHANNEL_STREAM: u32 = 0x4348;
+
 struct RfModule {
     spec: ModulatorSpec,
-    gain: f64,
+    channel_spec: ChannelSpec,
     /// `None` on an RF input.
     modulator: Option<Modulator>,
+    /// `None` when it leaves the signal as it is.
+    channel: Option<Channel>,
+    /// Fields waiting for their partner on the other input (with interference).
+    wanted: VecDeque<Arc<Signal>>,
+    interferers: VecDeque<Arc<Signal>>,
+}
+
+impl RfModule {
+    fn emit(
+        &self,
+        wanted: Arc<Signal>,
+        interferer: Option<&Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        if self.modulator.is_none() && self.channel.is_none() {
+            out.push_shared(0, wanted);
+            return Ok(());
+        }
+        let Signal::Analog(field) = &*wanted else {
+            return Err(ModuleError::InvalidInput(
+                "expected an [ANALOG] field".into(),
+            ));
+        };
+        let modulated = match &self.modulator {
+            Some(m) => Some(m.process(field, &ctx.seeder)?),
+            None => None,
+        };
+        let other = match interferer {
+            Some(Signal::Analog(f)) => Some(f),
+            Some(_) => {
+                return Err(ModuleError::InvalidInput(
+                    "expected an [ANALOG] interferer field".into(),
+                ));
+            }
+            None => None,
+        };
+        let result = match (&self.channel, modulated) {
+            (Some(c), modulated) => {
+                let rf = modulated.as_ref().unwrap_or(field);
+                c.process(rf, other, &ctx.seeder.stream(CHANNEL_STREAM))?
+            }
+            (None, Some(modulated)) => modulated,
+            (None, None) => unreachable!("passed through above"),
+        };
+        out.push(0, Signal::Analog(result));
+        Ok(())
+    }
 }
 
 impl Module for RfModule {
     fn ports(&self) -> Ports {
+        let mut inputs = vec![PortSpec::new("in", SignalKind::Analog)];
+        if self.channel_spec.interference.is_some() {
+            inputs.push(PortSpec::new("interferer", SignalKind::Analog));
+        }
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
+            inputs,
             outputs: vec![PortSpec::new("out", SignalKind::Analog)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
-            return Err(ModuleError::InvalidInput(
-                "one [ANALOG] input (composite, S-Video or RF)".into(),
-            ));
+        let with_interferer = self.channel_spec.interference.is_some();
+        let input = match (inputs, with_interferer) {
+            ([SignalFormat::Analog(input)], false)
+            | ([SignalFormat::Analog(input), SignalFormat::Analog(_)], true) => *input,
+            _ => {
+                return Err(ModuleError::InvalidInput(if with_interferer {
+                    "two [ANALOG] inputs: the signal (composite, S-Video or RF) and the \
+                     interferer (RF)"
+                        .into()
+                } else {
+                    "one [ANALOG] input (composite, S-Video or RF)".into()
+                }));
+            }
         };
-        if input.form == SignalForm::Rf {
-            self.modulator = None;
-            return Ok(vec![SignalFormat::Analog(*input)]);
+        self.modulator = if input.form == SignalForm::Rf {
+            None
+        } else {
+            Some(Modulator::new(input, &self.spec)?)
+        };
+        let out = self.modulator.as_ref().map_or(input, Modulator::format);
+        let channel = Channel::new(out, &self.channel_spec)?;
+        if let [_, SignalFormat::Analog(other)] = inputs {
+            channel.check_interferer(other)?;
         }
-        let modulator = Modulator::new(*input, &self.spec)?;
-        let out = modulator.format();
-        self.modulator = Some(modulator);
+        self.channel = (!channel.is_neutral()).then_some(channel);
         Ok(vec![SignalFormat::Analog(out)])
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        if self.modulator.is_none() && self.gain == 1.0 {
-            out.push_shared(0, input);
-            return Ok(());
+        if self.channel_spec.interference.is_none() {
+            return self.emit(input, None, out, ctx);
         }
-        let Signal::Analog(field) = &*input else {
-            return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
-            ));
-        };
-        let mut rf: AnalogField = match &self.modulator {
-            Some(m) => m.process(field, &ctx.seeder)?,
-            None => field.clone(),
-        };
-        if self.gain != 1.0 {
-            let g = self.gain as f32;
-            for ch in 0..2 {
-                rf.channel_mut(ch).iter_mut().for_each(|v| *v *= g);
-            }
+        // Wanted and interferer fields pair up in order.
+        match port {
+            0 => self.wanted.push_back(input),
+            _ => self.interferers.push_back(input),
         }
-        out.push(0, Signal::Analog(rf));
+        while !self.wanted.is_empty() && !self.interferers.is_empty() {
+            let wanted = self.wanted.pop_front().expect("not empty");
+            let other = self.interferers.pop_front().expect("not empty");
+            self.emit(wanted, Some(&other), out, ctx)?;
+        }
+        Ok(())
+    }
+
+    /// Fields left without an interferer go out without one; spare interferer fields are
+    /// dropped.
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        self.interferers.clear();
+        while let Some(wanted) = self.wanted.pop_front() {
+            self.emit(wanted, None, out, ctx)?;
+        }
         Ok(())
     }
 }
@@ -174,21 +527,41 @@ mod tests {
         super::super::register(&mut r).unwrap();
         assert_eq!(r.get(TYPE_ID).unwrap().category, Category::Signal);
         let p = r.params_for(TYPE_ID, None, &[]).unwrap();
-        assert_eq!(settings(&p), (ModulatorSpec::default(), 1.0));
+        let (spec, channel) = settings(&p);
+        assert_eq!(spec, ModulatorSpec::default());
+        assert_eq!(channel, ChannelSpec::default());
+        let m = r.instantiate(TYPE_ID, &p).unwrap();
+        assert_eq!(m.ports().inputs.len(), 1);
+        let f = ParamValue::Float;
+        let e = |s: &str| ParamValue::Enum(s.into());
         let p = r
             .params_for(
                 TYPE_ID,
                 None,
                 &[
-                    ("rf_system", ParamValue::Enum("i".into())),
-                    ("strength_dbuv", ParamValue::Float(40.0)),
+                    ("rf_system", e("i")),
+                    ("strength_dbuv", f(40.0)),
                     ("sound_carrier", ParamValue::Bool(false)),
-                    ("sound_level_db", ParamValue::Float(-6.0)),
-                    ("level_change_db", ParamValue::Float(-20.0)),
+                    ("sound_level_db", f(-6.0)),
+                    ("video_gain_db", f(1.5)),
+                    ("chroma_delay_ns", f(80.0)),
+                    ("chroma_level_db", f(-2.0)),
+                    ("sound_noise", f(20.0)),
+                    ("sound_buzz", f(10.0)),
+                    ("ghosts", ParamValue::Int(2)),
+                    ("ghost2_db", f(-12.0)),
+                    ("interference", e("lower_adjacent")),
+                    ("interferer_offset_khz", f(-3.0)),
+                    ("interferer_timing_lines", f(100.0)),
+                    ("impulse_rate_hz", f(50.0)),
+                    ("impulse_dbuv", f(70.0)),
+                    ("impulse_us", f(0.5)),
+                    ("impulse_source", e("appliance")),
+                    ("level_change_db", f(-20.0)),
                 ],
             )
             .unwrap();
-        let (spec, gain) = settings(&p);
+        let (spec, channel) = settings(&p);
         assert_eq!(
             spec,
             ModulatorSpec {
@@ -196,9 +569,49 @@ mod tests {
                 strength_dbuv: 40.0,
                 sound_carrier: false,
                 sound_level_db: -6.0,
-                ..ModulatorSpec::default()
+                video_gain_db: 1.5,
+                chroma_delay_ns: 80.0,
+                chroma_level_db: -2.0,
+                sound_noise: 0.2,
+                sound_buzz: 0.1,
             }
         );
-        assert!((gain - 0.1).abs() < 1e-12);
+        assert_eq!(
+            channel,
+            ChannelSpec {
+                system: Some(RfSystem::I),
+                echoes: vec![
+                    Echo {
+                        delay_us: 2.0,
+                        level_db: -10.0,
+                        phase_deg: 0.0,
+                    },
+                    Echo {
+                        delay_us: 5.0,
+                        level_db: -12.0,
+                        phase_deg: 90.0,
+                    },
+                ],
+                interference: Some(Interference {
+                    kind: InterfererKind::LowerAdjacent,
+                    offset_hz: -3000.0,
+                    timing_lines: 100.0,
+                }),
+                impulses: Some(Impulses {
+                    rate_hz: 50.0,
+                    peak_dbuv: 70.0,
+                    width_us: 0.5,
+                    source: ImpulseSource::Appliance,
+                }),
+                level_change_db: -20.0,
+            }
+        );
+        // The interferer input appears with interference.
+        let m = r.instantiate(TYPE_ID, &p).unwrap();
+        assert_eq!(m.ports().inputs.len(), 2);
+        // The presets apply.
+        for preset in ["transmitter", "vcr", "console"] {
+            assert!(r.params_for(TYPE_ID, Some(preset), &[]).is_ok(), "{preset}");
+        }
     }
 }

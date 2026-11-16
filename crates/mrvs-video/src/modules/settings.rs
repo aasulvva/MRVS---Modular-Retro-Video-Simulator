@@ -85,6 +85,24 @@ pub(crate) fn boolean(
     )
 }
 
+pub(crate) fn integer(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    group: &'static str,
+    (min, max, unit): (i64, i64, Unit),
+    default: i64,
+) -> ParamSpec {
+    spec(
+        id,
+        name,
+        description,
+        group,
+        ParamKind::Int { min, max, unit },
+        ParamValue::Int(default),
+    )
+}
+
 pub(crate) fn advanced(p: ParamSpec) -> ParamSpec {
     ParamSpec {
         advanced: true,
