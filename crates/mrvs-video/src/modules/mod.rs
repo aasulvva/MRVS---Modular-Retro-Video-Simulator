@@ -35,7 +35,7 @@ pub mod crop;
 pub mod dac;
 pub mod resize;
 pub mod rf;
-mod settings;
+pub mod settings;
 pub mod standards;
 pub mod tbc;
 
@@ -74,7 +74,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     Ok(())
 }
 
-pub(crate) const fn opt(id: &'static str, label: &'static str) -> EnumOption {
+/// An enum option, for [`ParamKind::Enum`] lists.
+pub const fn opt(id: &'static str, label: &'static str) -> EnumOption {
     EnumOption { id, label }
 }
 
