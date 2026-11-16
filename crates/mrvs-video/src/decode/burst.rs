@@ -64,8 +64,7 @@ impl BurstLock {
         let spec = system.burst().expect("a QAM system");
         let fs = raster.fs_mhz();
         let fsc = system.fsc().to_f64() / 1e6;
-        let window = (libm::ceil((spec.start_us + 0.4) * fs) as usize)
-            ..(libm::floor((spec.start_us + spec.cycles / fsc - 0.4) * fs) as usize);
+        let window = burst_window(&raster);
         let line_hz = 1e6 / raster.line_us();
         BurstLock {
             system,
@@ -99,30 +98,7 @@ impl BurstLock {
 
     /// The burst of line `n`: amplitude (peak, V) and angle (degrees, from +U towards +V).
     fn measure(&self, field: &AnalogField, n: u32) -> (f64, f64) {
-        let x = field.line(self.channel, n);
-        let abs = field.absolute_line(n);
-        let spl = field.samples_per_line();
-        // Least squares of x = a·sin φ + b·cos φ + c.
-        let mut m = [[0.0f64; 3]; 3];
-        let mut r = [0.0f64; 3];
-        let end = self.window.end.min(x.len());
-        for (i, sample) in x.iter().enumerate().take(end).skip(self.window.start) {
-            let turns = self
-                .system
-                .subcarrier_phase_at(abs, i as u32, spl)
-                .expect("a QAM system");
-            let (s, c) = libm::sincos(std::f64::consts::TAU * turns);
-            let row = [s, c, 1.0];
-            for j in 0..3 {
-                for k in 0..3 {
-                    m[j][k] += row[j] * row[k];
-                }
-                r[j] += row[j] * f64::from(*sample);
-            }
-        }
-        let [a, b, _] = solve3(m, r);
-        // x = A·sin(φ + θ) = A cos θ · sin φ + A sin θ · cos φ.
-        (libm::hypot(a, b), libm::atan2(b, a).to_degrees())
+        fit_burst(field, self.channel, n, self.system, &self.window)
     }
 
     /// Runs burst lock over the next field.
@@ -204,8 +180,55 @@ impl BurstLock {
     }
 }
 
+/// The flat part of the burst, in samples from 0H (0.4 µs in from each end of its envelope).
+///
+/// # Panics
+/// If the raster's colour system has no burst.
+pub(crate) fn burst_window(raster: &Raster) -> std::ops::Range<usize> {
+    let system = raster.format().color_system.expect("an encoded signal");
+    let spec = system.burst().expect("a QAM system");
+    let fs = raster.fs_mhz();
+    let fsc = system.fsc().to_f64() / 1e6;
+    (libm::ceil((spec.start_us + 0.4) * fs) as usize)
+        ..(libm::floor((spec.start_us + spec.cycles / fsc - 0.4) * fs) as usize)
+}
+
+/// Fits line `n`'s burst on `channel` over `window` at the exact subcarrier phase: its amplitude
+/// (peak, V) and angle (degrees, from +U towards +V).
+pub(crate) fn fit_burst(
+    field: &AnalogField,
+    channel: usize,
+    n: u32,
+    system: ColorSystem,
+    window: &std::ops::Range<usize>,
+) -> (f64, f64) {
+    let x = field.line(channel, n);
+    let abs = field.absolute_line(n);
+    let spl = field.samples_per_line();
+    // Least squares of x = a·sin φ + b·cos φ + c.
+    let mut m = [[0.0f64; 3]; 3];
+    let mut r = [0.0f64; 3];
+    let end = window.end.min(x.len());
+    for (i, sample) in x.iter().enumerate().take(end).skip(window.start) {
+        let turns = system
+            .subcarrier_phase_at(abs, i as u32, spl)
+            .expect("a QAM system");
+        let (s, c) = libm::sincos(std::f64::consts::TAU * turns);
+        let row = [s, c, 1.0];
+        for j in 0..3 {
+            for k in 0..3 {
+                m[j][k] += row[j] * row[k];
+            }
+            r[j] += row[j] * f64::from(*sample);
+        }
+    }
+    let [a, b, _] = solve3(m, r);
+    // x = A·sin(φ + θ) = A cos θ · sin φ + A sin θ · cos φ.
+    (libm::hypot(a, b), libm::atan2(b, a).to_degrees())
+}
+
 /// `x` in turns wrapped to −½…½.
-fn wrap_turns(x: f64) -> f64 {
+pub(crate) fn wrap_turns(x: f64) -> f64 {
     x - libm::floor(x + 0.5)
 }
 

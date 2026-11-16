@@ -16,6 +16,7 @@
 //!   interlacing.
 //! - [`raster`]: SD and HD sync, blanking and burst timing; 0H is sample 0 of every line.
 //! - [`rf`]: the RF modulator (composite to a vestigial-sideband envelope) and receiver.
+//! - [`tbc`]: the time-base corrector and frame synchroniser, with its dropout compensator.
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
 //!   `[DIGITAL]` frames or `[ANALOG]` fields.
@@ -35,3 +36,4 @@ pub mod pattern;
 pub mod raster;
 pub mod rf;
 pub mod shapes;
+pub mod tbc;
