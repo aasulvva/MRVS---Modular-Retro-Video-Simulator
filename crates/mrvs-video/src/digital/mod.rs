@@ -14,6 +14,9 @@
 //!   per-field pulldown).
 //! - [`convert`]: the [`Converter`] and its [`Spec`].
 //! - [`crop`]: pixel-exact cropping and padding.
+//! - [`motion`]: block motion estimation and motion-compensated interpolation.
+//! - [`standards`]: 50 ↔ 59.94 Hz standards conversion (drop/repeat, field blend, motion
+//!   compensated).
 
 pub mod aspect;
 pub mod chroma;
@@ -21,7 +24,9 @@ pub mod convert;
 pub mod crop;
 pub mod kernel;
 pub mod matrix;
+pub mod motion;
 pub mod scale;
+pub mod standards;
 pub mod temporal;
 
 pub use aspect::{Fit, ParConvention};

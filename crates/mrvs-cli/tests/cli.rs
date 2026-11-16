@@ -197,6 +197,8 @@ fn every_example_renders() {
             "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
+            // 2 s of 576i converted to 29.97i.
+            "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
@@ -205,7 +207,9 @@ fn every_example_renders() {
             args.extend(["-i", s(input)]);
         }
         let stdout = ok(&args);
-        let rendered = format!("Rendered {want} frames to ");
+        // The count is the source's units: the standards converter makes more than it gets.
+        let units = if name == "pal-to-ntsc-x264" { 50 } else { want };
+        let rendered = format!("Rendered {units} frames to ");
         assert!(stdout.starts_with(&rendered), "{stdout}");
         let (video, n, audio) = probe(&out);
         assert_eq!((video.as_str(), n), (codec, want), "{name}");
@@ -214,7 +218,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 5);
+    assert_eq!(count, 6);
 }
 
 #[test]
@@ -230,6 +234,7 @@ fn examples_are_saved_canonically() {
         "bars-x264",
         "lossless-x264",
         "ntsc-480i-x264",
+        "pal-to-ntsc-x264",
         "web-x264",
     ] {
         let path = example(name);
@@ -467,6 +472,7 @@ fn modules_lists_every_type() {
             "output.video_file",
             "utility.crop_pad",
             "utility.resize",
+            "utility.standards_converter",
             "utility.tbc"
         ]
     );

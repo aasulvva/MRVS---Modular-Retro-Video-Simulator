@@ -1,0 +1,88 @@
+{
+  "mrvs_pipeline": 1,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.test_pattern",
+      "label": "Pattern",
+      "params": {
+        "bit_depth": 10,
+        "duration_s": 2.0,
+        "edge_speed_us": 0.5,
+        "flat_pb": 0.0,
+        "flat_pr": 0.0,
+        "flat_y": 0.5,
+        "model": "ycbcr",
+        "modulated": false,
+        "pattern": "moving_edges",
+        "raster": "576i",
+        "steps": 5,
+        "sweep_max_mhz": 0.0,
+        "zone_h_mhz": 0.0,
+        "zone_speed": 0.0,
+        "zone_v_cph": 0.0
+      }
+    },
+    {
+      "id": 1,
+      "type": "utility.standards_converter",
+      "label": "Converter",
+      "params": {
+        "method": "field_blend",
+        "search_range": 32,
+        "target": "auto",
+        "vertical": "4_line"
+      }
+    },
+    {
+      "id": 2,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "none",
+        "container": "auto",
+        "path": "",
+        "preset": "lossless"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 320.0,
+        "y": 80.0
+      },
+      "2": {
+        "x": 600.0,
+        "y": 80.0
+      }
+    }
+  }
+}
