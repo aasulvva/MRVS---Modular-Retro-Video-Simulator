@@ -17,6 +17,8 @@
 //! - `utility.tbc` ([`tbc`]): the time-base corrector and frame synchroniser ([`crate::tbc`]).
 //! - `utility.crop_pad` ([`crop`]) and `utility.resize` ([`resize`]): pixel-exact cropping and
 //!   padding, and scaling, of `[DIGITAL]` frames.
+//! - `utility.standards_converter` ([`standards`]): 50 ↔ 59.94 Hz standards conversion
+//!   ([`crate::digital::standards`]).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
@@ -31,6 +33,7 @@ pub mod dac;
 pub mod resize;
 pub mod rf;
 mod settings;
+pub mod standards;
 pub mod tbc;
 
 use mrvs_core::Rational;
@@ -63,6 +66,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(tbc::descriptor())?;
     registry.register(crop::descriptor())?;
     registry.register(resize::descriptor())?;
+    registry.register(standards::descriptor())?;
     Ok(())
 }
 
