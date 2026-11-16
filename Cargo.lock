@@ -565,6 +565,7 @@ dependencies = [
  "indicatif",
  "mrvs-core",
  "mrvs-io",
+ "mrvs-tape",
  "mrvs-video",
  "serde_json",
 ]
@@ -632,6 +633,14 @@ dependencies = [
 [[package]]
 name = "mrvs-tape"
 version = "0.1.0"
+dependencies = [
+ "libm",
+ "mrvs-core",
+ "mrvs-dsp",
+ "mrvs-measure",
+ "mrvs-video",
+ "rayon",
+]
 
 [[package]]
 name = "mrvs-video"

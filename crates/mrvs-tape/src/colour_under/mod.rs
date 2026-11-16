@@ -1,0 +1,277 @@
+//! The colour-under (heterodyne) tape engine (ARCHITECTURE §4): VHS, S-VHS, Betamax, Video8,
+//! Hi8, U-matic, Philips VCR and Video 2000 are each a [`ColourUnderFormat`].
+//!
+//! A field is recorded onto its own track and played back, as a deck does it:
+//!
+//! 1. **Record** ([`record`]): luma is low-passed, its sync tip brought to nominal (AGC),
+//!    pre-emphasised (level-dependent), clipped and frequency-modulated, then high-passed out of
+//!    the colour-under band. Chroma is band-limited to U/V at baseband against the exact
+//!    subcarrier phase, its burst brought to nominal (ACC), turned by the head's per-line phase
+//!    scheme (counted along the track) and put on the colour-under carrier, whose phase is exact too (cycles per line as a
+//!    fraction, from the absolute line). The two are summed.
+//! 2. **Tape and heads** ([`channel`]): the gap and spacing losses, the neighbouring track's
+//!    crosstalk (the previous field, recorded by the other head, through the azimuth loss as
+//!    well) and white RF noise.
+//! 3. **Playback** ([`playback`]): an equaliser undoes the nominal head losses (up to its
+//!    largest boost); luma is high-passed, FM-demodulated, low-passed and de-emphasised. Chroma
+//!    is heterodyned back to baseband, the playing head's rotation undone, averaged with the
+//!    line one or two before (the comb: the neighbour's crosstalk turns 180° over that
+//!    distance and cancels, and the vertical chroma resolution halves), its burst brought to nominal, and put back on a
+//!    crystal-stable subcarrier: its phase is the exact one at each sample's *actual* time, the
+//!    line's timing offset included, as the deck's AFC and APC make it.
+//!
+//! The RF runs at 4 × 13.5 MHz (or the input's rate, if higher), line-locked. Input and output
+//! are S-Video at the input's rate; the module ([`crate::modules::vhs`]) splits composite and
+//! sums the output.
+
+mod channel;
+pub mod format;
+mod playback;
+mod record;
+
+pub use format::{
+    ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed, head_of,
+};
+
+use mrvs_core::error::CoreError;
+use mrvs_core::module::Seeder;
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
+use mrvs_core::standards::{ColorSystem, LineStandard, SampleRate};
+use mrvs_dsp::resample::Interpolator;
+use mrvs_video::raster::Raster;
+
+use channel::Channel;
+use playback::Playback;
+use record::Record;
+
+/// The RF's sample rate multiplier (× 13.5 MHz) unless the input's is higher.
+const RF_MULTIPLIER: u32 = 4;
+
+/// The deck's settings that aren't part of the format.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeckSettings {
+    /// The playback comb, where the format has one.
+    pub comb: bool,
+    /// Scales the RF noise (0: none).
+    pub noise: f64,
+    /// Scales the neighbouring track's crosstalk (0: none).
+    pub crosstalk: f64,
+}
+
+impl Default for DeckSettings {
+    fn default() -> Self {
+        DeckSettings {
+            comb: true,
+            noise: 1.0,
+            crosstalk: 1.0,
+        }
+    }
+}
+
+/// What a field's lines need from the field: where they are in the stream and which head.
+pub(crate) struct Lines<'a> {
+    pub field: &'a AnalogField,
+    /// Samples per line at the RF rate.
+    pub spl: usize,
+    pub head: u8,
+}
+
+impl Lines<'_> {
+    pub fn count(&self) -> usize {
+        self.field.line_count() as usize
+    }
+
+    pub fn abs(&self, n: usize) -> u64 {
+        self.field.absolute_line(n as u32)
+    }
+}
+
+/// The colour-under carrier's phase in turns at sample `i` of absolute line `abs`, exactly:
+/// (p/q)·(abs + i/spl) cycles, modulo 1.
+pub(crate) fn under_turns((p, q): (u64, u64), abs: u64, i: usize, spl: usize) -> f64 {
+    let den = u128::from(q) * spl as u128;
+    let num = u128::from(p) * (u128::from(abs) * spl as u128 + i as u128);
+    (num % den) as f64 / den as f64
+}
+
+/// The QAM colour system the chroma path works in, or `None` for B/W.
+fn qam(format: &AnalogFormat) -> Option<ColorSystem> {
+    format.color_system.filter(|s| s.subcarrier().is_some())
+}
+
+/// One deck recording and playing back a colour-under format: S-Video in, S-Video out, one
+/// field at a time, in order (the previous field is the next one's neighbouring track).
+pub struct ColourUnder {
+    input: AnalogFormat,
+    spl_in: usize,
+    spl_rf: usize,
+    record: Record,
+    channel: Channel,
+    playback: Playback,
+    interp: Interpolator,
+    /// The previous field's recorded RF: the neighbouring track.
+    previous: Option<Vec<f32>>,
+}
+
+impl ColourUnder {
+    /// A deck for S-Video `input` on `format` at `speed`. Refuses anything but S-Video with
+    /// embedded sync on the format's line rate, and colour systems other than QAM and B/W.
+    pub fn new(
+        input: AnalogFormat,
+        format: &ColourUnderFormat,
+        speed: &Speed,
+        settings: &DeckSettings,
+    ) -> Result<ColourUnder, CoreError> {
+        input.validate()?;
+        if input.form != SignalForm::SVideo || input.sync != SyncType::Embedded {
+            return Err(CoreError::Incompatible(
+                "the colour-under engine takes S-Video with embedded sync".into(),
+            ));
+        }
+        let lines = match input.line_standard {
+            LineStandard::Sd525 | LineStandard::P240 { .. } => 525,
+            LineStandard::Sd625 | LineStandard::P288 { .. } => 625,
+            other => {
+                return Err(CoreError::Incompatible(format!(
+                    "{} records standard definition, not {other:?}",
+                    format.name
+                )));
+            }
+        };
+        if lines != format.lines {
+            return Err(CoreError::Incompatible(format!(
+                "this {} parameter set is for {} lines, not {lines}",
+                format.name, format.lines
+            )));
+        }
+        let system = input.color_system;
+        if system.is_some_and(|s| s.subcarrier().is_none() && !s.is_monochrome()) {
+            return Err(CoreError::Incompatible(format!(
+                "{} records QAM colour (NTSC, PAL) or B/W here, not {system:?}",
+                format.name
+            )));
+        }
+        let rf_format = AnalogFormat {
+            sample_rate: SampleRate::for_standard(
+                input.line_standard,
+                input.sample_rate.multiplier.max(RF_MULTIPLIER),
+            ),
+            ..input
+        };
+        let raster = Raster::new(rf_format)?;
+        let spl_in = input.samples_per_line()? as usize;
+        let spl_rf = rf_format.samples_per_line()? as usize;
+        let fs = rf_format.sample_rate.hz().to_f64();
+        Ok(ColourUnder {
+            input,
+            spl_in,
+            spl_rf,
+            record: Record::new(fs, &raster, format),
+            channel: Channel::new(fs, format, speed, settings),
+            playback: Playback::new(fs, &raster, format, settings),
+            interp: Interpolator::new(),
+            previous: None,
+        })
+    }
+
+    pub fn format(&self) -> AnalogFormat {
+        self.input
+    }
+
+    /// Records `field` (S-Video) and plays it back. The output keeps the input's timing offsets
+    /// and dropout map.
+    pub fn process(
+        &mut self,
+        field: &AnalogField,
+        seeder: &Seeder,
+    ) -> Result<AnalogField, CoreError> {
+        let lines = Lines {
+            field,
+            spl: self.spl_rf,
+            head: head_of(field.field_index()),
+        };
+        let (y, c) = rayon::join(|| self.up(field.channel(0)), || self.up(field.channel(1)));
+        let rf = self.record.process(&lines, &y, &c);
+        let played = self
+            .channel
+            .play(&lines, &rf, self.previous.as_deref(), seeder);
+        self.previous = Some(rf);
+        let ratio = self.spl_rf as f64 / self.spl_in as f64;
+        let offsets: Vec<f64> = field
+            .timing_offsets()
+            .iter()
+            .map(|o| f64::from(*o) * ratio)
+            .collect();
+        let (y, c) = self.playback.process(&lines, &played, &offsets);
+        let mut out = AnalogField::new(self.input, field.field_index())?;
+        let (y, c) = rayon::join(|| self.down(&y), || self.down(&c));
+        out.channel_mut(0).copy_from_slice(&y);
+        out.channel_mut(1).copy_from_slice(&c);
+        out.copy_playback_from(field);
+        Ok(out)
+    }
+
+    /// A whole field's channel from the input's rate to the RF's.
+    fn up(&self, x: &[f32]) -> Vec<f32> {
+        if self.spl_rf == self.spl_in {
+            return x.to_vec();
+        }
+        let mut out = vec![0.0; x.len() / self.spl_in * self.spl_rf];
+        let ratio = self.spl_rf as f64 / self.spl_in as f64;
+        self.interp.resample(x, ratio, 0.0, &mut out);
+        out
+    }
+
+    /// And back.
+    fn down(&self, x: &[f32]) -> Vec<f32> {
+        if self.spl_rf == self.spl_in {
+            return x.to_vec();
+        }
+        let mut out = vec![0.0; x.len() / self.spl_rf * self.spl_in];
+        let ratio = self.spl_in as f64 / self.spl_rf as f64;
+        self.interp.resample(x, ratio, 0.0, &mut out);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colour_under_phase_is_exact() {
+        // VHS PAL: 40⅛ cycles a line, so each line starts 45° on from the one before.
+        let spl = 3456;
+        for abs in [0u64, 1, 7, 1_000_003] {
+            let t = under_turns((321, 8), abs, 0, spl);
+            let want = (abs % 8) as f64 * 0.125;
+            assert!((t - want).abs() < 1e-12, "{abs}: {t}");
+        }
+        // Halfway along a line: 20 1/16 cycles on.
+        let t = under_turns((321, 8), 0, spl / 2, spl);
+        assert!((t - 0.0625).abs() < 1e-12, "{t}");
+        // NTSC: 40 whole cycles a line, so every line starts at 0.
+        assert_eq!(under_turns((40, 1), 12345, 0, 3432), 0.0);
+    }
+
+    #[test]
+    fn phase_schemes() {
+        let ps = PhaseScheme::Shift90 { advancing_head: 0 };
+        assert_eq!(ps.turns(0, 5), 0.25);
+        assert_eq!(ps.turns(1, 5), -0.25);
+        // Between the heads the rotation differs by 180° more on each line.
+        for n in 0..8u64 {
+            let a = ps.turns(0, n + 1) - ps.turns(0, n);
+            let b = ps.turns(1, n + 1) - ps.turns(1, n);
+            let d = (a - b).rem_euclid(1.0);
+            assert!((d - 0.5).abs() < 1e-12, "{n}: {d}");
+        }
+        let lag = PhaseScheme::Lag90 { head: 1 };
+        assert_eq!((lag.turns(1, 3), lag.turns(0, 3)), (-0.75, 0.0));
+        let pi = PhaseScheme::Invert { head: 1 };
+        assert_eq!(
+            (pi.turns(1, 3), pi.turns(1, 4), pi.turns(0, 3)),
+            (0.5, 0.0, 0.0)
+        );
+    }
+}

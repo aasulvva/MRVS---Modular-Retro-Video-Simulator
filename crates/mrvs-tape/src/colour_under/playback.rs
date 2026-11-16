@@ -1,0 +1,187 @@
+//! The playback path: equaliser, then luma FM demodulation and de-emphasis, and chroma
+//! heterodyned back up through the comb.
+
+use mrvs_dsp::emphasis::NonLinearEmphasis;
+use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_dsp::fm::{DemodScratch, QuadratureDemod};
+use mrvs_dsp::math::{from_db, sin_cos_turns};
+use mrvs_video::encode::v_switch;
+use mrvs_video::raster::Raster;
+
+use super::channel::head_response;
+use super::record::{
+    ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, LUMA_TRANSITION_HZ, Qam, emphasis, fm_map,
+    rotate,
+};
+use super::{ColourUnderFormat, DeckSettings, Lines, PhaseScheme, under_turns};
+
+/// The equaliser's taps.
+const EQ_TAPS: usize = 255;
+/// Above this the equaliser rolls off (raised cosine to 1.5×), Hz.
+const EQ_TOP_HZ: f64 = 7.0e6;
+/// The FM demodulator keeps the carrier ± this, Hz.
+const DEMOD_HALF_BAND_HZ: f64 = 2.6e6;
+
+pub(super) struct Playback {
+    raster: Raster,
+    eq: Fir,
+    fm_highpass: Fir,
+    demod: QuadratureDemod,
+    luma_lowpass: Fir,
+    emphasis: NonLinearEmphasis,
+    tip_v: f64,
+    white_v: f64,
+    chroma: Option<(Qam, Fir)>,
+    cycles_per_line: (u64, u64),
+    scheme: PhaseScheme,
+    burst_level: f64,
+    /// The comb's distance in lines (0: none).
+    comb_lines: usize,
+}
+
+impl Playback {
+    pub fn new(
+        fs: f64,
+        raster: &Raster,
+        format: &ColourUnderFormat,
+        settings: &DeckSettings,
+    ) -> Playback {
+        let l = &format.luma;
+        let v = format.writing_speed_m_s;
+        let max = from_db(format.head.eq_max_db);
+        let eq = Fir::from_response(fs, EQ_TAPS, ATTEN_DB, |f| {
+            let taper = if f <= EQ_TOP_HZ {
+                1.0
+            } else if f >= 1.5 * EQ_TOP_HZ {
+                0.0
+            } else {
+                let x = (f - EQ_TOP_HZ) / (0.5 * EQ_TOP_HZ);
+                0.5 * (1.0 + libm::cos(core::f64::consts::PI * x))
+            };
+            (1.0 / head_response(&format.head, v, f).max(1e-6)).min(max) * taper
+        });
+        let centre = (l.sync_tip_hz + l.white_hz) / 2.0;
+        let levels = raster.format().levels;
+        let chroma = Qam::new(raster).map(|q| {
+            let lpf = Fir::lowpass(
+                fs,
+                format.chroma.bandwidth_hz,
+                CHROMA_TRANSITION_HZ,
+                ATTEN_DB,
+            );
+            (q, lpf)
+        });
+        Playback {
+            raster: raster.clone(),
+            eq,
+            fm_highpass: Fir::highpass(fs, l.fm_highpass_hz, FM_TRANSITION_HZ, ATTEN_DB),
+            demod: QuadratureDemod::new(fs, fm_map(format), centre, DEMOD_HALF_BAND_HZ),
+            luma_lowpass: Fir::lowpass(fs, l.playback_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
+            emphasis: emphasis(fs, format),
+            tip_v: levels.sync_tip_v,
+            white_v: levels.white_v,
+            chroma,
+            cycles_per_line: format.chroma.cycles_per_line,
+            scheme: format.chroma.scheme,
+            burst_level: format.chroma.burst_level,
+            comb_lines: if settings.comb {
+                format.chroma.comb_lines as usize
+            } else {
+                0
+            },
+        }
+    }
+
+    /// Y and C (volts, RF rate) from what the head read. `offsets` are the lines' timing
+    /// offsets at the RF rate: the chroma is put back on the subcarrier at each sample's actual
+    /// time.
+    pub fn process(&self, lines: &Lines, rf: &[f32], offsets: &[f64]) -> (Vec<f32>, Vec<f32>) {
+        let mut scratch = FirScratch::default();
+        let mut eq = vec![0.0; rf.len()];
+        self.eq.apply(rf, &mut eq, &mut scratch);
+        let (y, c) = rayon::join(|| self.luma(&eq), || self.chroma(lines, &eq, offsets));
+        (y, c.unwrap_or_else(|| vec![0.0; rf.len()]))
+    }
+
+    fn luma(&self, rf: &[f32]) -> Vec<f32> {
+        let mut scratch = FirScratch::default();
+        let mut a = vec![0.0; rf.len()];
+        self.fm_highpass.apply(rf, &mut a, &mut scratch);
+        let mut b = vec![0.0; rf.len()];
+        self.demod.demod(&a, &mut b, &mut DemodScratch::default());
+        self.luma_lowpass.apply(&b, &mut a, &mut scratch);
+        self.emphasis.de(&a, &mut b);
+        let span = self.white_v - self.tip_v;
+        for v in &mut b {
+            *v = (self.tip_v + f64::from(*v) * span) as f32;
+        }
+        b
+    }
+
+    fn chroma(&self, lines: &Lines, rf: &[f32], offsets: &[f64]) -> Option<Vec<f32>> {
+        let (q, lpf) = self.chroma.as_ref()?;
+        let spl = lines.spl;
+        // Heterodyne the colour-under band to baseband, ×2 so the low-pass leaves U' and V'.
+        let mut u0 = vec![0.0; rf.len()];
+        let mut v0 = vec![0.0; rf.len()];
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let base = n * spl;
+            for i in 0..spl {
+                let (s, c) = sin_cos_turns(under_turns(self.cycles_per_line, abs, i, spl) as f32);
+                let x = 2.0 * rf[base + i];
+                u0[base + i] = x * s;
+                v0[base + i] = x * c;
+            }
+        }
+        let mut scratch = FirScratch::default();
+        let mut u = vec![0.0; rf.len()];
+        let mut v = vec![0.0; rf.len()];
+        lpf.apply(&u0, &mut u, &mut scratch);
+        lpf.apply(&v0, &mut v, &mut scratch);
+        // Undo the playing head's rotation and the PAL switch, so every line holds U and V.
+        let k = (q.burst_v / self.burst_level) as f32;
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let back = sin_cos_turns(-self.scheme.turns(lines.head, n as u64) as f32);
+            let switch = v_switch(q.system, abs) as f32;
+            let base = n * spl;
+            for i in base..base + spl {
+                let (a, b) = rotate(u[i], v[i], back);
+                u[i] = k * a;
+                v[i] = k * b * switch;
+            }
+        }
+        // The comb: each line with the one `d` before (the first lines as they are).
+        let d = self.comb_lines;
+        if d > 0 {
+            for n in (d..lines.count()).rev() {
+                let (before, line) = ((n - d) * spl, n * spl);
+                for i in 0..spl {
+                    u[line + i] = 0.5 * (u[line + i] + u[before + i]);
+                    v[line + i] = 0.5 * (v[line + i] + v[before + i]);
+                }
+            }
+        }
+        let gain = q.acc_gain(q.burst_level(&self.raster, lines, &u, &v)) as f32;
+        // Back onto a crystal-stable subcarrier, at each sample's actual time.
+        let cycles = q.system.cycles_per_line().expect("a QAM system");
+        let mut out = u0;
+        for (n, offset) in offsets.iter().enumerate().take(lines.count()) {
+            let abs = lines.abs(n);
+            let switch = v_switch(q.system, abs) as f32;
+            let shift = cycles * offset / spl as f64;
+            let base = n * spl;
+            for i in 0..spl {
+                let turns = q
+                    .system
+                    .subcarrier_phase_at(abs, i as u32, spl as u32)
+                    .expect("a QAM system")
+                    + shift;
+                let (s, c) = sin_cos_turns(turns.rem_euclid(1.0) as f32);
+                out[base + i] = gain * (u[base + i] * s + switch * v[base + i] * c);
+            }
+        }
+        Some(out)
+    }
+}

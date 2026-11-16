@@ -1,0 +1,201 @@
+{
+  "mrvs_pipeline": 1,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.analog_video",
+      "label": "Source",
+      "params": {
+        "anti_flicker": 0.5,
+        "aspect": "auto",
+        "bandwidth_1": 0.0,
+        "bandwidth_2": 0.0,
+        "bandwidth_3": 0.0,
+        "dac_bits": 0,
+        "dac_height": 0,
+        "dac_width": 320,
+        "dot_clock": "320",
+        "dot_clock_mhz": 6.7116469,
+        "filter": "gaussian",
+        "fit": "auto",
+        "form": "ypbpr",
+        "glitch_pvs": 0.0,
+        "h_offset_us": 0.0,
+        "level_error_pct": 0.0,
+        "lines": 0,
+        "mode": "analog",
+        "mono_blue": 0.0722,
+        "mono_green": 0.7152,
+        "mono_red": 0.2126,
+        "monochrome": "off",
+        "pan": 0.0,
+        "par_convention": "itu",
+        "path": "",
+        "raster": "576i",
+        "rate_conversion": "drop_dup",
+        "sample_rate": "auto",
+        "scaling": "bicubic",
+        "source_aspect": "auto",
+        "source_colorimetry": "auto",
+        "source_scan": "auto",
+        "sync": "embedded"
+      }
+    },
+    {
+      "id": 1,
+      "type": "signal.composite",
+      "label": "Encoder",
+      "params": {
+        "black_level": 0.0,
+        "burst_level": 100.0,
+        "chroma_axes": "uv",
+        "chroma_bandwidth": 1.3,
+        "chroma_delay": 0.0,
+        "chroma_level": 100.0,
+        "hue": 0.0,
+        "luma_bandwidth": 0.0,
+        "luma_notch": false,
+        "q_bandwidth": 0.5,
+        "secam_bell_q": 16.0,
+        "secam_bottles": true,
+        "secam_deviation": 100.0,
+        "setup": "auto",
+        "snr_db": 0.0,
+        "sync_level": 100.0,
+        "system": "pal",
+        "video_level": 100.0
+      }
+    },
+    {
+      "id": 2,
+      "type": "format.vhs",
+      "label": "VHS",
+      "params": {
+        "comb": true,
+        "crosstalk": 1.0,
+        "hypothetical": false,
+        "noise": 1.0,
+        "output": "composite",
+        "speed": "sp"
+      }
+    },
+    {
+      "id": 3,
+      "type": "convert.adc",
+      "label": "ADC",
+      "params": {
+        "acc": true,
+        "active_width": "720",
+        "agc": false,
+        "agc_ms": 20.0,
+        "anti_alias": true,
+        "anti_alias_strength": 1.0,
+        "bits": "10",
+        "burst_pll": 500.0,
+        "clamp": true,
+        "decoder_setup": "auto",
+        "demod_axes": "uv",
+        "demod_bandwidth": 1.3,
+        "demod_q_bandwidth": 0.5,
+        "detector": "synchronous",
+        "fine_tuning_khz": 0.0,
+        "h_pll": 20.0,
+        "killer": 20.0,
+        "killer_hysteresis": 25.0,
+        "killer_noise": 10.0,
+        "motion_threshold": 2.0,
+        "noise_figure_db": 6.0,
+        "overload_dbuv": 95.0,
+        "pal_decoder": "delay_line",
+        "rf_system": "auto",
+        "rows_525": "480",
+        "sample_rate": "rec601",
+        "sample_rate_mhz": 13.5,
+        "secam_cloche_q": 16.0,
+        "secam_ident": "horizontal",
+        "selectivity_db": 50.0,
+        "separation": "comb_2h",
+        "transform_threshold": 0.4,
+        "v_integrator": 20.0
+      }
+    },
+    {
+      "id": 4,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "container": "auto",
+        "path": "",
+        "preset": "lossless"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": 0
+      },
+      "to": {
+        "node": 3,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": 0
+      },
+      "to": {
+        "node": 4,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 320.0,
+        "y": 80.0
+      },
+      "2": {
+        "x": 600.0,
+        "y": 80.0
+      },
+      "3": {
+        "x": 880.0,
+        "y": 80.0
+      },
+      "4": {
+        "x": 1160.0,
+        "y": 80.0
+      }
+    }
+  }
+}

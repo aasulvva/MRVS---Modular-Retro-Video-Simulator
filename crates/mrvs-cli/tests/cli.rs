@@ -203,6 +203,8 @@ fn every_example_renders() {
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
             // 0.4 s of PAL composite converted to NTSC-M composite, digitised: 12 frames.
             "pal-to-ntsc-analog-x264" => (None, dir.join("analog-standards.mkv"), "h264", 12),
+            // 576i PAL composite through a VHS deck, digitised: 25 fps.
+            "vhs-sp-x264" => (Some(s420), dir.join("vhs.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
@@ -216,7 +218,7 @@ fn every_example_renders() {
         let units = match name.as_str() {
             "pal-to-ntsc-x264" => 50,
             "pal-to-ntsc-analog-x264" => 20,
-            "bw-composite-x264" => 2 * want,
+            "bw-composite-x264" | "vhs-sp-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -228,7 +230,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 9);
 }
 
 #[test]
@@ -237,6 +239,7 @@ fn examples_are_saved_canonically() {
         let mut r = mrvs_core::module::Registry::new();
         mrvs_io::modules::register(&mut r).unwrap();
         mrvs_video::modules::register(&mut r).unwrap();
+        mrvs_tape::modules::register(&mut r).unwrap();
         r
     };
     for name in [
@@ -247,6 +250,7 @@ fn examples_are_saved_canonically() {
         "ntsc-480i-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
+        "vhs-sp-x264",
         "web-x264",
     ] {
         let path = example(name);
@@ -482,6 +486,7 @@ fn modules_lists_every_type() {
             "convert.adc",
             "convert.standards_converter",
             "convert.dac",
+            "format.vhs",
             "output.video_file",
             "utility.crop_pad",
             "utility.resize",
