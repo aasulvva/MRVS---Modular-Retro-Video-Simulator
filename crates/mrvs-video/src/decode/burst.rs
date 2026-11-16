@@ -1,6 +1,12 @@
 //! Burst lock: the burst measured on each line, the subcarrier PLL, PAL ident, ACC and the
 //! colour killer.
 //!
+//! The killer's detector is synchronous, as in real decoders: each line's burst is split into
+//! its part in phase with the PLL's reference (the burst, unbiased by noise while locked) and
+//! the part in quadrature (noise, once locked). It kills colour when the in-phase level falls
+//! below its threshold, or when their ratio (the burst's SNR) does: weak RF keeps its burst
+//! level through the receiver's AGC, but drowns it in noise.
+//!
 //! The samples' bursts sit at their exact phase; a line's real burst arrives late by its timing
 //! offset τ, so its phase is behind by fsc·τ. The PLL follows that with its loop bandwidth, and
 //! the decoded chroma is turned by what it doesn't follow: −fsc·τ − (the PLL's estimate). A wide
@@ -18,6 +24,8 @@ use crate::raster::Raster;
 
 /// Lines over which ACC smooths the burst amplitude.
 const ACC_LINES: f64 = 50.0;
+/// Lines over which the colour killer's detector smooths the coherent burst level.
+const KILLER_LINES: f64 = 100.0;
 /// ACC's gain limits.
 const ACC_RANGE: (f64, f64) = (0.25, 4.0);
 /// Below this fraction of the nominal amplitude, a line has no usable burst.
@@ -25,6 +33,17 @@ const NO_BURST: f64 = 0.1;
 /// PAL ident looks at this many lines and flips when this many of them disagree.
 const IDENT_LINES: usize = 16;
 const IDENT_FLIP: usize = 12;
+
+/// The colour killer's settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Killer {
+    /// The burst level below which colour goes, as a fraction of nominal (0: never).
+    pub fraction: f64,
+    /// The burst SNR below which colour goes, dB (0: never).
+    pub noise_db: f64,
+    /// Colour comes back at this ratio above the thresholds (1.25: 25% above, about 1.9 dB).
+    pub hysteresis: f64,
+}
 
 /// How the decoder treats one line's chroma.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,7 +69,16 @@ pub(super) struct BurstLock {
     pll: TrackingLoop,
     acc: bool,
     amplitude: Option<f64>,
+    /// The killer detector: the burst's in-phase part against the PLL's reference, smoothed.
+    coherent: Option<f64>,
+    /// The mean square of the burst's quadrature part (its noise, once locked), smoothed.
+    quadrature: Option<f64>,
     killer: f64,
+    /// The noise killer's threshold: the burst's SNR, dB (0: off).
+    noise_db: f64,
+    /// The killer turns colour back on above `killer × hysteresis` (and above the noise
+    /// threshold by the same ratio).
+    hysteresis: f64,
     killed: bool,
     /// +1 while the decoder's V switch matches the signal's.
     ident: f64,
@@ -58,7 +86,7 @@ pub(super) struct BurstLock {
 }
 
 impl BurstLock {
-    pub fn new(raster: Raster, pll_hz: f64, acc: bool, killer_fraction: f64) -> BurstLock {
+    pub fn new(raster: Raster, pll_hz: f64, acc: bool, killer: Killer) -> BurstLock {
         let format = *raster.format();
         let system = format.color_system.expect("an encoded input");
         let spec = system.burst().expect("a QAM system");
@@ -75,7 +103,11 @@ impl BurstLock {
             pll: TrackingLoop::with_bandwidth(pll_hz, line_hz).wrapping(),
             acc,
             amplitude: None,
-            killer: killer_fraction,
+            coherent: None,
+            quadrature: None,
+            killer: killer.fraction,
+            noise_db: killer.noise_db,
+            hysteresis: killer.hysteresis,
             killed: false,
             ident: 1.0,
             disagreements: VecDeque::with_capacity(IDENT_LINES),
@@ -105,38 +137,45 @@ impl BurstLock {
     pub fn process(&mut self, field: &AnalogField) -> Vec<LineChroma> {
         let fim = field.field_in_frame();
         let nominal = self.nominal();
-        (0..field.line_count())
+        let out: Vec<LineChroma> = (0..field.line_count())
             .map(|n| {
                 let tau = f64::from(field.timing_offsets()[n as usize]);
                 let abs = field.absolute_line(n);
                 let line = self.raster.frame_line(fim, n);
                 let estimate = if self.raster.has_hsync(line) {
                     let (amplitude, angle) = self.measure(field, n);
-                    if amplitude > NO_BURST * nominal {
+                    let locked = amplitude > NO_BURST * nominal;
+                    if locked && self.system.is_pal() {
                         let switch = self.ident * v_switch(self.system, abs);
-                        if self.system.is_pal() {
-                            self.ident_check(angle, switch);
-                        }
-                        let switch = self.ident * v_switch(self.system, abs);
-                        let deviation = wrap_turns((angle - self.angle(switch)) / 360.0);
-                        let error = wrap_turns(deviation - self.fsc_per_sample * tau);
-                        self.smooth(amplitude);
+                        self.ident_check(angle, switch);
+                    }
+                    let switch = self.ident * v_switch(self.system, abs);
+                    let deviation = wrap_turns((angle - self.angle(switch)) / 360.0);
+                    let error = wrap_turns(deviation - self.fsc_per_sample * tau);
+                    // The killer detector: the burst against the reference the PLL holds now.
+                    let residual = wrap_turns(error - self.pll.estimate());
+                    let in_phase = amplitude * libm::cos(std::f64::consts::TAU * residual);
+                    self.coherent = Some(match self.coherent {
+                        Some(c) => c + (in_phase - c) / KILLER_LINES,
+                        None => in_phase,
+                    });
+                    let q2 =
+                        libm::pow(amplitude * libm::sin(std::f64::consts::TAU * residual), 2.0);
+                    self.quadrature = Some(match self.quadrature {
+                        Some(c) => c + (q2 - c) / KILLER_LINES,
+                        None => q2,
+                    });
+                    self.smooth(amplitude);
+                    if locked {
                         self.pll.update(error)
                     } else {
-                        self.smooth(amplitude);
                         self.pll.hold()
                     }
                 } else {
                     self.pll.estimate()
                 };
                 let amplitude = self.amplitude.unwrap_or(0.0);
-                if self.killer > 0.0 {
-                    if amplitude < self.killer * nominal {
-                        self.killed = true;
-                    } else if amplitude > 1.25 * self.killer * nominal {
-                        self.killed = false;
-                    }
-                }
+                self.update_killer(nominal);
                 let gain = if self.killed {
                     0.0
                 } else if self.acc && amplitude > 0.0 {
@@ -150,7 +189,34 @@ impl BurstLock {
                     flip_v: self.ident < 0.0,
                 }
             })
-            .collect()
+            .collect();
+        out
+    }
+
+    /// Turns the killer on below either threshold, and off again only when the detector is
+    /// above both by the hysteresis.
+    fn update_killer(&mut self, nominal: f64) {
+        let (Some(level), Some(q2)) = (self.coherent, self.quadrature) else {
+            return;
+        };
+        let level_on = self.killer > 0.0;
+        let noise_on = self.noise_db > 0.0;
+        // The burst's SNR: the in-phase level against the quadrature noise.
+        let snr_db = if level <= 0.0 {
+            f64::NEG_INFINITY
+        } else {
+            10.0 * libm::log10(level * level / q2.max(f64::MIN_POSITIVE))
+        };
+        let below =
+            (level_on && level < self.killer * nominal) || (noise_on && snr_db < self.noise_db);
+        let hysteresis_db = 20.0 * libm::log10(self.hysteresis);
+        let above = (!level_on || level > self.hysteresis * self.killer * nominal)
+            && (!noise_on || snr_db > self.noise_db + hysteresis_db);
+        if below {
+            self.killed = true;
+        } else if above {
+            self.killed = false;
+        }
     }
 
     fn smooth(&mut self, amplitude: f64) {

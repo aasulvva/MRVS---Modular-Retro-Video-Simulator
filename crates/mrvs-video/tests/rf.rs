@@ -1,7 +1,7 @@
 //! The RF modulator and receiver (#16): modulation depths, the vestigial sideband and sound
 //! carrier, round trips on every system, SNR against signal strength and the Nyquist slope
-//! against fine tuning (#16's acceptance), the sound beat, the detectors, AGC, refusals and a
-//! checksum.
+//! against fine tuning (#16's acceptance), the sound beat, the detectors, AGC, the colour killer
+//! on weak signals (#64's acceptance), refusals and a checksum.
 
 use std::f64::consts::TAU;
 
@@ -536,4 +536,133 @@ fn deterministic_checksum() {
     let sum = mrvs_dsp::math::checksum(&all);
     println!("RF checksum: {sum:#018x}");
     assert_eq!(sum, 0xbc7c_9dd7_8fd4_61be);
+}
+
+/// Whether a decoded line has any colour.
+fn coloured(field: &AnalogField, n: u32) -> bool {
+    field
+        .line(1, n)
+        .iter()
+        .chain(field.line(2, n))
+        .any(|v| *v != 0.0)
+}
+
+/// #64's acceptance: a colour signal too weak for its burst to be read over the noise goes
+/// cleanly B/W (the noise killer), where without the killer it shows chroma noise; a strong
+/// one keeps its colour.
+#[test]
+fn weak_rf_goes_black_and_white() {
+    for system in [RfSystem::M, RfSystem::G] {
+        let input = composite(colour_of(system), &flat(0.5, 0.2), 4);
+        let receiver = ReceiverSpec {
+            system: Some(system),
+            ..ReceiverSpec::default()
+        };
+        let decode_with = |strength: f64, spec: &DecoderSpec| {
+            let rf = modulate(&input, &on(system, strength, true));
+            let (out, _) = receive(&rf, &receiver);
+            let mut d = Decoder::new(*out[0].format(), spec).unwrap();
+            let mut fields: Vec<AnalogField> = out.into_iter().flat_map(|f| d.push(f)).collect();
+            fields.extend(d.finish());
+            fields
+        };
+        let picture = |f: &AnalogField| {
+            let raster = Raster::new(*f.format()).unwrap();
+            let fim = f.field_in_frame();
+            (0..f.line_count())
+                .filter(move |&n| raster.active(raster.frame_line(fim, n)).is_some())
+                .collect::<Vec<u32>>()
+        };
+        let strong = decode_with(70.0, &DecoderSpec::default());
+        assert!(
+            picture(&strong[1]).iter().all(|&n| coloured(&strong[1], n)),
+            "{system:?} 70"
+        );
+        // 22 dBµV: deep snow. After the first field, no colour at all.
+        let weak = decode_with(22.0, &DecoderSpec::default());
+        for f in &weak[1..] {
+            for n in picture(f) {
+                assert!(!coloured(f, n), "{system:?} 22 dBµV: colour on line {n}");
+            }
+        }
+        // Without the killers, the same signal shows chroma noise.
+        let off = DecoderSpec {
+            killer_percent: 0.0,
+            killer_noise_db: 0.0,
+            ..DecoderSpec::default()
+        };
+        let noisy = decode_with(22.0, &off);
+        let lines: Vec<u32> = picture(&noisy[1]);
+        let w = 52.0;
+        let rms = lines
+            .iter()
+            .map(|&n| {
+                let pr = Line::from_field(&noisy[1], 2, n);
+                let r = pr.range(0.2 * w, 0.8 * w);
+                let len = r.len() as f64;
+                libm::sqrt(r.map(|i| f64::from(pr.samples[i]).powi(2)).sum::<f64>() / len)
+            })
+            .sum::<f64>()
+            / lines.len() as f64;
+        assert!(
+            rms > 0.05,
+            "{system:?}: chroma noise without the killer {rms}"
+        );
+    }
+}
+
+/// As the signal fades through the noise killer's threshold, colour switches off once and
+/// stays off: the hysteresis keeps it from flickering (without it, it does).
+#[test]
+fn fading_signal_kills_colour_once() {
+    let system = RfSystem::M;
+    let count = 16;
+    let input = composite(colour_of(system), &flat(0.5, 0.2), count);
+    // 45 dBµV down to 15 dBµV, 2 dB a field.
+    let rf: Vec<AnalogField> = input
+        .iter()
+        .enumerate()
+        .map(|(k, f)| {
+            modulate(
+                std::slice::from_ref(f),
+                &on(system, 45.0 - 2.0 * k as f64, true),
+            )
+            .remove(0)
+        })
+        .collect();
+    let receiver = ReceiverSpec {
+        system: Some(system),
+        ..ReceiverSpec::default()
+    };
+    let (out, _) = receive(&rf, &receiver);
+    let switches = |hysteresis: f64| {
+        let spec = DecoderSpec {
+            killer_hysteresis_percent: hysteresis,
+            ..DecoderSpec::default()
+        };
+        let mut d = Decoder::new(*out[0].format(), &spec).unwrap();
+        let mut decoded: Vec<AnalogField> = out.iter().flat_map(|f| d.push(f.clone())).collect();
+        decoded.extend(d.finish());
+        let raster = Raster::new(*decoded[0].format()).unwrap();
+        // Every field's picture lines, less two at each end: the half lines, and those the
+        // vertical sync leaves empty when it moves by a line in deep noise.
+        let mut states = Vec::new();
+        for f in &decoded {
+            let fim = f.field_in_frame();
+            let lines: Vec<u32> = (0..f.line_count())
+                .filter(|&n| raster.active(raster.frame_line(fim, n)).is_some())
+                .collect();
+            states.extend(lines[2..lines.len() - 2].iter().map(|&n| coloured(f, n)));
+        }
+        assert!(
+            states[0] && !states[states.len() - 1],
+            "colour at the start, none at the end"
+        );
+        states.windows(2).filter(|w| w[0] != w[1]).count()
+    };
+    let with = switches(25.0);
+    assert_eq!(with, 1, "the colour switched {with} times");
+    // Without it, the noisy detector crosses the threshold back and forth.
+    let without = switches(0.0);
+    assert!(without > 3, "no hysteresis: {without} switches");
 }

@@ -8,7 +8,8 @@
 //! 1. **Sync separation**: a slicer finds each line's leading sync edge, a horizontal
 //!    PLL follows it, and what it doesn't follow becomes the output's timing offsets (flagging
 //!    after a head switch, jitter from noise). A vertical integrator finds vertical sync.
-//! 2. **Burst lock**: the burst PLL, PAL ident, ACC and the colour killer.
+//! 2. **Burst lock**: the burst PLL, PAL ident, ACC and the colour killer (on a weak burst, or
+//!    a noisy one).
 //! 3. **Y/C separation**: the notch, the line combs or the adaptive frame comb,
 //!    at baseband, with their taps taken from the colour system; or, on PAL, Transform PAL in
 //!    2D or 3D (adapted from ld-decode), which separates in the frequency domain.
@@ -45,7 +46,7 @@ use crate::composite::Axes;
 use crate::composite::baseband::rotate;
 use crate::encode::v_switch;
 use crate::raster::Raster;
-use burst::{BurstLock, LineChroma};
+use burst::{BurstLock, Killer, LineChroma};
 use secam::SecamDecoder;
 use separate::{Separator, Split};
 use sync::{SyncResult, SyncSeparator};
@@ -103,6 +104,12 @@ pub struct DecoderSpec {
     pub acc: bool,
     /// The colour killer turns chroma off below this burst level, % of nominal (0: never).
     pub killer_percent: f64,
+    /// The noise killer turns chroma off when the burst's SNR falls below this, dB (0: never).
+    /// Weak RF keeps its burst level (the receiver's AGC holds it) but buries it in noise.
+    pub killer_noise_db: f64,
+    /// The killer turns chroma back on this much (% of the threshold) above where it turned it
+    /// off, so a level near the threshold doesn't flicker.
+    pub killer_hysteresis_percent: f64,
     /// Time constant of the horizontal PLL, in lines.
     pub h_pll_lines: f64,
     /// Time constant of the vertical sync integrator, µs.
@@ -128,6 +135,8 @@ impl Default for DecoderSpec {
             burst_pll_hz: 500.0,
             acc: true,
             killer_percent: 20.0,
+            killer_noise_db: 10.0,
+            killer_hysteresis_percent: 25.0,
             h_pll_lines: 20.0,
             v_integrator_us: 20.0,
             motion_threshold_percent: 2.0,
@@ -348,7 +357,11 @@ impl Decoder {
                         raster.clone(),
                         spec.burst_pll_hz,
                         spec.acc,
-                        spec.killer_percent / 100.0,
+                        Killer {
+                            fraction: spec.killer_percent / 100.0,
+                            noise_db: spec.killer_noise_db,
+                            hysteresis: 1.0 + spec.killer_hysteresis_percent / 100.0,
+                        },
                     ),
                     lowpass,
                     axes: spec.axes,

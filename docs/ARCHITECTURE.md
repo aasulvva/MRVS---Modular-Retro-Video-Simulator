@@ -301,8 +301,14 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   in Hz) follows it. The chroma is turned by −fsc·τ − the PLL's estimate: a wide loop follows time-base errors line by
   line, a narrow one gives hue errors. PAL ident compares the measured swing with the decoder's V switch and flips it
   when 12 of the last 16 lines disagree (the swing is removed through the ident, not filtered by the loop). ACC scales
-  chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4), and the colour killer turns chroma off
-  below its threshold (25% hysteresis).
+  chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4).
+- **Colour killer:** a synchronous detector. Each line's burst is split against the PLL's reference (its estimate
+  before the line's update) into an in-phase part, amplitude·cos(residual), unbiased by noise while locked, and a
+  quadrature part, whose square is the noise. Both are smoothed over 100 lines. Chroma goes off when the in-phase
+  level falls below the threshold (% of nominal) or when in-phase² / quadrature² (the burst SNR) falls below the
+  noise threshold (dB). It comes back only when both are above by the hysteresis (a ratio, applied in dB to the SNR).
+  ACC keeps the plain magnitude. The burst SNR runs about 4.5 dB below the video SNR, so the 10 dB default kills
+  colour below about 30 dBµV of RF, where the receiver's AGC holds the burst level and only the noise grows.
 - **Demodulation:** the turned chroma is averaged with the previous line on delay-line PAL (so a phase error becomes
   cos θ of saturation; simple PAL shows Hanover bars), scaled by ACC, low-passed by Gaussian filters on U/V or I/Q,
   and matrixed to Pb/Pr. Luma is clamped on the back porch after the burst, and the setup (auto, on or off) is taken
@@ -328,7 +334,8 @@ separation always resolves to the notch.
   - if most votes disagree, `swap` flips, so even the first field is right. With fewer than three bottle votes,
     vertical identification fails and there is no colour;
   - **Swapped** fixes `swap` the wrong way.
-- **Killer:** the mean porch amplitude after the cloche against M0 × black-to-white, with QAM's 1.25× hysteresis.
+- **Killer:** the mean porch amplitude after the cloche against M0 × black-to-white, with the decoder's hysteresis.
+  There is no noise test: FM limits, so a weak SECAM signal keeps its colour and shows its sparkles.
 - **Colour difference:** D = (f − f0)/Δf at nominal deviation (zero before the porch window), then
   `LinearEmphasis::de` (the encoder's pre-emphasis inverted), the Gaussian chroma low-pass, and D'R/DR_PER_PR or
   D'B/DB_PER_PB. Each output line takes its own and, through the 1H delay line, the other from the line before (none on

@@ -434,6 +434,26 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
             (0.0, 100.0, Unit::Percent),
             d.killer_percent,
         ),
+        float(
+            "killer_noise",
+            "Colour killer noise",
+            "Turn colour off when the burst's SNR falls below this, in dB, as real decoders did \
+             for weak, snowy signals: the receiver's AGC keeps the burst's level, but noise \
+             buries it (0: never). 10 dB drops colour below about 30 dBµV of RF. NTSC and PAL \
+             only.",
+            group,
+            (0.0, 40.0, Unit::Db),
+            d.killer_noise_db,
+        ),
+        advanced(float(
+            "killer_hysteresis",
+            "Colour killer hysteresis",
+            "How far above the killer's threshold colour comes back, as a share of the \
+             threshold, so a burst hovering near it doesn't make the colour flicker.",
+            group,
+            (0.0, 200.0, Unit::Percent),
+            d.killer_hysteresis_percent,
+        )),
         choice(
             "secam_ident",
             "SECAM identification",
@@ -505,6 +525,8 @@ pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
         burst_pll_hz: params.f64("burst_pll"),
         acc: params.bool("acc"),
         killer_percent: params.f64("killer"),
+        killer_noise_db: params.f64("killer_noise"),
+        killer_hysteresis_percent: params.f64("killer_hysteresis"),
         h_pll_lines: params.f64("h_pll"),
         v_integrator_us: params.f64("v_integrator"),
         motion_threshold_percent: params.f64("motion_threshold"),
