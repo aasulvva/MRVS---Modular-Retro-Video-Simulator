@@ -25,6 +25,11 @@ pub enum RateMode {
     /// 23.976p → 59.94i, 2:2 for 25p → 50i, and field-accurate motion from interlaced sources.
     /// Progressive output from interlaced material takes one field per frame (bob).
     PerField,
+    /// Each output field (or frame) mixes the two source pictures (fields of interlaced
+    /// material) either side of its own time, in proportion to time: the field-based
+    /// interpolation of 1980s electronic standards converters, which leaves a double image on
+    /// motion. A neighbour of the other parity is interpolated onto the output's rows.
+    FieldBlend,
 }
 
 /// A source picture.
@@ -76,6 +81,25 @@ fn floor_scaled(n: i128, a: Rational, b: Rational) -> i128 {
     let num = n * i128::from(a.num()) * i128::from(b.den());
     let den = i128::from(a.den()) * i128::from(b.num());
     num.div_euclid(den)
+}
+
+/// Where output unit `n` falls among the source's pictures, at `out_units` units per output
+/// frame and `in_units` pictures per source frame: the picture `k` before it and how far it is
+/// towards the next, linear in time between picture midpoints. Before the first midpoint it is
+/// the first picture.
+fn bracket(t: &Timing, n: u64, out_units: i128, in_units: i128) -> (u64, f64) {
+    // Position n + ½ in output units is x + ½ in source pictures.
+    let num =
+        (2 * n as i128 + 1) * in_units * i128::from(t.in_rate.num()) * i128::from(t.out_rate.den());
+    let den = 2 * out_units * i128::from(t.in_rate.den()) * i128::from(t.out_rate.num());
+    // x = num/den − ½
+    let x2 = 2 * num - den; // 2·den·x
+    let k = x2.div_euclid(2 * den);
+    if k < 0 {
+        return (0, 0.0);
+    }
+    let frac = (x2.rem_euclid(2 * den)) as f64 / (2 * den) as f64;
+    (k as u64, frac)
 }
 
 impl Timing {
@@ -134,20 +158,7 @@ impl Timing {
                     if self.mode == RateMode::DropDup {
                         return single(pic(self.frame_at(m, 1)));
                     }
-                    // Linear in time between source frame midpoints: position m + ½ in output
-                    // frames is x + ½ in source frames.
-                    let num = (2 * m as i128 + 1)
-                        * i128::from(self.in_rate.num())
-                        * i128::from(self.out_rate.den());
-                    let den = 2 * i128::from(self.in_rate.den()) * i128::from(self.out_rate.num());
-                    // x = num/den − ½
-                    let x2 = 2 * num - den; // 2·den·x
-                    let k = x2.div_euclid(2 * den);
-                    let frac = (x2.rem_euclid(2 * den)) as f64 / (2 * den) as f64;
-                    if k < 0 {
-                        return single(pic(0));
-                    }
-                    let k = k as u64;
+                    let (k, frac) = bracket(self, m, 1, 1);
                     if frac == 0.0 {
                         single(pic(k))
                     } else {
@@ -165,6 +176,41 @@ impl Timing {
                         .map(|(f, &p)| Part {
                             parity: Some(p),
                             sources: sources(Some(f as u8)),
+                        })
+                        .collect(),
+                }
+            }
+            RateMode::FieldBlend => {
+                let in_units = if in_interlaced { 2 } else { 1 };
+                let pic = |q: u64| {
+                    if in_interlaced {
+                        Pic::Field {
+                            frame: q / 2,
+                            field: (q % 2) as u8,
+                        }
+                    } else {
+                        Pic::Frame(q)
+                    }
+                };
+                let sources = |n: u64, out_units: i128| {
+                    let (k, frac) = bracket(self, n, out_units, in_units);
+                    if frac == 0.0 {
+                        single(pic(k))
+                    } else {
+                        vec![(pic(k), 1.0 - frac), (pic(k + 1), frac)]
+                    }
+                };
+                match out_fields {
+                    None => vec![Part {
+                        parity: None,
+                        sources: sources(m, 1),
+                    }],
+                    Some(parities) => parities
+                        .iter()
+                        .enumerate()
+                        .map(|(f, &p)| Part {
+                            parity: Some(p),
+                            sources: sources(2 * m + f as u64, 2),
                         })
                         .collect(),
                 }
@@ -288,7 +334,12 @@ mod tests {
 
     #[test]
     fn same_rate_is_one_for_one() {
-        for mode in [RateMode::DropDup, RateMode::Blend, RateMode::PerField] {
+        for mode in [
+            RateMode::DropDup,
+            RateMode::Blend,
+            RateMode::PerField,
+            RateMode::FieldBlend,
+        ] {
             let t = timing(Rational::integer(25), TFF, Rational::integer(25), TFF, mode);
             for m in 0..10 {
                 let parts = t.parts(m);
@@ -337,6 +388,57 @@ mod tests {
         // Output 5's midpoint is 5.5/25 s = 5.28 source frames, so x = 4.78.
         assert_eq!(s[0].0, Pic::Frame(4));
         assert!((s[1].1 - 0.78).abs() < 1e-12, "{s:?}");
+    }
+
+    #[test]
+    fn field_blend_mixes_neighbouring_fields() {
+        // 50i → 59.94i: output field n sits at x = (n + ½)·50/59.94 − ½ source fields.
+        let t = timing(
+            Rational::integer(25),
+            TFF,
+            Rational::NTSC_FRAME,
+            BFF,
+            RateMode::FieldBlend,
+        );
+        for n in 0..40u64 {
+            let part = &t.parts(n / 2)[(n % 2) as usize];
+            let x = (n as f64 + 0.5) * 50.0 / (60000.0 / 1001.0) - 0.5;
+            if x < 0.0 {
+                // Before the first field's midpoint: the first field.
+                assert_eq!(part.sources, vec![(Pic::Field { frame: 0, field: 0 }, 1.0)]);
+                continue;
+            }
+            let k = x.floor() as u64;
+            let frac = x - x.floor();
+            let field = |q: u64| Pic::Field {
+                frame: q / 2,
+                field: (q % 2) as u8,
+            };
+            assert_eq!(part.sources[0].0, field(k), "{n}");
+            assert!((part.sources[0].1 - (1.0 - frac)).abs() < 1e-9, "{n}");
+            if frac > 0.0 {
+                assert_eq!(part.sources[1].0, field(k + 1));
+            }
+        }
+        // The same running time as the other modes.
+        let per_field = Timing {
+            mode: RateMode::PerField,
+            ..t
+        };
+        assert_eq!(t.output_count(250), per_field.output_count(250));
+        assert_eq!(t.output_count(250), 300);
+        // Progressive in and out: frames.
+        let t = timing(
+            Rational::integer(50),
+            P,
+            Rational::integer(25),
+            P,
+            RateMode::FieldBlend,
+        );
+        assert_eq!(
+            t.parts(3)[0].sources,
+            vec![(Pic::Frame(6), 0.5), (Pic::Frame(7), 0.5)]
+        );
     }
 
     #[test]
