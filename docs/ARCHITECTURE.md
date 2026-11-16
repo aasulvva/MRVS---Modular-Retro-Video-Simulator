@@ -395,7 +395,7 @@ link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
 
 ### RF (`mrvs_video::rf`)
 A composite signal on a vision carrier, as a transmitter or an RF modulator sent it and a TV's tuner received it.
-`signal.rf` is the modulator's module; the receiver is the front of A2A and the ADC.
+`signal.rf` is the modulator's and the channel's module; the receiver is the front of A2A and the ADC.
 - **Representation:** an RF field has the composite format with `form: Rf` and two channels, I and Q: the complex
   envelope in volts, as the r.m.s. carrier voltage at a 75 Ω input (60 dBµV of peak envelope is |I + jQ| = 1 mV),
   with the vision carrier at 0 Hz and the main sideband at positive frequencies. The sample rate holds the channel
@@ -417,21 +417,43 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
   peak white (one line on M and I), cut off at zero carrier. The double-sideband envelope goes through the
   transmitter's sideband filter, flat from the vestige to the main sideband with raised-cosine edges (to nothing
   0.5 MHz past the vestige, which meets BT.1701's 20 dB at −1.25 MHz, and 0.25 MHz past the main sideband). The
-  unmodulated sound carrier is added with a continuous phase (cycles per line from the absolute line), and the
-  whole scaled to the strength. S-Video is summed first.
+  sound carrier is added with a continuous phase (cycles per line from the absolute line), and the whole scaled to
+  the strength. S-Video is summed first.
+  - **Video stage** (a cheap modulator's): before the level map, a real filter with gain g and group delay τ in a
+    band around the subcarrier (flat ±1 MHz, raised-cosine edges 0.6 MHz wide; SECAM's centre is 4.25 MHz):
+    H(f) = (1 + (g − 1)·w(|f|))·e^{−j2π·τ·sgn f·∫₀^|f| w}, so burst and chroma share the phase and the hue holds.
+    Then the video gain, about blanking; past peak white the carrier is clamped at zero.
+  - **Sound modulation**, each line's value interpolated linearly to the next (the FM phase integrates from the
+    field's start, a restart hidden in vertical sync): noise, a Gaussian per line from the seeder (stream 0x534E)
+    scaled by √1.5 so its r.m.s. after the interpolation is the setting × dev/3; and buzz, the line's mean level /
+    white × the setting × dev. Peak deviation: ±25 kHz on M and N, ±50 kHz on the others; on L it is AM depth.
+- **Channel** (`Channel`), each field on its own, in the order the signal travels:
+  1. **Echoes:** z + Σ a·e^{jφ}·z(t − d), the delay rounded to a sample and wrapped within the field (the first
+     line's echo comes from the field's end, in blanking), so a field doesn't depend on the fields before it.
+  2. **The interferer** (the second input, paired by order): band-limited by a `ComplexFir` to what stays inside
+     ±fs/2 once moved, then moved by the offset (± a channel for the neighbours) with a continuous phase over
+     absolute samples, its timing shifted (wrapped). A neighbour's carrier beyond the sampled band is left out.
+  3. **Impulses:** complex Gaussian peaks (r.m.s. the level) at Poisson times, raised-cosine bumps, one generator
+     per line; an appliance's only within 1 ms of the mains peaks (50 Hz on 625 lines, 60 on 525, over absolute
+     time), at the same mean rate.
+  4. **Level change.**
 - **Receiver**, field by field in order:
   1. **Noise:** complex white Gaussian, N0 = k·T0·F·75 Ω (T0 = 290 K, F the noise figure), so σ² = N0·fs/2 per I
      and Q sample; one generator per line from the node's seeder (its stream 0x5246).
-  2. **IF:** a Nyquist slope rising linearly through ½ at the carrier over ±0.75 MHz, flat, a raised-cosine edge
+  2. **Front end:** a Rapp limiter on |z| (smoothness 2), saturating at the overload level, phase kept: sync tips
+     compress, and intermodulation (the sound carrier with the chroma, a strong neighbour) appears.
+  3. **IF:** a Nyquist slope rising linearly through ½ at the carrier over ±0.75 MHz, flat, a raised-cosine edge
      0.6 MHz wide centred 0.2 MHz below the main sideband's width (so the skirt is well down at the sound carrier, as
-     real IFs' were), and a Gaussian sound trap (σ 150 kHz, 40 dB). Fine tuning Δ shifts it: H(f − Δ). With the carrier PLL following the carrier, that is the same as shifting the signal through a
-     fixed IF and back.
-  3. **Detector:** synchronous (the carrier's phase is each line's mean, which the sidebands' quadrature part has
+     real IFs' were), and a Gaussian sound trap (σ 150 kHz, 40 dB). Outside the channel (below the slope, and from
+     0.5 MHz past the sound carrier) it never drops below the selectivity (50 dB), which lets neighbours in. Fine
+     tuning Δ shifts it: H(f − Δ). With the carrier PLL following the carrier, that is the same as shifting the
+     signal through a fixed IF and back.
+  4. **Detector:** synchronous (the carrier's phase is each line's mean, which the sidebands' quadrature part has
      none of, followed by a 4-line loop; then the in-phase part), or the envelope |z|.
-  4. **AGC:** each line's mean over 0.5–1.8 µs from 0H (inside every pulse, equalising ones too), followed with a
+  5. **AGC:** each line's mean over 0.5–1.8 µs from 0H (inside every pulse, equalising ones too), followed with a
      time constant (20 ms), starting from the first field's mean. The gain brings the sync tip back to the system's
      sync level (on L the 5% residual carrier), down to a floor at −20 dBµV.
-  5. **Composite:** the inverse level map, at the input's composite levels. Sync is as received.
+  6. **Composite:** the inverse level map, at the input's composite levels. Sync is as received.
 - **Filters** are `mrvs_dsp::cfir::ComplexFir`, designed by frequency sampling (a complex inverse FFT of the
   response, Kaiser-windowed) with 40 µs of taps, run over the whole field as one stream.
 - **Expected SNR** (`Receiver::expected_snr_db`), as `measure::snr` reads it (black to white over the noise to the
@@ -440,7 +462,10 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
   measured SNR against it from 30 to 70 dBµV (within ±2 dB; it agrees to 0.1), and the chroma against
   |H(fsc − Δ)| / 2|H(−Δ)| across −600…+300 kHz of fine tuning (within ±1 dB; it agrees to 0.2).
 - **Refused:** component inputs to the modulator (encode first), a system with the other line count, and a sound
-  carrier above half the sample rate. A checksum test in `mrvs-video/tests/rf.rs` locks the output.
+  carrier above half the sample rate; more than four echoes; an interferer that isn't RF with the wanted signal's
+  lines and sample rate. Checksum tests in `mrvs-video/tests/rf.rs` and `rf_channel.rs` lock the output.
+- **`signal.rf`** has an `interferer` input only with interference on (ports come from the instance). Wanted and
+  interferer fields pair up in order; wanted fields left over at the end go out without one.
 
 ### Converters (`mrvs_video::modules::{a2a, adc, dac}`, `mrvs_video::adc`)
 Modules in `Category::Converter` (ids `convert.*`) change the signal type or form without adding errors.
