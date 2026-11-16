@@ -15,6 +15,8 @@
 //! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
 //!   Analog Video Source's settings ([`analog`]).
 //! - `utility.tbc` ([`tbc`]): the time-base corrector and frame synchroniser ([`crate::tbc`]).
+//! - `utility.crop_pad` ([`crop`]) and `utility.resize` ([`resize`]): pixel-exact cropping and
+//!   padding, and scaling, of `[DIGITAL]` frames.
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
@@ -24,7 +26,9 @@ pub mod adc;
 pub mod analog;
 pub mod component;
 pub mod composite;
+pub mod crop;
 pub mod dac;
+pub mod resize;
 pub mod rf;
 mod settings;
 pub mod tbc;
@@ -57,6 +61,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
     registry.register(tbc::descriptor())?;
+    registry.register(crop::descriptor())?;
+    registry.register(resize::descriptor())?;
     Ok(())
 }
 

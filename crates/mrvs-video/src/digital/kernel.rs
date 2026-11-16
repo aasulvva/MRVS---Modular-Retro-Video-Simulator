@@ -21,6 +21,24 @@ pub enum Scaling {
     /// Catmull-Rom cubic (a = −0.5), widened when downscaling.
     #[default]
     Bicubic,
+    /// Lanczos, three lobes (a windowed sinc), widened when downscaling. Sharper than bicubic,
+    /// with a little ringing on edges.
+    Lanczos,
+}
+
+/// Lobes of the Lanczos kernel.
+const LANCZOS_A: f64 = 3.0;
+
+/// `sin(πx) / (πx)`, exactly 0 at the other integers (so Lanczos weights at whole-sample
+/// positions are exactly one tap).
+fn sinc(x: f64) -> f64 {
+    if x == 0.0 {
+        1.0
+    } else if x == libm::trunc(x) {
+        0.0
+    } else {
+        libm::sin(PI * x) / (PI * x)
+    }
 }
 
 /// A resampling kernel, in input-sample units.
@@ -55,6 +73,7 @@ impl Kernel {
             Kernel::Scaling(Scaling::Nearest) => 0.5,
             Kernel::Scaling(Scaling::Bilinear) => 1.0,
             Kernel::Scaling(Scaling::Bicubic) => 2.0,
+            Kernel::Scaling(Scaling::Lanczos) => LANCZOS_A,
             Kernel::Sinc { half_width, .. } => half_width,
         }
     }
@@ -70,6 +89,13 @@ impl Kernel {
                     1.5 * a * a * a - 2.5 * a * a + 1.0
                 } else if a < 2.0 {
                     -0.5 * a * a * a + 2.5 * a * a - 4.0 * a + 2.0
+                } else {
+                    0.0
+                }
+            }
+            Kernel::Scaling(Scaling::Lanczos) => {
+                if a < LANCZOS_A {
+                    sinc(x) * sinc(x / LANCZOS_A)
                 } else {
                     0.0
                 }
@@ -240,11 +266,12 @@ impl Weights {
 mod tests {
     use super::*;
 
-    fn kernels() -> [Kernel; 4] {
+    fn kernels() -> [Kernel; 5] {
         [
             Kernel::Scaling(Scaling::Nearest),
             Kernel::Scaling(Scaling::Bilinear),
             Kernel::Scaling(Scaling::Bicubic),
+            Kernel::Scaling(Scaling::Lanczos),
             Kernel::lowpass(0.25, 0.1, 60.0),
         ]
     }
@@ -274,7 +301,7 @@ mod tests {
     #[test]
     fn interpolating_kernels_reproduce_samples_at_integer_positions() {
         let input: Vec<f32> = (0..20).map(|i| (i as f32 * 0.37).sin()).collect();
-        for kernel in &kernels()[..3] {
+        for kernel in &kernels()[..4] {
             let w = Weights::new(20, 20, |j| j as f64, *kernel, 1.0);
             assert!(w.is_identity(), "{kernel:?}");
             let mut out = vec![0.0; 20];
@@ -291,6 +318,20 @@ mod tests {
         assert_eq!(k.eval(2.0), 0.0);
         assert!((k.eval(0.5) - 0.5625).abs() < 1e-12);
         assert!((k.eval(1.5) + 0.0625).abs() < 1e-12);
+    }
+
+    #[test]
+    fn lanczos_is_a_windowed_sinc() {
+        let k = Kernel::Scaling(Scaling::Lanczos);
+        assert_eq!(k.eval(0.0), 1.0);
+        for x in [1.0, 2.0, 3.0, 3.5] {
+            assert!(k.eval(x).abs() < 1e-12, "{x}");
+        }
+        // sinc(½)·sinc(⅙) = (2/π)·(3/π) ≈ 0.608.
+        let want = (2.0 / PI) * (libm::sin(PI / 6.0) * 6.0 / PI);
+        assert!((k.eval(0.5) - want).abs() < 1e-12);
+        // The first negative lobe.
+        assert!(k.eval(1.5) < 0.0);
     }
 
     #[test]

@@ -465,6 +465,8 @@ fn modules_lists_every_type() {
             "convert.adc",
             "convert.dac",
             "output.video_file",
+            "utility.crop_pad",
+            "utility.resize",
             "utility.tbc"
         ]
     );

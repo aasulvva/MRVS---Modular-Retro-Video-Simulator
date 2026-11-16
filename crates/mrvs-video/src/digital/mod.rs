@@ -13,10 +13,12 @@
 //! - [`temporal`]: which source frames or fields make each output frame (drop/dup, blend,
 //!   per-field pulldown).
 //! - [`convert`]: the [`Converter`] and its [`Spec`].
+//! - [`crop`]: pixel-exact cropping and padding.
 
 pub mod aspect;
 pub mod chroma;
 pub mod convert;
+pub mod crop;
 pub mod kernel;
 pub mod matrix;
 pub mod scale;

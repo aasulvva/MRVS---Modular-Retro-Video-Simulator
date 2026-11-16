@@ -39,7 +39,7 @@ Any video file FFmpeg can decode is a valid input.
 
 **Digital Video Source → `[DIGITAL]`**
 - Format: RGB 8-bit, or Y'CbCr 4:4:4 (the presets' default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0, with real chroma filtering.
-- Scaling: Nearest, Bilinear or Bicubic. Frame-rate conversion: drop/duplicate, blend, or per-field (2:3 pulldown from film rates). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
+- Scaling: Nearest, Bilinear, Bicubic or Lanczos. Frame-rate conversion: drop/duplicate, blend, or per-field (2:3 pulldown from film rates). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
 - Colorimetry follows the raster (BT.601 for SD, BT.709 for HD) unless set; the conversion is matrix only, as broadcast up/down converters did.
 - Aspect ratio:
   - The input's aspect comes from the file, or is forced to 4:3 or 16:9.
@@ -269,7 +269,21 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 ### 2.6 Utility modules (`[DIGITAL]`)
 
-- Crop and pad, and resize (point, bilinear or bicubic).
+- **Crop / Pad** (`utility.crop_pad`): pixel-exact. Samples are copied, never rescaled, and the pixel aspect ratio is
+  kept.
+  - Crop each side, then pad each side with black. Every edge falls on whole chroma samples (even on 4:2:2 and
+    4:2:0, a multiple of 4 on 4:1:1; rows in fours on interlaced 4:2:0), or it is refused with the step to use.
+  - Moving an interlaced picture by an odd number of rows swaps its fields, so the field order label flips (TFF ↔
+    BFF), as when a real frame is shifted by a line.
+  - **Shapes:** centre-cut crops the sides of a wider picture to 4:3 (with a pan), and pillarbox pads a narrower
+    one out to 16:9, both from the frame's display aspect (1920 → 1440, anamorphic 720 → 540).
+  - **Presets:** 720 → 704 (the BT.601 active picture), 704 → 720, centre-cut 16:9 → 4:3, pillarbox 4:3 → 16:9.
+- **Resize** (`utility.resize`): to a width and height (either kept when not set) with a point, bilinear, bicubic or
+  Lanczos (3-lobe) kernel; the filtering kernels widen when downscaling, so nothing aliases.
+  - The picture keeps its shape (the pixel aspect ratio follows), or keeps the pixel aspect ratio and stretches.
+  - Interlaced material is scaled field by field. Turned off, the woven frame is scaled as one picture, as cheap
+    scalers did: the fields bleed into each other and moving edges comb.
+  - **Presets:** 720×576, 720×480, 1280×720, 1920×1080.
 - Standards conversion between 50 Hz and 59.94 Hz (field-based, like a period standards converter).
 
 ## 3. Pipelines
