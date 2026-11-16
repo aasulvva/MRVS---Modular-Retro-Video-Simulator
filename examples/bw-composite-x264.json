@@ -89,6 +89,8 @@
         "fine_tuning_khz": 0.0,
         "h_pll": 20.0,
         "killer": 20.0,
+        "killer_hysteresis": 25.0,
+        "killer_noise": 10.0,
         "motion_threshold": 2.0,
         "noise_figure_db": 6.0,
         "overload_dbuv": 95.0,

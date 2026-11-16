@@ -113,6 +113,8 @@ pub(super) struct SecamDecoder {
     /// Whether the line switch is the other way from [`is_dr_line`].
     swap: bool,
     killer: f64,
+    /// The killer turns colour back on above `killer × hysteresis`.
+    hysteresis: f64,
     killed: bool,
     /// The subcarrier's amplitude after the cloche on a standard signal, volts.
     nominal_v: f64,
@@ -170,6 +172,7 @@ impl SecamDecoder {
             ident: spec.secam.ident,
             swap: spec.secam.ident == SecamIdent::Swapped,
             killer: spec.killer_percent / 100.0,
+            hysteresis: 1.0 + spec.killer_hysteresis_percent / 100.0,
             killed: false,
             nominal_v: M0 * span_v,
             span_v,
@@ -288,7 +291,7 @@ impl SecamDecoder {
         if self.killer > 0.0 {
             if level < self.killer * self.nominal_v {
                 self.killed = true;
-            } else if level > 1.25 * self.killer * self.nominal_v {
+            } else if level > self.hysteresis * self.killer * self.nominal_v {
                 self.killed = false;
             }
         }
