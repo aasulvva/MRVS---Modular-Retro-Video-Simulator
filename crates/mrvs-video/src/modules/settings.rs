@@ -85,6 +85,24 @@ pub(crate) fn boolean(
     )
 }
 
+pub(crate) fn integer(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    group: &'static str,
+    (min, max, unit): (i64, i64, Unit),
+    default: i64,
+) -> ParamSpec {
+    spec(
+        id,
+        name,
+        description,
+        group,
+        ParamKind::Int { min, max, unit },
+        ParamValue::Int(default),
+    )
+}
+
 pub(crate) fn advanced(p: ParamSpec) -> ParamSpec {
     ParamSpec {
         advanced: true,
@@ -577,6 +595,25 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
             (0.0, 20.0, Unit::Db),
             d.noise_figure_db,
         )),
+        advanced(float(
+            "overload_dbuv",
+            "Overload",
+            "RF input: where the tuner's front end saturates. Near it, the sync tips compress, \
+             the AGC turns the gain up and the picture loses contrast; a strong neighbour \
+             cross-modulates.",
+            group,
+            (60.0, 120.0, Unit::DbMicrovolts),
+            d.overload_dbuv,
+        )),
+        advanced(float(
+            "selectivity_db",
+            "Selectivity",
+            "RF input: how far the IF holds down what lies outside its passband: the \
+             neighbouring channels' carriers and what the sound trap misses.",
+            group,
+            (20.0, 80.0, Unit::Db),
+            d.selectivity_db,
+        )),
     ]
 }
 
@@ -592,5 +629,7 @@ pub(crate) fn receiver_spec(params: &Params) -> ReceiverSpec {
         },
         agc_ms: params.f64("agc_ms"),
         noise_figure_db: params.f64("noise_figure_db"),
+        overload_dbuv: params.f64("overload_dbuv"),
+        selectivity_db: params.f64("selectivity_db"),
     }
 }

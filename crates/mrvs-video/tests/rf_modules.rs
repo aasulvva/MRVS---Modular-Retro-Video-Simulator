@@ -1,15 +1,21 @@
 //! RF in a pipeline (#16): `signal.rf` against the modulator, the RF pattern source, the level
 //! change, the receiver in `convert.a2a` and `convert.adc`, its settings, and the refusals.
 
-use mrvs_core::module::{ParamValue, Registry};
+use mrvs_core::graph::Graph;
+use mrvs_core::graph::NodeId;
+use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
+use mrvs_core::signal::{Signal, SignalKind};
 use mrvs_core::standards::ColorSystem;
-use mrvs_measure::harness::{Captured, Source, Stage, capture};
+use mrvs_measure::harness::{Captured, Source, Stage, capture, capture_graph};
 use mrvs_measure::measure::{component_vectors, fit_tone};
 use mrvs_measure::{Line, test_registry};
 use mrvs_video::generate::render_field;
 use mrvs_video::pattern::Pattern;
-use mrvs_video::rf::{Modulator, ModulatorSpec, Receiver, ReceiverSpec};
+use mrvs_video::rf::{
+    Channel, ChannelSpec, Echo, Interference, InterfererKind, Modulator, ModulatorSpec, Receiver,
+    ReceiverSpec,
+};
 
 const RF: &str = "signal.rf";
 const A2A: &str = "convert.a2a";
@@ -74,7 +80,9 @@ fn signal_rf_is_the_modulator() {
     let composite = AnalogFormat::composite(ColorSystem::NtscM, 4);
     let picture = render_field(&Pattern::SmpteBars, &composite, 0).unwrap();
     let modulator = Modulator::new(composite, &ModulatorSpec::default()).unwrap();
-    let want = modulator.process(&picture).unwrap();
+    let want = modulator
+        .process(&picture, &Seeder::new(0, NodeId(0)))
+        .unwrap();
     assert_eq!(field(&got), &want);
     let svideo = Source::analog("525", "svideo", "ntsc_m");
     let from_svideo = run(&r, svideo, &bars(), RF, &[]);
@@ -104,7 +112,7 @@ fn settings_and_level_change() {
     };
     let want = Modulator::new(composite, &spec)
         .unwrap()
-        .process(&picture)
+        .process(&picture, &Seeder::new(0, NodeId(0)))
         .unwrap();
     assert_eq!(field(&got), &want);
 
@@ -269,4 +277,163 @@ fn refusals() {
         configure(RF, &[], rf).unwrap(),
         vec![SignalFormat::Analog(rf)]
     );
+}
+
+/// A pattern source's parameters: RF on 525 lines, `pattern`, `fields` long.
+fn rf_source(r: &Registry, pattern: &str, fields: f64) -> mrvs_core::module::Params {
+    r.params_for(
+        "input.analog_test_pattern",
+        None,
+        &[
+            ("standard", e("525")),
+            ("form", e("rf")),
+            ("system", e("ntsc_m")),
+            ("pattern", e(pattern)),
+            ("duration_s", f(fields / 59.94 - 0.001)),
+        ],
+    )
+    .unwrap()
+}
+
+/// With interference on, `signal.rf` takes the other station on a second input, pairs the
+/// fields in order and adds it as the channel does; wanted fields left without a partner go
+/// out without one.
+#[test]
+fn interferer_input() {
+    let r = test_registry();
+    let channel_params = [
+        ("interference", e("co_channel")),
+        ("interferer_offset_khz", f(1.5)),
+        ("interferer_timing_lines", f(40.0)),
+        ("ghosts", ParamValue::Int(1)),
+    ];
+    let p = r.params_for(RF, None, &channel_params).unwrap();
+    let ports = r.instantiate(RF, &p).unwrap().ports();
+    assert_eq!(ports.inputs.len(), 2);
+    assert_eq!(ports.inputs[1].name, "interferer");
+    let mut g = Graph::new();
+    let wanted = g.add_node(
+        "input.analog_test_pattern",
+        "Wanted",
+        rf_source(&r, "smpte_bars", 3.0),
+    );
+    let other = g.add_node(
+        "input.analog_test_pattern",
+        "Other",
+        rf_source(&r, "pulse_bar", 1.0),
+    );
+    let weaker = g.add_node(
+        RF,
+        "Weaker",
+        r.params_for(RF, None, &[("level_change_db", f(-30.0))])
+            .unwrap(),
+    );
+    let mix = g.add_node(RF, "Channel", p);
+    g.connect(other, 0, weaker, 0).unwrap();
+    g.connect(wanted, 0, mix, 0).unwrap();
+    g.connect(weaker, 0, mix, 1).unwrap();
+    let out = capture_graph(&r, g, mix, SignalKind::Analog, None);
+    assert_eq!(out.units.len(), 3);
+    let fields: Vec<&AnalogField> = out
+        .units
+        .iter()
+        .map(|u| match &**u {
+            Signal::Analog(f) => f,
+            _ => panic!("a field"),
+        })
+        .collect();
+    // The engine, from the same sources.
+    let bars = capture(&r, RF_525, &bars(), None);
+    let pulse = capture(&r, RF_525, &[("pattern", e("pulse_bar"))], None);
+    let quieter = Channel::new(
+        *pulse.fields()[0].format(),
+        &ChannelSpec {
+            level_change_db: -30.0,
+            ..ChannelSpec::default()
+        },
+    )
+    .unwrap()
+    .process(pulse.fields()[0], None, &Seeder::new(0, NodeId(0)))
+    .unwrap();
+    let spec = ChannelSpec {
+        echoes: vec![Echo {
+            delay_us: 2.0,
+            level_db: -10.0,
+            phase_deg: 0.0,
+        }],
+        interference: Some(Interference {
+            kind: InterfererKind::CoChannel,
+            offset_hz: 1500.0,
+            timing_lines: 40.0,
+        }),
+        ..ChannelSpec::default()
+    };
+    let channel = Channel::new(*bars.fields()[0].format(), &spec).unwrap();
+    let seeder = Seeder::new(0, NodeId(0));
+    let want = channel
+        .process(bars.fields()[0], Some(&quieter), &seeder)
+        .unwrap();
+    assert!(relative_difference(&want, fields[0]) < 1e-6);
+    // The later fields had no partner: the ghost only.
+    let mut g = Graph::new();
+    let source = g.add_node(
+        "input.analog_test_pattern",
+        "Wanted",
+        rf_source(&r, "smpte_bars", 3.0),
+    );
+    let alone = capture_graph(&r, g, source, SignalKind::Analog, None);
+    for (k, unit) in alone.units.iter().enumerate().skip(1) {
+        let Signal::Analog(wanted) = &**unit else {
+            panic!("a field")
+        };
+        let want = channel.process(wanted, None, &seeder).unwrap();
+        assert!(relative_difference(&want, fields[k]) < 1e-6, "field {k}");
+    }
+}
+
+/// The presets set the modulator's quality.
+#[test]
+fn presets() {
+    let r = test_registry();
+    let plain = run(&r, Source::NTSC, &bars(), RF, &[]);
+    for preset in ["transmitter", "vcr", "console"] {
+        let stage = Stage {
+            module: RF,
+            preset: Some(preset),
+            params: &[],
+        };
+        let got = capture(&r, Source::NTSC, &bars(), Some(&stage));
+        assert_ne!(field(&got), field(&plain), "{preset}");
+    }
+    let p = r.params_for(RF, Some("console"), &[]).unwrap();
+    assert_eq!(p.f64("video_gain_db"), 2.0);
+    assert_eq!(p.f64("chroma_delay_ns"), 150.0);
+}
+
+/// The receiver's overload and selectivity reach the engine.
+#[test]
+fn receiver_overload_and_selectivity() {
+    let r = test_registry();
+    let to_cvbs = [("form", e("composite"))];
+    let normal = run(&r, RF_525, &flat_colour(), A2A, &to_cvbs);
+    let overloaded = run(
+        &r,
+        RF_525,
+        &flat_colour(),
+        A2A,
+        &[("form", e("composite")), ("overload_dbuv", f(70.0))],
+    );
+    let level = |c: &Captured| Line::from_field(field(c), 0, 100).mean(10.0, 45.0);
+    // At its overload point the sync tips compress and the AGC lifts the picture's carrier
+    // levels: less contrast against blanking.
+    assert!(
+        level(&overloaded) < level(&normal) - 0.02,
+        "{} vs {}",
+        level(&overloaded),
+        level(&normal)
+    );
+    let p = r
+        .params_for(A2A, None, &[("selectivity_db", f(30.0))])
+        .unwrap();
+    assert_eq!(p.f64("selectivity_db"), 30.0);
 }

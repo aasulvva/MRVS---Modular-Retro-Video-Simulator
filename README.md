@@ -13,8 +13,8 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 > and their variants, and SECAM), a composite and S-Video decoder engine (notch, comb, 3D adaptive and Transform PAL Y/C
 > separation, burst and sync lock, and a SECAM FM decoder), YPbPr and RGB component links (N10, Betacam and MII levels,
 > RGBS/RGBHV sync, per-channel bandwidth, skew and gain, cable loss and noise), RF (vestigial-sideband modulation on
-> systems M to L, signal strength and snow, and a receiver with fine tuning, synchronous or envelope detection and
-> AGC), A2A, ADC and DAC converters (receiver, encoder, Y/C separator, decoder and transcoder box; 13.5 MHz/4fsc
+> systems M to L, signal strength and snow, ghosts, co-channel, adjacent-channel and impulse interference, modulator
+> quality, and a receiver with fine tuning, synchronous or envelope detection, AGC and overload), A2A, ADC and DAC converters (receiver, encoder, Y/C separator, decoder and transcoder box; 13.5 MHz/4fsc
 > sampling with anti-aliasing, clamp, AGC and 8/10-bit quantisation; digital to any analog form), a file output and test-pattern sources (digital and analog), plus a
 > measurement harness for validating modules. The simulation modules are being built in the order in the
 > [issue tracker](https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator/milestones).

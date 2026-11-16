@@ -37,6 +37,11 @@ pub struct ReceiverSpec {
     pub agc_ms: f64,
     /// The tuner's noise figure in dB.
     pub noise_figure_db: f64,
+    /// Where the tuner's front end compresses (a Rapp limiter's saturation), in dBµV.
+    pub overload_dbuv: f64,
+    /// How far the IF holds down everything outside its passband (adjacent channels, what
+    /// the sound trap misses), in dB.
+    pub selectivity_db: f64,
 }
 
 impl Default for ReceiverSpec {
@@ -47,6 +52,8 @@ impl Default for ReceiverSpec {
             detector: Detector::Synchronous,
             agc_ms: 20.0,
             noise_figure_db: 6.0,
+            overload_dbuv: 95.0,
+            selectivity_db: 50.0,
         }
     }
 }
@@ -61,6 +68,8 @@ const IF_EDGE_BELOW_HZ: f64 = 0.2e6;
 /// The sound trap: a Gaussian notch, 40 dB deep.
 const TRAP_SIGMA_HZ: f64 = 0.15e6;
 const TRAP_DEPTH: f64 = 0.99;
+/// The IF's selectivity floor starts this far above the sound carrier.
+const SELECTIVITY_ABOVE_SOUND_HZ: f64 = 0.5e6;
 /// Thermal noise: k·T0 into 75 Ω.
 const KT0: f64 = 1.380_649e-23 * 290.0;
 const OHMS: f64 = 75.0;
@@ -70,6 +79,8 @@ const AGC_FLOOR_DBUV: f64 = -20.0;
 const SYNC_WINDOW_US: (f64, f64) = (0.5, 1.8);
 /// The carrier-phase loop's time constant, in lines.
 const PHASE_LINES: f64 = 4.0;
+/// The Rapp limiter's smoothness.
+const RAPP_P: f64 = 2.0;
 
 /// RF to composite, field by field in order (the AGC and carrier loop run across fields).
 #[derive(Debug, Clone)]
@@ -82,6 +93,8 @@ pub struct Receiver {
     filter: ComplexFir,
     /// Noise per I and Q sample, in V r.m.s.
     sigma: f32,
+    /// The front end's saturation, in V.
+    overload_v: f64,
     sync_window: Range<usize>,
     /// The AGC's update weight per line.
     agc_alpha: f64,
@@ -102,7 +115,10 @@ impl Receiver {
         let system = system_for(&input, spec.system)?;
         let fs = input.sample_rate.hz().to_f64();
         let filter = ComplexFir::from_response(fs, filter_len(fs), 60.0, |f| {
-            Complex::new(if_shape(system, f - spec.fine_tuning_hz), 0.0)
+            Complex::new(
+                if_shape(system, f - spec.fine_tuning_hz, spec.selectivity_db),
+                0.0,
+            )
         });
         let spl = input.samples_per_line()? as usize;
         let at = |us: f64| libm::round(us * fs / 1.0e6) as usize;
@@ -119,6 +135,7 @@ impl Receiver {
             map: LevelMap::new(&input.levels, &system.params()),
             filter,
             sigma: libm::sqrt(n0 * fs / 2.0) as f32,
+            overload_v: dbuv_to_volts(spec.overload_dbuv),
             sync_window: at(SYNC_WINDOW_US.0)..at(SYNC_WINDOW_US.1),
             agc_alpha: 1.0 - libm::exp(-line_s / (spec.agc_ms.max(1e-3) * 1.0e-3)),
             phase: TrackingLoop::with_time_constant(PHASE_LINES).wrapping(),
@@ -137,7 +154,17 @@ impl Receiver {
     /// The IF response (as designed) at `f_hz` from the incoming vision carrier: the Nyquist
     /// slope, the upper edge and the sound trap, moved by the fine tuning.
     pub fn if_response(&self, f_hz: f64) -> f64 {
-        if_shape(self.system, f_hz - self.spec.fine_tuning_hz)
+        if_shape(
+            self.system,
+            f_hz - self.spec.fine_tuning_hz,
+            self.spec.selectivity_db,
+        )
+    }
+
+    /// The front end's output envelope for an input envelope of `volts`: a Rapp limiter,
+    /// v / (1 + (v/A)^2p)^(1/2p), saturating at the overload level A.
+    pub fn front_end(&self, volts: f64) -> f64 {
+        rapp(volts, self.overload_v)
     }
 
     /// The video SNR in dB (as `measure::snr` reads it: black to white over the r.m.s. noise up
@@ -192,6 +219,15 @@ impl Receiver {
                     }
                 });
         }
+        let a = self.overload_v;
+        i.par_iter_mut().zip(q.par_iter_mut()).for_each(|(x, y)| {
+            let v = f64::from(x.hypot(*y));
+            if v > 0.0 {
+                let g = (rapp(v, a) / v) as f32;
+                *x *= g;
+                *y *= g;
+            }
+        });
         let (mut yi, mut yq) = (vec![0.0f32; i.len()], vec![0.0f32; i.len()]);
         self.filter.apply(
             (&i, &q),
@@ -254,14 +290,27 @@ impl Receiver {
     }
 }
 
+/// A Rapp limiter: `v` through a stage saturating at `a`.
+fn rapp(v: f64, a: f64) -> f64 {
+    v / libm::pow(1.0 + libm::pow(v / a, 2.0 * RAPP_P), 1.0 / (2.0 * RAPP_P))
+}
+
 /// The IF response at `f` from where the receiver is tuned: a Nyquist slope rising linearly
 /// through ½ at the carrier over ±[`NYQUIST_HZ`], flat, then a raised-cosine edge centred
-/// 0.2 MHz below the main sideband's width, and a Gaussian trap on the sound carrier.
-pub(crate) fn if_shape(system: RfSystem, f: f64) -> f64 {
+/// 0.2 MHz below the main sideband's width, and a Gaussian trap on the sound carrier. Outside
+/// the channel (below the slope, and from [`SELECTIVITY_ABOVE_SOUND_HZ`] past the sound carrier,
+/// where the neighbours are) it never goes below the selectivity's floor; inside it the sound
+/// trap keeps its depth, as the set's later traps did.
+pub(crate) fn if_shape(system: RfSystem, f: f64, selectivity_db: f64) -> f64 {
     let rf = system.params();
     let slope = ((f + NYQUIST_HZ) / (2.0 * NYQUIST_HZ)).clamp(0.0, 1.0);
     let upper = cosine_edge((rf.video_hz - IF_EDGE_BELOW_HZ - f) / IF_EDGE_HZ);
     let x = (f - rf.sound_hz) / TRAP_SIGMA_HZ;
     let trap = 1.0 - TRAP_DEPTH * libm::exp(-0.5 * x * x);
-    slope * upper * trap
+    let shape = slope * upper * trap;
+    if f <= -NYQUIST_HZ || f >= rf.sound_hz + SELECTIVITY_ABOVE_SOUND_HZ {
+        shape.max(libm::pow(10.0, -selectivity_db / 20.0))
+    } else {
+        shape
+    }
 }

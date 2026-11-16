@@ -346,7 +346,10 @@ fn render_rf(
             modulator.format()
         )));
     }
-    modulator.process(&render_field(pattern, &composite, field_index)?)
+    modulator.process(
+        &render_field(pattern, &composite, field_index)?,
+        &Seeder::new(0, NodeId(0)),
+    )
 }
 
 /// Renders field `field_index` (frame, if progressive) of `pattern` as a complete analog

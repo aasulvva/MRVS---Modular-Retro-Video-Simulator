@@ -92,7 +92,7 @@ Any video file FFmpeg can decode is a valid input.
 
 | Signal | Standards | Raster | Settings |
 |---|---|---|---|
-| RF | NTSC, PAL, SECAM on systems M, N, B, G, I, D/K and L (positive modulation) | SD / 15 kHz | Signal strength (snow), sound carrier, level change; at the receiver fine tuning, detector and AGC. Ghosting (multipath) and interference (co-channel, adjacent channel, impulse, sound buzz) come with the rest of #16 |
+| RF | NTSC, PAL, SECAM on systems M, N, B, G, I, D/K and L (positive modulation) | SD / 15 kHz | Signal strength (snow), sound carrier, modulator quality (over-modulation, chroma delay, sound buzz), ghosting (multipath), interference (co-channel, adjacent channel, impulse), level change; at the receiver fine tuning, detector, AGC, overload and selectivity |
 | Composite | NTSC, PAL, SECAM | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
 | S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
 | YPbPr | — | SD and HD | Levels (N10, Betacam, MII), sync, bandwidth, delay (skew) and gain per channel, cable loss, noise |
@@ -108,8 +108,21 @@ Any video file FFmpeg can decode is a valid input.
     for PAL.
   - **Signal strength** in dBµV, the peak envelope at the receiver: about 70 is a clean picture, 50 shows snow, 30
     is deep in it. The snow comes from the receiver's noise figure.
-  - **Sound carrier:** on or off (unmodulated), with a level against the system's.
-  - **Level change** (gain or loss): after the modulator, or on an RF input, which gets nothing else.
+  - **Sound carrier:** on or off, with a level against the system's. Its modulation shows only where it reaches the
+    picture (tuned high, an envelope detector): programme-like noise (FM, or AM on L) and **buzz**, the picture
+    leaking into a cheap modulator's sound (each line's level deviates the carrier). The sound itself is #102's.
+  - **Modulator quality:** video gain (above 0 dB the whites over-modulate and run out of carrier: crushed whites),
+    chroma delay (±300 ns) and chroma level. **Presets:** broadcast transmitter, VCR RF out, console or computer RF
+    modulator (approximate values).
+- **On the way** (also for an RF input):
+  - **Ghosting:** up to four echoes (multipath), each with a delay (−5 µs, a pre-ghost, to 40 µs), a level and a
+    carrier phase (0° a positive ghost, 180° a negative one, ±90° an edge-like one).
+  - **Interference:** another station, wired to a second `interferer` input (its own `signal.rf` sets its picture
+    and strength): on the same channel (co-channel: venetian blinds at the carrier offset, 1 kHz by default, and
+    its picture faintly), or the channel above (its vision carrier) or below (its sound carrier). Its timing can
+    run late, so an unsynchronised station's sync and blanking cross the picture.
+  - **Impulse noise:** a rate and level, from ignition (random clicks) or an appliance (bands near the mains peaks).
+  - **Level change** (gain or loss), last: a splitter, a cable, an amplifier.
 - Component inputs are refused (encode them first). RF goes on to a **receiver** in A2A or the ADC (below).
 - The pattern source makes RF directly, as composite through `signal.rf`'s defaults.
 
@@ -172,7 +185,7 @@ Any video file FFmpeg can decode is a valid input.
   - composite or S-Video → component: the decoder, with the decoder settings below (shared with the ADC), then the chosen levels and sync;
   - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the standards converter (#66).
   - SECAM works both ways, so PAL ↔ SECAM transcodes too. The decoder and the 3D separators hold a few fields back and send them at the end.
-  - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms) and the noise figure (6 dB).
+  - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms), the noise figure (6 dB), the tuner's overload point (95 dBµV: near it the sync tips compress, the picture loses contrast and a strong signal cross-modulates) and the IF's selectivity (50 dB: how far it holds down the neighbouring channels).
 - **ADC** (`convert.adc`, `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
   - **Sample rate:** 13.5 MHz (720 active samples, the SD default), 4×fsc (768 active on NTSC, 948 on PAL; the pixel aspect ratio follows the clock), or a custom clock (the width follows it). HD samples at its own clock (74.25 MHz, or 148.5 for 1080p50/60).
   - **Area:** the digital active line (720), its nominal 704, or the full raster with blanking and sync (sync and anything below black clip at the lowest code). 525 lines keep 480 rows (lines 23–262 and 285–524, as DV and DVD) or all 486.

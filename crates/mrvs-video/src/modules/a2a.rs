@@ -433,6 +433,8 @@ mod tests {
                     ("detector", e("envelope")),
                     ("agc_ms", f(100.0)),
                     ("noise_figure_db", f(9.0)),
+                    ("overload_dbuv", f(85.0)),
+                    ("selectivity_db", f(40.0)),
                     ("levels", e("betacam_us")),
                     ("sync", e("separate_hv")),
                 ],
@@ -471,6 +473,8 @@ mod tests {
             detector: crate::rf::Detector::Envelope,
             agc_ms: 100.0,
             noise_figure_db: 9.0,
+            overload_dbuv: 85.0,
+            selectivity_db: 40.0,
         };
         assert_eq!(s.receiver, want);
         // Levels are YPbPr's; RGB ignores them.

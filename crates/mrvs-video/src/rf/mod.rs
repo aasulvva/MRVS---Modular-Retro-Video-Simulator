@@ -10,16 +10,23 @@
 //!
 //! - [`Modulator`]: composite or S-Video to RF. The levels are mapped to carrier amplitude
 //!   (negative or positive modulation, at BT.1701's depths), the double-sideband envelope is
-//!   cut to a vestigial sideband, and the sound carrier is added.
-//! - [`Receiver`]: RF to composite. Receiver noise (from the noise figure), the IF filter's
-//!   Nyquist slope and sound trap (shifted by the fine tuning), a synchronous or envelope
-//!   detector, and AGC.
+//!   cut to a vestigial sideband, and the sound carrier is added. A cheap modulator's video stage
+//!   (chroma delay and level, over-modulation) and sound buzz are settings.
+//! - [`Channel`]: on the way: ghosts (multipath), another station on the same or a neighbouring
+//!   channel, impulse noise, and a level change.
+//! - [`Receiver`]: RF to composite. Receiver noise (from the noise figure), the tuner's overload,
+//!   the IF filter's Nyquist slope, sound trap and selectivity (shifted by the fine tuning), a
+//!   synchronous or envelope detector, and AGC.
 //! - [`RfSystem`]: the systems' channel, sidebands, sound carrier and levels.
 
+mod channel;
 mod modulator;
 mod receiver;
 mod system;
 
+pub use channel::{
+    Channel, ChannelSpec, Echo, ImpulseSource, Impulses, Interference, InterfererKind, MAX_ECHOES,
+};
 pub use modulator::{Modulator, ModulatorSpec};
 pub use receiver::{Detector, Receiver, ReceiverSpec};
 pub use system::{RfParams, RfSystem};

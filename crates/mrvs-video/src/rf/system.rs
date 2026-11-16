@@ -36,6 +36,8 @@ pub struct RfParams {
     pub sound_hz: f64,
     /// The ratio of vision (peak envelope) to sound carrier power, in dB.
     pub sound_ratio_db: f64,
+    /// The sound carrier's peak FM deviation; 0 for AM sound (system L).
+    pub sound_deviation_hz: f64,
     /// Positive modulation: more carrier for white (system L).
     pub positive: bool,
     pub sync: f64,
@@ -82,6 +84,7 @@ impl RfSystem {
             vestige_hz: vestige * MHZ,
             sound_hz: sound * MHZ,
             sound_ratio_db: ratio,
+            sound_deviation_hz: 50.0e3,
             positive: false,
             sync: 1.0,
             blanking,
@@ -90,6 +93,7 @@ impl RfSystem {
         match self {
             RfSystem::M | RfSystem::N => RfParams {
                 channel_hz: 6.0 * MHZ,
+                sound_deviation_hz: 25.0e3,
                 ..negative(4.2, 0.75, 4.5, 10.0, 0.75, 0.125)
             },
             RfSystem::B => RfParams {
@@ -99,9 +103,10 @@ impl RfSystem {
             RfSystem::G => negative(5.0, 0.75, 5.5, 13.0, 0.75, 0.125),
             RfSystem::I => negative(5.5, 1.25, 5.9996, 13.0, 0.76, 0.20),
             RfSystem::DK => negative(6.0, 0.75, 6.5, 10.0, 0.75, 0.125),
-            // The residual carrier at the sync tip is 5% (note 8).
+            // The residual carrier at the sync tip is 5% (note 8); the sound is AM.
             RfSystem::L => RfParams {
                 positive: true,
+                sound_deviation_hz: 0.0,
                 sync: 0.05,
                 blanking: 0.30,
                 peak_white: 1.0,
@@ -168,6 +173,7 @@ mod tests {
             assert!(p.sound_hz + 1.25e6 < p.channel_hz, "{s:?}");
             assert!(p.video_hz < p.sound_hz);
             assert_eq!(p.positive, s == RfSystem::L);
+            assert_eq!(p.sound_deviation_hz == 0.0, s == RfSystem::L);
         }
         assert_eq!(RfSystem::auto(ColorSystem::PalM), RfSystem::M);
         assert_eq!(RfSystem::auto(ColorSystem::Secam), RfSystem::DK);
