@@ -29,7 +29,10 @@ consoles), and 720p and 1080i/p HD for component and digital paths only.
 
 **Colour systems:** NTSC-M, NTSC-J (no setup), PAL-B/G/I/D/K, PAL-M, PAL-N and SECAM. Also the non-standard hybrids
 that multi-standard VCRs, DVD players and game consoles produced: PAL-60 (PAL colour at 4.43 MHz on 525/59.94),
-NTSC-4.43 (NTSC colour at 4.43 MHz on 525/59.94) and NTSC-50 (NTSC colour at 3.58 MHz on 625/50).
+NTSC-4.43 (NTSC colour at 4.43 MHz on 525/59.94) and NTSC-50 (NTSC colour at 3.58 MHz on 625/50). And
+monochrome: **B/W 525** (RS-170, with its 7.5 IRE setup) and **B/W 625**, the line standard's sync and levels with
+no subcarrier and no burst. A format that only recorded B/W (CV-2000 #73, EIAJ-1 #74) refuses colour input unless a
+"hypothetical" override is set, or reduces it to luma with a warning.
 
 ## 2. Modules
 
@@ -87,14 +90,24 @@ Any video file FFmpeg can decode is a valid input.
 - The source file's scan, aspect and colorimetry can be overridden, and the scaling, rate conversion and anti-flicker
   options are the digital source's. The picture is matrixed to BT.601 on SD and BT.709 on HD.
 - The aspect isn't flagged in the signal yet (WSS/CGMS waits for the VBI generator, #56).
+- **Black and white** (also on the DAC): off (colour, the default), or luma only, with Pb = Pr = 0 (or R = G = B).
+  The B/W picture's response to colour can be:
+  - **luma:** BT.601/BT.709 Y′, a colour signal with its colour taken away;
+  - **orthochromatic:** blind to red, as early pickup tubes and film were, so reds go dark and blues light;
+  - **panchromatic:** all colours, with more blue and less green than the eye;
+  - **custom:** weights on red, green and blue.
+
+  The spectral responses weigh the scene's linear light (the BT.709 transfer undone, weighted, and redone); their
+  values are approximate. The signal stays component: a B/W system on the encoder makes it a burst-less composite,
+  S-Video or RF signal.
 
 ### 2.2 Signal modules
 
 | Signal | Standards | Raster | Settings |
 |---|---|---|---|
-| RF | NTSC, PAL, SECAM on systems M, N, B, G, I, D/K and L (positive modulation) | SD / 15 kHz | Signal strength (snow), sound carrier, modulator quality (over-modulation, chroma delay, sound buzz), ghosting (multipath), interference (co-channel, adjacent channel, impulse), level change; at the receiver fine tuning, detector, AGC, overload and selectivity |
-| Composite | NTSC, PAL, SECAM | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
-| S-Video | NTSC, PAL, SECAM | SD / 15 kHz | Same as composite, without Y/C crosstalk |
+| RF | NTSC, PAL, SECAM, B/W on systems M, N, B, G, I, D/K and L (positive modulation) | SD / 15 kHz | Signal strength (snow), sound carrier, modulator quality (over-modulation, chroma delay, sound buzz), ghosting (multipath), interference (co-channel, adjacent channel, impulse), level change; at the receiver fine tuning, detector, AGC, overload and selectivity |
+| Composite | NTSC, PAL, SECAM, B/W | SD / 15 kHz | Luma and chroma bandwidth, chroma gain and phase, noise, sync and level errors |
+| S-Video | NTSC, PAL, SECAM, B/W | SD / 15 kHz | Same as composite, without Y/C crosstalk |
 | YPbPr | — | SD and HD | Levels (N10, Betacam, MII), sync, bandwidth, delay (skew) and gain per channel, cable loss, noise |
 | RGB | — | SD and HD | 700 mV; sync (embedded, sync-on-green, RGBS or RGBHV), bandwidth, delay (skew) and gain per channel, cable loss, noise |
 
@@ -105,7 +118,7 @@ Any video file FFmpeg can decode is a valid input.
     4.2–6 MHz wide, the vestige 0.75 or 1.25 MHz), the sound carrier (4.5–6.5 MHz above the vision carrier, 10 or
     13 dB below it) and the modulation: negative (sync tip 100%, blanking 75%, peak white 12.5%; I 76% and 20%) or,
     on L, positive (sync 5%, blanking 30%, white 100%). Auto picks M on 525 lines, N for PAL-N, D/K for SECAM and G
-    for PAL.
+    for PAL and B/W 625. On B/W the modulator's chroma delay and level have nothing to act on.
   - **Signal strength** in dBµV, the peak envelope at the receiver: about 70 is a clean picture, 50 shows snow, 30
     is deep in it. The snow comes from the receiver's noise figure.
   - **Sound carrier:** on or off, with a level against the system's. Its modulation shows only where it reaches the
@@ -142,11 +155,14 @@ Any video file FFmpeg can decode is a valid input.
   identification. **Settings:** deviation (50–150% of nominal), bell Q (16) and the vertical identification
   ("bottle") lines 7–15 and 320–328, where D'R lines ramp up to 4.756 MHz and D'B lines down to 3.900 MHz. There is no
   burst and no setup, and U/V only.
+- **B/W** (B/W 525 or B/W 625): luma (Y′, with RS-170's 7.5 IRE setup on 525 lines), blanking and sync, with no
+  burst and no chroma; S-Video's C is silent. A colour input is reduced to its luma. The chroma settings (axes,
+  bandwidths, the luma notch) and the chroma errors have nothing to act on; the level, sync and noise errors apply.
 - A composite or S-Video input gets the **link errors** only, as a proc amp or a long cable would. S-Video can be
   summed into composite. **S-Video from composite** goes through a Y/C separator first, as a comb-filter box or a
   VCR's S-Video output did: notch, 1H comb, 2H comb (the default), 3D motion-adaptive comb, or on PAL ld-decode's
   Transform PAL in 2D or 3D (with its similarity threshold; elsewhere it is the 2H or 3D comb). SECAM is split with a
-  band split around its subcarrier, whatever the choice.
+  band split around its subcarrier, whatever the choice. B/W is all Y, with C silent.
 - **Errors:** video level, black level, chroma level, chroma phase (hue on NTSC; on PAL a saturation loss, or
   Hanover bars on a simple decoder), chroma/luma delay (colour bleeding to one side of edges; the hue stays), burst
   level, sync level and noise (unweighted SNR in the video band). On SECAM, a chroma phase error leaves the colour
@@ -191,8 +207,8 @@ Any video file FFmpeg can decode is a valid input.
   - **Area:** the digital active line (720), its nominal 704, or the full raster with blanking and sync (sync and anything below black clip at the lowest code). 525 lines keep 480 rows (lines 23–262 and 285–524, as DV and DVD) or all 486.
   - **Anti-alias filter:** on or off, with a strength: 1 cuts at half the sample rate, lower opens it up to twice that; off, detail above half the sample rate folds back.
   - **Quantisation:** 8 or 10 bits, limited range. A back-porch clamp (on by default) takes out DC shifts; an AGC sets each field's gain from its sync depth.
-  - Composite and S-Video are decoded first, with the decoder settings: a Y/C separation choice of notch, 1H comb, 2H comb, 3D adaptive, and for PAL (and PAL-M and PAL-N) also Transform PAL 2D or 3D with its threshold; PAL decodes simple or with a delay line. SECAM has its own FM decoder (below). The decoder's other settings: U/V or I/Q demodulation and its bandwidths, setup, burst PLL bandwidth (hue drift on unstable sources), ACC, colour killer threshold, H-PLL time constant (flagging and bending after a head switch) and the vertical integrator. The combs take their lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel against and get the notch, as on real multi-standard sets. Other component signals (RGB, separate sync, Betacam or MII levels) are converted to YPbPr first.
-  - **SECAM decoding:** the chroma band goes through the cloche (the bell's inverse) and an FM demodulator, which limits (the chroma level doesn't matter) and ignores phase (a hue error does nothing). Then come the low-frequency de-emphasis, the chroma low-pass and a 1H delay line: every line takes the other colour difference from the line before. That halves vertical colour resolution and puts one line of mixed colour on a horizontal colour edge. Luma goes through a trap around the subcarrier. **Settings:** the line identification (horizontal, from the back porch's rest frequency; vertical, from the identification lines, without which there is no colour; or a switch locked the wrong way, which swaps D'R and D'B and turns every colour wrong, white included) and the cloche Q (16). The colour killer acts on the back porch's subcarrier. **The look:** below about 24 dB SNR, noise makes FM clicks, sparkles of wrong colour that multiply fast as the signal weakens. Composite luma detail inside the chroma band (3.3–5.4 MHz) comes out as coloured streaks, the "fire". A big step between saturated colours is clipped at the deviation limits and arrives slowly. 4fsc sampling on SECAM uses PAL's clock (17.73 MHz).
+  - Composite and S-Video are decoded first, with the decoder settings: a Y/C separation choice of notch, 1H comb, 2H comb, 3D adaptive, and for PAL (and PAL-M and PAL-N) also Transform PAL 2D or 3D with its threshold; PAL decodes simple or with a delay line. SECAM has its own FM decoder (below). The decoder's other settings: U/V or I/Q demodulation and its bandwidths, setup, burst PLL bandwidth (hue drift on unstable sources), ACC, colour killer threshold, H-PLL time constant (flagging and bending after a head switch) and the vertical integrator. The combs take their lines from the colour system; PAL-60, NTSC-4.43 and NTSC-50 have none to cancel against and get the notch, as on real multi-standard sets. B/W is decoded as a B/W monitor (or a colour set that switches its trap out) does: sync and the porch clamp, the whole signal as luma, and no chroma at all (Pb = Pr = 0). Other component signals (RGB, separate sync, Betacam or MII levels) are converted to YPbPr first.
+  - **SECAM decoding:** the chroma band goes through the cloche (the bell's inverse) and an FM demodulator, which limits (the chroma level doesn't matter) and ignores phase (a hue error does nothing). Then come the low-frequency de-emphasis, the chroma low-pass and a 1H delay line: every line takes the other colour difference from the line before. That halves vertical colour resolution and puts one line of mixed colour on a horizontal colour edge. Luma goes through a trap around the subcarrier. **Settings:** the line identification (horizontal, from the back porch's rest frequency; vertical, from the identification lines, without which there is no colour; or a switch locked the wrong way, which swaps D'R and D'B and turns every colour wrong, white included) and the cloche Q (16). The colour killer acts on the back porch's subcarrier. **The look:** below about 24 dB SNR, noise makes FM clicks, sparkles of wrong colour that multiply fast as the signal weakens. Composite luma detail inside the chroma band (3.3–5.4 MHz) comes out as coloured streaks, the "fire". A big step between saturated colours is clipped at the deviation limits and arrives slowly. 4fsc sampling on SECAM uses PAL's clock (17.73 MHz), and on B/W NTSC-M's (525) or PAL's (625).
   - RF is received first, with the receiver settings (as A2A).
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
 - **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
@@ -200,7 +216,7 @@ Any video file FFmpeg can decode is a valid input.
   - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
   - **What it can't fix:** a correction window (±1 line for a line TBC, ±16 for a full one, settable); errors beyond it stay. **Velocity compensation** (on by default): off, the timing change along each line stays as hue banding, as on decks that only corrected at the line's start.
   - **Frame store** (full TBC): a field that has lost its sync is replaced by a stored one at the same place in the colour sequence (freeze), or by black.
-  - **Dropout compensation** (DOC): the dropouts the playback marked are filled from an earlier line (1H; 2H on PAL, PAL-M, PAL-N and SECAM so the colour matches, with the chroma inverted where the subcarrier is in antiphase), recirculating down a long dropout.
+  - **Dropout compensation** (DOC): the dropouts the playback marked are filled from an earlier line (1H, B/W too; 2H on PAL, PAL-M, PAL-N and SECAM so the colour matches, with the chroma inverted where the subcarrier is in antiphase), recirculating down a long dropout.
   - **Output:** the reference's clean sync replaces the input's (the burst and the VBI stay); quantisation at 8 bits (the 1980s TBCs) or 10, on the 4fsc composite codes.
   - **Presets:** in-deck line TBC (S-VHS), 1980s broadcast TBC, frame synchroniser (approximate values).
 
