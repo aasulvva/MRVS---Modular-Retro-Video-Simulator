@@ -257,6 +257,13 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 - **Analog tape settings:** tape speed where the format had several (for example VHS SP/LP/EP), generations (dubbing), tape wear and dropouts, head wear and clogging, tracking error, and the deck's tier, which sets its TBC, comb filter and noise reduction.
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
+**VHS** (`format.vhs`, `[ANALOG]` → `[ANALOG]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
+It takes composite (split by a notch, as consumer decks did) or S-Video, NTSC, PAL or B/W, and plays back composite.
+Settings: speed (SP, LP, EP; EP on PAL is hypothetical), output (composite, or S-Video as a hypothetical), and, advanced,
+the playback comb, the RF noise and the neighbouring track's crosstalk (scales, 1 = the speed's own). Other colour systems
+and S-Video out need *hypothetical*; component, RF, HD and SECAM are refused (MESECAM, VHS HQ, PAL-M and presets come with
+#20; dropouts, head switching, time-base and tracking errors, wear, the deck tier and generations with #19's second part).
+
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
 
