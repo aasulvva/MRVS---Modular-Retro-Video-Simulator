@@ -63,7 +63,7 @@ impl BurstLock {
         let system = format.color_system.expect("an encoded input");
         let spec = system.burst().expect("a QAM system");
         let fs = raster.fs_mhz();
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc().expect("a QAM system").to_f64() / 1e6;
         let window = burst_window(&raster);
         let line_hz = 1e6 / raster.line_us();
         BurstLock {
@@ -188,7 +188,7 @@ pub(crate) fn burst_window(raster: &Raster) -> std::ops::Range<usize> {
     let system = raster.format().color_system.expect("an encoded signal");
     let spec = system.burst().expect("a QAM system");
     let fs = raster.fs_mhz();
-    let fsc = system.fsc().to_f64() / 1e6;
+    let fsc = system.fsc().expect("a QAM system").to_f64() / 1e6;
     (libm::ceil((spec.start_us + 0.4) * fs) as usize)
         ..(libm::floor((spec.start_us + spec.cycles / fsc - 0.4) * fs) as usize)
 }

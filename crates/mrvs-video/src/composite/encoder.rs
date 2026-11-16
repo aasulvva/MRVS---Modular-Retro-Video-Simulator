@@ -48,12 +48,13 @@ impl Encoder {
             .collect()
     }
 
-    /// Encodes component `input` into `out` (which is blank): picture, burst and sync.
+    /// Encodes component `input` into `out` (which is blank): picture, burst and sync. With no
+    /// `chroma` filters (B/W) there is luma only.
     pub(super) fn encode(
         &self,
         input: &AnalogField,
         out: &mut AnalogField,
-        chroma: &[Fir; 2],
+        chroma: Option<&[Fir; 2]>,
         luma: Option<&Fir>,
         notch: Option<&Fir>,
     ) {
@@ -86,8 +87,10 @@ impl Encoder {
                     fir.apply(x, &mut tmp, scratch);
                     std::mem::swap(x, &mut tmp);
                 };
-                filter(&chroma[0], &mut a);
-                filter(&chroma[1], &mut b);
+                if let Some(chroma) = chroma {
+                    filter(&chroma[0], &mut a);
+                    filter(&chroma[1], &mut b);
+                }
                 if let Some(fir) = luma {
                     filter(fir, &mut y);
                 }
@@ -103,6 +106,10 @@ impl Encoder {
                     if g == 0.0 {
                         continue;
                     }
+                    lum[i] = (g * (e.video_level * span * f64::from(y[i]) + pedestal)) as f32;
+                    if chroma.is_none() {
+                        continue;
+                    }
                     let (p, q) = (f64::from(a[i]), f64::from(b[i]));
                     let (u, v) = if iq { iq_to_uv(p, q) } else { (p, q) };
                     let turns = system
@@ -113,7 +120,6 @@ impl Encoder {
                     let c_v = span
                         * e.chroma_level
                         * modulate(u, v, (f64::from(s), f64::from(c)), switch);
-                    lum[i] = (g * (e.video_level * span * f64::from(y[i]) + pedestal)) as f32;
                     chr[i] = (g * e.video_level * c_v) as f32;
                 }
                 Some((lum, chr))

@@ -316,7 +316,7 @@ fn chroma_and_luma(field: &AnalogField, fsc_mhz: f64) -> (f64, f64) {
 fn tuning_follows_the_nyquist_slope() {
     let input = composite(ColorSystem::NtscM, &flat(0.5, 0.2), 2);
     let rf = modulate(&input, &on(RfSystem::M, 90.0, false));
-    let fsc = ColorSystem::NtscM.fsc().to_f64() / 1.0e6;
+    let fsc = ColorSystem::NtscM.fsc().unwrap().to_f64() / 1.0e6;
     let at = |khz: f64| {
         let (out, r) = receive(&rf, &tuned(RfSystem::M, khz, Detector::Synchronous));
         let (chroma, luma) = chroma_and_luma(&out[1], fsc);
@@ -345,7 +345,7 @@ fn tuning_follows_the_nyquist_slope() {
 fn tuning_high_beats() {
     let input = composite(ColorSystem::NtscM, &flat(0.5, 0.2), 2);
     let rf = modulate(&input, &on(RfSystem::M, 90.0, true));
-    let fsc = ColorSystem::NtscM.fsc().to_f64() / 1.0e6;
+    let fsc = ColorSystem::NtscM.fsc().unwrap().to_f64() / 1.0e6;
     let beat = 4.5 - fsc;
     let tones = |khz: f64, detector: Detector| {
         let (out, _) = receive(&rf, &tuned(RfSystem::M, khz, detector));

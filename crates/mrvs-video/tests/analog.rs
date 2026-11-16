@@ -72,7 +72,7 @@ fn burst_amplitude_and_phase() {
         let raster = Raster::new(fmt).unwrap();
         let field = render_field(&Pattern::Ramp, &fmt, 0).unwrap();
         let spec = system.burst().unwrap();
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc().unwrap().to_f64() / 1e6;
         // The flat part of the burst.
         let range = samples(
             &raster,

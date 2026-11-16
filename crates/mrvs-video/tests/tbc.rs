@@ -323,7 +323,7 @@ fn velocity_compensation() {
     let system = ColorSystem::NtscM;
     let raster = Raster::new(format(system)).unwrap();
     let fs = raster.fs_mhz();
-    let fsc = system.fsc().to_f64() / 1e6 / fs;
+    let fsc = system.fsc().unwrap().to_f64() / 1e6 / fs;
     let step_ns = 10.0;
     let mut fields = bars(system, 2, None);
     for f in &mut fields {
@@ -366,7 +366,7 @@ fn dropout_compensation() {
         let clean = bars(system, 1, None);
         let raster = Raster::new(*clean[0].format()).unwrap();
         let fs = raster.fs_mhz();
-        let fsc = system.fsc().to_f64() / 1e6 / fs;
+        let fsc = system.fsc().unwrap().to_f64() / 1e6 / fs;
         // Inside the green bar.
         let span = ((raster.active_start_us() + 23.5) * fs) as u32
             ..((raster.active_start_us() + 27.5) * fs) as u32;

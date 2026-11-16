@@ -126,6 +126,11 @@ const SYSTEMS: &[EnumOption] = &[
     opt("ntsc_443", "NTSC-4.43 (NTSC at 4.43 MHz on 525 lines)"),
     opt("ntsc_50", "NTSC-50 (NTSC at 3.58 MHz on 625 lines)"),
     opt("secam", "SECAM-B/G/D/K/L (625 lines)"),
+    opt(
+        "mono_525",
+        "B/W, 525 lines (RS-170, 7.5 IRE setup): no subcarrier, no burst",
+    ),
+    opt("mono_625", "B/W, 625 lines: no subcarrier, no burst"),
 ];
 
 const AXES: &[EnumOption] = &[opt("uv", "U/V, equiband"), opt("iq", "I/Q (NTSC only)")];
@@ -133,7 +138,7 @@ const AXES: &[EnumOption] = &[opt("uv", "U/V, equiband"), opt("iq", "I/Q (NTSC o
 const SETUPS: &[EnumOption] = &[
     opt(
         "auto",
-        "As the system (7.5 IRE on NTSC-M, PAL-M, NTSC-4.43, NTSC-50)",
+        "As the system (7.5 IRE on NTSC-M, PAL-M, NTSC-4.43, NTSC-50, B/W 525)",
     ),
     opt("on", "7.5 IRE"),
     opt("off", "None"),
@@ -146,9 +151,10 @@ pub(crate) fn encoder_params(system_group: &'static str, group: &'static str) ->
         choice(
             "system",
             "Colour system",
-            "The colour encoding. It must match the input's lines (NTSC-M/J, PAL-M, PAL-60 and \
-             NTSC-4.43 are 525-line; PAL, PAL-N, NTSC-50 and SECAM 625-line). An encoded input \
-             keeps its system.",
+            "The colour encoding. It must match the input's lines (NTSC-M/J, PAL-M, PAL-60, \
+             NTSC-4.43 and B/W 525 are 525-line; PAL, PAL-N, NTSC-50, SECAM and B/W 625 \
+             625-line). B/W keeps luma only: no chroma, no burst, and S-Video's C is silent. An \
+             encoded input keeps its system.",
             system_group,
             SYSTEMS,
             "auto",

@@ -28,12 +28,13 @@ impl Levels {
     pub const fn for_system(system: ColorSystem) -> Self {
         match system {
             // The hybrids take the levels of the encoder they come from: PAL-60 PAL's, NTSC-4.43
-            // and NTSC-50 NTSC-M's.
+            // and NTSC-50 NTSC-M's. B/W 525 is RS-170 (NTSC-M's levels), B/W 625 CCIR's.
             ColorSystem::NtscM
             | ColorSystem::NtscJ
             | ColorSystem::PalM
             | ColorSystem::Ntsc443
-            | ColorSystem::Ntsc50 => {
+            | ColorSystem::Ntsc50
+            | ColorSystem::Mono525 => {
                 let ire = 1.0 / 140.0;
                 Levels {
                     sync_tip_v: -40.0 * ire,
@@ -44,16 +45,18 @@ impl Levels {
                     chroma_peak_v: 0.0,
                 }
             }
-            ColorSystem::Pal | ColorSystem::PalN | ColorSystem::Secam | ColorSystem::Pal60 => {
-                Levels {
-                    sync_tip_v: -0.3,
-                    blanking_v: 0.0,
-                    black_v: 0.0,
-                    white_v: 0.7,
-                    ire_v: 0.007,
-                    chroma_peak_v: 0.0,
-                }
-            }
+            ColorSystem::Pal
+            | ColorSystem::PalN
+            | ColorSystem::Secam
+            | ColorSystem::Pal60
+            | ColorSystem::Mono625 => Levels {
+                sync_tip_v: -0.3,
+                blanking_v: 0.0,
+                black_v: 0.0,
+                white_v: 0.7,
+                ire_v: 0.007,
+                chroma_peak_v: 0.0,
+            },
         }
     }
 

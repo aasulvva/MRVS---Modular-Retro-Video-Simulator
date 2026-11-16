@@ -111,7 +111,10 @@ fn clock_hz(standard: LineStandard, clock: Clock) -> Rational {
     }
     match clock {
         Clock::Rec601 => MHZ_13_5,
-        Clock::FourFsc(system) => system.fsc().mul(Rational::integer(4)),
+        Clock::FourFsc(system) => system
+            .fsc()
+            .expect("4fsc needs a subcarrier (convert.adc maps B/W to NTSC-M's or PAL's)")
+            .mul(Rational::integer(4)),
         Clock::Custom(mhz) => Rational::integer(libm::round(mhz * 1e6) as i64),
     }
 }

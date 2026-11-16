@@ -16,6 +16,8 @@
 //!   Composite chroma is band-split around fsc to change its level, phase and delay; S-Video's
 //!   C is changed directly. A delay moves the chroma's envelope at baseband, so the hue stays. S-Video can be summed into composite; composite becomes S-Video
 //!   through a Y/C separator first ([`crate::decode::YcSplitter`]).
+//! - **B/W** (`ColorSystem::Mono525`/`Mono625`): luma, setup and sync only; no chroma, no
+//!   burst (S-Video's C is silent), and the link's chroma errors have nothing to act on.
 //! - **SECAM** (`secam`): line-sequential D'R and D'B, each frequency-modulated on its own
 //!   subcarrier with low- and high-frequency (bell) pre-emphasis, per ITU-R BT.470/BT.1700.
 
@@ -178,7 +180,7 @@ fn chroma_band(system: ColorSystem) -> (f64, f64) {
     if system == ColorSystem::Secam {
         (3.3, 5.4)
     } else {
-        let fsc = system.fsc().to_f64() / 1e6;
+        let fsc = system.fsc().expect("a colour system").to_f64() / 1e6;
         (fsc - BAND_HALF_MHZ, fsc + BAND_HALF_MHZ)
     }
 }
@@ -201,8 +203,8 @@ pub struct Encoder {
 #[derive(Debug, Clone)]
 enum Mode {
     Encode {
-        /// Low-passes for U and V (or I and Q).
-        chroma: [Fir; 2],
+        /// Low-passes for U and V (or I and Q); `None` for B/W, which has no chroma.
+        chroma: Option<[Fir; 2]>,
         luma: Option<Fir>,
         notch: Option<Fir>,
     },
@@ -271,6 +273,7 @@ impl Encoder {
             }
         };
         let is_secam = system == ColorSystem::Secam;
+        let mono = system.is_monochrome();
         if spec.axes == Axes::Iq && (system.is_pal() || is_secam) {
             return refuse("I/Q axes are NTSC only; PAL is equiband U/V and SECAM D'R/D'B".into());
         }
@@ -285,9 +288,11 @@ impl Encoder {
         output.validate()?;
         let raster = Raster::new(output)?;
         let fs = raster.fs_mhz();
-        let fsc = system.fsc().to_f64() / 1e6;
+        // B/W has no chroma band to fit under the sample rate.
+        let fsc = system.fsc().map_or(0.0, |f| f.to_f64() / 1e6);
         let encoding = !input.form.is_encoded();
         let chroma_top = match (encoding, is_secam) {
+            _ if mono => 0.0,
             // The FM band's top and its first sidebands.
             (true, true) => secam::F_MAX_MHZ + spec.chroma_bandwidth_mhz.min(0.5),
             (true, false) => fsc + spec.chroma_bandwidth_mhz,
@@ -316,8 +321,8 @@ impl Encoder {
             .map(|mhz| lowpass(mhz, 0.0))
             .transpose()?;
         let notch_at = if is_secam { secam::BELL_MHZ } else { fsc };
-        let notch = spec
-            .luma_notch
+        // B/W has no subcarrier to notch for.
+        let notch = (spec.luma_notch && !mono)
             .then(|| Fir::notch(fs * 1e6, notch_at * 1e6, 2.0e6, 1.0e6, 40.0));
         let mode = if encoding && is_secam {
             if !(spec.secam.deviation > 0.0 && spec.secam.bell_q > 1.26) {
@@ -340,19 +345,25 @@ impl Encoder {
                 Axes::Uv => spec.chroma_bandwidth_mhz,
                 Axes::Iq => spec.q_bandwidth_mhz,
             };
-            Mode::Encode {
-                chroma: [
+            let chroma = if mono {
+                None
+            } else {
+                Some([
                     lowpass(spec.chroma_bandwidth_mhz, delay_us)?,
                     lowpass(second, delay_us)?,
-                ],
+                ])
+            };
+            Mode::Encode {
+                chroma,
                 luma,
                 notch,
             }
         } else {
-            let (low, high) = chroma_band(system);
             Mode::Link {
-                band: (input.form == SignalForm::Composite)
-                    .then(|| Fir::bandpass(fs * 1e6, low * 1e6, high * 1e6, 0.6e6, 50.0)),
+                band: (input.form == SignalForm::Composite && !mono).then(|| {
+                    let (low, high) = chroma_band(system);
+                    Fir::bandpass(fs * 1e6, low * 1e6, high * 1e6, 0.6e6, 50.0)
+                }),
                 hilbert: Hilbert::new(fs * 1e6, 0.5e6, 50.0),
                 luma,
                 interpolator: Interpolator::new(),
@@ -410,7 +421,13 @@ impl Encoder {
                 chroma,
                 luma,
                 notch,
-            } => self.encode(field, &mut out, chroma, luma.as_ref(), notch.as_ref()),
+            } => self.encode(
+                field,
+                &mut out,
+                chroma.as_ref(),
+                luma.as_ref(),
+                notch.as_ref(),
+            ),
             Mode::Secam { tools, luma, notch } => {
                 self.encode_secam(field, &mut out, tools, luma.as_ref(), notch.as_ref())
             }

@@ -183,7 +183,7 @@ impl Tbc {
             .filter(|s| s.burst().is_some())
             .filter(|_| matches!(format.form, SignalForm::Composite | SignalForm::SVideo))
             .map(|system| {
-                let fsc = system.fsc().to_f64() / 1e6;
+                let fsc = system.fsc().expect("a QAM system").to_f64() / 1e6;
                 BurstTiming {
                     system,
                     channel: usize::from(format.form == SignalForm::SVideo),
@@ -451,6 +451,8 @@ mod tests {
         assert_eq!(seq(ColorSystem::PalM), 8);
         assert_eq!(seq(ColorSystem::PalN), 8);
         assert_eq!(seq(ColorSystem::Secam), 2);
+        assert_eq!(seq(ColorSystem::Mono525), 2);
+        assert_eq!(seq(ColorSystem::Mono625), 2);
     }
 
     #[test]

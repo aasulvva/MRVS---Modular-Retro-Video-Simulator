@@ -431,7 +431,7 @@ pub fn sch_phase(field: &AnalogField, n: u32) -> Option<f64> {
     let edge = edge - f64::from(field.timing_offsets()[n as usize]);
     let ch = usize::from(field.format().form == SignalForm::SVideo);
     let fs = raster.fs_mhz();
-    let fsc = system.fsc().to_f64() / 1e6;
+    let fsc = system.fsc()?.to_f64() / 1e6;
     let line = field.line(ch, n);
     // The flat part of the burst.
     let from = ((spec.start_us + 0.4) * fs) as usize;

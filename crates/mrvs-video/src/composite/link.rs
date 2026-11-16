@@ -27,6 +27,11 @@ impl Encoder {
         let offset = (e.black_level_ire * self.output.levels.ire_v) as f32;
         let gain = (e.video_level - 1.0) as f32;
         let burst = self.raster.burst_samples();
+        // B/W has no chroma for the chroma errors to change.
+        let mono = self
+            .output
+            .color_system
+            .is_some_and(ColorSystem::is_monochrome);
 
         let processed: Vec<(Vec<f32>, Option<Vec<f32>>)> = (0..input.line_count())
             .into_par_iter()
@@ -35,7 +40,7 @@ impl Encoder {
                 let mut y = input.line(0, n).to_vec();
                 let mut c = svideo_in.then(|| input.line(1, n).to_vec());
                 if let Some(gate) = self.gate(line) {
-                    if e.chroma_changes() {
+                    if e.chroma_changes() && !mono {
                         let target = c.as_mut().unwrap_or(&mut y);
                         let chroma = match band {
                             Some(bp) => {

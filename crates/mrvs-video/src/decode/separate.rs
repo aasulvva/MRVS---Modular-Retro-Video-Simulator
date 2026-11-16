@@ -27,9 +27,9 @@ const INVERTED_TOLERANCE: f64 = 0.01;
 
 /// The fraction of a cycle the subcarrier moves over `lines` lines, in [0, 1).
 fn phase_step(system: ColorSystem, lines: u64) -> Option<f64> {
-    let Subcarrier::Qam {
+    let Some(Subcarrier::Qam {
         cycles_per_line: (n, d),
-    } = system.subcarrier()
+    }) = system.subcarrier()
     else {
         return None;
     };
@@ -170,7 +170,7 @@ impl Separator {
             }
         };
         let fs = raster.fs_mhz() * 1e6;
-        let fsc = system.fsc().to_f64();
+        let fsc = system.fsc().expect("a colour system").to_f64();
         let half = band_half_mhz * 1e6;
         let (before, after) = match &transform {
             Some(t) => (0, t.latency()),

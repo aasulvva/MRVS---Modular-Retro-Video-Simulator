@@ -230,7 +230,8 @@ pub(crate) fn porch_window(raster: &Raster) -> (f64, f64) {
         .color_system
         .and_then(|s| {
             s.burst()
-                .map(|b| b.start_us + b.cycles / (s.fsc().to_f64() / 1e6))
+                .zip(s.fsc())
+                .map(|(b, fsc)| b.start_us + b.cycles / (fsc.to_f64() / 1e6))
         })
         .unwrap_or(raster.timing().sync_us + 0.5);
     (burst_end + 0.3, active - 0.3)

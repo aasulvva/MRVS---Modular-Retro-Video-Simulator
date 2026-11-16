@@ -3,6 +3,7 @@
 use mrvs_core::CoreError;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
+use mrvs_core::standards::ColorSystem;
 use mrvs_dsp::cfir::{ComplexFir, ComplexFirScratch};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::math::sin_cos_turns;
@@ -129,8 +130,10 @@ impl Modulator {
                 buzz: spec.sound_buzz.max(0.0),
             }
         });
-        let video = (spec.chroma_delay_ns != 0.0 || spec.chroma_level_db != 0.0).then(|| {
-            let fsc = colour_centre_hz(&input);
+        // B/W has no chroma band for the stage to act on.
+        let centre = colour_centre_hz(&input);
+        let chroma_stage = spec.chroma_delay_ns != 0.0 || spec.chroma_level_db != 0.0;
+        let video = centre.filter(|_| chroma_stage).map(|fsc| {
             let gain = libm::pow(10.0, spec.chroma_level_db / 20.0);
             let tau = spec.chroma_delay_ns * 1.0e-9;
             let filter = ComplexFir::from_response(fs, filter_len(fs), 60.0, |f| {
@@ -276,9 +279,13 @@ impl Modulator {
     }
 }
 
-/// Where the chroma band is centred: the subcarrier, or SECAM's D'B rest frequency.
-fn colour_centre_hz(format: &AnalogFormat) -> f64 {
-    format.color_system.map_or(3.58e6, |c| c.fsc().to_f64())
+/// Where the chroma band is centred: the subcarrier, or SECAM's D'B rest frequency (`None` for
+/// B/W).
+fn colour_centre_hz(format: &AnalogFormat) -> Option<f64> {
+    format
+        .color_system
+        .and_then(ColorSystem::fsc)
+        .map(|f| f.to_f64())
 }
 
 /// The ∫ of [`cosine_edge`] from −∞ to `x`.
