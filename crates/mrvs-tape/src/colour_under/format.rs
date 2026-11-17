@@ -123,6 +123,24 @@ pub struct ChromaUnder {
     /// The crosstalk-cancelling playback comb: each line is averaged with the one this many
     /// lines before it on the track (1 or 2 to match the phase scheme; 0: no comb).
     pub comb_lines: u32,
+    /// How the deck records SECAM, if it can.
+    pub secam: Option<SecamUnder>,
+}
+
+/// SECAM's FM chroma mixed down against a fixed local oscillator and back up on playback
+/// (MESECAM): no phase scheme, no comb, no AFC or APC (FM chroma doesn't mind its phase).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecamUnder {
+    /// The local oscillator as cycles per line, exactly (MESECAM: PAL's subcarrier plus
+    /// (40 + 1/8) fH, 5 060 571.875 Hz).
+    pub lo_cycles_per_line: (u64, u64),
+    /// The SECAM band the deck takes in and gives back, Hz (−6 dB).
+    pub band_hz: (f64, f64),
+    /// The colour-under band on the tape, Hz (−6 dB): the LO less the SECAM band, inverted.
+    pub under_hz: (f64, f64),
+    /// The chroma's amplitude on the tape at the bell's centre (M0), relative to the FM
+    /// carrier's.
+    pub level: f64,
 }
 
 /// The video heads.

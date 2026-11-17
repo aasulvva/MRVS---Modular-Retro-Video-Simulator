@@ -14,6 +14,7 @@ renders a Test Pattern instead and needs no input.
 | `pal-to-ntsc-analog-x264.json` | 0.4 s of moving edges as PAL composite, converted to NTSC-M composite by a 1970s-style field-store converter (8-bit store, field blend), digitised by the ADC, lossless H.264 in MKV | none |
 | `pal-to-ntsc-x264.json` | 2 s of moving edges on 576i converted to 480i 29.97 by a field-blending standards converter (the double image on motion), lossless H.264 in MKV | none |
 | `vhs-ep-worn-x264.json` | The source as 480i NTSC composite, dubbed once (second generation) on a consumer deck from a worn EP tape: dropouts, wavy verticals, head-switch skew, worn heads and tracking noise at the bottom; digitised by the ADC, lossless H.264 in MKV | anything |
+| `vhs-mesecam-x264.json` | The source as 576i SECAM composite, recorded and played back on VHS SP as MESECAM, digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-sp-x264.json` | The source as 576i PAL composite, recorded and played back on VHS SP, digitised by the ADC, lossless H.264 in MKV | anything |
 | `web-x264.json` | H.264 High, CRF 20, 8-bit, in MP4 | Y'CbCr 4:2:0 |
 

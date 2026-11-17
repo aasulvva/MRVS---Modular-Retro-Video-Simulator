@@ -11,7 +11,8 @@
 use mrvs_core::standards::ColorSystem;
 
 use crate::colour_under::{
-    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed,
+    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, SecamUnder,
+    Speed,
 };
 
 /// The drum's diameter, m.
@@ -79,6 +80,17 @@ fn luma(sync_tip_hz: f64, white_hz: f64, fm_highpass_hz: f64) -> LumaFm {
     }
 }
 
+/// MESECAM (JVC §3.1.5; vhs-decode's `chroma_conversion_lo` 5 060 571.875 Hz): a PAL deck's
+/// oscillator, PAL's subcarrier plus (40 + 1/8) fH, mixes SECAM's 3.9–4.756 MHz down to
+/// about 0.30–1.16 MHz on the tape, inverted (D′R at rest 654 kHz, D′B 811 kHz).
+const MESECAM: SecamUnder = SecamUnder {
+    // 709379/2500 + 321/8.
+    lo_cycles_per_line: (1_619_383, 5000),
+    band_hz: (3.8e6, 4.85e6),
+    under_hz: (0.22e6, 1.25e6),
+    level: 0.1,
+};
+
 const HEAD: HeadModel = HeadModel {
     gap_um: 0.3,
     spacing_um: 0.05,
@@ -92,7 +104,8 @@ const HEAD: HeadModel = HeadModel {
 /// 525 lines are NTSC's set, or PAL-M's (NTSC's carriers, drum and speeds; colour-under
 /// (40 + 1/8)·fH with PAL's phase scheme and 2H comb: JVC §3.1.7, vhs-decode's 631.337 kHz).
 /// 625 lines are PAL's set, PAL-N included (its decks put the colour under at PAL's
-/// (40 + 1/8)·fH as well). Other colour systems (hypothetical) take the line count's set.
+/// (40 + 1/8)·fH as well), and record SECAM as MESECAM. Other colour systems (hypothetical)
+/// take the line count's set.
 pub fn vhs(lines: u32, system: Option<ColorSystem>, hq: bool) -> Option<ColourUnderFormat> {
     let chroma = |cycles_per_line, scheme, comb_lines| ChromaUnder {
         cycles_per_line,
@@ -100,6 +113,8 @@ pub fn vhs(lines: u32, system: Option<ColorSystem>, hq: bool) -> Option<ColourUn
         bandwidth_hz: 0.6e6,
         burst_level: 0.1,
         comb_lines,
+        // PAL decks record SECAM as MESECAM.
+        secam: (lines == 625).then_some(MESECAM),
     };
     let ntsc_speeds = || {
         vec![

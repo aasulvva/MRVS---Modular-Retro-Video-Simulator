@@ -702,6 +702,12 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
   the chroma is turned back by fsc·τ plus that reference. Another deck's output (crystal chroma under a jittering
   sync) is steady in absolute time and records exactly, so copies keep their colour; a direct-colour source with
   time-base errors keeps the part the loop doesn't follow in its recording.
+- **SECAM** (`ChromaUnder::secam`, MESECAM): the SECAM band (3.8–4.85 MHz) mixed against a fixed oscillator with an
+  exact phase (VHS: PAL's subcarrier plus 40⅛ fH, 5 060 571.875 Hz, as cycles per line from integers) and band-passed
+  to the difference, inverted on the tape at about 0.3–1.16 MHz, at a fixed level (M0 to 0.1 of the FM carrier). On
+  playback the band is mixed back up against the same oscillator at each sample's actual time and band-passed to the
+  SECAM band. No phase scheme, comb, CNR or APC: FM chroma doesn't hang on its phase, and the neighbour's crosstalk
+  isn't cancelled (it shows, worse at LP). France's divide-by-4 SECAM-VHS isn't modelled.
 - **Phase schemes:** `Shift90` (VHS NTSC: one head's tracks +90° a line, the other's −90°; the neighbour's crosstalk
   turns 180° a line after the playing head's rotation is undone, and a 1H comb cancels it), `Lag90` (VHS PAL,
   US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
@@ -760,7 +766,8 @@ prosumer (1H comb, DOC, line TBC, light NR) and pro (2H comb, DOC, full TBC, lig
 parameter sets (IEC 60774, with vhs-decode's `format_defs/vhs.py` and JVC's *Video Technical Guide* for the carriers,
 colour-under frequencies, phase schemes, de-emphasis and clips), and the module builds a `Machine` from its settings.
 - *Sets:* 525 lines are NTSC's (40 fH, `Shift90`, 1H comb) or PAL-M's (NTSC's carriers, drum and speeds; colour-under
-  (40 + ⅛) fH = 631.3 kHz with `Lag90` and the 2H comb); 625 lines are PAL's, PAL-N's too (the same colour-under).
+  (40 + ⅛) fH = 631.3 kHz with `Lag90` and the 2H comb); 625 lines are PAL's, PAL-N's too (the same colour-under),
+  and record SECAM as MESECAM.
   The clips are JVC's: white 160% of the sync-tip-to-white deviation and dark 40%.
 - *HQ* (`hq`): JVC's four HQ items. The format's white clip goes up to 200% (525) or 190% (625) and it gains the
   detail enhancer; the deck gets the YNR and the CNR. HQ tapes keep the same bandwidth, so they play on any deck.
@@ -770,14 +777,15 @@ colour-under frequencies, phase schemes, de-emphasis and clips), and the module 
 - *Presets:* fresh SP on a pro deck, home SP and EP, an HQ deck, a rental tape, a worn EP copy and a fifth
   generation (`ModuleDescriptor::presets`, applied by `Registry::params_for`).
 - *Refusals:* S-Video output or dubbing link, PAL EP (no PAL deck had it) and colour systems VHS didn't record need
-  *hypothetical*. It refuses component, RF, HD and SECAM (MESECAM is #20's second part).
+  *hypothetical*. It refuses component, RF and HD.
 
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the
 detail enhancer lifting small detail about 4 dB at 2 MHz and large detail under 1 dB; the YNR raising the SNR by
 4.5 dB; the CNR taking 3 dB off the chroma noise), the chroma delay (Y and C together at 0, the set delay within
-10 ns, fitted on Hann-windowed U/V traces) and the presets; `mrvs-tape/tests/deck.rs` the impairments and the deck: dropouts
+10 ns, fitted on Hann-windowed U/V traces), MESECAM (bars within 3° and 10% through one and two generations of a
+used tape; the crosstalk it leaves, against PAL's comb; a checksum) and the presets; `mrvs-tape/tests/deck.rs` the impairments and the deck: dropouts
 flagged and filled, the head switch's line and skew, jitter that follows its setting and a full TBC removes, the
 hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generations (a little under 10·log10 N of
 noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.

@@ -10,8 +10,8 @@ use mrvs_video::raster::Raster;
 
 use super::channel::head_response;
 use super::record::{
-    ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, LUMA_TRANSITION_HZ, Qam, emphasis, fm_map,
-    rotate,
+    ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, LUMA_TRANSITION_HZ, Qam, SecamPath, emphasis,
+    fm_map, rotate,
 };
 use super::{ColourUnderFormat, DeckSettings, Lines, PhaseScheme, under_turns};
 
@@ -36,6 +36,7 @@ pub(super) struct Playback {
     tip_v: f64,
     white_v: f64,
     chroma: Option<(Qam, Fir)>,
+    secam: Option<SecamPath>,
     cycles_per_line: (u64, u64),
     scheme: PhaseScheme,
     burst_level: f64,
@@ -88,6 +89,7 @@ impl Playback {
             tip_v: levels.sync_tip_v,
             white_v: levels.white_v,
             chroma,
+            secam: SecamPath::new(fs, raster, format),
             cycles_per_line: format.chroma.cycles_per_line,
             scheme: format.chroma.scheme,
             burst_level: format.chroma.burst_level,
@@ -145,6 +147,16 @@ impl Playback {
         offsets: &[f64],
         hue_turns: &[f64],
     ) -> Option<Vec<f32>> {
+        if let Some(s) = &self.secam {
+            // FM chroma: no phase scheme, comb, CNR or APC (its hue doesn't hang on its phase).
+            return Some(s.play(lines, rf, offsets, |x| {
+                if self.chroma_delay == 0.0 {
+                    x.to_vec()
+                } else {
+                    delay(x, self.chroma_delay)
+                }
+            }));
+        }
         let (q, lpf) = self.chroma.as_ref()?;
         let spl = lines.spl;
         // Heterodyne the colour-under band to baseband, ×2 so the low-pass leaves U' and V'.

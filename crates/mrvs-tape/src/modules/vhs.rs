@@ -1,6 +1,6 @@
 //! `format.vhs`: a VHS deck recording its input and playing it back (SPEC §2.4), around the
 //! colour-under engine and the shared deck ([`crate::deck`]): the tape's condition, the deck's
-//! tier, VHS HQ, and generations of dubbing; NTSC, PAL, PAL-M and PAL-N.
+//! tier, VHS HQ, and generations of dubbing; NTSC, PAL, PAL-M, PAL-N and MESECAM.
 
 use std::sync::Arc;
 
@@ -372,8 +372,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       head losses, track crosstalk, noise and dropouts, the transport's timing \
                       errors, tracking, head wear and clogging, and playback through the \
                       crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
-                      SP, LP and EP on NTSC and PAL-M (525) and PAL and PAL-N (625), the HQ \
-                      option, up to 10 generations.",
+                      SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), \
+                      the HQ option, up to 10 generations.",
         params: params(),
         presets: presets(),
         factory,
@@ -571,7 +571,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     }))
 }
 
-/// The colour systems real VHS recorded here (MESECAM is still to come).
+/// The colour systems real VHS recorded here (SECAM as MESECAM, on PAL decks).
 fn real_system(system: Option<ColorSystem>) -> bool {
     matches!(
         system,
@@ -581,6 +581,7 @@ fn real_system(system: Option<ColorSystem>) -> bool {
                 | ColorSystem::Pal
                 | ColorSystem::PalM
                 | ColorSystem::PalN
+                | ColorSystem::Secam
                 | ColorSystem::Mono525
                 | ColorSystem::Mono625
         )
@@ -595,13 +596,10 @@ fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> 
             input.form
         ));
     }
-    if input.color_system == Some(ColorSystem::Secam) {
-        return refuse("MESECAM (SECAM on VHS) isn't modelled yet".into());
-    }
     if !real_system(input.color_system) && !spec.hypothetical {
         return refuse(format!(
-            "VHS recorded NTSC, PAL, PAL-M, PAL-N and B/W here, not {:?} (set hypothetical to \
-             allow it)",
+            "VHS recorded NTSC, PAL, PAL-M, PAL-N, SECAM (MESECAM) and B/W here, not {:?} (set \
+             hypothetical to allow it)",
             input.color_system
         ));
     }

@@ -7,6 +7,8 @@ use mrvs_dsp::fm::{FmMap, FmModulator};
 use mrvs_dsp::math::sin_cos_turns;
 use mrvs_video::raster::Raster;
 
+use mrvs_core::standards::ColorSystem as System;
+
 use super::{ColourUnderFormat, Detail, Lines, PhaseScheme, qam, under_turns};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
@@ -143,6 +145,93 @@ impl Qam {
     }
 }
 
+/// SECAM's chroma through the deck's fixed oscillator (MESECAM), both ways.
+pub(super) struct SecamPath {
+    band: Fir,
+    under: Fir,
+    lo: (u64, u64),
+    /// Volts of SECAM chroma to the tape's level.
+    gain: f32,
+}
+
+impl SecamPath {
+    /// The path for a SECAM raster on a format that records it.
+    pub fn new(fs: f64, raster: &Raster, format: &ColourUnderFormat) -> Option<SecamPath> {
+        let s = format.chroma.secam.as_ref()?;
+        if raster.format().color_system != Some(System::Secam) {
+            return None;
+        }
+        let levels = raster.format().levels;
+        let m0_v = mrvs_video::composite::secam::M0 * (levels.white_v - levels.black_v);
+        Some(SecamPath {
+            band: Fir::bandpass(fs, s.band_hz.0, s.band_hz.1, CHROMA_TRANSITION_HZ, ATTEN_DB),
+            under: Fir::bandpass(
+                fs,
+                s.under_hz.0,
+                s.under_hz.1,
+                CHROMA_TRANSITION_HZ,
+                ATTEN_DB,
+            ),
+            lo: s.lo_cycles_per_line,
+            gain: (s.level / m0_v) as f32,
+        })
+    }
+
+    /// `x` (a whole field) times twice the oscillator, each line `shift` turns on (its timing
+    /// offset at the oscillator's frequency): one sideband keeps `x`'s amplitude.
+    fn mix(&self, lines: &Lines, x: &[f32], shift: &dyn Fn(usize) -> f64) -> Vec<f32> {
+        let mut out = vec![0.0; x.len()];
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let base = n * lines.spl;
+            let s = shift(n);
+            for i in 0..lines.spl {
+                let turns = under_turns(self.lo, abs, i, lines.spl) + s;
+                let (_, c) = sin_cos_turns(turns.rem_euclid(1.0) as f32);
+                out[base + i] = 2.0 * x[base + i] * c;
+            }
+        }
+        out
+    }
+
+    /// SECAM chroma (volts) to the colour-under band on the tape.
+    pub fn record(&self, lines: &Lines, c: &[f32]) -> Vec<f32> {
+        let mut scratch = FirScratch::default();
+        let mut a = vec![0.0; c.len()];
+        self.band.apply(c, &mut a, &mut scratch);
+        let mixed = self.mix(lines, &a, &|_| 0.0);
+        self.under.apply(&mixed, &mut a, &mut scratch);
+        a.iter_mut().for_each(|v| *v *= self.gain);
+        a
+    }
+
+    /// What the head read back to SECAM chroma (volts), the oscillator at each sample's actual
+    /// time (`offsets`, samples at the RF rate), the colour-under band delayed by `delay`
+    /// samples first.
+    pub fn play(
+        &self,
+        lines: &Lines,
+        rf: &[f32],
+        offsets: &[f64],
+        delay: impl Fn(&[f32]) -> Vec<f32>,
+    ) -> Vec<f32> {
+        let mut scratch = FirScratch::default();
+        let mut a = vec![0.0; rf.len()];
+        self.under.apply(rf, &mut a, &mut scratch);
+        let a = delay(&a);
+        let (p, q) = self.lo;
+        let cycles = p as f64 / q as f64;
+        let spl = lines.spl as f64;
+        let mixed = self.mix(lines, &a, &|n| {
+            cycles * offsets.get(n).copied().unwrap_or(0.0) / spl
+        });
+        let mut out = vec![0.0; rf.len()];
+        self.band.apply(&mixed, &mut out, &mut scratch);
+        out.iter_mut().for_each(|v| *v /= self.gain);
+        out
+    }
+}
+
 /// Turns (u, v) by `turns` from +U towards +V.
 #[inline]
 pub(super) fn rotate(u: f32, v: f32, (s, c): (f32, f32)) -> (f32, f32) {
@@ -219,6 +308,7 @@ pub(super) struct Record {
     tip_v: f64,
     white_v: f64,
     chroma: Option<(Qam, Fir)>,
+    secam: Option<SecamPath>,
     cycles_per_line: (u64, u64),
     scheme: PhaseScheme,
     burst_level: f64,
@@ -249,6 +339,7 @@ impl Record {
             tip_v: levels.sync_tip_v,
             white_v: levels.white_v,
             chroma,
+            secam: SecamPath::new(fs, raster, format),
             cycles_per_line: format.chroma.cycles_per_line,
             scheme: format.chroma.scheme,
             burst_level: format.chroma.burst_level,
@@ -317,6 +408,9 @@ impl Record {
     }
 
     fn chroma(&self, lines: &Lines, c: &[f32]) -> Option<Vec<f32>> {
+        if let Some(s) = &self.secam {
+            return Some(s.record(lines, c));
+        }
         let (q, lpf) = self.chroma.as_ref()?;
         let (u0, v0) = subcarrier_to_uv(q.system, lines, c);
         let mut scratch = FirScratch::default();
