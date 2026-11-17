@@ -17,6 +17,7 @@ mrvs-core.workspace = true
 mrvs-io.workspace = true
 mrvs-video.workspace = true
 mrvs-tape.workspace = true
+mrvs-digital.workspace = true
 clap.workspace = true
 indicatif.workspace = true
 serde_json.workspace = true

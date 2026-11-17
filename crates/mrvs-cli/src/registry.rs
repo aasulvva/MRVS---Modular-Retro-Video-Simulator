@@ -8,5 +8,6 @@ pub fn registry() -> Registry {
     mrvs_io::modules::register(&mut registry).expect("built-in module types are valid");
     mrvs_video::modules::register(&mut registry).expect("built-in module types are valid");
     mrvs_tape::modules::register(&mut registry).expect("built-in module types are valid");
+    mrvs_digital::modules::register(&mut registry).expect("built-in module types are valid");
     registry
 }

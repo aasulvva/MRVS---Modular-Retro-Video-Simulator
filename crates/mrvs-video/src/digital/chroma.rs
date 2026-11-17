@@ -10,8 +10,10 @@
 //!   chroma row `i` a quarter of the way from its luma row `2i` to `2i + 2` (top field) or three
 //!   quarters (bottom field), as MPEG-2 does, so the woven frame keeps the progressive siting.
 //!
-//! DV 625-line 4:2:0 (Cr and Cb on alternate lines) is read as FFmpeg presents it: co-sited
-//! 4:2:0 per field.
+//! DV 625-line 4:2:0 ([`ChromaSiting::DvPal420`], IEC 61834-2) is line-sequential: each field's
+//! chroma row `i` carries Cb sampled on its luma row `2i` and Cr sampled on row `2i + 1`, both
+//! co-sited horizontally. The two planes are therefore filtered with vertical offsets one
+//! (field) line apart. Progressive frames labelled DV 625 follow the same rule on frame rows.
 //!
 //! # Filters
 //! Decimation uses a Kaiser-windowed sinc lowpass with its −6 dB point at the subsampled
@@ -36,13 +38,22 @@ fn h_offset(siting: ChromaSiting, h: u32) -> f64 {
     }
 }
 
-/// Where chroma row 0 sits vertically, in luma rows of the frame (`field: None`) or of a field.
-fn v_offset(siting: ChromaSiting, v: u32, field: Option<Parity>) -> f64 {
+/// Where chroma row 0 of `plane` (1 = Cb, 2 = Cr) sits vertically, in luma rows of the frame
+/// (`field: None`) or of a field.
+fn v_offset(siting: ChromaSiting, plane: usize, v: u32, field: Option<Parity>) -> f64 {
     if v == 1 {
         return 0.0;
     }
     match siting {
-        ChromaSiting::TopLeft | ChromaSiting::DvPal420 => 0.0,
+        ChromaSiting::TopLeft => 0.0,
+        // Line-sequential: Cb on the first line of each pair, Cr on the second.
+        ChromaSiting::DvPal420 => {
+            if plane == 2 {
+                1.0
+            } else {
+                0.0
+            }
+        }
         ChromaSiting::Left | ChromaSiting::Center => match field {
             None => f64::from(v - 1) / 2.0,
             Some(Parity::Top) => f64::from(v - 1) / 4.0,
@@ -90,7 +101,8 @@ pub struct Upsampler {
     from: FrameFormat,
     to: FrameFormat,
     h: Option<Weights>,
-    v: VerticalPlan,
+    /// The vertical passes for Cb and Cr.
+    v: [VerticalPlan; 2],
 }
 
 impl Upsampler {
@@ -114,12 +126,13 @@ impl Upsampler {
                 1.0,
             )
         });
-        let v = if vf == 1 {
-            VerticalPlan::None
-        } else {
+        let v = [1, 2].map(|plane| {
+            if vf == 1 {
+                return VerticalPlan::None;
+            }
             match from.scan {
                 Scan::Progressive => {
-                    let off = v_offset(from.siting, vf, None);
+                    let off = v_offset(from.siting, plane, vf, None);
                     VerticalPlan::Frame(Weights::new(
                         ch as usize,
                         from.height as usize,
@@ -129,7 +142,7 @@ impl Upsampler {
                     ))
                 }
                 Scan::Interlaced(_) => VerticalPlan::Fields([0, 1].map(|p| {
-                    let off = v_offset(from.siting, vf, Some(parity(p)));
+                    let off = v_offset(from.siting, plane, vf, Some(parity(p)));
                     Weights::new(
                         ch as usize / 2,
                         from.height as usize / 2,
@@ -139,7 +152,7 @@ impl Upsampler {
                     )
                 })),
             }
-        };
+        });
         Upsampler { from, to, h, v }
     }
 
@@ -165,7 +178,7 @@ impl Upsampler {
                 }
                 None => src.clone(),
             };
-            self.v.run(&wide, out.plane_mut(p));
+            self.v[p - 1].run(&wide, out.plane_mut(p));
         }
         Ok(out)
     }
@@ -177,7 +190,8 @@ pub struct Decimator {
     from: FrameFormat,
     to: FrameFormat,
     h: Option<Weights>,
-    v: VerticalPlan,
+    /// The vertical passes for Cb and Cr.
+    v: [VerticalPlan; 2],
 }
 
 impl Decimator {
@@ -210,12 +224,13 @@ impl Decimator {
                 1.0,
             )
         });
-        let v = if vf == 1 {
-            VerticalPlan::None
-        } else {
+        let v = [1, 2].map(|plane| {
+            if vf == 1 {
+                return VerticalPlan::None;
+            }
             match from.scan {
                 Scan::Progressive => {
-                    let off = v_offset(siting, vf, None);
+                    let off = v_offset(siting, plane, vf, None);
                     VerticalPlan::Frame(Weights::new(
                         from.height as usize,
                         ch as usize,
@@ -225,7 +240,7 @@ impl Decimator {
                     ))
                 }
                 Scan::Interlaced(_) => VerticalPlan::Fields([0, 1].map(|p| {
-                    let off = v_offset(siting, vf, Some(parity(p)));
+                    let off = v_offset(siting, plane, vf, Some(parity(p)));
                     Weights::new(
                         from.height as usize / 2,
                         ch as usize / 2,
@@ -235,7 +250,7 @@ impl Decimator {
                     )
                 })),
             }
-        };
+        });
         Ok(Decimator { from, to, h, v })
     }
 
@@ -264,7 +279,7 @@ impl Decimator {
                 }
                 None => src.clone(),
             };
-            self.v.run(&narrow, out.plane_mut(p));
+            self.v[p - 1].run(&narrow, out.plane_mut(p));
         }
         Ok(out)
     }
@@ -366,6 +381,37 @@ mod tests {
                     (got - want).abs() < 2e-4,
                     "{siting:?} row {y}: {got} vs {want}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn dv_625_chroma_is_line_sequential() {
+        // A ramp over each field's rows, the same in both planes: per field, Cb row i is
+        // sampled on field row 2i and Cr on row 2i + 1, and both come back where they were.
+        let ramp = |r: usize| 0.004 * r as f32 - 0.12;
+        let mut f = Frame::new(format(Scan::Interlaced(FieldOrder::Bff))).unwrap();
+        for y in 0..128 {
+            for p in 1..3 {
+                f.plane_mut(p).row_mut(y).fill(ramp(y / 2));
+            }
+        }
+        let d = Decimator::new(*f.format(), Subsampling::S420, ChromaSiting::DvPal420).unwrap();
+        let sub = d.run(&f).unwrap();
+        for row in 8..24 {
+            for field in 0..2 {
+                let y = 2 * row + field;
+                let cb = sub.plane(1).row(y)[10];
+                let cr = sub.plane(2).row(y)[10];
+                assert!((cb - ramp(2 * row)).abs() < 2e-4, "Cb {y}: {cb}");
+                assert!((cr - ramp(2 * row + 1)).abs() < 2e-4, "Cr {y}: {cr}");
+            }
+        }
+        let up = Upsampler::new(d.output()).run(&sub).unwrap();
+        for y in 32..96 {
+            for p in 1..3 {
+                let got = up.plane(p).row(y)[10];
+                assert!((got - ramp(y / 2)).abs() < 2e-4, "plane {p} row {y}: {got}");
             }
         }
     }

@@ -96,10 +96,11 @@ impl Registry {
             .ok_or_else(|| RegistryError::UnknownType(type_id.to_string()))
     }
 
-    /// All module types, sorted by category and then name.
+    /// All module types, sorted by category and then name (ignoring case, so miniDV sorts
+    /// among the M's).
     pub fn iter(&self) -> impl Iterator<Item = &ModuleDescriptor> {
         let mut all: Vec<_> = self.types.values().collect();
-        all.sort_by(|a, b| (a.category, a.name).cmp(&(b.category, b.name)));
+        all.sort_by_cached_key(|d| (d.category, d.name.to_lowercase()));
         all.into_iter()
     }
 

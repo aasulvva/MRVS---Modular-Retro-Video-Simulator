@@ -246,6 +246,7 @@ fn examples_are_saved_canonically() {
         mrvs_io::modules::register(&mut r).unwrap();
         mrvs_video::modules::register(&mut r).unwrap();
         mrvs_tape::modules::register(&mut r).unwrap();
+        mrvs_digital::modules::register(&mut r).unwrap();
         r
     };
     for name in [
@@ -494,6 +495,8 @@ fn modules_lists_every_type() {
             "convert.adc",
             "convert.standards_converter",
             "convert.dac",
+            "format.digital8",
+            "format.minidv",
             "format.vhs",
             "output.video_file",
             "utility.crop_pad",

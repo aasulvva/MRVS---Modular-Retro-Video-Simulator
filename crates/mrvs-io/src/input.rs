@@ -218,17 +218,21 @@ impl Input {
             .unwrap_or(Scan::Progressive);
         let siting = match planar.subsampling {
             Subsampling::S444 => ChromaSiting::Left,
+            // FFmpeg has no name for DV 625's line-sequential chroma and reports it as top-left.
+            Subsampling::S420 if codec_id == ffmpeg::codec::Id::DVVIDEO => {
+                overrides.siting.unwrap_or(ChromaSiting::DvPal420)
+            }
             sub => overrides
                 .siting
                 .or(siting)
                 .or_else(|| meta::siting_from_ffmpeg(first.chroma_location()))
                 .unwrap_or_else(|| meta::default_siting(codec_id, sub)),
         };
-        let siting = if siting == ChromaSiting::DvPal420 && planar.subsampling != Subsampling::S420
-        {
-            ChromaSiting::Left
-        } else {
-            siting
+        let siting = match siting {
+            ChromaSiting::DvPal420 if planar.subsampling != Subsampling::S420 => ChromaSiting::Left,
+            // Without vertical subsampling, top-left siting is left siting.
+            ChromaSiting::TopLeft if planar.subsampling.factors().1 == 1 => ChromaSiting::Left,
+            s => s,
         };
         let par = par
             .or_else(|| meta::rational_from_ffmpeg(first.aspect_ratio()))

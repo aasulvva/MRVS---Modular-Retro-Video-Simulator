@@ -564,6 +564,7 @@ dependencies = [
  "ffmpeg-the-third",
  "indicatif",
  "mrvs-core",
+ "mrvs-digital",
  "mrvs-io",
  "mrvs-tape",
  "mrvs-video",
@@ -588,6 +589,12 @@ dependencies = [
 [[package]]
 name = "mrvs-digital"
 version = "0.1.0"
+dependencies = [
+ "mrvs-core",
+ "mrvs-io",
+ "mrvs-measure",
+ "mrvs-video",
+]
 
 [[package]]
 name = "mrvs-dsp"
