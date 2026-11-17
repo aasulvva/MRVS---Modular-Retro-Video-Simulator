@@ -258,8 +258,8 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
 **VHS** (`format.vhs`, `[ANALOG]` → `[ANALOG]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
-It takes composite (split by the deck's Y/C separator) or S-Video, NTSC, PAL, PAL-M, PAL-N or B/W, and plays back
-composite.
+It takes composite (split by the deck's Y/C separator) or S-Video, NTSC, PAL, PAL-M, PAL-N, SECAM (recorded as
+MESECAM) or B/W, and plays back composite.
 - *Tape:* speed (SP, LP, EP; EP on PAL is hypothetical), dropouts (per second, median length, edge damage), and,
   advanced, the RF noise and the neighbouring track's crosstalk (scales, 1 = the speed's own).
 - *Transport:* tracking error and its slant down the picture (noise, then a noise band), jitter, wow and flutter,
@@ -272,7 +272,7 @@ composite.
 - *Dubbing:* 1 to 10 generations, over composite (or S-Video, hypothetical), through an optional TBC.
 
 Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, worn EP copy, fifth generation. Other
-colour systems need *hypothetical*; component, RF, HD and SECAM are refused (MESECAM is still to come).
+colour systems need *hypothetical*; component, RF and HD are refused.
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
