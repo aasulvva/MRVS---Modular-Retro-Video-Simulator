@@ -6,8 +6,8 @@ mod common;
 
 use common::{ZONE, convert, psnr, registry, scratch, source};
 use mrvs_core::Rational;
-use mrvs_core::graph::Graph;
-use mrvs_core::module::ParamValue;
+use mrvs_core::graph::{Graph, NodeId};
+use mrvs_core::module::{ParamValue, Seeder};
 use mrvs_core::signal::{
     ChromaSiting, FieldOrder, Frame, RawPacket, Scan, Signal, SignalKind, Subsampling,
 };
@@ -26,11 +26,12 @@ const SYSTEMS: [DvSystem; 2] = [DvSystem::Sys525, DvSystem::Sys625];
 fn record(system: DvSystem, frames: &[Frame], spec: &DvSpec) -> (DvEngine, Vec<Played>) {
     let mut engine = DvEngine::new(*frames[0].format(), spec).unwrap();
     assert_eq!(engine.system(), system);
+    let seeder = Seeder::new(42, NodeId(3));
     let mut out = Vec::new();
     for f in frames {
-        out.extend(engine.push(f.clone()).unwrap());
+        out.extend(engine.push(f.clone(), &seeder).unwrap());
     }
-    out.extend(engine.finish().unwrap());
+    out.extend(engine.finish(&seeder).unwrap());
     (engine, out)
 }
 
@@ -277,6 +278,7 @@ fn input_is_converted_to_the_native_format() {
     let spec = DvSpec {
         system: Some(DvSystem::Sys525),
         aspect: Aspect::Standard,
+        ..DvSpec::default()
     };
     let (engine, played) = record(DvSystem::Sys525, &frames, &spec);
     assert_eq!(engine.output().frame_rate, Rational::NTSC_FRAME);

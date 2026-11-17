@@ -10,8 +10,11 @@ publish = false
 
 [dependencies]
 mrvs-core.workspace = true
+mrvs-dsp.workspace = true
 mrvs-io.workspace = true
 mrvs-video.workspace = true
+libm.workspace = true
+rand_core.workspace = true
 
 [dev-dependencies]
 mrvs-measure.workspace = true
