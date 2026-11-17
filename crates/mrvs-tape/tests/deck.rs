@@ -355,7 +355,7 @@ fn deterministic_checksum() {
         4,
         &[],
     );
-    let format = vhs(525).unwrap();
+    let format = vhs(525, None, false).unwrap();
     let speed = format.speed("lp").unwrap().clone();
     let settings = DeckSettings {
         condition: Condition {
@@ -411,4 +411,4 @@ fn deterministic_checksum() {
     assert_eq!(a, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0xb69d_aa1e_9b67_ac4c;
+const CHECKSUM: u64 = 0xd482_c9d9_7576_aa49;

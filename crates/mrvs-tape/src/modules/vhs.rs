@@ -1,12 +1,12 @@
 //! `format.vhs`: a VHS deck recording its input and playing it back (SPEC §2.4), around the
 //! colour-under engine and the shared deck ([`crate::deck`]): the tape's condition, the deck's
-//! tier and generations of dubbing.
+//! tier, VHS HQ, and generations of dubbing; NTSC, PAL, PAL-M and PAL-N.
 
 use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -104,6 +104,9 @@ fn typical() -> Condition {
         clog: 0.0,
     }
 }
+
+/// A consumer deck's chroma delay, ns: the colour lands a little right of the luma.
+const CHROMA_DELAY_NS: f64 = 100.0;
 
 fn params() -> Vec<ParamSpec> {
     const TAPE: &str = "Tape";
@@ -257,6 +260,23 @@ fn params() -> Vec<ParamSpec> {
             PICTURES,
             "auto",
         ),
+        boolean(
+            "hq",
+            "VHS HQ",
+            "JVC's HQ circuits: the white clip raised (brighter edges keep their detail), a \
+             detail enhancer on record, and line-recursive luma and chroma noise reduction on \
+             playback. HQ tapes play on any deck.",
+            DECK,
+            false,
+        ),
+        float(
+            "chroma_delay",
+            "Chroma delay",
+            "How late the colour comes out against the luma: positive bleeds it to the right.",
+            DECK,
+            (-500.0, 500.0, Unit::Nanoseconds),
+            CHROMA_DELAY_NS,
+        ),
         choice(
             "output",
             "Output",
@@ -352,11 +372,98 @@ pub fn descriptor() -> ModuleDescriptor {
                       head losses, track crosstalk, noise and dropouts, the transport's timing \
                       errors, tracking, head wear and clogging, and playback through the \
                       crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
-                      SP, LP and EP on NTSC (525) and PAL (625), up to 10 generations.",
+                      SP, LP and EP on NTSC and PAL-M (525) and PAL and PAL-N (625), the HQ \
+                      option, up to 10 generations.",
         params: params(),
-        presets: Vec::<Preset>::new(),
+        presets: presets(),
         factory,
     }
+}
+
+fn presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let e = |id: &str| ParamValue::Enum(id.into());
+    vec![
+        Preset {
+            id: "studio_sp",
+            name: "Fresh SP tape on a professional deck",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("pro")),
+                ("dropouts", f(0.2)),
+                ("jitter", f(10.0)),
+                ("wow", f(0.3)),
+                ("switch_skew", f(0.3)),
+                ("chroma_delay", f(0.0)),
+            ],
+        },
+        Preset {
+            id: "home_sp",
+            name: "Home recording, SP",
+            values: vec![("speed", e("sp")), ("tier", e("consumer"))],
+        },
+        Preset {
+            id: "home_ep",
+            name: "Home recording, EP (NTSC)",
+            values: vec![
+                ("speed", e("ep")),
+                ("tier", e("consumer")),
+                ("dropouts", f(4.0)),
+            ],
+        },
+        Preset {
+            id: "hq_sp",
+            name: "VHS HQ deck, SP",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("prosumer")),
+                ("hq", ParamValue::Bool(true)),
+            ],
+        },
+        Preset {
+            id: "rental",
+            name: "Rental tape (a duplicate, played many times)",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("generations", ParamValue::Int(2)),
+                ("dropouts", f(10.0)),
+                ("edge_damage", f(2.0)),
+                ("head_wear", f(0.3)),
+                ("tracking", f(0.1)),
+                ("tracking_slant", f(0.2)),
+            ],
+        },
+        Preset {
+            id: "worn_ep",
+            name: "Worn EP copy (NTSC)",
+            values: vec![
+                ("speed", e("ep")),
+                ("tier", e("consumer")),
+                ("generations", ParamValue::Int(2)),
+                ("dropouts", f(40.0)),
+                ("dropout_length", f(20.0)),
+                ("edge_damage", f(4.0)),
+                ("head_wear", f(0.5)),
+                ("tracking", f(0.1)),
+                ("tracking_slant", f(0.3)),
+                ("jitter", f(40.0)),
+                ("wow", f(3.0)),
+                ("switch_skew", f(3.0)),
+                ("tension", f(2.0)),
+            ],
+        },
+        Preset {
+            id: "nth_generation",
+            name: "Fifth-generation copy",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("generations", ParamValue::Int(5)),
+                ("dub_link", e("composite")),
+            ],
+        },
+    ]
 }
 
 /// What the module's parameters describe.
@@ -365,6 +472,8 @@ pub struct VhsSpec {
     pub speed: String,
     pub svideo_out: bool,
     pub hypothetical: bool,
+    /// VHS HQ: the format's raised white clip and detail enhancer, and the deck's YNR and CNR.
+    pub hq: bool,
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
@@ -413,10 +522,13 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
         "high" => deck.luma_nr = NR_HIGH,
         _ => {}
     }
+    let hq = params.bool("hq");
+    deck.ynr = hq;
     VhsSpec {
         speed: params.enum_id("speed").to_owned(),
         svideo_out: params.enum_id("output") == "svideo",
         hypothetical: params.bool("hypothetical"),
+        hq,
         settings: DeckSettings {
             comb: params.bool("comb"),
             noise: params.f64("noise"),
@@ -436,6 +548,8 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
                 clog: params.f64("clog"),
             },
             tbc: deck.tbc,
+            cnr: hq,
+            chroma_delay_s: params.f64("chroma_delay") * 1e-9,
         },
         deck,
         dub: DubSpec {
@@ -457,7 +571,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     }))
 }
 
-/// The colour systems real VHS recorded here (PAL-M, PAL-N and MESECAM come with #20).
+/// The colour systems real VHS recorded here (MESECAM is still to come).
 fn real_system(system: Option<ColorSystem>) -> bool {
     matches!(
         system,
@@ -465,6 +579,8 @@ fn real_system(system: Option<ColorSystem>) -> bool {
             ColorSystem::NtscM
                 | ColorSystem::NtscJ
                 | ColorSystem::Pal
+                | ColorSystem::PalM
+                | ColorSystem::PalN
                 | ColorSystem::Mono525
                 | ColorSystem::Mono625
         )
@@ -484,7 +600,8 @@ fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> 
     }
     if !real_system(input.color_system) && !spec.hypothetical {
         return refuse(format!(
-            "VHS recorded NTSC, PAL and B/W here, not {:?} (set hypothetical to allow it)",
+            "VHS recorded NTSC, PAL, PAL-M, PAL-N and B/W here, not {:?} (set hypothetical to \
+             allow it)",
             input.color_system
         ));
     }
@@ -493,7 +610,7 @@ fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> 
         LineStandard::Sd625 | LineStandard::P288 { .. } => 625,
         _ => 0,
     };
-    let Some(format) = vhs(lines) else {
+    let Some(format) = vhs(lines, input.color_system, spec.hq) else {
         return refuse(format!(
             "VHS records standard definition, not {:?}",
             input.line_standard
@@ -600,7 +717,7 @@ impl Module for VhsModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mrvs_core::module::{ParamValue, Registry};
+    use mrvs_core::module::Registry;
 
     #[test]
     fn parameters_map_to_the_spec() {
@@ -614,8 +731,10 @@ mod tests {
                 speed: "sp".into(),
                 svideo_out: false,
                 hypothetical: false,
+                hq: false,
                 settings: DeckSettings {
                     condition: typical(),
+                    chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
                     ..DeckSettings::default()
                 },
                 deck: Tier::Consumer.deck(),
@@ -642,6 +761,8 @@ mod tests {
                     ("generations", ParamValue::Int(3)),
                     ("dub_link", e("svideo")),
                     ("dub_tbc", e("full")),
+                    ("hq", ParamValue::Bool(true)),
+                    ("chroma_delay", ParamValue::Float(-50.0)),
                 ],
             )
             .unwrap();
@@ -651,6 +772,7 @@ mod tests {
                 speed: "ep".into(),
                 svideo_out: true,
                 hypothetical: true,
+                hq: true,
                 settings: DeckSettings {
                     comb: false,
                     noise: 0.5,
@@ -660,10 +782,13 @@ mod tests {
                         ..typical()
                     },
                     tbc: TbcMode::Line,
+                    cnr: true,
+                    chroma_delay_s: -50.0 * 1e-9,
                 },
                 deck: DeckSpec {
                     tbc: TbcMode::Line,
                     luma_nr: 0.0,
+                    ynr: true,
                     picture: Picture::Edit,
                     ..Tier::Pro.deck()
                 },

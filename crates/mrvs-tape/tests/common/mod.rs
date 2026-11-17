@@ -4,6 +4,7 @@
 use mrvs_core::graph::Graph;
 use mrvs_core::module::{ParamValue, Registry};
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalKind};
+use mrvs_core::standards::ColorSystem;
 use mrvs_measure::harness::capture_graph;
 use mrvs_measure::{Line, test_registry};
 use mrvs_video::generate::analog_geometry;
@@ -29,6 +30,35 @@ pub type Step<'a> = (&'a str, &'a [(&'a str, ParamValue)]);
 
 pub const NTSC_Y_C: (&str, &str, &str) = ("525", "svideo", "ntsc_m");
 pub const PAL_Y_C: (&str, &str, &str) = ("625", "svideo", "pal");
+pub const PAL_M_Y_C: (&str, &str, &str) = ("525", "svideo", "pal_m");
+pub const PAL_N_Y_C: (&str, &str, &str) = ("625", "svideo", "pal_n");
+
+/// The S-Video pattern source for a colour system.
+pub fn y_c(system: ColorSystem) -> (&'static str, &'static str, &'static str) {
+    match system {
+        ColorSystem::NtscM => NTSC_Y_C,
+        ColorSystem::Pal => PAL_Y_C,
+        ColorSystem::PalM => PAL_M_Y_C,
+        ColorSystem::PalN => PAL_N_Y_C,
+        other => panic!("no source for {other:?}"),
+    }
+}
+
+/// The colour system of a pattern source.
+pub fn system_of((_, _, system): (&str, &str, &str)) -> ColorSystem {
+    match system {
+        "ntsc_m" => ColorSystem::NtscM,
+        "pal" => ColorSystem::Pal,
+        "pal_m" => ColorSystem::PalM,
+        "pal_n" => ColorSystem::PalN,
+        other => panic!("no system {other}"),
+    }
+}
+
+/// A system's line count.
+pub fn lines_of(system: ColorSystem) -> u32 {
+    if y_c(system).0 == "625" { 625 } else { 525 }
+}
 
 /// An analog pattern (`standard`, `form`, `system` and `pattern` overrides, `fields` of it)
 /// through `steps`.

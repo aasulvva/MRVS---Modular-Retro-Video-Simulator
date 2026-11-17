@@ -1,0 +1,317 @@
+//! `format.vhs`'s options (#20): VHS HQ (JVC's raised white clip, detail enhancer, YNR and CNR),
+//! the chroma delay, and the presets.
+
+use mrvs_core::module::{ParamValue, Registry, Seeder};
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
+use mrvs_core::standards::ColorSystem;
+use mrvs_measure::Line;
+use mrvs_measure::measure::{demodulate, multiburst_response, snr};
+use mrvs_tape::colour_under::{ColourUnder, DeckSettings};
+use mrvs_tape::formats::vhs::vhs;
+use mrvs_video::pattern::Channel;
+use mrvs_video::raster::Raster;
+
+mod common;
+use common::*;
+
+fn f(id: &'static str, v: f64) -> (&'static str, ParamValue) {
+    (id, ParamValue::Float(v))
+}
+
+#[test]
+fn hq_raises_the_white_clip() {
+    for (lines, white) in [(525, 2.0), (625, 1.9)] {
+        let conventional = vhs(lines, None, false).unwrap();
+        let hq = vhs(lines, None, true).unwrap();
+        assert_eq!(conventional.luma.white_clip, 1.6);
+        assert_eq!(conventional.luma.dark_clip, -0.4);
+        assert_eq!(hq.luma.white_clip, white);
+        assert!(conventional.luma.detail.is_none() && hq.luma.detail.is_some());
+        // Nothing else changes: HQ tapes play on any deck.
+        assert_eq!(
+            hq.luma.emphasis, conventional.luma.emphasis,
+            "{lines}: the emphasis"
+        );
+        assert_eq!(hq.chroma, conventional.chroma);
+    }
+}
+
+/// `field` with its picture's luma brought to `scale` of itself about mid grey.
+fn scaled(field: &AnalogField, scale: f32) -> AnalogField {
+    let mut out = field.clone();
+    let raster = Raster::new(*field.format()).unwrap();
+    let fs_mhz = raster.fs_mhz();
+    let spl = field.samples_per_line() as usize;
+    let mid = 0.5 * (field.format().levels.black_v + field.format().levels.white_v) as f32;
+    for n in 0..field.line_count() {
+        let Some(a) = raster.active(raster.frame_line(field.field_in_frame(), n)) else {
+            continue;
+        };
+        let line = out.line_mut(0, n);
+        for v in &mut line[((a.from_us * fs_mhz) as usize)..((a.to_us * fs_mhz) as usize).min(spl)]
+        {
+            *v = mid + scale * (*v - mid);
+        }
+    }
+    out
+}
+
+/// The luma multiburst at `scale` of full amplitude through the engine, conventional or HQ.
+fn small_detail(scale: f32, hq: bool) -> Vec<(f64, f64)> {
+    let r = registry();
+    let input = chain(&r, NTSC_Y_C, &[("pattern", e("multiburst"))], 2, &[]);
+    let format = vhs(525, None, hq).unwrap();
+    let speed = format.speed("sp").unwrap().clone();
+    let settings = DeckSettings {
+        noise: 0.0,
+        crosstalk: 0.0,
+        ..DeckSettings::default()
+    };
+    let mut deck = ColourUnder::new(*input[0].format(), &format, &speed, &settings, 0).unwrap();
+    let seeder = Seeder::new(7, mrvs_core::graph::NodeId(1));
+    let out: Vec<AnalogField> = input
+        .iter()
+        .map(|field| deck.process(&scaled(field, scale), &seeder).unwrap())
+        .collect();
+    let field = out.last().unwrap();
+    multiburst_response(&geometry(*field.format()), Channel::Luma, &lines(field, 0))
+}
+
+/// The detail enhancer lifts small detail and leaves large detail nearly alone.
+#[test]
+fn hq_enhances_small_detail() {
+    for (scale, low, high) in [(0.1, 2.0, 6.0), (1.0, -0.5, 1.0)] {
+        let plain = small_detail(scale, false);
+        let hq = small_detail(scale, true);
+        for ((mhz, a), (_, b)) in plain.iter().zip(&hq) {
+            println!("{scale}: {mhz:.2} MHz {a:+.2} dB, HQ {b:+.2} dB");
+        }
+        let at = |r: &[(f64, f64)], mhz: f64| r.iter().find(|(f, _)| *f == mhz).unwrap().1;
+        let gain = at(&hq, 2.0) - at(&plain, 2.0);
+        assert!((low..=high).contains(&gain), "{scale}: {gain} dB at 2 MHz");
+        // The lowest packet is below the split.
+        assert!((hq[0].1 - plain[0].1).abs() < 0.5, "{hq:?} {plain:?}");
+    }
+}
+
+/// The unweighted luma SNR (dB) of a flat grey field through `format.vhs` with `extra`.
+fn luma_snr(extra: &[(&'static str, ParamValue)]) -> f64 {
+    let r = registry();
+    let params = deck(extra);
+    let flat = [("pattern", e("flat")), ("flat_y", ParamValue::Float(0.5))];
+    let out = chain(&r, NTSC_Y_C, &flat, 2, &[(VHS, &params)]);
+    let field = out.last().unwrap();
+    let n = field.line_count();
+    let lines: Vec<Line> = (40..n - 20)
+        .map(|k| Line::from_field(field, 0, k))
+        .collect();
+    snr(&lines, 10.0, 45.0, 4.2).unweighted_db
+}
+
+#[test]
+fn hq_ynr_raises_the_snr() {
+    let plain = luma_snr(&[]);
+    let hq = luma_snr(&[("hq", ParamValue::Bool(true))]);
+    println!("SP luma SNR {plain:.2} dB, with HQ {hq:.2} dB");
+    assert!(hq > plain + 2.0, "{hq} against {plain}");
+}
+
+/// The r.m.s. noise (V) of the decoded B−Y over a flat coloured field.
+fn chroma_noise(extra: &[(&'static str, ParamValue)]) -> f64 {
+    let r = registry();
+    let params = deck(extra);
+    let decode = [("form", e("ypbpr"))];
+    let flat = [
+        ("pattern", e("flat")),
+        f("flat_y", 0.5),
+        f("flat_pb", 0.15),
+        f("flat_pr", -0.1),
+    ];
+    let out = chain(&r, NTSC_Y_C, &flat, 3, &[(VHS, &params), (A2A, &decode)]);
+    let field = out.last().unwrap();
+    let n = field.line_count();
+    let samples: Vec<f64> = (40..n - 20)
+        .flat_map(|k| {
+            let line = Line::from_field(field, 1, k);
+            let r = line.range(10.0, 45.0);
+            line.samples[r]
+                .iter()
+                .map(|v| f64::from(*v))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    (samples.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+}
+
+#[test]
+fn hq_cnr_lowers_the_chroma_noise() {
+    let plain = chroma_noise(&[]);
+    let hq = chroma_noise(&[("hq", ParamValue::Bool(true))]);
+    let db = 20.0 * (plain / hq).log10();
+    println!("chroma noise {plain:.5} V, with HQ {hq:.5} V ({db:.2} dB less)");
+    assert!(db > 1.5, "{db} dB");
+}
+
+/// Where along line `n` (µs, pattern axis) the transition between bars `k` and `k + 1` is
+/// centred, in the luma (channel 0) and in the chroma (channel 1, projected on the change). The
+/// centre of a step p(t) going 0 → 1 over [t₀, t₁] is t₁ − ∫p dt, which ripple doesn't move.
+fn edges(field: &AnalogField, n: u32, k: usize) -> (f64, f64) {
+    let g = geometry(*field.format());
+    let width = g.width_us / 7.0;
+    let edge = (k + 1) as f64 * width;
+    let (t0, t1) = (edge - 0.3 * width, edge + 0.3 * width);
+    let centre = |p: &dyn Fn(f64) -> f64| {
+        let step = 0.005;
+        let count = ((t1 - t0) / step) as usize;
+        t1 - (0..count)
+            .map(|i| p(t0 + (i as f64 + 0.5) * step))
+            .sum::<f64>()
+            * step
+    };
+    // Luma.
+    let y = Line::from_field(field, 0, n);
+    let at = |t: f64| f64::from(y.samples[y.position(t).round() as usize]);
+    let a = y.mean(edge - 0.6 * width, edge - 0.35 * width);
+    let b = y.mean(edge + 0.35 * width, edge + 0.6 * width);
+    let luma = centre(&|t| (at(t) - a) / (b - a));
+    // Chroma: a one-cycle window slid across, its vector's share of the way between the bars'.
+    let at = |t: f64| chroma_at(field, n, t);
+    let (va, vb) = (at(edge - 0.45 * width), at(edge + 0.45 * width));
+    let (du, dv) = (vb.0 - va.0, vb.1 - va.1);
+    let chroma = centre(&|t| {
+        let v = at(t);
+        ((v.0 - va.0) * du + (v.1 - va.1) * dv) / (du * du + dv * dv)
+    });
+    (luma, chroma)
+}
+
+/// The chroma's (U, V) on line `n` at `t` (µs), over one subcarrier cycle.
+fn chroma_at(field: &AnalogField, n: u32, t: f64) -> (f64, f64) {
+    let fsc = field.format().color_system.unwrap().fsc().unwrap().to_f64() / 1e6;
+    let v = demodulate(field, 1, n, t - 0.5 / fsc, t + 0.5 / fsc);
+    (v.u, v.v)
+}
+
+/// How much later (ns) the chroma of `b` is than `a`'s across the green-to-magenta edge of line
+/// `n`: the shift that best fits one's (U, V) to the other's. Both are mixed down against the
+/// subcarrier and smoothed by a Hann window of six cycles, which leaves no ripple at 2·fsc (that
+/// would stay with the carrier, not move with the chroma).
+fn chroma_shift(a: &AnalogField, b: &AnalogField, n: u32) -> f64 {
+    let g = geometry(*a.format());
+    let edge = 4.0 * g.width_us / 7.0;
+    let step = 0.005;
+    let trace = |f: &AnalogField, half: f64| -> Vec<(f64, f64)> {
+        let system = f.format().color_system.unwrap();
+        let fsc = system.fsc().unwrap().to_f64() / 1e6;
+        let line = Line::from_field(f, 1, n);
+        let abs = f.absolute_line(n);
+        let spl = f.samples_per_line();
+        let w = 3.0 / fsc;
+        let count = (2.0 * half / step) as usize;
+        (0..=count)
+            .map(|k| {
+                let t = edge - half + k as f64 * step;
+                let (mut u, mut v, mut sum) = (0.0, 0.0, 0.0);
+                for i in line.range(t - w, t + w) {
+                    let x = (line.time_us(i) - t) / w;
+                    let weight = 0.5 * (1.0 + (std::f64::consts::PI * x).cos());
+                    let turns = system.subcarrier_phase_at(abs, i as u32, spl).unwrap();
+                    let (s, c) = (std::f64::consts::TAU * turns).sin_cos();
+                    let y = 2.0 * f64::from(line.samples[i]);
+                    u += weight * y * s;
+                    v += weight * y * c;
+                    sum += weight;
+                }
+                (u / sum, v / sum)
+            })
+            .collect()
+    };
+    // `a` over a wider span, so it can slide ±0.6 µs under `b`.
+    let (wide, narrow) = (trace(a, 2.1), trace(b, 1.5));
+    let slide = ((2.1 - 1.5) / step).round() as usize;
+    let error = |k: usize| -> f64 {
+        narrow
+            .iter()
+            .zip(&wide[k..])
+            .map(|(p, q)| (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2))
+            .sum()
+    };
+    // b(t) = a(t − d): b's sample i matches a's wide sample i + slide − d/step.
+    let errors: Vec<f64> = (0..=2 * slide).map(error).collect();
+    let k = (1..errors.len() - 1)
+        .min_by(|&i, &j| errors[i].total_cmp(&errors[j]))
+        .unwrap();
+    let (l, c, r) = (errors[k - 1], errors[k], errors[k + 1]);
+    let fine = k as f64 + 0.5 * (l - r) / (l - 2.0 * c + r);
+    (slide as f64 - fine) * step * 1e3
+}
+
+#[test]
+fn chroma_comes_out_as_late_as_set() {
+    let r = registry();
+    for source in [NTSC_Y_C, PAL_Y_C] {
+        let bars = [("pattern", e("smpte_bars"))];
+        let input = chain(&r, source, &bars, 3, &[]);
+        let through = |delay: f64| {
+            let params = deck(&[f("noise", 0.0), f("chroma_delay", delay)]);
+            chain(&r, source, &bars, 3, &[(VHS, &params)])
+                .pop()
+                .unwrap()
+        };
+        // At 0 the deck keeps Y and C together.
+        let aligned = through(0.0);
+        let n = aligned.line_count() / 3;
+        let lag = |f: &AnalogField| {
+            let (y, c) = edges(f, n, 3);
+            (c - y) * 1e3
+        };
+        let skew = lag(&aligned) - lag(input.last().unwrap());
+        println!("{}: Y/C skew at 0 ns {skew:.1} ns", source.0);
+        assert!(skew.abs() < 20.0, "{skew}");
+        for want in [100.0, 300.0, -100.0] {
+            let got = chroma_shift(&aligned, &through(want), n);
+            println!("{}: chroma delay {want} ns → {got:.1} ns", source.0);
+            assert!((got - want).abs() < 10.0, "{got} against {want}");
+        }
+    }
+}
+
+/// `format.vhs` configured on `input` with `preset`.
+fn configure(r: &Registry, preset: &str, input: AnalogFormat) -> Result<AnalogFormat, String> {
+    let p = r
+        .params_for(VHS, Some(preset), &[])
+        .map_err(|e| e.to_string())?;
+    let mut m = r.instantiate(VHS, &p).map_err(|e| e.to_string())?;
+    let out = m
+        .configure(&[SignalFormat::Analog(input)])
+        .map_err(|e| e.to_string())?;
+    match &out[..] {
+        [SignalFormat::Analog(f)] => Ok(*f),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn presets_configure() {
+    let r = registry();
+    let presets: Vec<&str> = r.get(VHS).unwrap().presets.iter().map(|p| p.id).collect();
+    assert!(presets.len() >= 7, "{presets:?}");
+    let ntsc = AnalogFormat::composite(ColorSystem::NtscM, 2);
+    let pal = AnalogFormat {
+        form: SignalForm::Composite,
+        ..AnalogFormat::composite(ColorSystem::Pal, 2)
+    };
+    for id in presets {
+        assert_eq!(configure(&r, id, ntsc), Ok(ntsc), "{id}");
+        let speed = r.params_for(VHS, Some(id), &[]).unwrap();
+        // EP is NTSC's; on PAL it is refused.
+        match configure(&r, id, pal) {
+            Ok(f) => assert_eq!(f, pal, "{id}"),
+            Err(e) => {
+                assert_eq!(speed.enum_id("speed"), "ep", "{id}: {e}");
+                assert!(e.contains("hypothetical"), "{id}: {e}");
+            }
+        }
+    }
+}

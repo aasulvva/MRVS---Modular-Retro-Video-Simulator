@@ -36,7 +36,8 @@ mod playback;
 mod record;
 
 pub use format::{
-    ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed, head_of,
+    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed,
+    head_of,
 };
 pub use impair::Condition;
 
@@ -72,6 +73,12 @@ pub struct DeckSettings {
     /// did, so the corrected timing keeps the chroma on a stable subcarrier: a line TBC leaves
     /// the slow wander (the timing a loop of [`LINE_TBC_LINES`] follows), a full one nothing.
     pub tbc: TbcMode,
+    /// Chroma noise reduction on playback (VHS HQ's CNR): a recursive line comb on the chroma
+    /// at baseband whose correction is limited, so it acts on noise and small changes only.
+    pub cnr: bool,
+    /// How late the chroma comes out against the luma, s (consumer decks: about 0.1 µs, the
+    /// colour bleeding to the right).
+    pub chroma_delay_s: f64,
 }
 
 /// The line TBC's reference loop, lines (as `mrvs_video::tbc`'s).
@@ -85,6 +92,8 @@ impl Default for DeckSettings {
             crosstalk: 1.0,
             condition: Condition::default(),
             tbc: TbcMode::None,
+            cnr: false,
+            chroma_delay_s: 0.0,
         }
     }
 }

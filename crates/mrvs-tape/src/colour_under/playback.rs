@@ -21,6 +21,10 @@ const EQ_TAPS: usize = 255;
 const EQ_TOP_HZ: f64 = 7.0e6;
 /// The FM demodulator keeps the carrier ± this, Hz.
 const DEMOD_HALF_BAND_HZ: f64 = 2.6e6;
+/// The chroma noise reduction: how much of the (limited) difference from the line before it
+/// takes out, and the limit, V (at baseband, U/V).
+const CNR_SHARE: f32 = 0.5;
+const CNR_LIMIT_V: f32 = 0.02;
 
 pub(super) struct Playback {
     raster: Raster,
@@ -37,6 +41,9 @@ pub(super) struct Playback {
     burst_level: f64,
     /// The comb's distance in lines (0: none).
     comb_lines: usize,
+    cnr: bool,
+    /// The chroma's delay against the luma, samples.
+    chroma_delay: f64,
 }
 
 impl Playback {
@@ -89,6 +96,8 @@ impl Playback {
             } else {
                 0
             },
+            cnr: settings.cnr,
+            chroma_delay: settings.chroma_delay_s * fs,
         }
     }
 
@@ -180,6 +189,14 @@ impl Playback {
                 }
             }
         }
+        if self.cnr {
+            cnr(&mut u, spl);
+            cnr(&mut v, spl);
+        }
+        if self.chroma_delay != 0.0 {
+            u = delay(&u, self.chroma_delay);
+            v = delay(&v, self.chroma_delay);
+        }
         let gain = q.acc_gain(q.burst_level(&self.raster, lines, &u, &v)) as f32;
         // Back onto a crystal-stable subcarrier, at each sample's actual time.
         let cycles = q.system.cycles_per_line().expect("a QAM system");
@@ -200,5 +217,45 @@ impl Playback {
             }
         }
         Some(out)
+    }
+}
+
+/// The chroma noise reduction on one baseband component: each line less a share of its
+/// difference from the line before it (as already reduced), the difference limited so real
+/// vertical changes pass.
+fn cnr(x: &mut [f32], spl: usize) {
+    for line in spl..x.len() {
+        let d = (x[line] - x[line - spl]).clamp(-CNR_LIMIT_V, CNR_LIMIT_V);
+        x[line] -= CNR_SHARE * d;
+    }
+}
+
+/// `x` (a whole field, at baseband) delayed by `samples` (either way), linearly interpolated:
+/// the chroma's band is far below the RF rate.
+fn delay(x: &[f32], samples: f64) -> Vec<f32> {
+    let whole = libm::floor(samples);
+    let frac = (samples - whole) as f32;
+    let whole = whole as isize;
+    let at = |i: isize| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| x.get(i))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    (0..x.len() as isize)
+        .map(|i| (1.0 - frac) * at(i - whole) + frac * at(i - whole - 1))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn delay_shifts_by_the_samples() {
+        let x: Vec<f32> = (0..100).map(|i| i as f32).collect();
+        let y = super::delay(&x, 5.4);
+        assert!((y[50] - 44.6).abs() < 1e-4, "{}", y[50]);
+        let y = super::delay(&x, -2.25);
+        assert!((y[50] - 52.25).abs() < 1e-4, "{}", y[50]);
     }
 }

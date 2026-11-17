@@ -681,9 +681,13 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
 - **Rate:** the RF runs at 4 × 13.5 MHz (54 MS/s, or the input's rate if higher), line-locked; Y and C are resampled
   to it per field and back after playback.
 - **Record, luma:** low-pass, an AGC that brings the sync depth to nominal over the field's H-sync lines, deviation
-  units (0 at the sync tip, 1 at white), level-dependent pre-emphasis (`emphasis::NonLinearEmphasis`), white and dark
-  clips, FM (`fm::FmModulator`) and a high-pass that clears the colour-under band. The high-pass takes most of the
-  lower sideband of fine detail, which is what sets the luma response: there is no separate "sharpness" filter.
+  units (0 at the sync tip, 1 at white), the detail enhancer where the format has one, level-dependent pre-emphasis
+  (`emphasis::NonLinearEmphasis`), white and dark clips, FM (`fm::FmModulator`) and a high-pass that clears the
+  colour-under band. The high-pass takes most of the lower sideband of fine detail, which is what sets the luma
+  response: there is no separate "sharpness" filter.
+- **Detail enhancer** (`LumaFm::detail`, VHS HQ's): the luma above a split (1 MHz) boosted by
+  gain/(1 + (envelope/knee)²), the envelope with instant attack and a short release, so small detail gains up to
+  4 dB and large edges almost nothing.
 - **Level-dependent emphasis:** a shelf (1 + sτ)/(1 + sτ/G) whose amount follows a curve of the envelope of the
   high frequencies it adds (instant attack, exponential release), so small detail gets the full boost and large edges
   less. De-emphasis solves each sample for the input whose emphasis gives it (bisection), with the envelope taken from
@@ -710,8 +714,11 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
 - **Playback:** an equaliser undoes the nominal head loss up to its largest boost. Luma: high-pass,
   `QuadratureDemod`, low-pass, de-emphasis, volts. Chroma: mixed down against the colour-under phase, low-passed, the
   playing head's rotation undone and PAL's V switch taken out, the comb (each line averaged with the one 1 or 2 before
-  it on the track; this halves vertical chroma resolution, as on the decks), ACC, and back onto the subcarrier at the
-  exact phase of each sample's *actual* time, its line's timing offset included: the chroma is crystal-stable, as the
+  it on the track; this halves vertical chroma resolution, as on the decks), the CNR if set (`DeckSettings::cnr`,
+  VHS HQ's: each line less half its difference from the line before, as already reduced, the difference limited to
+  20 mV), the chroma delay (`DeckSettings::chroma_delay_s`: U and V at baseband shifted against the luma, linearly
+  interpolated; consumer decks put the colour about 0.1 µs right), ACC, and back onto the subcarrier at the exact
+  phase of each sample's *actual* time, its line's timing offset included: the chroma is crystal-stable, as the
   deck's AFC and APC make it, while luma keeps the time-base error.
 - **Tape and deck condition** (`colour_under::Condition`, `impair`; the default is a perfect tape on a perfect deck):
   - *Dropouts:* a Poisson count per field from the rate (stream `TD`), log-normal lengths about a median (σ 0.9,
@@ -742,20 +749,35 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
 (up to 10). Each deck splits a composite input with its tier's separation (`decode::YcSplitter`), records and plays
 back, then runs its playback electronics: the DOC (`mrvs_video::tbc::doc::Doc`, which clears the map), field-recursive
 luma noise reduction against the same parity a frame back (each still sample takes up to `luma_nr` of it, gated off
-above 40 mV of difference) and the picture control (the luma above 1.8 MHz, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
+above 40 mV of difference), VHS HQ's YNR if set (`DeckSpec::ynr`, JVC's recursive 1H vertical comb: down the field,
+each line's luma above 1 MHz less half its difference from the line above's, as already reduced, the difference
+limited to 20 mV, so noise goes and detail stays) and the picture control (the luma above 1.8 MHz, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
 soft, edit, normal, sharp), on the picture only. Each copy is fed over a composite or S-Video link, optionally through
 an external TBC; held fields are drained stage by stage in `finish`. Tiers: consumer (notch, DOC, no TBC, no NR),
 prosumer (1H comb, DOC, line TBC, light NR) and pro (2H comb, DOC, full TBC, light NR).
 
-`format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs` holds the parameter set (IEC 60774, with
-vhs-decode's `format_defs/vhs.py` for the carriers, colour-under frequencies and de-emphasis), and the module builds a
-`Machine` from its settings. Its defaults are a used tape on a decent deck (2 dropouts a second of 15 µs, 25 ns of
-jitter, 1 µs of wow and of head-switch skew, a 0.3 µs switch transient); the deck's choices (separation, DOC, TBC,
-NR) default to `auto`, the tier's. S-Video output or dubbing link, PAL EP (no PAL deck had it) and colour systems VHS
-didn't record need *hypothetical*. It refuses component, RF, HD and SECAM (MESECAM is #20).
+`format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs::vhs(lines, system, hq)` holds the
+parameter sets (IEC 60774, with vhs-decode's `format_defs/vhs.py` and JVC's *Video Technical Guide* for the carriers,
+colour-under frequencies, phase schemes, de-emphasis and clips), and the module builds a `Machine` from its settings.
+- *Sets:* 525 lines are NTSC's (40 fH, `Shift90`, 1H comb) or PAL-M's (NTSC's carriers, drum and speeds; colour-under
+  (40 + ⅛) fH = 631.3 kHz with `Lag90` and the 2H comb); 625 lines are PAL's, PAL-N's too (the same colour-under).
+  The clips are JVC's: white 160% of the sync-tip-to-white deviation and dark 40%.
+- *HQ* (`hq`): JVC's four HQ items. The format's white clip goes up to 200% (525) or 190% (625) and it gains the
+  detail enhancer; the deck gets the YNR and the CNR. HQ tapes keep the same bandwidth, so they play on any deck.
+- *Defaults:* a used tape on a decent deck (2 dropouts a second of 15 µs, 25 ns of jitter, 1 µs of wow and of
+  head-switch skew, a 0.3 µs switch transient, chroma 100 ns late); the deck's choices (separation, DOC, TBC, NR)
+  default to `auto`, the tier's.
+- *Presets:* fresh SP on a pro deck, home SP and EP, an HQ deck, a rental tape, a worn EP copy and a fifth
+  generation (`ModuleDescriptor::presets`, applied by `Registry::params_for`).
+- *Refusals:* S-Video output or dubbing link, PAL EP (no PAL deck had it) and colour systems VHS didn't record need
+  *hypothetical*. It refuses component, RF, HD and SECAM (MESECAM is #20's second part).
+
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
-luma SNR 42–46 dB and the slow speeds worse), the comb's crosstalk cancellation on both standards, the bars' round
-trip under jitter, the refusals and a checksum; `mrvs-tape/tests/deck.rs` the impairments and the deck: dropouts
+luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
+the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the
+detail enhancer lifting small detail about 4 dB at 2 MHz and large detail under 1 dB; the YNR raising the SNR by
+4.5 dB; the CNR taking 3 dB off the chroma noise), the chroma delay (Y and C together at 0, the set delay within
+10 ns, fitted on Hann-windowed U/V traces) and the presets; `mrvs-tape/tests/deck.rs` the impairments and the deck: dropouts
 flagged and filled, the head switch's line and skew, jitter that follows its setting and a full TBC removes, the
 hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generations (a little under 10·log10 N of
 noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.
