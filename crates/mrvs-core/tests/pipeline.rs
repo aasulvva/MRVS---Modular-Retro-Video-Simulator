@@ -166,6 +166,28 @@ fn negotiated_formats_are_reported() {
     assert_eq!(formats[0].format, SignalFormat::Digital(format()));
 }
 
+/// A module that emits everything at the end through `drain` gives the same output as one
+/// that passes it straight through, in both modes, with queues far shorter than what it holds.
+#[test]
+fn drain_streams_what_finish_held_back() {
+    let r = registry();
+    for mode in MODES {
+        let run = |middle: &str| {
+            let slot = new_slot();
+            let mut g = Graph::new();
+            let gen_ = node(&mut g, &r, "test.generator", "Generator", &[("frames", 20)]);
+            let mid = node(&mut g, &r, middle, "Middle", &[]);
+            let sink = node(&mut g, &r, "test.sink", "Sink", &[("slot", slot)]);
+            g.connect(gen_, 0, mid, 0).unwrap();
+            g.connect(mid, 0, sink, 0).unwrap();
+            let report = g.build(&r).unwrap().run(&options(mode, 2)).unwrap();
+            assert_eq!(report.sink_units, 20, "{middle} {mode:?}");
+            result(slot)
+        };
+        assert_eq!(run("test.hoarder"), run("test.passthrough"), "{mode:?}");
+    }
+}
+
 fn faulty_pipeline(r: &Registry, frames: i64, at: i64, mode: i64) -> Graph {
     let mut g = Graph::new();
     let gen_ = node(

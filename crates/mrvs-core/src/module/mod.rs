@@ -211,6 +211,14 @@ pub trait Module: Send {
         Ok(())
     }
 
+    /// Called after [`Module::finish`], again and again until it returns [`Flow::Done`], when
+    /// there is room downstream: for modules with a lot still to emit at the end (a two-pass
+    /// encoder's whole second pass), so it streams instead of sitting in one [`Outputs`].
+    fn drain(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let _ = (out, ctx);
+        Ok(Flow::Done)
+    }
+
     /// Sources: how many units they will produce, if known (for progress).
     fn expected_units(&self) -> Option<u64> {
         None

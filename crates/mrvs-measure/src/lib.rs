@@ -9,12 +9,15 @@
 //! - [`measure`]: frequency response (multiburst, sweep), chroma bandwidth, SNR (unweighted and
 //!   unified-weighted), chroma/luma delay and gain, differential gain and phase, K-factor, timing
 //!   jitter and vectors.
+//! - [`coding`]: block-transform coding artefacts, blocking and ringing (mosquito noise),
+//!   measured on the coding error.
 //! - [`harness`]: [`assert_response`] and [`capture`], which run a test pattern through a module
 //!   into the `test.capture` sink.
 //! - [`golden`]: [`assert_golden`], perceptual comparison against reference images.
 //!
 //! Used as a dev-dependency: module crates test themselves with it.
 
+pub mod coding;
 pub mod golden;
 pub mod harness;
 pub mod measure;

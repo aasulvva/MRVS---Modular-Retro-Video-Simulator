@@ -499,6 +499,7 @@ fn modules_lists_every_type() {
             "convert.standards_converter",
             "convert.dac",
             "format.digital8",
+            "format.dvd",
             "format.minidv",
             "format.vhs",
             "output.video_file",

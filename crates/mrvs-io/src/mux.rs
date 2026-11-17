@@ -23,8 +23,11 @@ pub enum Container {
     Mxf,
     /// Raw DV DIF stream (`.dv`).
     Dv,
-    /// DVD MPEG-2 program stream (`.vob`).
+    /// DVD MPEG-2 program stream (`.vob`): FFmpeg's `dvd` muxer, with 2048-byte packs, a
+    /// navigation pack at each I-frame and the 10.08 Mbit/s mux rate.
     Vob,
+    /// MPEG-2 video elementary stream (`.m2v`): the bitstream alone, video only.
+    M2v,
     /// MPEG transport stream (`.m2t`).
     MpegTs,
     /// MPEG-1 system / program stream (`.mpg`).
@@ -79,13 +82,13 @@ impl VideoKind {
             VideoKind::ProRes => &[Mov, Mkv, Mxf],
             VideoKind::Dv => &[Dv, Mov, Mkv, Mxf],
             VideoKind::Mpeg1 => &[Mpg, Mkv],
-            VideoKind::Mpeg2 => &[Vob, Mpg, MpegTs, Mxf, Mkv],
+            VideoKind::Mpeg2 => &[Vob, Mpg, MpegTs, Mxf, Mkv, M2v],
         }
     }
 }
 
 impl Container {
-    pub const ALL: [Container; 8] = [
+    pub const ALL: [Container; 9] = [
         Container::Mkv,
         Container::Mp4,
         Container::Mov,
@@ -94,6 +97,7 @@ impl Container {
         Container::Vob,
         Container::MpegTs,
         Container::Mpg,
+        Container::M2v,
     ];
 
     /// FFmpeg's muxer.
@@ -104,9 +108,19 @@ impl Container {
             Container::Mov => "mov",
             Container::Mxf => "mxf",
             Container::Dv => "dv",
-            Container::Vob => "vob",
+            Container::Vob => "dvd",
             Container::MpegTs => "mpegts",
             Container::Mpg => "mpeg",
+            Container::M2v => "mpeg2video",
+        }
+    }
+
+    /// Options the muxer needs to write the medium's format: the DVD's 10.08 Mbit/s mux rate
+    /// (FFmpeg's `dvd` muxer otherwise derives one from the streams).
+    pub const fn muxer_options(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Container::Vob => &[("muxrate", "10080000")],
+            _ => &[],
         }
     }
 
@@ -121,6 +135,7 @@ impl Container {
             Container::Vob => "vob",
             Container::MpegTs => "m2t",
             Container::Mpg => "mpg",
+            Container::M2v => "m2v",
         }
     }
 
@@ -250,6 +265,11 @@ impl Writer {
                     unsupported("MRVS's intra-DCT streams have no container yet")
                 })?)?,
         }
+        if container == Container::M2v && audio.is_some() {
+            return Err(unsupported(
+                "an .m2v elementary stream holds video only; write audio-less or use .vob",
+            ));
+        }
         let mut octx = ffmpeg::format::output_as(&path, container.muxer())
             .context(|| format!("creating {}", path.display()))?;
         let global_header = octx
@@ -295,7 +315,11 @@ impl Writer {
             Some(source) => AudioTrack::open(&source, &mut octx, container)?,
             None => None,
         };
-        octx.write_header()
+        let mut options = ffmpeg::Dictionary::new();
+        for (k, v) in container.muxer_options() {
+            options.set(k, v);
+        }
+        octx.write_header_with(options)
             .context(|| format!("writing the {} header", container.muxer()))?;
         let video_tb = octx
             .stream(video_index)
@@ -421,6 +445,10 @@ mod tests {
         assert!(!Container::Mp4.accepts_codec(VideoCodec::ProRes));
         assert!(Container::Vob.accepts_raw(CodecId::Mpeg2Video));
         assert!(!Container::Vob.accepts_raw(CodecId::DvVideo));
+        assert!(Container::M2v.accepts_raw(CodecId::Mpeg2Video));
+        assert!(!Container::M2v.accepts_raw(CodecId::Mpeg1Video));
+        assert_eq!(Container::from_path("t/a.m2v"), Some(Container::M2v));
+        assert_eq!(Container::Vob.muxer(), "dvd");
         assert!(!Container::Mkv.accepts_raw(CodecId::MrvsIntraDct));
         assert_eq!(Container::from_path("a/b.TS"), Some(Container::MpegTs));
         assert_eq!(Container::from_path("x.mov"), Some(Container::Mov));
@@ -431,7 +459,7 @@ mod tests {
             .to_string();
         assert_eq!(
             err,
-            "unsupported: MPEG-2 video can't be written to .mp4; use vob, mpg, m2t, mxf, mkv"
+            "unsupported: MPEG-2 video can't be written to .mp4; use vob, mpg, m2t, mxf, mkv, m2v"
         );
     }
 }
