@@ -146,8 +146,12 @@ impl BurstLock {
                     let (amplitude, angle) = self.measure(field, n);
                     let locked = amplitude > NO_BURST * nominal;
                     if locked && self.system.is_pal() {
+                        // The swing against the reference the PLL holds (the burst's timing
+                        // and any phase error it follows taken out), as a decoder's ident
+                        // detector sees it after the reference oscillator.
+                        let reference = self.fsc_per_sample * tau + self.pll.estimate();
                         let switch = self.ident * v_switch(self.system, abs);
-                        self.ident_check(angle, switch);
+                        self.ident_check(angle - 360.0 * reference, switch);
                     }
                     let switch = self.ident * v_switch(self.system, abs);
                     let deviation = wrap_turns((angle - self.angle(switch)) / 360.0);

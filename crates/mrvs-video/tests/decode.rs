@@ -804,6 +804,41 @@ fn burst_pll_follows_a_time_base_step() {
     assert!(narrow[190].abs() < 0.5, "settled: {}°", narrow[190]);
 }
 
+/// PAL ident reads the burst's swing against the burst PLL's reference, so a burst whose whole
+/// phase wanders (a colour-under deck's crystal chroma under wow, which the sync follows and the
+/// chroma doesn't) neither flips the V switch nor kills the colour.
+#[test]
+fn pal_ident_holds_while_the_burst_phase_wanders() {
+    let system = ColorSystem::Pal;
+    let fields = 6;
+    let input = source(&flat(30.0), system, fields);
+    let clean = encode(&input, system, SignalForm::SVideo);
+    let n = 150;
+    let want = mean_uv(&decode(&clean, &DecoderSpec::default())[0], n).amplitude();
+    // C later by a smoothly growing delay, a full subcarrier cycle every 600 lines: the
+    // burst's phase walks round, as wow walks it.
+    let interp = mrvs_dsp::resample::Interpolator::new();
+    let mut wandering = clean.clone();
+    for field in &mut wandering {
+        let spl = field.samples_per_line() as usize;
+        let fs = Raster::new(*field.format()).unwrap().fs_mhz();
+        let cycle = fs / 4.433_618_75;
+        for line in 0..field.line_count() {
+            let delay = cycle * field.absolute_line(line) as f64 / 600.0;
+            let range = line as usize * spl..(line as usize + 1) * spl;
+            let c = field.channel(1)[range.clone()].to_vec();
+            interp.fractional_delay(&c, delay % cycle, &mut field.channel_mut(1)[range]);
+        }
+    }
+    let decoded = decode(&wandering, &DecoderSpec::default());
+    let last = decoded.last().unwrap();
+    let ratios: Vec<f64> = (40..290)
+        .map(|n| mean_uv(last, n).amplitude() / want)
+        .collect();
+    let min = ratios.iter().copied().fold(f64::MAX, f64::min);
+    assert!(min > 0.5, "the colour stays on every line: {min}");
+}
+
 /// ACC scales chroma by nominal over measured burst; the killer turns colour off on a weak or
 /// missing burst.
 #[test]
