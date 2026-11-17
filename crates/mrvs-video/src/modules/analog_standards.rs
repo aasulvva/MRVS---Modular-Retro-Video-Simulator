@@ -3,13 +3,13 @@
 //!
 //! The path follows the input's lines and the target colour system's:
 //! - **the same lines** (PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): a colour transcode, run by
-//!   the A2A ([`A2a`]): the decoder, then the encoder. One field in gives one field out, with the
+//!   the A2A (`a2a::A2a`): the decoder, then the encoder. One field in gives one field out, with the
 //!   same field index, timing and dropouts;
-//! - **another line count** (525/59.94 ↔ 625/50): the ADC's path ([`Digitiser`]: receiver,
+//! - **another line count** (525/59.94 ↔ 625/50): the ADC's path (`adc::Digitiser`: receiver,
 //!   decoder, [`Adc`](crate::adc::Adc)) into a field store of `store_bits`, #18's
 //!   [`StandardsConverter`] (drop/repeat, field blend or motion-compensated; for the optical
 //!   method field blend, then [`Optical`]: a camera filming a monitor), then the
-//!   [`AnalogRenderer`] and the encoder (or [`ComponentLink`](crate::component::ComponentLink))
+//!   [`AnalogRenderer`] and the encoder (or [`ComponentLink`])
 //!   on the target's lines. The output's field indices count from 0 at the target rate, and its
 //!   sync is new: the input's timing errors and dropouts are not carried over.
 //!
