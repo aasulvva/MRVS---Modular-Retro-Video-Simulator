@@ -590,10 +590,13 @@ dependencies = [
 name = "mrvs-digital"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "mrvs-core",
+ "mrvs-dsp",
  "mrvs-io",
  "mrvs-measure",
  "mrvs-video",
+ "rand_core",
 ]
 
 [[package]]

@@ -198,6 +198,8 @@ fn every_example_renders() {
             // 480i B/W composite, digitised: 29.97 fps.
             "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
+            // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
+            "minidv-worn-x264" => (Some(s420), dir.join("minidv.mkv"), "h264", FRAMES),
             "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
             // 2 s of 576i converted to 29.97i.
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
@@ -236,7 +238,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 11);
+    assert_eq!(count, 12);
 }
 
 #[test]
@@ -254,6 +256,7 @@ fn examples_are_saved_canonically() {
         "bars-x264",
         "bw-composite-x264",
         "lossless-x264",
+        "minidv-worn-x264",
         "ntsc-480i-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",

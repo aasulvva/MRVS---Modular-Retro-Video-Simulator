@@ -280,8 +280,18 @@ converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequen
 field first. Output 0 is the decoded picture, output 1 the DIF stream (a `.dv` file).
 - *Recording:* the standard (auto follows the input's rate: 25 and 50 Hz → 625, else 525) and the aspect ratio (auto,
   4:3, or 16:9, recorded anamorphically and flagged in the stream).
+- *Tape:* error bursts per second along the tracks and their median length in sync blocks. The deck's error
+  correction fills up to 11 lost sync blocks per track, so short bursts vanish and longer ones lose whole blocks.
+- *Heads:* the share of the time a head is clogged (every other track lost) and, advanced, the share of clogs that
+  take both heads (the frame is lost).
+- *Deck:* concealment (the previous frame's macroblocks, as decks do; or none, the errors flagged in the stream and
+  shown as grey blocks or decoded as they are); what a lost frame shows (freeze, blue or black screen); and,
+  advanced, the error correction.
 
-Tape damage and the deck's concealment are still to come.
+Lost blocks are scattered over the picture by DV's macroblock shuffling, never a band. The `[RAW-DIGITAL]` stream is
+what the deck outputs: concealed blocks are the previous frame's data, flagged as such (STA), so it stays a valid
+`.dv` file. Presets: fresh tape, used tape (the default), worn tape, clogging head, dying tape; Digital8 adds an old
+Video8 tape.
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.

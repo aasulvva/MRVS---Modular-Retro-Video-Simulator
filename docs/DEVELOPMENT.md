@@ -107,7 +107,8 @@ in `crates/mrvs-video/tests/standards.rs`) and the analog standards converter (`
 `optical_checksum` in `crates/mrvs-video/tests/analog_standards.rs`), the colour-under engine
 (`deterministic_checksum` in `crates/mrvs-tape/tests/colour_under.rs`) and the tape deck with its impairments and
 generations (`deterministic_checksum` in `crates/mrvs-tape/tests/deck.rs`) and MESECAM (`mesecam_checksum` in
-`crates/mrvs-tape/tests/vhs.rs`).
+`crates/mrvs-tape/tests/vhs.rs`), and the DV tape's damage (`the_damage_is_locked` in
+`crates/mrvs-digital/tests/damage.rs`).
 A change to their output means updating them too: the tests print the new value.
 
 ## Layout
