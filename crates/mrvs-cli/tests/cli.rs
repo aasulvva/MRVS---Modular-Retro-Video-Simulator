@@ -197,6 +197,8 @@ fn every_example_renders() {
             "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
             // 480i B/W composite, digitised: 29.97 fps.
             "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
+            // 625 DVD (the clip is 25 fps) from a badly scratched disc, played: 25 fps.
+            "dvd-scratched-x264" => (Some(s420), dir.join("dvd.mkv"), "h264", FRAMES),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
             "minidv-worn-x264" => (Some(s420), dir.join("minidv.mkv"), "h264", FRAMES),
@@ -238,7 +240,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 12);
+    assert_eq!(count, 13);
 }
 
 #[test]
@@ -255,6 +257,7 @@ fn examples_are_saved_canonically() {
         "archive-prores",
         "bars-x264",
         "bw-composite-x264",
+        "dvd-scratched-x264",
         "lossless-x264",
         "minidv-worn-x264",
         "ntsc-480i-x264",

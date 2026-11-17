@@ -10,8 +10,8 @@
 //! 3. **Soft 2:3 pulldown** ([`pulldown`]) for film on 525-line formats.
 //! 4. **The medium** ([`Medium`]): the bytes of each coded picture that don't play back.
 //! 5. **Decoding** with FFmpeg (with its error concealment), pictures matched to the stream by
-//!    timestamp so a lost picture repeats the one before; then the **player's output**
-//!    ([`PlayerOutput`]).
+//!    timestamp so a lost picture repeats the one before. The player decodes damaged pictures
+//!    or holds the last good one ([`OnError`]); then the **player's output** ([`PlayerOutput`]).
 //!
 //! The coded pictures (after the medium) are the `[RAW-DIGITAL]` output; [`es`] reads their
 //! headers and [`check`] checks them against a format's rules.
@@ -88,6 +88,18 @@ pub enum PlayerOutput {
     Progressive,
 }
 
+/// What the player does with pictures the medium damaged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OnError {
+    /// Skips what it couldn't read and decodes the rest: FFmpeg conceals the missing slices,
+    /// and the damage spreads through the predicted pictures until the next I-picture.
+    #[default]
+    Skip,
+    /// Holds the last good picture until a clean I-picture: every picture that is damaged or
+    /// predicted from a damaged one is replaced.
+    Freeze,
+}
+
 /// What to record and how.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MpegSpec {
@@ -101,6 +113,7 @@ pub struct MpegSpec {
     /// Soft 2:3 pulldown to 29.97 frames/s.
     pub pulldown: bool,
     pub player: PlayerOutput,
+    pub on_error: OnError,
     /// `video_format` for a sequence display extension, if one is wanted.
     pub video_format: Option<u8>,
     /// How input of another shape fits the coded raster.
@@ -211,6 +224,13 @@ pub struct MpegEngine {
     next: i64,
     /// The last picture output, repeated for lost ones.
     last: Option<Frame>,
+    /// The last undamaged picture output (for [`OnError::Freeze`]).
+    last_good: Option<Frame>,
+    /// Whether the older and the newer reference picture (in coded order) are damaged or
+    /// predicted from damage.
+    refs: (bool, bool),
+    /// Display index → damaged or predicted from damage, for pictures not yet shown.
+    tainted: BTreeMap<i64, bool>,
     /// The interlaced player's 2:3 pulldown, for film.
     telecine: Option<Converter>,
     output: FrameFormat,
@@ -307,9 +327,17 @@ impl MpegEngine {
             held: BTreeMap::new(),
             next: 0,
             last: None,
+            last_good: None,
+            refs: (false, false),
+            tainted: BTreeMap::new(),
             telecine,
             output,
         })
+    }
+
+    /// Plays back through `medium` from now on (a module installs it once it has its seeder).
+    pub fn set_medium(&mut self, medium: Box<dyn Medium>) {
+        self.medium = Some(medium);
     }
 
     /// The player's output format.
@@ -409,6 +437,7 @@ impl MpegEngine {
         // Whatever never came out is lost: the last picture stays on screen.
         while self.next < self.pictures as i64 {
             let frame = self.repeat()?;
+            self.tainted.remove(&self.next);
             self.next += 1;
             out.frames.extend(self.show(frame)?);
         }
@@ -431,6 +460,8 @@ impl MpegEngine {
             }
             if let Some(medium) = &mut self.medium {
                 let lost = medium.read(self.played, &packet);
+                let damaged = lost.iter().any(|r| r.start < r.end.min(packet.data.len()));
+                self.taint(&packet, damaged);
                 remove(&mut packet.data, lost);
             }
             self.played += 1;
@@ -444,14 +475,48 @@ impl MpegEngine {
         Ok(out)
     }
 
+    /// The display index of a packet's or picture's timestamp.
+    fn display_index(&self, pts: i64) -> i64 {
+        if self.spec.pulldown {
+            pulldown::picture_at(pts)
+        } else {
+            pts
+        }
+    }
+
+    /// Tracks damage through prediction, in coded order: an I-picture is tainted only by its
+    /// own damage, a P-picture also by its reference, a B-picture by either of its two (only
+    /// the I-picture's at the start of a closed GOP).
+    fn taint(&mut self, packet: &RawPacket, damaged: bool) {
+        let Some(picture) = es::pictures(&packet.data).into_iter().next() else {
+            return;
+        };
+        let (older, newer) = self.refs;
+        let tainted = match picture.header.coding_type {
+            es::PictureType::B => damaged || older || newer,
+            es::PictureType::P => damaged || newer,
+            _ => damaged,
+        };
+        match picture.header.coding_type {
+            es::PictureType::B => {}
+            es::PictureType::I if picture.gop_header.is_some_and(|g| g.closed) => {
+                self.refs = (tainted, tainted);
+            }
+            _ => self.refs = (newer, tainted),
+        }
+        if let Some(pts) = packet.pts {
+            let k = self.display_index(pts);
+            self.tainted.insert(k, tainted);
+        }
+    }
+
     /// Puts decoded pictures in display order. The decoder outputs in display order, so a
     /// picture arriving means every earlier one that hasn't is lost.
     fn receive(&mut self, frames: Vec<(Option<i64>, Frame)>) -> Result<Vec<Frame>, ModuleError> {
         let mut out = Vec::new();
         for (pts, frame) in frames {
             let k = match pts {
-                Some(t) if self.spec.pulldown => pulldown::picture_at(t),
-                Some(t) => t,
+                Some(t) => self.display_index(t),
                 None => self.held.last_key_value().map_or(self.next, |(k, _)| k + 1),
             };
             if k < self.next || k >= self.pictures as i64 {
@@ -462,19 +527,31 @@ impl MpegEngine {
         while let Some((&k, _)) = self.held.first_key_value() {
             while self.next < k {
                 let frame = self.repeat()?;
+                self.tainted.remove(&self.next);
                 self.next += 1;
                 out.extend(self.show(frame)?);
             }
-            let frame = self.held.remove(&k).expect("held");
+            let mut frame = self.held.remove(&k).expect("held");
+            let tainted = self.tainted.remove(&k).unwrap_or(false);
+            if tainted && self.spec.on_error == OnError::Freeze {
+                frame = self.repeat()?;
+            } else if !tainted {
+                self.last_good = Some(frame.clone());
+            }
             self.next += 1;
             out.extend(self.show(frame)?);
         }
         Ok(out)
     }
 
-    /// The picture to show for a lost one: the last shown, or black.
+    /// The picture to show for a lost one: the last shown (the last good one when freezing),
+    /// or black.
     fn repeat(&self) -> Result<Frame, ModuleError> {
-        match &self.last {
+        let last = match self.spec.on_error {
+            OnError::Skip => &self.last,
+            OnError::Freeze => &self.last_good,
+        };
+        match last {
             Some(f) => Ok(f.clone()),
             None => Ok(Frame::new(self.info.coded_format)?),
         }
