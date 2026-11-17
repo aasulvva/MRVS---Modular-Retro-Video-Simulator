@@ -810,18 +810,48 @@ noise: each copy's filters trim the last one's high-frequency noise), copies kee
 - **Macroblock shuffling** (`dv::shuffle::macroblock`): segment `s` of sequence `i` holds macroblock `s` of five
   superblocks in columns 2, 1, 3, 0, 4 and rows `i + 2, 6, 8, 0, 4` (mod 10 or 12). Superblocks are 9 × 3 16×16
   macroblocks at 625; at 525, 4½ columns × 6 rows of 32×8 macroblocks, the half column on the right 16×16.
-- **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL]` output; the DIF frames themselves
-  are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`).
+- **Tape** (`dv::tape`): each DIF sequence is a track, recorded by head A (even) or B (odd). A track's video sector
+  is 149 sync blocks: two VAUX, the 135 video blocks in DIF order, one VAUX and 11 of C2 (outer Reed-Solomon)
+  parity.
+  - Error bursts: a Poisson number per frame (from `field_rng(frame)` of stream `"DE"`), each on a random track and
+    place, of log-normal length (σ 0.9 of the log) around the median, erasing consecutive sync blocks.
+  - C2 correction (on by default) fills up to 11 erasures per sector; beyond that every erased video block of the
+    track is lost. `Tape::read` takes erasures directly, for tests.
+  - Head clogs: a chain over frames (stream `"DC"`, half a second per episode on average, restarted when frames
+    aren't consecutive). A clog takes one head (every other track lost) or, for the set share, both.
+  - The result is a `Damage` map of lost video blocks. The default `TapeSpec` is a perfect tape.
+- **Concealment** (`dv::conceal`), per video segment, since bits overflow between a segment's macroblocks:
+  - *Previous frame* (decks' way): each bad segment is replaced by the last good copy of it, with STA `0xA`
+    ("replaced by the previous frame's data"; `0xE` for a segment not read yet, taken from black). DV's segments are
+    independent, so the stream stays valid and decodes to exactly the previous frame's five macroblocks.
+  - *Grey* and *none*: bad blocks are garbled (stream `"DX"`) and their segment flagged STA `0xF`. *Grey* decodes
+    the picture with grey segments, as most players show `0xF`; *none* decodes the data as it is (FFmpeg keeps only
+    the DC of a segment it finds damaged).
+  - *Total loss* (every segment bad): freeze (the store, i.e. the last picture), or the deck's blue or black
+    screen, DIF frames encoded once when the engine is built.
+- **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL]` output; the DIF frames the deck
+  outputs are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`). A render that starts
+  mid-stream (`--range`) starts with an empty concealment store, so its first damaged blocks are black.
 
 `format.minidv` and `format.digital8` (`mrvs_digital::modules::dv25`) are the consumer DV25 modules: one engine, two
 names (Digital8 is miniDV's bitstream on Hi8/Video8 tape). Output 0 is the decoded picture, output 1 the DIF stream.
-Settings: the standard (auto, 525, 625) and the aspect ratio (auto, 4:3, 16:9).
+- *Settings:* standard (auto, 525, 625), aspect (auto, 4:3, 16:9), tape errors and burst length, head clog (and,
+  advanced, both heads), concealment, total loss and, advanced, the error correction.
+- *Defaults:* a used tape: one burst a second with a median of 6 sync blocks, so most are corrected and a few
+  blocks are concealed every few seconds.
+- *Presets:* fresh, used, worn, clogging head, dying tape (grey errors, blue screen); Digital8 adds an old Video8
+  tape.
 
 `mrvs-digital/tests/dv.rs` checks every DIF block's ID in a recording, the macroblock map against FFmpeg's decoder
 (wiping each segment of a frame in turn changes exactly its five macroblocks, in every plane), the acceptance (a clean
 recording within ±0.5 dB of `dvvideo` alone, per plane, on a zone plate and bars, and the same DIF frames whether the
 input arrives at 4:4:4 or already native), the `[RAW-DIGITAL]` output captured through a graph and muxed to `.dv`
 (read back with the system, field order, siting and 16:9 flag intact), and conversion of HD input.
+`mrvs-digital/tests/damage.rs` holds the damage acceptance (on a worn tape, every frame is its clean decode except
+for the lost segments' macroblocks, which are exactly the previous output frame's, sample for sample, and every DIF
+frame stays valid), concealment's STA flags, a burst landing in five superblock rows and columns and never a band,
+C2's 11-block cliff, clogs losing every other track, freeze and the blue and black screens, errors flagged `0xF`
+and shown grey or as they are, a checksum of the damage, and every preset.
 
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
@@ -909,7 +939,7 @@ emphasis, track model) for one of them.
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg encode with the format's real constraints → damage in the medium's real unit → FFmpeg decode with error concealment |
-| **DV-family digital** (`mrvs_digital::dv`; miniDV and Digital8 so far) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage → MRVS's own concealment (copy the macroblock from the previous frame, as decks do) |
+| **DV-family digital** (`mrvs_digital::dv`; miniDV and Digital8 so far) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 
 ## 5. Licensing
