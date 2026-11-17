@@ -293,6 +293,25 @@ what the deck outputs: concealed blocks are the previous frame's data, flagged a
 `.dv` file. Presets: fresh tape, used tape (the default), worn tape, clogging head, dying tape; Digital8 adds an old
 Video8 tape.
 
+**DVD-Video** (`format.dvd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the MPEG engine with MPEG-2 Main
+Profile at Main Level (ISO/IEC 13818-2, the DVD-Video Book), FFmpeg's `mpeg2video`. Input is converted to 4:2:0
+(MPEG-2 siting), BT.601, at 720, 704 or 352 × 480 (525/60) or 576 (625/50), or 352 × 240/288 progressive (SIF),
+keeping an interlaced input's field order. Output 0 is the player's picture, output 1 the MPEG-2 video stream (a
+`.vob` program stream in 2048-byte packs, or a `.m2v` elementary stream).
+- *Recording:* the standard (auto follows the input's rate), the resolution, the aspect ratio (auto, 4:3, or 16:9 at
+  720 and 704 only, anamorphic; wide input at 352 is letterboxed) and film: 23.976 and 24 frames/s progressive input
+  on 525 is coded as 24 pictures a second flagged for the player's 2:3 pulldown (`repeat_first_field`), as film
+  DVDs are; or converted to 29.97 interlaced first.
+- *Encoding:* VBR (average and peak, up to 9.8 Mbit/s) or CBR, through the 1.8 Mbit VBV buffer; one or two passes
+  (two analyse the whole programme first; the frames wait in a temporary file, about 0.9 GB a minute, and the output
+  comes at the end); the GOP length (auto: 15 on 525, 12 on 625 and for film; at most 36 or 30 fields) and B-pictures;
+  and, advanced, closed GOPs and the encoder: an authoring encoder's careful decisions or a recorder's real-time ones.
+- *Player:* interlaced (480i/576i: film through 2:3 pulldown at 29.97 frames/s, progressive frames as interlaced
+  ones) or progressive scan (pictures as decoded).
+
+Presets: Hollywood DVD (7 Mbit/s two-pass VBR), recorder XP (9), SP (5), LP (2.5, half D1), EP (1.6, half D1) and
+SLP (1, SIF), and a budget disc (3 Mbit/s CBR). Every stream is checked against the DVD-Video rules in the tests.
+
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
 
