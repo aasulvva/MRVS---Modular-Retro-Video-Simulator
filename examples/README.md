@@ -36,6 +36,7 @@ mrvs render examples/pal-to-ntsc-analog-x264.json -o analog.mkv --set Converter.
 mrvs render examples/pal-to-ntsc-analog-x264.json -o optical.mkv --set Converter.method=optical
 mrvs render examples/bw-composite-x264.json -i film.mkv -o bw.mkv --set Source.monochrome=panchromatic
 mrvs render examples/vhs-sp-x264.json -i film.mkv -o vhs-lp.mkv --set VHS.speed=lp
+mrvs render examples/vhs-sp-x264.json -i film.mkv -o vhs-hq.mkv --set VHS.hq=true --set VHS.chroma_delay=0
 mrvs render examples/vhs-ep-worn-x264.json -i film.mkv -o rental.mkv --set VHS.generations=4 --set VHS.clog=0.1
 ```
 
