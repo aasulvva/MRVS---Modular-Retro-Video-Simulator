@@ -1,0 +1,109 @@
+{
+  "mrvs_pipeline": 1,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.digital_video",
+      "label": "Source",
+      "params": {
+        "anti_flicker": 0.5,
+        "aspect": "auto",
+        "bit_depth": "source",
+        "colorimetry": "auto",
+        "custom_rate": "source",
+        "custom_scan": "source",
+        "field_order": "raster",
+        "fit": "pad",
+        "format": "source",
+        "height": 576,
+        "pan": 0.0,
+        "par_convention": "itu",
+        "path": "",
+        "raster": "source",
+        "rate_conversion": "drop_dup",
+        "scaling": "bicubic",
+        "source_aspect": "auto",
+        "source_colorimetry": "auto",
+        "source_scan": "auto",
+        "width": 720
+      }
+    },
+    {
+      "id": 1,
+      "type": "format.dvd",
+      "label": "DVD",
+      "params": {
+        "aspect": "auto",
+        "b_frames": 2,
+        "bitrate": 6.0,
+        "closed_gops": true,
+        "direction": "circular",
+        "ecc": true,
+        "encoder": "authoring",
+        "film": "auto",
+        "gop": 0,
+        "max_bitrate": 9.8,
+        "on_error": "skip",
+        "player": "interlaced",
+        "position": 11.5,
+        "rate_control": "vbr",
+        "resolution": "720",
+        "rot": 0.0,
+        "scratch_width": 0.3,
+        "scratches": 15,
+        "standard": "auto",
+        "two_pass": false
+      }
+    },
+    {
+      "id": 2,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "container": "auto",
+        "path": "",
+        "preset": "lossless"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 320.0,
+        "y": 80.0
+      },
+      "2": {
+        "x": 600.0,
+        "y": 80.0
+      }
+    }
+  }
+}

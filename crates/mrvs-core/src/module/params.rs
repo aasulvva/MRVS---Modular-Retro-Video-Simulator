@@ -28,6 +28,7 @@ pub enum Unit {
     Degrees,
     Multiplier,
     Metres,
+    Millimetres,
     /// Bit rate, Mbit/s.
     MbitPerSecond,
 }
@@ -54,6 +55,7 @@ impl Unit {
             Unit::Degrees => "°",
             Unit::Multiplier => "×",
             Unit::Metres => "m",
+            Unit::Millimetres => "mm",
             Unit::MbitPerSecond => "Mbit/s",
         }
     }

@@ -1,6 +1,6 @@
 //! `format.dvd`: DVD-Video (SPEC §2.4), around the MPEG engine ([`crate::mpeg`]): MPEG-2 MP@ML
 //! under the DVD-Video Book's rules ([`crate::formats::dvd`]), the encoder of a disc's maker
-//! (an authoring house or a recorder), and the player's output.
+//! (an authoring house or a recorder), the disc's damage ([`crate::dvd`]), and the player.
 
 use std::sync::Arc;
 
@@ -15,9 +15,10 @@ use mrvs_video::digital::aspect::{ParConvention, aspect_of};
 use mrvs_video::modules::opt;
 use mrvs_video::modules::settings::{advanced, boolean, choice, float, integer};
 
+use crate::dvd::{Condition, Direction, DiscMedium};
 use crate::formats::dvd::{Coding, DvdStandard, MAX_VIDEO_BITRATE, Resolution, VBV_BITS, native};
 use crate::mpeg::{
-    BitrateMode, Effort, Gop, MpegEngine, MpegSpec, Played, PlayerOutput, RateControl,
+    BitrateMode, Effort, Gop, MpegEngine, MpegSpec, OnError, Played, PlayerOutput, RateControl,
 };
 
 pub const DVD: &str = "format.dvd";
@@ -76,8 +77,26 @@ const PLAYERS: &[EnumOption] = &[
     ),
 ];
 
+const DIRECTIONS: &[EnumOption] = &[
+    opt("radial", "Radial (wiped from the centre out)"),
+    opt("random", "Any way (handling marks)"),
+    opt("circular", "Along the track (wiped round the disc)"),
+];
+
+const ON_ERROR: &[EnumOption] = &[
+    opt(
+        "skip",
+        "Skip: decode what was read; blocks smear until the next I-picture",
+    ),
+    opt(
+        "freeze",
+        "Freeze: hold the last good picture until a clean I-picture",
+    ),
+];
+
 const RECORDING: &str = "Recording";
 const ENCODING: &str = "Encoding";
+const DISC: &str = "Disc";
 const PLAYER: &str = "Player";
 
 fn params() -> Vec<ParamSpec> {
@@ -184,6 +203,65 @@ fn params() -> Vec<ParamSpec> {
             ENCODERS,
             "authoring",
         )),
+        integer(
+            "scratches",
+            "Scratches",
+            "Scratches on the read side deep enough to disturb the laser, over the whole disc. \
+             The drive's error correction hides each one where it crosses the track at a \
+             steep angle; one along the track loses whole blocks of sectors every turn.",
+            DISC,
+            (0, 200, Unit::None),
+            3,
+        ),
+        choice(
+            "direction",
+            "Scratch direction",
+            "Which way the scratches run across the track.",
+            DISC,
+            DIRECTIONS,
+            "radial",
+        ),
+        advanced(float(
+            "scratch_width",
+            "Scratch width",
+            "The median scratch's width.",
+            DISC,
+            (0.01, 3.0, Unit::Millimetres),
+            0.2,
+        )),
+        float(
+            "rot",
+            "Disc rot",
+            "Spots where the reflective layer has gone, more towards the rim.",
+            DISC,
+            (0.0, 1.0, Unit::None),
+            0.0,
+        ),
+        advanced(boolean(
+            "ecc",
+            "Error correction",
+            "The drive's RS-PC error correction, which fills up to 6.35 mm of erased track in \
+             each 16-sector block. Off, any erased sector is lost.",
+            DISC,
+            true,
+        )),
+        advanced(float(
+            "position",
+            "Position on disc",
+            "Where the title starts, as a share of the disc from the centre: rot is worse \
+             towards the rim.",
+            DISC,
+            (0.0, 100.0, Unit::Percent),
+            0.0,
+        )),
+        choice(
+            "on_error",
+            "On read errors",
+            "What the player does with pictures it couldn't read whole.",
+            PLAYER,
+            ON_ERROR,
+            "skip",
+        ),
         choice(
             "player",
             "Output",
@@ -212,6 +290,16 @@ fn presets() -> Vec<Preset> {
                 ("encoder", e(encoder)),
             ],
         };
+    let disc = |id, name, scratches: i64, direction: &str, width, rot| Preset {
+        id,
+        name,
+        values: vec![
+            ("scratches", ParamValue::Int(scratches)),
+            ("direction", e(direction)),
+            ("scratch_width", f(width)),
+            ("rot", f(rot)),
+        ],
+    };
     vec![
         preset(
             "hollywood",
@@ -283,6 +371,32 @@ fn presets() -> Vec<Preset> {
             false,
             "realtime",
         ),
+        disc("pristine", "Pristine disc", 0, "radial", 0.2, 0.0),
+        disc(
+            "played",
+            "Played disc (a few fine scratches, all corrected)",
+            3,
+            "radial",
+            0.2,
+            0.0,
+        ),
+        disc(
+            "rental",
+            "Rental disc (scratches every way)",
+            30,
+            "random",
+            0.3,
+            0.0,
+        ),
+        disc(
+            "scratched",
+            "Badly scratched (wiped round and round)",
+            15,
+            "circular",
+            0.3,
+            0.0,
+        ),
+        disc("rotting", "Disc rot", 3, "radial", 0.2, 0.8),
     ]
 }
 
@@ -297,7 +411,9 @@ pub fn dvd() -> ModuleDescriptor {
                       or SIF, up to 9.8 Mbit/s through a 1.8 Mbit VBV buffer, GOPs of up to 18 \
                       or 15 pictures), 4:3 or 16:9, VBR or CBR, one or two passes, with film \
                       flagged for the player's 2:3 pulldown. Presets from a Hollywood disc to a \
-                      recorder's 8-hour mode. Outputs the player's picture and the MPEG-2 \
+                      recorder's 8-hour mode. The disc: scratches across or along the track, \
+                      disc rot, the drive's error correction, and a player that decodes \
+                      through damage or freezes. Outputs the player's picture and the MPEG-2 \
                       video stream (.vob or .m2v).",
         params: params(),
         presets: presets(),
@@ -322,6 +438,10 @@ pub struct DvdSettings {
     pub two_pass: bool,
     pub effort: Effort,
     pub player: PlayerOutput,
+    pub on_error: OnError,
+    pub disc: Condition,
+    /// Where the title starts, 0 … 1 of the disc.
+    pub position: f64,
 }
 
 pub fn settings(params: &Params) -> DvdSettings {
@@ -370,6 +490,22 @@ pub fn settings(params: &Params) -> DvdSettings {
             "progressive" => PlayerOutput::Progressive,
             _ => PlayerOutput::Interlaced,
         },
+        on_error: match params.enum_id("on_error") {
+            "freeze" => OnError::Freeze,
+            _ => OnError::Skip,
+        },
+        disc: Condition {
+            scratches: params.i64("scratches") as u32,
+            direction: match params.enum_id("direction") {
+                "random" => Direction::Random,
+                "circular" => Direction::Circular,
+                _ => Direction::Radial,
+            },
+            width_mm: params.f64("scratch_width"),
+            rot: params.f64("rot"),
+            ecc: params.bool("ecc"),
+        },
+        position: params.f64("position") / 100.0,
     }
 }
 
@@ -436,6 +572,7 @@ pub fn mpeg_spec(s: &DvdSettings, input: &FrameFormat) -> Result<MpegSpec, Modul
         effort: s.effort,
         pulldown,
         player: s.player,
+        on_error: s.on_error,
         video_format: Some(standard.video_format()),
         fit: Fit::Pad,
     })
@@ -445,12 +582,34 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(DvdModule {
         settings: settings(params),
         engine: None,
+        disc_in: false,
     }))
 }
 
 struct DvdModule {
     settings: DvdSettings,
     engine: Option<MpegEngine>,
+    /// Whether the engine plays back from the disc yet (it needs the seeder).
+    disc_in: bool,
+}
+
+impl DvdModule {
+    /// The engine, playing from the disc.
+    fn engine(&mut self, ctx: &Context) -> &mut MpegEngine {
+        let engine = self.engine.as_mut().expect("configured");
+        if !self.disc_in {
+            let s = &self.settings;
+            let time_base = engine.stream().time_base;
+            engine.set_medium(Box::new(DiscMedium::new(
+                s.disc,
+                s.position,
+                time_base,
+                &ctx.seeder,
+            )));
+            self.disc_in = true;
+        }
+        engine
+    }
 }
 
 fn emit(played: Played, out: &mut Outputs) {
@@ -494,9 +653,9 @@ impl Module for DvdModule {
         _: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
-        _: &Context,
+        ctx: &Context,
     ) -> Result<(), ModuleError> {
-        let engine = self.engine.as_mut().expect("configured");
+        let engine = self.engine(ctx);
         let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected a [DIGITAL] frame".into(),
@@ -506,14 +665,14 @@ impl Module for DvdModule {
         Ok(())
     }
 
-    fn finish(&mut self, out: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
-        let engine = self.engine.as_mut().expect("configured");
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        let engine = self.engine(ctx);
         emit(engine.finish()?, out);
         Ok(())
     }
 
-    fn drain(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
-        let engine = self.engine.as_mut().expect("configured");
+    fn drain(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let engine = self.engine(ctx);
         Ok(match engine.drain()? {
             Some(played) => {
                 emit(played, out);
@@ -576,8 +735,22 @@ mod tests {
                 two_pass: false,
                 effort: Effort::Authoring,
                 player: PlayerOutput::Interlaced,
+                on_error: OnError::Skip,
+                disc: Condition {
+                    scratches: 3,
+                    ..Condition::default()
+                },
+                position: 0.0,
             }
         );
+        // Damage presets leave the encoding alone, so they combine with the others.
+        let rental = r
+            .params_for(DVD, Some("rental"), &[("bitrate", ParamValue::Float(4.0))])
+            .unwrap();
+        let rental = settings(&rental);
+        assert_eq!(rental.disc.direction, Direction::Random);
+        assert_eq!(rental.rate.bitrate, 4_000_000);
+        assert_eq!(rental.effort, Effort::Authoring);
         let budget = settings(&r.params_for(DVD, Some("budget"), &[]).unwrap());
         assert_eq!(budget.rate.mode, BitrateMode::Cbr);
         assert_eq!(budget.rate.max_bitrate, 3_000_000);

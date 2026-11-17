@@ -306,11 +306,21 @@ keeping an interlaced input's field order. Output 0 is the player's picture, out
   (two analyse the whole programme first; the frames wait in a temporary file, about 0.9 GB a minute, and the output
   comes at the end); the GOP length (auto: 15 on 525, 12 on 625 and for film; at most 36 or 30 fields) and B-pictures;
   and, advanced, closed GOPs and the encoder: an authoring encoder's careful decisions or a recorder's real-time ones.
-- *Player:* interlaced (480i/576i: film through 2:3 pulldown at 29.97 frames/s, progressive frames as interlaced
-  ones) or progressive scan (pictures as decoded).
+- *Disc:* the title's sectors lie on a single-layer disc's spiral (CLV, 0.74 µm pitch, from 24 mm out; where the
+  title starts is advanced). Scratches on the read side, each with a length, width and direction (radial, any way,
+  or along the track), take the track under them at every turn they cross: a fraction of a millimetre straight
+  across, centimetres where a scratch runs along the track. Disc rot takes spots, more towards the rim. The drive's
+  RS-PC error correction fills up to 6.35 mm of erased track in each 16-sector ECC block; a block with more is lost
+  whole (advanced: correction off, and any erased sector is lost). Lost sectors' bytes are cut from the stream.
+- *Player:* on read errors, skip (decode what was read: FFmpeg conceals the missing slices, and the damage spreads
+  through predicted pictures until the next I-picture) or freeze (hold the last good picture until a clean
+  I-picture). Output interlaced (480i/576i: film through 2:3 pulldown at 29.97 frames/s, progressive frames as
+  interlaced ones) or progressive scan (pictures as decoded).
 
 Presets: Hollywood DVD (7 Mbit/s two-pass VBR), recorder XP (9), SP (5), LP (2.5, half D1), EP (1.6, half D1) and
-SLP (1, SIF), and a budget disc (3 Mbit/s CBR). Every stream is checked against the DVD-Video rules in the tests.
+SLP (1, SIF), and a budget disc (3 Mbit/s CBR); and, combining with those, the disc: pristine, played (a few fine
+radial scratches, all corrected; the default), rental (scratches every way), badly scratched (wiped round and round)
+and disc rot. Every stream is checked against the DVD-Video rules in the tests.
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.

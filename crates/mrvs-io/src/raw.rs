@@ -160,6 +160,9 @@ impl RawDecoder {
             dict.set("ec", "0");
         } else {
             dict.set("ec", "guess_mvs+deblock+favor_inter");
+            // Damage is expected here: the decoder's complaint about each damaged slice is
+            // lowered from an error to information, below what MRVS shows.
+            dict.set("log_level_offset", "16");
         }
         let decoder = ctx
             .decoder()
