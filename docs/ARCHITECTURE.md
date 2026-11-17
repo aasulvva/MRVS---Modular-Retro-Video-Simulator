@@ -38,8 +38,9 @@ crates/
                  their source modules, SECAM, and the RF modulator and receiver
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
-  mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), per-format
-                 parameter sets (VHS) and their format modules
+  mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
+                 and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
+                 control, generations), per-format parameter sets (VHS) and their format modules
   mrvs-digital   digital format modules (DV family, MPEG family, intra-DCT), damage and concealment
   mrvs-camera    camera simulation
   mrvs-cli       binary `mrvs`
@@ -301,7 +302,8 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
 - **Burst lock** (`burst`): each line's burst is fitted at fsc over its flat part. Its phase error is the measured
   angle less the expected one, less fsc·τ (the real burst arrives τ late), and a wrapping burst PLL (noise bandwidth
   in Hz) follows it. The chroma is turned by −fsc·τ − the PLL's estimate: a wide loop follows time-base errors line by
-  line, a narrow one gives hue errors. PAL ident compares the measured swing with the decoder's V switch and flips it
+  line, a narrow one gives hue errors. PAL ident compares the measured swing (against the PLL's reference: fsc·τ and the estimate taken out, so a
+  burst whose whole phase wanders, as a colour-under deck's does, doesn't confuse it) with the decoder's V switch and flips it
   when 12 of the last 16 lines disagree (the swing is removed through the ident, not filtered by the loop). ACC scales
   chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4).
 - **Colour killer:** a synchronous detector. Each line's burst is split against the PLL's reference (its estimate
@@ -687,9 +689,15 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
   less. De-emphasis solves each sample for the input whose emphasis gives it (bisection), with the envelope taken from
   its own output, so the pair is an exact inverse (>100 dB) and only the FM channel's noise and band limits remain.
 - **Record, chroma:** mixed to U/V against the exact subcarrier phase and low-passed (the chroma bandwidth), its burst
-  brought to nominal (ACC), turned by the phase scheme, then put on the colour-under carrier with an exact phase:
+  brought to nominal (ACC), turned back by the record APC, turned by the phase scheme, then put on the colour-under
+  carrier with an exact phase:
   (p/q)·(absolute line + i/spl) cycles from integers, no free-running oscillator. The scheme counts lines along the
   track (the field's line index) as the deck's counter does from the head switch.
+- **Record APC:** the down-conversion follows the input's burst *in absolute time*: each line's burst deviation less
+  fsc·τ (its timing offset), averaged over pairs of lines (PAL's swing) and followed by a one-pole loop of 20 lines;
+  the chroma is turned back by fsc·τ plus that reference. Another deck's output (crystal chroma under a jittering
+  sync) is steady in absolute time and records exactly, so copies keep their colour; a direct-colour source with
+  time-base errors keeps the part the loop doesn't follow in its recording.
 - **Phase schemes:** `Shift90` (VHS NTSC: one head's tracks +90° a line, the other's −90°; the neighbour's crosstalk
   turns 180° a line after the playing head's rotation is undone, and a 1H comb cancels it), `Lag90` (VHS PAL,
   US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
@@ -705,16 +713,52 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
   it on the track; this halves vertical chroma resolution, as on the decks), ACC, and back onto the subcarrier at the
   exact phase of each sample's *actual* time, its line's timing offset included: the chroma is crystal-stable, as the
   deck's AFC and APC make it, while luma keeps the time-base error.
-- **Offsets and dropouts** pass through (`copy_playback_from`); impairments (dropouts and DOC, head switching,
-  time-base error, tracking, wear and clogging), the deck tier and generations come with #19's second part.
+- **Tape and deck condition** (`colour_under::Condition`, `impair`; the default is a perfect tape on a perfect deck):
+  - *Dropouts:* a Poisson count per field from the rate (stream `TD`), log-normal lengths about a median (σ 0.9,
+    at most 4 lines), 15–40 dB deep with 0.1 µs raised-cosine edges, anywhere in the field, plus `edge_damage` times
+    as many in its top and bottom 6% (the tape's edges). The RF envelope drops (the noise doesn't), so FM sparkle and
+    streaks come out of the demodulator; each one is added to the dropout map (the deck's detector).
+  - *Time-base error* (stream `TT`), added to the timing offsets: wow and flutter as three sinusoids (0.7, 3.1 and
+    11.3 Hz; 60/30/10% of the peak) of absolute time, white per-line drum jitter, a tension ramp across each field,
+    and the head-switch skew on the lines after the switch. The switch is `head_switch_lines` before the field's end
+    (VHS: 6.5 H before the vertical sync, so 3.5 lines on 525 and 6.5 on 625), and its transient blanks the RF there.
+    The AFC/APC follow the timing as a one-pole loop of 4 lines; the colour-under carrier's share of what they don't
+    follow, −f_cu·(τ − loop), turns each line's chroma: hue noise of f_cu·σ rather than fsc·σ.
+  - *Tracking:* the head is off its track by tracking + slant·(2·position − 1) track widths down the field. The main
+    RF falls to (1 − |x|) and the neighbour is read through the azimuth loss of half a track's width at |x|: noise
+    grows, and where |x| nears 1 a band of noise crosses the picture.
+  - *Heads:* wear adds up to 0.25 µm of spacing and 0.15 µm of gap to the playing head (the equaliser still expects
+    new heads); a clog is a two-state chain over fields (stream `TC`, episodes of 0.5 s on average, the share of time
+    clogged as set) during which head 1 reads −40 dB: every other field snows.
+- **Built-in TBC** (`DeckSettings::tbc`): in-deck TBCs worked on Y and on the chroma at baseband, so the engine
+  corrects the timing offsets (a line TBC leaves what a 100-line loop follows, a full one nothing) and puts the
+  chroma back on the subcarrier for the corrected timing. `mrvs_video::tbc` on a deck's output instead locks to its
+  burst, which (crystal chroma, jittering sync) corrects only to the nearest subcarrier cycle, as burst-locked TBCs
+  did on heterodyne sources.
+- **Offsets and dropouts:** the input's pass through (`copy_playback_from`), plus the deck's own. Each generation's
+  streams are or'ed with `generation << 16`, so generation 0 keeps the plain tags.
+
+**The deck** (`mrvs_tape::deck`), shared by the format modules: `Machine` chains one `ColourUnder` per generation
+(up to 10). Each deck splits a composite input with its tier's separation (`decode::YcSplitter`), records and plays
+back, then runs its playback electronics: the DOC (`mrvs_video::tbc::doc::Doc`, which clears the map), field-recursive
+luma noise reduction against the same parity a frame back (each still sample takes up to `luma_nr` of it, gated off
+above 40 mV of difference) and the picture control (the luma above 1.8 MHz, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
+soft, edit, normal, sharp), on the picture only. Each copy is fed over a composite or S-Video link, optionally through
+an external TBC; held fields are drained stage by stage in `finish`. Tiers: consumer (notch, DOC, no TBC, no NR),
+prosumer (1H comb, DOC, line TBC, light NR) and pro (2H comb, DOC, full TBC, light NR).
 
 `format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs` holds the parameter set (IEC 60774, with
-vhs-decode's `format_defs/vhs.py` for the carriers, colour-under frequencies and de-emphasis). Composite input goes
-through the decoder's notch Y/C splitter (a consumer deck's), and the output is summed back to composite; S-Video
-output, PAL EP (no PAL deck had it) and colour systems VHS didn't record need *hypothetical*. It refuses component,
-RF, HD and SECAM (MESECAM is #20). `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz,
-chroma bandwidth 0.4–0.6 MHz, SP luma SNR 42–46 dB and the slow speeds worse), the comb's crosstalk cancellation on
-both standards, the bars' round trip under jitter, the refusals and a checksum.
+vhs-decode's `format_defs/vhs.py` for the carriers, colour-under frequencies and de-emphasis), and the module builds a
+`Machine` from its settings. Its defaults are a used tape on a decent deck (2 dropouts a second of 15 µs, 25 ns of
+jitter, 1 µs of wow and of head-switch skew, a 0.3 µs switch transient); the deck's choices (separation, DOC, TBC,
+NR) default to `auto`, the tier's. S-Video output or dubbing link, PAL EP (no PAL deck had it) and colour systems VHS
+didn't record need *hypothetical*. It refuses component, RF, HD and SECAM (MESECAM is #20).
+`mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
+luma SNR 42–46 dB and the slow speeds worse), the comb's crosstalk cancellation on both standards, the bars' round
+trip under jitter, the refusals and a checksum; `mrvs-tape/tests/deck.rs` the impairments and the deck: dropouts
+flagged and filled, the head switch's line and skew, jitter that follows its setting and a full TBC removes, the
+hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generations (a little under 10·log10 N of
+noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.
 
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
