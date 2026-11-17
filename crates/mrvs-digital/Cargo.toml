@@ -8,5 +8,13 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+mrvs-core.workspace = true
+mrvs-io.workspace = true
+mrvs-video.workspace = true
+
+[dev-dependencies]
+mrvs-measure.workspace = true
+
 [lints]
 workspace = true

@@ -41,7 +41,9 @@ crates/
   mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
                  control, generations), per-format parameter sets (VHS) and their format modules
-  mrvs-digital   digital format modules (DV family, MPEG family, intra-DCT), damage and concealment
+  mrvs-digital   digital tape and disc engines (the DV engine so far: FFmpeg `dvvideo`, the DIF structure and
+                 its macroblock shuffling; MPEG and intra-DCT to come), damage and concealment, per-format
+                 parameter sets (DV25) and their format modules (miniDV, Digital8)
   mrvs-camera    camera simulation
   mrvs-cli       binary `mrvs`
   mrvs-gui       binary `mrvs-gui`
@@ -635,7 +637,8 @@ labels passes the samples through untouched.
 - **Chroma** (`chroma`): decimation uses Kaiser-windowed sinc lowpasses (60 dB, −6 dB at the subsampled Nyquist
   frequency, ±20% transition), so the passband is flat to 0.8 × Nyquist; tests measure this on the chroma
   multiburst. Filters follow the siting (co-sited or centred), and vertical subsampling of interlaced material
-  works per field with MPEG-2's ¼/¾ offsets.
+  works per field with MPEG-2's ¼/¾ offsets. DV 625's 4:2:0 is line-sequential (IEC 61834-2): per field, Cb is
+  sampled on the first line of each pair and Cr on the second, so the two planes are filtered one field line apart.
 - **Colorimetry** (`matrix`): BT.601 ↔ BT.709 is a change of Y'CbCr matrix only, without a primaries conversion, as
   broadcast up/down converters did.
 - **Aspect** (`aspect`): `place` works out the source rectangle and where it lands for pad, crop (with pan), 14:9 and
@@ -790,6 +793,36 @@ flagged and filled, the head switch's line and skew, jitter that follows its set
 hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generations (a little under 10·log10 N of
 noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.
 
+### DV engine (`mrvs_digital::dv`)
+`DvEngine` is a DV deck: it records `[DIGITAL]` frames as DIF frames and plays them back. A `DvSpec` sets the system
+(525 or 625, or `None` to follow the input's rate: 25 and 50 Hz → 625) and the aspect ratio (4:3, 16:9, or auto:
+16:9 when the input is wider than 1.55:1).
+- **Native format** (`formats::dv25::DvSystem::format`): 720 × 480 4:1:1 co-sited or 720 × 576 4:2:0 with DV's
+  line-sequential chroma, BT.601, limited range, bottom field first, PAR 10:11 / 12:11 (16:9: 40:33 / 16:11, the ITU
+  convention). Any other input goes through the `Converter` first (raster, rate, scan, field order, colour model).
+- **Codec:** FFmpeg's `dvvideo` (`mrvs_io::RawEncoder`), which picks the DV25 profile from the raster and
+  subsampling, codes interlaced frames with the adaptive 2-4-8 DCT, and sets the VAUX 16:9 flag from the display
+  aspect ratio. Each frame is one packet: a DIF frame of 120 000 (525) or 144 000 (625) bytes.
+- **DIF structure** (`dv::dif`): 10 or 12 DIF sequences (one per track) of 150 80-byte blocks: header, two subcode,
+  three VAUX, then nine groups of an audio block and 15 video blocks. The 135 video blocks are 27 video segments of
+  five macroblocks; a segment is the unit the encoder fills to a fixed size. `check_frame` checks every block's ID
+  (section, sequence, number); `sta`/`set_sta` read and write a video block's error status.
+- **Macroblock shuffling** (`dv::shuffle::macroblock`): segment `s` of sequence `i` holds macroblock `s` of five
+  superblocks in columns 2, 1, 3, 0, 4 and rows `i + 2, 6, 8, 0, 4` (mod 10 or 12). Superblocks are 9 × 3 16×16
+  macroblocks at 625; at 525, 4½ columns × 6 rows of 32×8 macroblocks, the half column on the right 16×16.
+- **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL]` output; the DIF frames themselves
+  are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`).
+
+`format.minidv` and `format.digital8` (`mrvs_digital::modules::dv25`) are the consumer DV25 modules: one engine, two
+names (Digital8 is miniDV's bitstream on Hi8/Video8 tape). Output 0 is the decoded picture, output 1 the DIF stream.
+Settings: the standard (auto, 525, 625) and the aspect ratio (auto, 4:3, 16:9).
+
+`mrvs-digital/tests/dv.rs` checks every DIF block's ID in a recording, the macroblock map against FFmpeg's decoder
+(wiping each segment of a frame in turn changes exactly its five macroblocks, in every plane), the acceptance (a clean
+recording within ±0.5 dB of `dvvideo` alone, per plane, on a zone plate and bars, and the same DIF frames whether the
+input arrives at 4:4:4 or already native), the `[RAW-DIGITAL]` output captured through a graph and muxed to `.dv`
+(read back with the system, field order, siting and 16:9 flag intact), and conversion of HD input.
+
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
 real format's published figures. `mrvs-measure` is a dev-dependency only; it never ships in a binary.
@@ -814,7 +847,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (`chroma_bandwidths` in `mrvs-video/tests/decode.rs`).
 - **Harness** (`harness`):
   - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
-  - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files).
+  - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files). `capture_port` does the same from another output port, and the sink also takes `[RAW-DIGITAL]` (a format module's bitstream output).
   - `measure_response` and `assert_response(registry, &ResponseTest { stage, source, stimulus, channel, expected, tolerance_db })` check a luma or chroma response at given frequencies. On failure, `assert_response` panics with a measured-vs-expected table.
   - The `test.capture` sink is registered only by `register_test_modules` (or `test_registry`), so it never appears in user registries.
 - **Golden snapshots** (`golden`):
@@ -825,7 +858,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
 ### Media I/O (`mrvs-io`)
 - **Reading** (`Input`): any video FFmpeg decodes becomes `[DIGITAL]` frames.
   - Planar Y'CbCr 4:2:0/4:2:2/4:4:4/4:1:1/4:1:0 and planar GBR, at 8–16 bits, are copied code for code. Anything else (NV12, P010, packed YUV or RGB, grey) goes through swscale to the planar format with the same layout and the next depth up.
-  - Metadata comes from the stream, with the first decoded frame's interlace flags taking precedence over the stream's field order (a parser's guess for H.264 in MP4). Missing values are guessed: colorimetry from the height (480 → BT.601 525, 576 → 625, else BT.709), siting from the codec (DV 625 4:2:0 → DV PAL siting, MPEG-1 → centred, else left). `InputOverrides` replace anything.
+  - Metadata comes from the stream, with the first decoded frame's interlace flags taking precedence over the stream's field order (a parser's guess for H.264 in MP4). Missing values are guessed: colorimetry from the height (480 → BT.601 525, 576 → 625, else BT.709), siting from the codec (DV 625 4:2:0 → DV PAL siting, MPEG-1 → centred, else left). DV 625 4:2:0 is always read as DV PAL siting, since FFmpeg reports it as top-left, and top-left siting without vertical subsampling (DV 525's 4:1:1) reads as left. `InputOverrides` replace anything.
   - **The frame rate is assumed constant.**
 - **Writing** (`Writer`): one video stream and optional audio, into MKV, MP4, MOV, MXF, DV, VOB, MPEG-TS or MPG.
   - Frames are encoded with x264, x265 or ProRes (`EncoderSettings`: codec, AVOptions, interlace coding). Colorimetry, range, chroma location, field order and PAR are always written to the bitstream and the container.
@@ -876,7 +909,7 @@ emphasis, track model) for one of them.
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg encode with the format's real constraints → damage in the medium's real unit → FFmpeg decode with error concealment |
-| **DV-family digital** | miniDV, Digital8, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage → MRVS's own concealment (copy the macroblock from the previous frame, as decks do) |
+| **DV-family digital** (`mrvs_digital::dv`; miniDV and Digital8 so far) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage → MRVS's own concealment (copy the macroblock from the previous frame, as decks do) |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 
 ## 5. Licensing

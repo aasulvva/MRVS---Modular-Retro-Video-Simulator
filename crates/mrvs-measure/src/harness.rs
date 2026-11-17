@@ -59,6 +59,10 @@ const KINDS: &[EnumOption] = &[
         id: "analog",
         label: "[ANALOG]",
     },
+    EnumOption {
+        id: "raw",
+        label: "[RAW-DIGITAL]",
+    },
 ];
 
 fn capture_descriptor() -> ModuleDescriptor {
@@ -96,6 +100,7 @@ fn capture_descriptor() -> ModuleDescriptor {
             Ok(Box::new(CaptureSink {
                 kind: match params.enum_id("kind") {
                     "analog" => SignalKind::Analog,
+                    "raw" => SignalKind::RawDigital,
                     _ => SignalKind::Digital,
                 },
                 slot: params.i64("slot"),
@@ -375,15 +380,29 @@ pub struct GraphCapture {
 /// testing source modules that read files. Panics on any error.
 pub fn capture_graph(
     registry: &Registry,
+    graph: Graph,
+    node: NodeId,
+    kind: SignalKind,
+    range: Option<TimeRange>,
+) -> GraphCapture {
+    capture_port(registry, graph, node, 0, kind, range)
+}
+
+/// [`capture_graph`] from output `port` of `node` (a format module's `[RAW-DIGITAL]` output,
+/// say).
+pub fn capture_port(
+    registry: &Registry,
     mut graph: Graph,
     node: NodeId,
+    port: usize,
     kind: SignalKind,
     range: Option<TimeRange>,
 ) -> GraphCapture {
     let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed);
     let kind_id = match kind {
         SignalKind::Analog => "analog",
-        _ => "digital",
+        SignalKind::RawDigital => "raw",
+        SignalKind::Digital => "digital",
     };
     let sink_params = registry
         .params_for(
@@ -396,7 +415,7 @@ pub fn capture_graph(
         )
         .expect("register the test modules (mrvs_measure::register_test_modules)");
     let sink = graph.add_node(CAPTURE_TYPE_ID, "Capture", sink_params);
-    graph.connect(node, 0, sink, 0).expect("nodes exist");
+    graph.connect(node, port, sink, 0).expect("nodes exist");
     let pipeline = graph
         .build_with(registry, &BuildOptions { range })
         .unwrap_or_else(|e| panic!("building the test pipeline: {e}"));

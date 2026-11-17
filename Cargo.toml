@@ -16,6 +16,7 @@ mrvs-dsp = { path = "crates/mrvs-dsp" }
 mrvs-video = { path = "crates/mrvs-video" }
 mrvs-measure = { path = "crates/mrvs-measure" }
 mrvs-tape = { path = "crates/mrvs-tape" }
+mrvs-digital = { path = "crates/mrvs-digital" }
 ffmpeg-the-third = "5.0"
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.18"

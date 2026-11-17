@@ -274,6 +274,15 @@ MESECAM) or B/W, and plays back composite.
 Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, worn EP copy, fifth generation. Other
 colour systems need *hypothetical*; component, RF and HD are refused.
 
+**miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the
+DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
+converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequential chroma (625/50), BT.601, bottom
+field first. Output 0 is the decoded picture, output 1 the DIF stream (a `.dv` file).
+- *Recording:* the standard (auto follows the input's rate: 25 and 50 Hz → 625, else 525) and the aspect ratio (auto,
+  4:3, or 16:9, recorded anamorphically and flagged in the stream).
+
+Tape damage and the deck's concealment are still to come.
+
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
 
