@@ -8,5 +8,15 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+mrvs-core.workspace = true
+mrvs-dsp.workspace = true
+mrvs-video.workspace = true
+libm.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+mrvs-measure.workspace = true
+
 [lints]
 workspace = true

@@ -123,13 +123,11 @@ impl EmphasisCurve for GainCurve {
 /// Level-dependent emphasis (see the module docs).
 #[derive(Debug, Clone)]
 pub struct NonLinearEmphasis<C: EmphasisCurve = GainCurve> {
-    pre: LinearEmphasis,
-    de: LinearEmphasis,
     curve: C,
     tau: f64,
     g: f64,
     k: f64,
-    release: f32,
+    release: f64,
 }
 
 impl<C: EmphasisCurve> NonLinearEmphasis<C> {
@@ -137,24 +135,14 @@ impl<C: EmphasisCurve> NonLinearEmphasis<C> {
     /// instantly and releases with time constant `release_s`.
     pub fn new(fs: f64, tau_s: f64, hf_gain_db: f64, curve: C, release_s: f64) -> Self {
         let g = libm::pow(10.0, hf_gain_db / 20.0);
+        // The same pre-warping as [`LinearEmphasis`].
         let w = 2.0 * PI * libm::sqrt(g) / (2.0 * PI * tau_s);
         NonLinearEmphasis {
-            pre: LinearEmphasis::pre(fs, tau_s, hf_gain_db),
-            de: LinearEmphasis::de(fs, tau_s, hf_gain_db),
             curve,
             tau: tau_s,
             g,
             k: w / libm::tan(w / (2.0 * fs)),
-            release: libm::exp(-1.0 / (release_s * fs)) as f32,
-        }
-    }
-
-    /// Emphasis amounts per sample from a high-frequency signal.
-    fn amounts(&self, hf: &[f32], out: &mut [f32]) {
-        let mut env = 0.0f32;
-        for (h, o) in hf.iter().zip(out.iter_mut()) {
-            env = h.abs().max(env * self.release);
-            *o = self.curve.gain(env).clamp(0.0, 1.0);
+            release: libm::exp(-1.0 / (release_s * fs)),
         }
     }
 
@@ -172,51 +160,113 @@ impl<C: EmphasisCurve> NonLinearEmphasis<C> {
         self.tau * (1.0 / self.g + f64::from(amount) * (1.0 - 1.0 / self.g))
     }
 
-    /// Non-linear pre-emphasis.
+    /// Non-linear pre-emphasis. The envelope is of what the full linear emphasis would add to
+    /// the input.
     pub fn pre(&self, input: &[f32], output: &mut [f32]) {
-        let n = input.len();
-        assert_eq!(n, output.len(), "input and output lengths differ");
-        // The envelope comes from what the full linear emphasis would add.
-        self.pre.apply(input, output);
-        output.iter_mut().zip(input).for_each(|(o, x)| *o -= x);
-        let mut amount = vec![0.0f32; n];
-        self.amounts(output, &mut amount);
-        let tp = self.tau / self.g;
-        let (mut x1, mut y1) = (input.first().map_or(0.0, |v| f64::from(*v)), 0.0);
-        y1 += x1; // steady state: DC gain is 1
-        for k in 0..n {
-            let (b0, b1, a1) = self.section(self.zero_tau(amount[k]), tp);
-            let x = f64::from(input[k]);
-            let y = b0 * x + b1 * x1 - a1 * y1;
-            output[k] = y as f32;
-            (x1, y1) = (x, y);
+        assert_eq!(input.len(), output.len(), "input and output lengths differ");
+        let mut env = Envelope::new(self, input.first().copied());
+        let mut y1 = env.x1;
+        for (x, o) in input.iter().zip(output.iter_mut()) {
+            let x = f64::from(*x);
+            let peak = env.peak_with(self, x);
+            let y = self.step(&env, peak, x, y1);
+            *o = y as f32;
+            y1 = y;
+            env.push(self, x);
         }
     }
 
-    /// Non-linear de-emphasis: the complementary network, with its envelope taken from its own
-    /// input (as in a playback deck). It inverts [`NonLinearEmphasis::pre`] exactly when the
-    /// curve is constant, and approximately otherwise.
+    /// The emphasised sample for input `x`, with the envelope at `peak`.
+    fn step(&self, env: &Envelope, peak: f64, x: f64, y1: f64) -> f64 {
+        let (b0, b1, a1) = self.section(self.zero_tau(env.amount(self, peak)), env.tp);
+        b0 * x + b1 * env.x1 - a1 * y1
+    }
+
+    /// Non-linear de-emphasis: the complementary network. Its envelope comes from its own
+    /// output, the reconstructed signal, the same way the pre-emphasis took it from its input,
+    /// so it inverts [`NonLinearEmphasis::pre`] (to well under 10⁻⁵ of the signal) whatever the
+    /// curve. Each sample solves the pre-emphasis for its input, starting from the envelope of
+    /// the samples before, by bisection between the no-boost and full-boost answers.
     pub fn de(&self, input: &[f32], output: &mut [f32]) {
-        let n = input.len();
-        assert_eq!(n, output.len(), "input and output lengths differ");
-        // y − de(y) estimates the high-frequency part the pre-emphasis added.
-        self.de.apply(input, output);
-        output.iter_mut().zip(input).for_each(|(o, y)| *o = y - *o);
-        let mut amount = vec![0.0f32; n];
-        self.amounts(output, &mut amount);
-        let tp = self.tau / self.g;
-        let (mut x1, mut y1) = (0.0, 0.0);
-        if let Some(v) = input.first() {
-            (x1, y1) = (f64::from(*v), f64::from(*v));
+        assert_eq!(input.len(), output.len(), "input and output lengths differ");
+        let mut env = Envelope::new(self, input.first().copied());
+        let mut y1 = env.x1;
+        for (y, o) in input.iter().zip(output.iter_mut()) {
+            let y = f64::from(*y);
+            // Invert y = b0·x + b1·x1 − a1·y1 for x at either end of the boost; the answer lies
+            // between them, as the boost is monotonic in the envelope.
+            let solve = |amount: f32| {
+                let (b0, b1, a1) = self.section(self.zero_tau(amount), env.tp);
+                (y - b1 * env.x1 + a1 * y1) / b0
+            };
+            let (mut lo, mut hi) = (solve(0.0), solve(1.0));
+            let residual = |x: f64| self.step(&env, env.peak_with(self, x), x, y1) - y;
+            let mut x = solve(env.amount(self, env.peak));
+            if residual(x).abs() > 1e-12 {
+                if residual(lo) > residual(hi) {
+                    std::mem::swap(&mut lo, &mut hi);
+                }
+                for _ in 0..40 {
+                    x = 0.5 * (lo + hi);
+                    if residual(x) < 0.0 {
+                        lo = x;
+                    } else {
+                        hi = x;
+                    }
+                }
+            }
+            *o = x as f32;
+            y1 = y;
+            env.push(self, x);
         }
-        for k in 0..n {
-            // Invert y = b0·x + b1·x1 − a1·y1 for x.
-            let (b0, b1, a1) = self.section(self.zero_tau(amount[k]), tp);
-            let y = f64::from(input[k]);
-            let x = (y - b1 * x1 + a1 * y1) / b0;
-            output[k] = x as f32;
-            (x1, y1) = (x, y);
+    }
+}
+
+/// The envelope follower shared by both directions: the full linear emphasis run on the
+/// (original or reconstructed) signal, and the peak of what it adds.
+struct Envelope {
+    linear: (f64, f64, f64),
+    tp: f64,
+    /// The signal's last sample and the linear emphasis's last output.
+    x1: f64,
+    l1: f64,
+    peak: f64,
+}
+
+impl Envelope {
+    /// In the steady state of a signal starting at `first`.
+    fn new<C: EmphasisCurve>(nl: &NonLinearEmphasis<C>, first: Option<f32>) -> Envelope {
+        let tp = nl.tau / nl.g;
+        let x0 = first.map_or(0.0, f64::from);
+        Envelope {
+            linear: nl.section(nl.tau, tp),
+            tp,
+            x1: x0,
+            l1: x0,
+            peak: 0.0,
         }
+    }
+
+    fn amount<C: EmphasisCurve>(&self, nl: &NonLinearEmphasis<C>, peak: f64) -> f32 {
+        nl.curve.gain(peak as f32).clamp(0.0, 1.0)
+    }
+
+    /// What the linear emphasis would put out for the next sample `x`.
+    fn linear(&self, x: f64) -> f64 {
+        let (b0, b1, a1) = self.linear;
+        b0 * x + b1 * self.x1 - a1 * self.l1
+    }
+
+    /// The envelope once the next sample is `x` (instant attack).
+    fn peak_with<C: EmphasisCurve>(&self, nl: &NonLinearEmphasis<C>, x: f64) -> f64 {
+        (self.linear(x) - x).abs().max(self.peak * nl.release)
+    }
+
+    /// Takes the next sample of the signal.
+    fn push<C: EmphasisCurve>(&mut self, nl: &NonLinearEmphasis<C>, x: f64) {
+        let l = self.linear(x);
+        self.peak = self.peak_with(nl, x);
+        (self.x1, self.l1) = (x, l);
     }
 }
 
@@ -297,11 +347,11 @@ mod tests {
             over(&y),
             over(&lin)
         );
-        // Playback recovers the signal closely.
+        // Playback recovers the signal exactly.
         let mut z = vec![0.0; x.len()];
         nl.de(&y, &mut z);
         assert!(
-            snr_db(&x, &z, 10..x.len()) > 30.0,
+            snr_db(&x, &z, 10..x.len()) > 100.0,
             "{}",
             snr_db(&x, &z, 10..x.len())
         );

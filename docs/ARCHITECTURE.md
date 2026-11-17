@@ -27,7 +27,8 @@ the BtbN shared builds or vcpkg), clang/libclang for bindgen, and pkg-config.
 crates/
   mrvs-core      signal types, timing and standards tables, the node trait, the graph executor, the parameter system
   mrvs-dsp       FIR (real and complex)/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
-                 tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses
+                 tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses and FIR designs,
+                 linear and level-dependent emphasis
   mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate,
                  crop and pad, motion-compensated standards conversion), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
@@ -37,7 +38,8 @@ crates/
                  their source modules, SECAM, and the RF modulator and receiver
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux and audio pass-through
-  mrvs-tape      analog tape engines (colour-under, component CTDM, direct FM) and per-format parameter sets
+  mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), per-format
+                 parameter sets (VHS) and their format modules
   mrvs-digital   digital format modules (DV family, MPEG family, intra-DCT), damage and concealment
   mrvs-camera    camera simulation
   mrvs-cli       binary `mrvs`
@@ -669,6 +671,51 @@ labels passes the samples through untouched.
     leaves a band of half-and-half samples at both edges, under 25 dB against the picture at that time; MC leaves
     none, over 30 dB, its edge within half a pixel) and a checksum.
 
+### Colour-under tape engine (`mrvs_tape::colour_under`)
+One engine records and plays back every colour-under format; a format is a `ColourUnderFormat` (data only: carriers,
+filters, emphasis, colour-under frequency, phase scheme and comb, heads, writing speed, speeds with track width,
+crosstalk overlap and CNR). `ColourUnder` takes S-Video with embedded sync, one field at a time and in order: each
+field is one track, recorded by head `field_index % 2`, and the previous field's recorded RF is the neighbouring track.
+- **Rate:** the RF runs at 4 × 13.5 MHz (54 MS/s, or the input's rate if higher), line-locked; Y and C are resampled
+  to it per field and back after playback.
+- **Record, luma:** low-pass, an AGC that brings the sync depth to nominal over the field's H-sync lines, deviation
+  units (0 at the sync tip, 1 at white), level-dependent pre-emphasis (`emphasis::NonLinearEmphasis`), white and dark
+  clips, FM (`fm::FmModulator`) and a high-pass that clears the colour-under band. The high-pass takes most of the
+  lower sideband of fine detail, which is what sets the luma response: there is no separate "sharpness" filter.
+- **Level-dependent emphasis:** a shelf (1 + sτ)/(1 + sτ/G) whose amount follows a curve of the envelope of the
+  high frequencies it adds (instant attack, exponential release), so small detail gets the full boost and large edges
+  less. De-emphasis solves each sample for the input whose emphasis gives it (bisection), with the envelope taken from
+  its own output, so the pair is an exact inverse (>100 dB) and only the FM channel's noise and band limits remain.
+- **Record, chroma:** mixed to U/V against the exact subcarrier phase and low-passed (the chroma bandwidth), its burst
+  brought to nominal (ACC), turned by the phase scheme, then put on the colour-under carrier with an exact phase:
+  (p/q)·(absolute line + i/spl) cycles from integers, no free-running oscillator. The scheme counts lines along the
+  track (the field's line index) as the deck's counter does from the head switch.
+- **Phase schemes:** `Shift90` (VHS NTSC: one head's tracks +90° a line, the other's −90°; the neighbour's crosstalk
+  turns 180° a line after the playing head's rotation is undone, and a 1H comb cancels it), `Lag90` (VHS PAL,
+  US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
+  two lines, and a 2H comb cancels it), `Invert` (Betamax's PI, to come) and `None`.
+- **Tape and heads:** one FIR (`Fir::from_response`) for the gap loss sinc(g·f/v) times the spacing loss
+  e^(−2π·d·f/v); the neighbour's RF through the same plus the azimuth loss sinc(w·tan 2θ·f/v) of the overlap w, at
+  the overlap's fraction of the track; white Gaussian noise at the speed's CNR (in 1 MHz, carrier r.m.s. 1/√2),
+  seeded per field and line (stream `TN`). Narrower tracks lose 10·log10 of the width in CNR; FM gives the noise its
+  triangular spectrum after demodulation.
+- **Playback:** an equaliser undoes the nominal head loss up to its largest boost. Luma: high-pass,
+  `QuadratureDemod`, low-pass, de-emphasis, volts. Chroma: mixed down against the colour-under phase, low-passed, the
+  playing head's rotation undone and PAL's V switch taken out, the comb (each line averaged with the one 1 or 2 before
+  it on the track; this halves vertical chroma resolution, as on the decks), ACC, and back onto the subcarrier at the
+  exact phase of each sample's *actual* time, its line's timing offset included: the chroma is crystal-stable, as the
+  deck's AFC and APC make it, while luma keeps the time-base error.
+- **Offsets and dropouts** pass through (`copy_playback_from`); impairments (dropouts and DOC, head switching,
+  time-base error, tracking, wear and clogging), the deck tier and generations come with #19's second part.
+
+`format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs` holds the parameter set (IEC 60774, with
+vhs-decode's `format_defs/vhs.py` for the carriers, colour-under frequencies and de-emphasis). Composite input goes
+through the decoder's notch Y/C splitter (a consumer deck's), and the output is summed back to composite; S-Video
+output, PAL EP (no PAL deck had it) and colour systems VHS didn't record need *hypothetical*. It refuses component,
+RF, HD and SECAM (MESECAM is #20). `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz,
+chroma bandwidth 0.4–0.6 MHz, SP luma SNR 42–46 dB and the slow speeds worse), the comb's crosstalk cancellation on
+both standards, the bars' round trip under jitter, the refusals and a checksum.
+
 ### Validation (`mrvs-measure`)
 Modules prove their accuracy with tests that run test patterns through them and compare the measurements with the
 real format's published figures. `mrvs-measure` is a dev-dependency only; it never ships in a binary.
@@ -751,7 +798,7 @@ emphasis, track model) for one of them.
 
 | Engine | Used by | Signal path |
 |---|---|---|
-| **Colour-under (heterodyne)** | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
+| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg encode with the format's real constraints → damage in the medium's real unit → FFmpeg decode with error concealment |

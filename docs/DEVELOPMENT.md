@@ -104,7 +104,8 @@ output (`deterministic_checksum` in `crates/mrvs-video/tests/analog_out.rs`), th
 `transform_checksum` in `crates/mrvs-video/tests/decode.rs`), the component link (`deterministic_checksum` in
 `crates/mrvs-video/tests/component.rs`), the motion-compensated standards converter (`deterministic_checksum`
 in `crates/mrvs-video/tests/standards.rs`) and the analog standards converter (`deterministic_checksum` and
-`optical_checksum` in `crates/mrvs-video/tests/analog_standards.rs`).
+`optical_checksum` in `crates/mrvs-video/tests/analog_standards.rs`) and the colour-under engine
+(`deterministic_checksum` in `crates/mrvs-tape/tests/colour_under.rs`).
 A change to their output means updating them too: the tests print the new value.
 
 ## Layout

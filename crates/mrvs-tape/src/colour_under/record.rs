@@ -1,0 +1,250 @@
+//! The record path: luma to FM, chroma to the colour-under carrier, summed.
+
+use mrvs_core::standards::ColorSystem;
+use mrvs_dsp::emphasis::{GainCurve, NonLinearEmphasis};
+use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_dsp::fm::{FmMap, FmModulator};
+use mrvs_dsp::math::sin_cos_turns;
+use mrvs_video::raster::Raster;
+
+use super::{ColourUnderFormat, Lines, PhaseScheme, qam, under_turns};
+
+/// Transition widths of the filters, Hz, and their stopband, dB.
+pub(super) const LUMA_TRANSITION_HZ: f64 = 1.5e6;
+pub(super) const FM_TRANSITION_HZ: f64 = 1.4e6;
+pub(super) const CHROMA_TRANSITION_HZ: f64 = 0.4e6;
+pub(super) const ATTEN_DB: f64 = 60.0;
+
+/// How far the AGC and ACC may change the level, either way.
+const MAX_GAIN: f64 = 4.0;
+
+/// The level-dependent emphasis network of a format.
+pub(super) fn emphasis(fs: f64, format: &ColourUnderFormat) -> NonLinearEmphasis {
+    let e = &format.luma.emphasis;
+    NonLinearEmphasis::new(
+        fs,
+        e.tau_s,
+        e.hf_gain_db,
+        GainCurve::new(e.curve.clone()),
+        e.release_s,
+    )
+}
+
+/// The luma FM map in deviation units (0 at the sync tip, 1 at peak white).
+pub(super) fn fm_map(format: &ColourUnderFormat) -> FmMap {
+    FmMap::new((0.0, format.luma.sync_tip_hz), (1.0, format.luma.white_hz))
+}
+
+/// What the chroma path needs on a QAM system.
+pub(super) struct Qam {
+    pub system: ColorSystem,
+    /// The burst's nominal peak (U/V magnitude), V.
+    pub burst_v: f64,
+    /// The middle of the burst, samples at the RF rate.
+    pub burst: std::ops::Range<usize>,
+}
+
+impl Qam {
+    pub fn new(raster: &Raster) -> Option<Qam> {
+        let system = qam(raster.format())?;
+        let spec = system.burst()?;
+        let b = raster.burst_samples();
+        let quarter = (b.end - b.start) / 4;
+        Some(Qam {
+            system,
+            burst_v: spec.amplitude_pp_v / 2.0,
+            burst: (b.start + quarter) as usize..(b.end - quarter) as usize,
+        })
+    }
+
+    /// The burst's mean magnitude over the lines that have one, from U/V at baseband.
+    pub fn burst_level(&self, raster: &Raster, lines: &Lines, u: &[f32], v: &[f32]) -> Option<f64> {
+        let (mut sum, mut count) = (0.0, 0usize);
+        for n in 0..lines.count() {
+            let frame_line = raster.frame_line(lines.field.field_in_frame(), n as u32);
+            if !raster.has_hsync(frame_line) || raster.active(frame_line).is_none() {
+                continue;
+            }
+            let base = n * lines.spl;
+            for i in self.burst.clone() {
+                let (a, b) = (u[base + i], v[base + i]);
+                sum += f64::from(a.hypot(b));
+                count += 1;
+            }
+        }
+        (count > 0).then(|| sum / count as f64)
+    }
+
+    /// The gain that brings a measured burst to nominal, within the loop's range (1 with no
+    /// burst to speak of: a colour killer's job, not the ACC's).
+    pub fn acc_gain(&self, measured: Option<f64>) -> f64 {
+        match measured {
+            Some(m) if m > self.burst_v / MAX_GAIN / 4.0 => {
+                (self.burst_v / m).clamp(1.0 / MAX_GAIN, MAX_GAIN)
+            }
+            _ => 1.0,
+        }
+    }
+}
+
+/// Turns (u, v) by `turns` from +U towards +V.
+#[inline]
+pub(super) fn rotate(u: f32, v: f32, (s, c): (f32, f32)) -> (f32, f32) {
+    (u * c - v * s, u * s + v * c)
+}
+
+/// Mixes the modulated chroma of a whole field down to U and V (V before the PAL switch is
+/// taken out) against the exact subcarrier phase, ×2 so the low-pass leaves U and V.
+pub(super) fn subcarrier_to_uv(
+    system: ColorSystem,
+    lines: &Lines,
+    c: &[f32],
+) -> (Vec<f32>, Vec<f32>) {
+    let mut u = vec![0.0; c.len()];
+    let mut v = vec![0.0; c.len()];
+    for n in 0..lines.count() {
+        let abs = lines.abs(n);
+        let base = n * lines.spl;
+        for i in 0..lines.spl {
+            let turns = system
+                .subcarrier_phase_at(abs, i as u32, lines.spl as u32)
+                .expect("a QAM system");
+            let (s, co) = sin_cos_turns(turns as f32);
+            let x = 2.0 * c[base + i];
+            u[base + i] = x * s;
+            v[base + i] = x * co;
+        }
+    }
+    (u, v)
+}
+
+pub(super) struct Record {
+    raster: Raster,
+    luma_lowpass: Fir,
+    emphasis: NonLinearEmphasis,
+    map: FmMap,
+    fs: f64,
+    clip: (f32, f32),
+    fm_highpass: Fir,
+    /// Sync tip and peak white of the input, V.
+    tip_v: f64,
+    white_v: f64,
+    chroma: Option<(Qam, Fir)>,
+    cycles_per_line: (u64, u64),
+    scheme: PhaseScheme,
+    burst_level: f64,
+}
+
+impl Record {
+    pub fn new(fs: f64, raster: &Raster, format: &ColourUnderFormat) -> Record {
+        let l = &format.luma;
+        let levels = raster.format().levels;
+        let chroma = Qam::new(raster).map(|q| {
+            let lpf = Fir::lowpass(
+                fs,
+                format.chroma.bandwidth_hz,
+                CHROMA_TRANSITION_HZ,
+                ATTEN_DB,
+            );
+            (q, lpf)
+        });
+        Record {
+            raster: raster.clone(),
+            luma_lowpass: Fir::lowpass(fs, l.record_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
+            emphasis: emphasis(fs, format),
+            map: fm_map(format),
+            fs,
+            clip: (l.dark_clip as f32, l.white_clip as f32),
+            fm_highpass: Fir::highpass(fs, l.fm_highpass_hz, FM_TRANSITION_HZ, ATTEN_DB),
+            tip_v: levels.sync_tip_v,
+            white_v: levels.white_v,
+            chroma,
+            cycles_per_line: format.chroma.cycles_per_line,
+            scheme: format.chroma.scheme,
+            burst_level: format.chroma.burst_level,
+        }
+    }
+
+    /// The RF written to the track: Y and C (at the RF rate, whole field) to FM plus colour-under.
+    pub fn process(&self, lines: &Lines, y: &[f32], c: &[f32]) -> Vec<f32> {
+        let (mut rf, under) = rayon::join(|| self.luma(lines, y), || self.chroma(lines, c));
+        if let Some(under) = under {
+            rf.iter_mut().zip(&under).for_each(|(r, u)| *r += u);
+        }
+        rf
+    }
+
+    /// The AGC's gain: the sync's mean depth below blanking against nominal, over the field's
+    /// H-sync lines.
+    fn agc_gain(&self, lines: &Lines, y: &[f32]) -> f64 {
+        let t = self.raster.timing();
+        let fs_mhz = self.raster.fs_mhz();
+        let at = |us: f64| (us * fs_mhz) as usize;
+        let tip = at(1.0)..at(t.sync_us - 0.8);
+        let porch = at(t.sync_us + 0.3)..at(t.sync_us + 0.3 + (t.back_porch_us - 0.6).min(1.0));
+        let (mut depth, mut count) = (0.0, 0usize);
+        for n in 0..lines.count() {
+            let frame_line = self
+                .raster
+                .frame_line(lines.field.field_in_frame(), n as u32);
+            if !self.raster.has_hsync(frame_line) {
+                continue;
+            }
+            let line = &y[n * lines.spl..(n + 1) * lines.spl];
+            let mean = |r: std::ops::Range<usize>| {
+                let len = r.len().max(1);
+                line[r].iter().map(|v| f64::from(*v)).sum::<f64>() / len as f64
+            };
+            depth += mean(porch.clone()) - mean(tip.clone());
+            count += 1;
+        }
+        let nominal = -self.tip_v;
+        if count == 0 || depth / (count as f64) < nominal / MAX_GAIN / 4.0 {
+            return 1.0;
+        }
+        (nominal / (depth / count as f64)).clamp(1.0 / MAX_GAIN, MAX_GAIN)
+    }
+
+    fn luma(&self, lines: &Lines, y: &[f32]) -> Vec<f32> {
+        let mut scratch = FirScratch::default();
+        let gain = self.agc_gain(lines, y);
+        let mut a = vec![0.0; y.len()];
+        self.luma_lowpass.apply(y, &mut a, &mut scratch);
+        let span = self.white_v - self.tip_v;
+        for v in &mut a {
+            *v = ((f64::from(*v) * gain - self.tip_v) / span) as f32;
+        }
+        let mut b = vec![0.0; y.len()];
+        self.emphasis.pre(&a, &mut b);
+        let (lo, hi) = self.clip;
+        b.iter_mut().for_each(|v| *v = v.clamp(lo, hi));
+        FmModulator::new(self.fs, self.map).modulate(&b, &mut a);
+        self.fm_highpass.apply(&a, &mut b, &mut scratch);
+        b
+    }
+
+    fn chroma(&self, lines: &Lines, c: &[f32]) -> Option<Vec<f32>> {
+        let (q, lpf) = self.chroma.as_ref()?;
+        let (u0, v0) = subcarrier_to_uv(q.system, lines, c);
+        let mut scratch = FirScratch::default();
+        let mut u = vec![0.0; c.len()];
+        let mut v = vec![0.0; c.len()];
+        lpf.apply(&u0, &mut u, &mut scratch);
+        lpf.apply(&v0, &mut v, &mut scratch);
+        let gain = q.acc_gain(q.burst_level(&self.raster, lines, &u, &v));
+        let k = (gain * self.burst_level / q.burst_v) as f32;
+        let mut out = u0;
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let psi = sin_cos_turns(self.scheme.turns(lines.head, n as u64) as f32);
+            let base = n * lines.spl;
+            for i in 0..lines.spl {
+                let (a, b) = rotate(u[base + i], v[base + i], psi);
+                let (s, co) =
+                    sin_cos_turns(under_turns(self.cycles_per_line, abs, i, lines.spl) as f32);
+                out[base + i] = k * (a * s + b * co);
+            }
+        }
+        Some(out)
+    }
+}

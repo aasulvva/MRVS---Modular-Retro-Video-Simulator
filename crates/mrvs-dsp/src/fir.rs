@@ -126,6 +126,27 @@ impl Fir {
         )
     }
 
+    /// A linear-phase filter of `len` taps (odd) designed by frequency sampling:
+    /// `magnitude(f_hz)` is the wanted (real, even) response from 0 to fs/2, as applied (with
+    /// the group delay removed). The impulse response is cut to `len` taps with a Kaiser window
+    /// for `atten_db` of sidelobe level, which smooths the response over about
+    /// `fs · (atten_db − 8) / (14.4 · len)` Hz. For losses given as curves (a tape head's gap,
+    /// spacing and azimuth losses) or their inverse.
+    pub fn from_response(
+        fs: f64,
+        len: usize,
+        atten_db: f64,
+        magnitude: impl Fn(f64) -> f64,
+    ) -> Self {
+        assert!(len % 2 == 1, "an odd length, not {len}");
+        let n = (8 * len).next_power_of_two().max(1024);
+        let h = crate::fft::impulse_response(n, |k| (magnitude(k as f64 * fs / n as f64), 0.0));
+        let m = (len - 1) / 2;
+        let w = kaiser(len, kaiser_beta(atten_db));
+        let taps: Vec<f64> = (0..len).map(|i| h[(i + n - m) % n] * w[i]).collect();
+        Self::from_taps_f64(&taps)
+    }
+
     pub fn taps(&self) -> &[f32] {
         &self.taps
     }
@@ -367,6 +388,29 @@ mod tests {
     use super::*;
 
     const FS: f64 = 54.0e6;
+
+    #[test]
+    fn frequency_sampled_design_follows_the_curve() {
+        // A smooth roll-off with a gap-loss-like sinc. (A curve with a cusp, such as
+        // exp(−|f|), is rounded off near the cusp by the window.)
+        let curve = |f: f64| libm::exp(-(f / 8.0e6) * (f / 8.0e6)) * sinc(f / 30.0e6).abs();
+        let fir = Fir::from_response(FS, 255, 70.0, curve);
+        assert_eq!(fir.taps().len(), 255);
+        let taps = fir.taps();
+        for i in 0..127 {
+            assert!((taps[i] - taps[254 - i]).abs() < 1e-7, "symmetric");
+        }
+        for f in [0.0, 0.5e6, 1.0e6, 2.0e6, 3.0e6, 5.0e6, 8.0e6, 12.0e6] {
+            let got = fir.response(f, FS);
+            assert!(got.im.abs() < 1e-6, "linear phase at {f}: {got}");
+            assert!(
+                (got.re - curve(f)).abs() < 2e-3,
+                "{f}: {} against {}",
+                got.re,
+                curve(f)
+            );
+        }
+    }
 
     #[test]
     fn direct_and_fft_paths_agree() {

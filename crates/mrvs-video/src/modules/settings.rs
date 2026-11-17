@@ -1,7 +1,7 @@
 //! Parameter sets shared between modules: the composite/S-Video encoder's settings (used by
 //! `signal.composite`, `signal.svideo` and `convert.a2a`), the decoder's and the RF receiver's
 //! (`convert.a2a` and `convert.adc`), the RF systems (with `signal.rf`), and the helpers that
-//! build parameter specs.
+//! build parameter specs (public, so the other crates' modules build theirs the same way).
 
 use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
 use mrvs_core::signal::SignalForm;
@@ -13,7 +13,7 @@ use crate::decode::{
 };
 use crate::rf::{Detector, ReceiverSpec, RfSystem};
 
-pub(crate) fn spec(
+pub fn spec(
     id: &'static str,
     name: &'static str,
     description: &'static str,
@@ -32,7 +32,7 @@ pub(crate) fn spec(
     }
 }
 
-pub(crate) fn float(
+pub fn float(
     id: &'static str,
     name: &'static str,
     description: &'static str,
@@ -50,7 +50,7 @@ pub(crate) fn float(
     )
 }
 
-pub(crate) fn choice(
+pub fn choice(
     id: &'static str,
     name: &'static str,
     description: &'static str,
@@ -68,7 +68,7 @@ pub(crate) fn choice(
     )
 }
 
-pub(crate) fn boolean(
+pub fn boolean(
     id: &'static str,
     name: &'static str,
     description: &'static str,
@@ -85,7 +85,7 @@ pub(crate) fn boolean(
     )
 }
 
-pub(crate) fn integer(
+pub fn integer(
     id: &'static str,
     name: &'static str,
     description: &'static str,
@@ -103,7 +103,7 @@ pub(crate) fn integer(
     )
 }
 
-pub(crate) fn advanced(p: ParamSpec) -> ParamSpec {
+pub fn advanced(p: ParamSpec) -> ParamSpec {
     ParamSpec {
         advanced: true,
         ..p
