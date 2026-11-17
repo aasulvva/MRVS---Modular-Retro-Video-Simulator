@@ -3,16 +3,17 @@
 //!
 //! A field is recorded onto its own track and played back, as a deck does it:
 //!
-//! 1. **Record** ([`record`]): luma is low-passed, its sync tip brought to nominal (AGC),
+//! 1. **Record** (`record`): luma is low-passed, its sync tip brought to nominal (AGC),
 //!    pre-emphasised (level-dependent), clipped and frequency-modulated, then high-passed out of
 //!    the colour-under band. Chroma is band-limited to U/V at baseband against the exact
 //!    subcarrier phase, its burst brought to nominal (ACC), turned by the head's per-line phase
 //!    scheme (counted along the track) and put on the colour-under carrier, whose phase is exact too (cycles per line as a
 //!    fraction, from the absolute line). The two are summed.
-//! 2. **Tape and heads** ([`channel`]): the gap and spacing losses, the neighbouring track's
-//!    crosstalk (the previous field, recorded by the other head, through the azimuth loss as
-//!    well) and white RF noise.
-//! 3. **Playback** ([`playback`]): an equaliser undoes the nominal head losses (up to its
+//! 2. **Tape and heads** (`channel`, `impair`): the gap and spacing losses, the neighbouring
+//!    track's crosstalk (the previous field, recorded by the other head, through the azimuth loss
+//!    as well) and white RF noise; and the tape's and the deck's condition ([`Condition`]):
+//!    dropouts, time-base errors and the head switch, tracking, head wear and clogs.
+//! 3. **Playback** (`playback`): an equaliser undoes the nominal head losses (up to its
 //!    largest boost); luma is high-passed, FM-demodulated, low-passed and de-emphasised. Chroma
 //!    is heterodyned back to baseband, the playing head's rotation undone, averaged with the
 //!    line one or two before (the comb: the neighbour's crosstalk turns 180° over that
@@ -20,34 +21,43 @@
 //!    crystal-stable subcarrier: its phase is the exact one at each sample's *actual* time, the
 //!    line's timing offset included, as the deck's AFC and APC make it.
 //!
+//! The record path's APC follows the input's burst in absolute time, so another deck's output
+//! records cleanly; the built-in TBC ([`DeckSettings::tbc`]) corrects the timing and keeps the
+//! chroma on the subcarrier.
+//!
 //! The RF runs at 4 × 13.5 MHz (or the input's rate, if higher), line-locked. Input and output
 //! are S-Video at the input's rate; the module ([`crate::modules::vhs`]) splits composite and
 //! sums the output.
 
 mod channel;
 pub mod format;
+mod impair;
 mod playback;
 mod record;
 
 pub use format::{
     ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed, head_of,
 };
+pub use impair::Condition;
 
 use mrvs_core::error::CoreError;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{ColorSystem, LineStandard, SampleRate};
+use mrvs_dsp::pll::TrackingLoop;
 use mrvs_dsp::resample::Interpolator;
 use mrvs_video::raster::Raster;
+use mrvs_video::tbc::TbcMode;
 
 use channel::Channel;
+use impair::Impairments;
 use playback::Playback;
 use record::Record;
 
 /// The RF's sample rate multiplier (× 13.5 MHz) unless the input's is higher.
 const RF_MULTIPLIER: u32 = 4;
 
-/// The deck's settings that aren't part of the format.
+/// What isn't part of the format: the deck's playback settings and the tape's condition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeckSettings {
     /// The playback comb, where the format has one.
@@ -56,7 +66,16 @@ pub struct DeckSettings {
     pub noise: f64,
     /// Scales the neighbouring track's crosstalk (0: none).
     pub crosstalk: f64,
+    /// Dropouts, time-base error, tracking, head wear and clogging (default: none).
+    pub condition: Condition,
+    /// The deck's built-in TBC. It works on Y and on the chroma at baseband, as in-deck TBCs
+    /// did, so the corrected timing keeps the chroma on a stable subcarrier: a line TBC leaves
+    /// the slow wander (the timing a loop of [`LINE_TBC_LINES`] follows), a full one nothing.
+    pub tbc: TbcMode,
 }
+
+/// The line TBC's reference loop, lines (as `mrvs_video::tbc`'s).
+pub const LINE_TBC_LINES: f64 = 100.0;
 
 impl Default for DeckSettings {
     fn default() -> Self {
@@ -64,6 +83,8 @@ impl Default for DeckSettings {
             comb: true,
             noise: 1.0,
             crosstalk: 1.0,
+            condition: Condition::default(),
+            tbc: TbcMode::None,
         }
     }
 }
@@ -94,6 +115,12 @@ pub(crate) fn under_turns((p, q): (u64, u64), abs: u64, i: usize, spl: usize) ->
     (num % den) as f64 / den as f64
 }
 
+/// What a generation's seeder streams are or'ed with (generation 0: nothing, so its streams are
+/// the plain tags).
+fn generation_tag(generation: u32) -> u32 {
+    generation << 16
+}
+
 /// The QAM colour system the chroma path works in, or `None` for B/W.
 fn qam(format: &AnalogFormat) -> Option<ColorSystem> {
     format.color_system.filter(|s| s.subcarrier().is_some())
@@ -107,20 +134,28 @@ pub struct ColourUnder {
     spl_rf: usize,
     record: Record,
     channel: Channel,
+    impairments: Impairments,
     playback: Playback,
     interp: Interpolator,
+    /// The input's sample rate, Hz.
+    fs_in: f64,
+    tbc: TbcMode,
+    /// The line TBC's reference.
+    reference: TrackingLoop,
     /// The previous field's recorded RF: the neighbouring track.
     previous: Option<Vec<f32>>,
 }
 
 impl ColourUnder {
-    /// A deck for S-Video `input` on `format` at `speed`. Refuses anything but S-Video with
+    /// A deck for S-Video `input` on `format` at `speed`, the `generation`th copy (0: the
+    /// first recording; each has its own random streams). Refuses anything but S-Video with
     /// embedded sync on the format's line rate, and colour systems other than QAM and B/W.
     pub fn new(
         input: AnalogFormat,
         format: &ColourUnderFormat,
         speed: &Speed,
         settings: &DeckSettings,
+        generation: u32,
     ) -> Result<ColourUnder, CoreError> {
         input.validate()?;
         if input.form != SignalForm::SVideo || input.sync != SyncType::Embedded {
@@ -162,14 +197,28 @@ impl ColourUnder {
         let spl_in = input.samples_per_line()? as usize;
         let spl_rf = rf_format.samples_per_line()? as usize;
         let fs = rf_format.sample_rate.hz().to_f64();
+        let (p, q) = format.chroma.cycles_per_line;
+        let tag = generation_tag(generation);
         Ok(ColourUnder {
             input,
             spl_in,
             spl_rf,
             record: Record::new(fs, &raster, format),
-            channel: Channel::new(fs, format, speed, settings),
+            channel: Channel::new(fs, format, speed, settings, tag),
+            impairments: Impairments::new(
+                &settings.condition,
+                fs,
+                spl_rf,
+                format.lines,
+                p as f64 / q as f64,
+                format.head_switch_lines,
+                tag,
+            ),
             playback: Playback::new(fs, &raster, format, settings),
             interp: Interpolator::new(),
+            fs_in: input.sample_rate.hz().to_f64(),
+            tbc: settings.tbc,
+            reference: TrackingLoop::with_time_constant(LINE_TBC_LINES),
             previous: None,
         })
     }
@@ -179,7 +228,8 @@ impl ColourUnder {
     }
 
     /// Records `field` (S-Video) and plays it back. The output keeps the input's timing offsets
-    /// and dropout map.
+    /// and dropout map, plus the deck's own: its timing error (less what its TBC corrects), and
+    /// the dropouts its detector flags.
     pub fn process(
         &mut self,
         field: &AnalogField,
@@ -192,22 +242,50 @@ impl ColourUnder {
         };
         let (y, c) = rayon::join(|| self.up(field.channel(0)), || self.up(field.channel(1)));
         let rf = self.record.process(&lines, &y, &c);
+        let imp = self.impairments.field(&lines, seeder);
         let played = self
             .channel
-            .play(&lines, &rf, self.previous.as_deref(), seeder);
+            .play(&lines, &rf, self.previous.as_deref(), &imp, seeder);
         self.previous = Some(rf);
-        let ratio = self.spl_rf as f64 / self.spl_in as f64;
-        let offsets: Vec<f64> = field
+        let mut offsets: Vec<f64> = field
             .timing_offsets()
             .iter()
-            .map(|o| f64::from(*o) * ratio)
+            .zip(&imp.timing_s)
+            .map(|(o, tau)| f64::from(*o) + tau * self.fs_in)
             .collect();
-        let (y, c) = self.playback.process(&lines, &played, &offsets);
+        match self.tbc {
+            TbcMode::None => {}
+            TbcMode::Line => offsets
+                .iter_mut()
+                .for_each(|o| *o = self.reference.update(*o)),
+            TbcMode::Full => offsets.fill(0.0),
+        }
+        let ratio = self.spl_rf as f64 / self.spl_in as f64;
+        let rf_offsets: Vec<f64> = offsets.iter().map(|o| o * ratio).collect();
+        let (y, c) = self
+            .playback
+            .process(&lines, &played, &rf_offsets, &imp.hue_turns);
         let mut out = AnalogField::new(self.input, field.field_index())?;
         let (y, c) = rayon::join(|| self.down(&y), || self.down(&c));
         out.channel_mut(0).copy_from_slice(&y);
         out.channel_mut(1).copy_from_slice(&c);
         out.copy_playback_from(field);
+        for (o, v) in out.timing_offsets_mut().iter_mut().zip(&offsets) {
+            *o = *v as f32;
+        }
+        // The detector's flags, at the input's rate, line by line.
+        let (spl_rf, spl_in) = (self.spl_rf, self.spl_in);
+        for span in &imp.dropouts {
+            let mut at = span.start;
+            while at < span.end {
+                let line = at / spl_rf;
+                let end = span.end.min((line + 1) * spl_rf);
+                let to_in = |s: usize| ((s - line * spl_rf) * spl_in / spl_rf) as u32;
+                let (a, b) = (to_in(at), to_in(end - 1) + 1);
+                out.add_dropout(line as u32, a..b.min(spl_in as u32))?;
+                at = end;
+            }
+        }
         Ok(out)
     }
 

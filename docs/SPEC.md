@@ -258,11 +258,19 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
 **VHS** (`format.vhs`, `[ANALOG]` → `[ANALOG]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
-It takes composite (split by a notch, as consumer decks did) or S-Video, NTSC, PAL or B/W, and plays back composite.
-Settings: speed (SP, LP, EP; EP on PAL is hypothetical), output (composite, or S-Video as a hypothetical), and, advanced,
-the playback comb, the RF noise and the neighbouring track's crosstalk (scales, 1 = the speed's own). Other colour systems
-and S-Video out need *hypothetical*; component, RF, HD and SECAM are refused (MESECAM, VHS HQ, PAL-M and presets come with
-#20; dropouts, head switching, time-base and tracking errors, wear, the deck tier and generations with #19's second part).
+It takes composite (split by the deck's Y/C separator) or S-Video, NTSC, PAL or B/W, and plays back composite.
+- *Tape:* speed (SP, LP, EP; EP on PAL is hypothetical), dropouts (per second, median length, edge damage), and,
+  advanced, the RF noise and the neighbouring track's crosstalk (scales, 1 = the speed's own).
+- *Transport:* tracking error and its slant down the picture (noise, then a noise band), jitter, wow and flutter,
+  head-switch skew (and, advanced, its transient) and tape tension.
+- *Heads:* wear and clogging.
+- *Deck:* consumer, prosumer or pro, which set the Y/C split, DOC, built-in TBC and noise reduction (each overridable,
+  advanced); the picture control (edit, soft, normal, sharp); output (composite, or S-Video as a hypothetical); and,
+  advanced, the playback comb.
+- *Dubbing:* 1 to 10 generations, over composite (or S-Video, hypothetical), through an optional TBC.
+
+Other colour systems need *hypothetical*; component, RF, HD and SECAM are refused (MESECAM, VHS HQ, PAL-M and presets
+come with #20).
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.

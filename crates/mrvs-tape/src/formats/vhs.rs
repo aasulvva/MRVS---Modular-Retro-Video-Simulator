@@ -74,7 +74,9 @@ pub fn vhs(lines: u32) -> Option<ColourUnderFormat> {
         burst_level: 0.1,
         comb_lines,
     };
-    let (luma, chroma, rev_per_s, speeds) = match lines {
+    // The head switch is 6.5 H before the vertical sync (IEC 60774): on 525 lines the vertical
+    // sync starts 3 lines into the next field, on 625 at once.
+    let (luma, chroma, rev_per_s, speeds, head_switch_lines) = match lines {
         525 => (
             luma(3.4e6, 4.4e6, 1.1e6),
             chroma((40, 1), PhaseScheme::Shift90 { advancing_head: 0 }, 1),
@@ -84,6 +86,7 @@ pub fn vhs(lines: u32) -> Option<ColourUnderFormat> {
                 speed(("lp", "LP"), 16.67, 29.0, 58.0, 4.0, true),
                 speed(("ep", "EP / SLP"), 11.12, 19.0, 58.0, 5.0, true),
             ],
+            3.5,
         ),
         625 => (
             luma(3.8e6, 4.8e6, 1.45e6),
@@ -95,6 +98,7 @@ pub fn vhs(lines: u32) -> Option<ColourUnderFormat> {
                 // No PAL deck had it; a third of SP, as on NTSC.
                 speed(("ep", "EP (hypothetical)"), 7.80, 16.5, 49.0, 5.0, false),
             ],
+            6.5,
         ),
         _ => return None,
     };
@@ -105,6 +109,7 @@ pub fn vhs(lines: u32) -> Option<ColourUnderFormat> {
         chroma,
         head: HEAD,
         writing_speed_m_s: core::f64::consts::PI * DRUM_M * rev_per_s,
+        head_switch_lines,
         speeds,
         svideo_out: false,
     })

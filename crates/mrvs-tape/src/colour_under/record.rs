@@ -18,6 +18,9 @@ pub(super) const ATTEN_DB: f64 = 60.0;
 /// How far the AGC and ACC may change the level, either way.
 const MAX_GAIN: f64 = 4.0;
 
+/// The record APC's time constant, lines.
+const RECORD_APC_LINES: f64 = 20.0;
+
 /// The level-dependent emphasis network of a format.
 pub(super) fn emphasis(fs: f64, format: &ColourUnderFormat) -> NonLinearEmphasis {
     let e = &format.luma.emphasis;
@@ -73,6 +76,59 @@ impl Qam {
             }
         }
         (count > 0).then(|| sum / count as f64)
+    }
+
+    /// What the record path turns each line's chroma back by, in turns: the line's own
+    /// subcarrier phase shift fsc·τ (its timing offset τ), plus where the record APC has its
+    /// reference.
+    ///
+    /// The APC follows the input's burst *in absolute time* (the burst's deviation on the line
+    /// less fsc·τ) with a one-pole loop of [`RECORD_APC_LINES`]. A colour-under deck's output
+    /// (crystal chroma, its sync carrying the time-base error) is steady in absolute time, so
+    /// it is recorded exactly; a direct-colour source with time-base errors keeps, in its
+    /// recorded chroma, what the APC doesn't follow. The PAL swing averages out over each pair
+    /// of lines (raw bursts at 180° ± 45°). Lines without a burst hold the reference.
+    pub fn record_turns(&self, raster: &Raster, lines: &Lines, u: &[f32], v: &[f32]) -> Vec<f64> {
+        let spl_in = f64::from(lines.field.samples_per_line());
+        let cycles = self.system.cycles_per_line().expect("a QAM system");
+        let shift = |n: usize| cycles * f64::from(lines.field.timing_offsets()[n]) / spl_in;
+        let mut previous: Option<(f64, f64)> = None;
+        let mut apc: Option<(f64, f64)> = None;
+        (0..lines.count())
+            .map(|n| {
+                let frame_line = raster.frame_line(lines.field.field_in_frame(), n as u32);
+                if raster.has_hsync(frame_line) {
+                    let base = n * lines.spl;
+                    let (mut a, mut b) = (0.0, 0.0);
+                    for i in self.burst.clone() {
+                        a += f64::from(u[base + i]);
+                        b += f64::from(v[base + i]);
+                    }
+                    let m = a.hypot(b);
+                    let k = self.burst.len().max(1) as f64;
+                    if m / k > self.burst_v / 8.0 {
+                        // The burst in absolute time: turned back by fsc·τ.
+                        let (s, c) = libm::sincos(-core::f64::consts::TAU * shift(n));
+                        let z = ((a * c - b * s) / m, (a * s + b * c) / m);
+                        let pair = previous.map_or(z, |p| ((z.0 + p.0) / 2.0, (z.1 + p.1) / 2.0));
+                        previous = Some(z);
+                        apc = Some(match apc {
+                            Some(s) => (
+                                s.0 + (pair.0 - s.0) / RECORD_APC_LINES,
+                                s.1 + (pair.1 - s.1) / RECORD_APC_LINES,
+                            ),
+                            None => pair,
+                        });
+                    } else {
+                        previous = None;
+                    }
+                }
+                // The burst's nominal angle is 180° (on average, on PAL).
+                let reference =
+                    apc.map_or(0.0, |(x, y)| libm::atan2(-y, -x) / core::f64::consts::TAU);
+                shift(n) + reference
+            })
+            .collect()
     }
 
     /// The gain that brings a measured burst to nominal, within the loop's range (1 with no
@@ -233,10 +289,13 @@ impl Record {
         lpf.apply(&v0, &mut v, &mut scratch);
         let gain = q.acc_gain(q.burst_level(&self.raster, lines, &u, &v));
         let k = (gain * self.burst_level / q.burst_v) as f32;
+        let deviation = q.record_turns(&self.raster, lines, &u, &v);
         let mut out = u0;
-        for n in 0..lines.count() {
+        for (n, taken_out) in deviation.iter().enumerate() {
             let abs = lines.abs(n);
-            let psi = sin_cos_turns(self.scheme.turns(lines.head, n as u64) as f32);
+            // The head's phase scheme, less what the record APC takes out.
+            let turns = self.scheme.turns(lines.head, n as u64) - taken_out;
+            let psi = sin_cos_turns(turns.rem_euclid(1.0) as f32);
             let base = n * lines.spl;
             for i in 0..lines.spl {
                 let (a, b) = rotate(u[base + i], v[base + i], psi);

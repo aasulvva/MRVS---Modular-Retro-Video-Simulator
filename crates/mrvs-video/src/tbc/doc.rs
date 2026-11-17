@@ -31,8 +31,10 @@ enum Chroma {
     Band(Fir),
 }
 
+/// A dropout compensator for one signal format (see the module docs). Tape decks use it in
+/// their playback too.
 #[derive(Debug, Clone)]
-pub(super) struct Doc {
+pub struct Doc {
     /// How many lines back the substitute comes from.
     distance: u32,
     chroma: Chroma,

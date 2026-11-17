@@ -150,6 +150,9 @@ pub struct ColourUnderFormat {
     pub head: HeadModel,
     /// The head-to-tape writing speed, m/s.
     pub writing_speed_m_s: f64,
+    /// The head switch, in lines before the end of each field (where the next field's vertical
+    /// sync is near).
+    pub head_switch_lines: f64,
     pub speeds: Vec<Speed>,
     /// Whether the decks had an S-Video output.
     pub svideo_out: bool,

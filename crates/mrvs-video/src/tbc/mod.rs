@@ -20,7 +20,7 @@
 //! quantisation. Fields go in in order (the reference loop and the frame store are state); one
 //! field in gives one field out.
 
-mod doc;
+pub mod doc;
 mod output;
 
 use mrvs_core::CoreError;

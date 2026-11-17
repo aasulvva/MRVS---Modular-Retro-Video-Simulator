@@ -1,5 +1,6 @@
 //! `format.vhs`: a VHS deck recording its input and playing it back (SPEC §2.4), around the
-//! colour-under engine. Composite in is split into Y/C first; the output is composite.
+//! colour-under engine and the shared deck ([`crate::deck`]): the tape's condition, the deck's
+//! tier and generations of dubbing.
 
 use std::sync::Arc;
 
@@ -7,13 +8,15 @@ use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
     Params, PortSpec, Ports, Preset, Unit,
 };
-use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
-use mrvs_video::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
+use mrvs_video::decode::Separation;
 use mrvs_video::modules::opt;
-use mrvs_video::modules::settings::{advanced, boolean, choice, float};
+use mrvs_video::modules::settings::{advanced, boolean, choice, float, integer};
+use mrvs_video::tbc::TbcMode;
 
-use crate::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
+use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings};
+use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
 use crate::formats::vhs::vhs;
 
 pub const TYPE_ID: &str = "format.vhs";
@@ -32,10 +35,84 @@ const OUTPUTS: &[EnumOption] = &[
     ),
 ];
 
+const TIERS: &[EnumOption] = &[
+    opt("consumer", "Consumer (notch Y/C, DOC, no TBC)"),
+    opt("prosumer", "Prosumer (1H comb, DOC, line TBC, light NR)"),
+    opt("pro", "Professional (2H comb, DOC, full TBC, light NR)"),
+];
+
+const PICTURES: &[EnumOption] = &[
+    opt("auto", "The deck's (normal)"),
+    opt("edit", "Edit (flat, for dubbing)"),
+    opt("soft", "Soft"),
+    opt("normal", "Normal"),
+    opt("sharp", "Sharp"),
+];
+
+const SEPARATIONS: &[EnumOption] = &[
+    opt("auto", "The deck's"),
+    opt("notch", "Notch"),
+    opt("comb_2line", "1H comb"),
+    opt("comb_3line", "2H comb"),
+];
+
+const SWITCHES: &[EnumOption] = &[
+    opt("auto", "The deck's"),
+    opt("on", "On"),
+    opt("off", "Off"),
+];
+
+const NRS: &[EnumOption] = &[
+    opt("auto", "The deck's"),
+    opt("off", "Off"),
+    opt("low", "Low"),
+    opt("high", "High"),
+];
+
+const TBCS: &[EnumOption] = &[
+    opt("auto", "The deck's"),
+    opt("none", "None"),
+    opt("line", "Line"),
+    opt("full", "Full"),
+];
+
+const LINK_TBCS: &[EnumOption] = &[
+    opt("none", "None"),
+    opt("line", "Line"),
+    opt("full", "Full"),
+];
+
+const LINKS: &[EnumOption] = &[
+    opt("composite", "Composite"),
+    opt("svideo", "S-Video (hypothetical on VHS)"),
+];
+
+/// The module's defaults for the tape's condition: a used tape on a decent deck.
+fn typical() -> Condition {
+    Condition {
+        dropouts_per_s: 2.0,
+        dropout_us: 15.0,
+        edge_damage: 0.0,
+        jitter_ns: 25.0,
+        wow_us: 1.0,
+        switch_skew_us: 1.0,
+        switch_transient_us: 0.3,
+        tension_us: 0.0,
+        tracking: 0.0,
+        tracking_slant: 0.0,
+        head_wear: 0.0,
+        clog: 0.0,
+    }
+}
+
 fn params() -> Vec<ParamSpec> {
     const TAPE: &str = "Tape";
+    const TRANSPORT: &str = "Transport";
+    const HEADS: &str = "Heads";
     const DECK: &str = "Deck";
+    const DUB: &str = "Dubbing";
     let d = DeckSettings::default();
+    let t = typical();
     vec![
         choice(
             "speed",
@@ -46,30 +123,32 @@ fn params() -> Vec<ParamSpec> {
             SPEEDS,
             "sp",
         ),
-        choice(
-            "output",
-            "Output",
-            "The deck's video output.",
-            DECK,
-            OUTPUTS,
-            "composite",
+        float(
+            "dropouts",
+            "Dropouts",
+            "Dropouts per second: specks of oxide missing from the tape, white and black streaks \
+             where the RF is lost.",
+            TAPE,
+            (0.0, 500.0, Unit::None),
+            t.dropouts_per_s,
         ),
-        boolean(
-            "hypothetical",
-            "Hypothetical",
-            "Allows what real VHS never did: EP on PAL, an S-Video output, and colour systems \
-             VHS didn't record (PAL-60, NTSC-4.43 and the like).",
-            DECK,
-            false,
+        float(
+            "dropout_length",
+            "Dropout length",
+            "The median dropout's length (they vary about tenfold either way).",
+            TAPE,
+            (0.5, 500.0, Unit::Microseconds),
+            t.dropout_us,
         ),
-        advanced(boolean(
-            "comb",
-            "Playback comb",
-            "The chroma comb that cancels the neighbouring track's colour crosstalk (and halves \
-             the vertical chroma resolution).",
-            DECK,
-            d.comb,
-        )),
+        float(
+            "edge_damage",
+            "Edge damage",
+            "Extra dropouts at the tape's edges (the top and bottom of the picture), as a \
+             multiple of the dropout rate.",
+            TAPE,
+            (0.0, 20.0, Unit::Multiplier),
+            t.edge_damage,
+        ),
         advanced(float(
             "noise",
             "Tape noise",
@@ -86,6 +165,179 @@ fn params() -> Vec<ParamSpec> {
             (0.0, 4.0, Unit::None),
             d.crosstalk,
         )),
+        float(
+            "tracking",
+            "Tracking error",
+            "How far the heads run off their tracks, in track widths: noise grows, and near 1 a \
+             band of noise crosses the picture.",
+            TRANSPORT,
+            (-1.0, 1.0, Unit::None),
+            t.tracking,
+        ),
+        float(
+            "tracking_slant",
+            "Tracking slant",
+            "How much the tracking error changes from the middle to the top and bottom of the \
+             picture (a tape recorded on another deck): one end gets the noise band first.",
+            TRANSPORT,
+            (0.0, 1.0, Unit::None),
+            t.tracking_slant,
+        ),
+        float(
+            "jitter",
+            "Jitter",
+            "Line-to-line timing jitter of the drum, r.m.s.: wavy verticals without a TBC.",
+            TRANSPORT,
+            (0.0, 1000.0, Unit::Nanoseconds),
+            t.jitter_ns,
+        ),
+        float(
+            "wow",
+            "Wow and flutter",
+            "The tape speed's wander as a timing error, peak: slow sideways drift.",
+            TRANSPORT,
+            (0.0, 50.0, Unit::Microseconds),
+            t.wow_us,
+        ),
+        float(
+            "switch_skew",
+            "Head-switch skew",
+            "The timing jump at the head switch, at the bottom of the picture.",
+            TRANSPORT,
+            (-20.0, 20.0, Unit::Microseconds),
+            t.switch_skew_us,
+        ),
+        advanced(float(
+            "switch_transient",
+            "Head-switch transient",
+            "How long the RF is lost while the heads change.",
+            TRANSPORT,
+            (0.0, 5.0, Unit::Microseconds),
+            t.switch_transient_us,
+        )),
+        float(
+            "tension",
+            "Tape tension error",
+            "The timing error that builds along each field from a tension mismatch (skew): \
+             the top of the picture bends on a TV.",
+            TRANSPORT,
+            (-20.0, 20.0, Unit::Microseconds),
+            t.tension_us,
+        ),
+        float(
+            "head_wear",
+            "Head wear",
+            "0 new, 1 worn out: the heads lose the high frequencies the equaliser expects \
+             (softer, noisier).",
+            HEADS,
+            (0.0, 1.0, Unit::None),
+            t.head_wear,
+        ),
+        float(
+            "clog",
+            "Head clog",
+            "The share of the time one head is clogged: every other field turns to snow.",
+            HEADS,
+            (0.0, 1.0, Unit::None),
+            t.clog,
+        ),
+        choice(
+            "tier",
+            "Deck",
+            "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction.",
+            DECK,
+            TIERS,
+            "consumer",
+        ),
+        choice(
+            "picture",
+            "Picture control",
+            "The playback's sharpness.",
+            DECK,
+            PICTURES,
+            "auto",
+        ),
+        choice(
+            "output",
+            "Output",
+            "The deck's video output.",
+            DECK,
+            OUTPUTS,
+            "composite",
+        ),
+        boolean(
+            "hypothetical",
+            "Hypothetical",
+            "Allows what real VHS never did: EP on PAL, an S-Video output or link, and colour \
+             systems VHS didn't record (PAL-60, NTSC-4.43 and the like).",
+            DECK,
+            false,
+        ),
+        advanced(choice(
+            "separation",
+            "Y/C split",
+            "How a composite input is split before recording.",
+            DECK,
+            SEPARATIONS,
+            "auto",
+        )),
+        advanced(choice(
+            "doc",
+            "Dropout compensator",
+            "Fills flagged dropouts from an earlier line.",
+            DECK,
+            SWITCHES,
+            "auto",
+        )),
+        advanced(choice(
+            "tbc",
+            "Built-in TBC",
+            "The deck's own time-base corrector.",
+            DECK,
+            TBCS,
+            "auto",
+        )),
+        advanced(choice(
+            "nr",
+            "Noise reduction",
+            "Field-recursive luma noise reduction (smears what moves slowly).",
+            DECK,
+            NRS,
+            "auto",
+        )),
+        advanced(boolean(
+            "comb",
+            "Playback comb",
+            "The chroma comb that cancels the neighbouring track's colour crosstalk (and halves \
+             the vertical chroma resolution).",
+            DECK,
+            d.comb,
+        )),
+        integer(
+            "generations",
+            "Generations",
+            "1: the recording itself; 2: a copy of it; and so on (each copy recorded from the \
+             last one's playback on the same kind of deck).",
+            DUB,
+            (1, 10, Unit::None),
+            1,
+        ),
+        choice(
+            "dub_link",
+            "Dubbing link",
+            "How each copy is fed.",
+            DUB,
+            LINKS,
+            "composite",
+        ),
+        choice(
+            "dub_tbc",
+            "Dubbing TBC",
+            "A TBC between the decks.",
+            DUB,
+            LINK_TBCS,
+            "none",
+        ),
     ]
 }
 
@@ -97,8 +349,10 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "A VHS deck (IEC 60774) recording its input and playing it back: luma \
                       FM-modulated with level-dependent emphasis, chroma heterodyned down to \
                       the colour-under carrier with the 90°-per-line phase shift, the tape's \
-                      head losses, track crosstalk and noise, and playback through the \
-                      crosstalk-cancelling comb. SP, LP and EP on NTSC (525) and PAL (625).",
+                      head losses, track crosstalk, noise and dropouts, the transport's timing \
+                      errors, tracking, head wear and clogging, and playback through the \
+                      crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
+                      SP, LP and EP on NTSC (525) and PAL (625), up to 10 generations.",
         params: params(),
         presets: Vec::<Preset>::new(),
         factory,
@@ -111,18 +365,87 @@ pub struct VhsSpec {
     pub speed: String,
     pub svideo_out: bool,
     pub hypothetical: bool,
-    pub deck: DeckSettings,
+    pub settings: DeckSettings,
+    pub deck: DeckSpec,
+    pub dub: DubSpec,
+}
+
+fn tbc_mode(id: &str) -> TbcMode {
+    match id {
+        "line" => TbcMode::Line,
+        "full" => TbcMode::Full,
+        _ => TbcMode::None,
+    }
 }
 
 pub fn vhs_spec(params: &Params) -> VhsSpec {
+    let tier = match params.enum_id("tier") {
+        "prosumer" => Tier::Prosumer,
+        "pro" => Tier::Pro,
+        _ => Tier::Consumer,
+    };
+    let mut deck = tier.deck();
+    match params.enum_id("picture") {
+        "edit" => deck.picture = Picture::Edit,
+        "soft" => deck.picture = Picture::Soft,
+        "normal" => deck.picture = Picture::Normal,
+        "sharp" => deck.picture = Picture::Sharp,
+        _ => {}
+    }
+    match params.enum_id("separation") {
+        "notch" => deck.separation = Separation::Notch,
+        "comb_2line" => deck.separation = Separation::Comb2Line,
+        "comb_3line" => deck.separation = Separation::Comb3Line,
+        _ => {}
+    }
+    match params.enum_id("doc") {
+        "on" => deck.doc = true,
+        "off" => deck.doc = false,
+        _ => {}
+    }
+    match params.enum_id("tbc") {
+        "auto" => {}
+        other => deck.tbc = tbc_mode(other),
+    }
+    match params.enum_id("nr") {
+        "off" => deck.luma_nr = 0.0,
+        "low" => deck.luma_nr = NR_LOW,
+        "high" => deck.luma_nr = NR_HIGH,
+        _ => {}
+    }
     VhsSpec {
         speed: params.enum_id("speed").to_owned(),
         svideo_out: params.enum_id("output") == "svideo",
         hypothetical: params.bool("hypothetical"),
-        deck: DeckSettings {
+        settings: DeckSettings {
             comb: params.bool("comb"),
             noise: params.f64("noise"),
             crosstalk: params.f64("crosstalk"),
+            condition: Condition {
+                dropouts_per_s: params.f64("dropouts"),
+                dropout_us: params.f64("dropout_length"),
+                edge_damage: params.f64("edge_damage"),
+                jitter_ns: params.f64("jitter"),
+                wow_us: params.f64("wow"),
+                switch_skew_us: params.f64("switch_skew"),
+                switch_transient_us: params.f64("switch_transient"),
+                tension_us: params.f64("tension"),
+                tracking: params.f64("tracking"),
+                tracking_slant: params.f64("tracking_slant"),
+                head_wear: params.f64("head_wear"),
+                clog: params.f64("clog"),
+            },
+            tbc: deck.tbc,
+        },
+        deck,
+        dub: DubSpec {
+            generations: params.i64("generations").clamp(1, 10) as u32,
+            link: if params.enum_id("dub_link") == "svideo" {
+                SignalForm::SVideo
+            } else {
+                SignalForm::Composite
+            },
+            tbc: tbc_mode(params.enum_id("dub_tbc")),
         },
     }
 }
@@ -130,7 +453,7 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(VhsModule {
         spec: vhs_spec(params),
-        state: None,
+        machine: None,
     }))
 }
 
@@ -148,96 +471,61 @@ fn real_system(system: Option<ColorSystem>) -> bool {
     )
 }
 
-struct State {
-    splitter: Option<YcSplitter>,
-    deck: ColourUnder,
-    output: AnalogFormat,
-}
-
-impl State {
-    fn new(input: AnalogFormat, spec: &VhsSpec) -> Result<State, ModuleError> {
-        let refuse = |why: String| Err(ModuleError::InvalidInput(why));
-        let splitter = match input.form {
-            SignalForm::Composite => Some(YcSplitter::new(
-                input,
-                Separation::Notch,
-                DEFAULT_TRANSFORM_THRESHOLD,
-            )?),
-            SignalForm::SVideo => None,
-            other => {
-                return refuse(format!(
-                    "VHS records composite or S-Video, not {other:?} (encode it first)"
-                ));
-            }
-        };
-        if input.color_system == Some(ColorSystem::Secam) {
-            return refuse("MESECAM (SECAM on VHS) isn't modelled yet".into());
-        }
-        if !real_system(input.color_system) && !spec.hypothetical {
-            return refuse(format!(
-                "VHS recorded NTSC, PAL and B/W here, not {:?} (set hypothetical to allow it)",
-                input.color_system
-            ));
-        }
-        let lines = match input.line_standard {
-            LineStandard::Sd525 | LineStandard::P240 { .. } => 525,
-            LineStandard::Sd625 | LineStandard::P288 { .. } => 625,
-            _ => 0,
-        };
-        let Some(format) = vhs(lines) else {
-            return refuse(format!(
-                "VHS records standard definition, not {:?}",
-                input.line_standard
-            ));
-        };
-        let speed = speed_of(&format, spec)?;
-        if spec.svideo_out && !format.svideo_out && !spec.hypothetical {
-            return refuse("VHS decks had no S-Video output (set hypothetical to allow it)".into());
-        }
-        let svideo = AnalogFormat {
-            form: SignalForm::SVideo,
-            ..input
-        };
-        let deck = ColourUnder::new(svideo, &format, speed, &spec.deck)?;
-        Ok(State {
-            splitter,
-            deck,
-            output: AnalogFormat {
-                form: if spec.svideo_out {
-                    SignalForm::SVideo
-                } else {
-                    SignalForm::Composite
-                },
-                ..input
-            },
-        })
+fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> {
+    let refuse = |why: String| Err(ModuleError::InvalidInput(why));
+    if !matches!(input.form, SignalForm::Composite | SignalForm::SVideo) {
+        return refuse(format!(
+            "VHS records composite or S-Video, not {:?} (encode it first)",
+            input.form
+        ));
     }
-
-    fn emit(
-        &mut self,
-        field: &AnalogField,
-        out: &mut Outputs,
-        ctx: &Context,
-    ) -> Result<(), ModuleError> {
-        let played = self.deck.process(field, &ctx.seeder)?;
-        let field = if self.output.form == SignalForm::Composite {
-            let mut composite = AnalogField::new(self.output, played.field_index())?;
-            let cvbs = composite.channel_mut(0);
-            for ((o, y), c) in cvbs
-                .iter_mut()
-                .zip(played.channel(0))
-                .zip(played.channel(1))
-            {
-                *o = y + c;
-            }
-            composite.copy_playback_from(&played);
-            composite
-        } else {
-            played
-        };
-        out.push(0, Signal::Analog(field));
-        Ok(())
+    if input.color_system == Some(ColorSystem::Secam) {
+        return refuse("MESECAM (SECAM on VHS) isn't modelled yet".into());
     }
+    if !real_system(input.color_system) && !spec.hypothetical {
+        return refuse(format!(
+            "VHS recorded NTSC, PAL and B/W here, not {:?} (set hypothetical to allow it)",
+            input.color_system
+        ));
+    }
+    let lines = match input.line_standard {
+        LineStandard::Sd525 | LineStandard::P240 { .. } => 525,
+        LineStandard::Sd625 | LineStandard::P288 { .. } => 625,
+        _ => 0,
+    };
+    let Some(format) = vhs(lines) else {
+        return refuse(format!(
+            "VHS records standard definition, not {:?}",
+            input.line_standard
+        ));
+    };
+    let speed = speed_of(&format, spec)?;
+    if spec.svideo_out && !format.svideo_out && !spec.hypothetical {
+        return refuse("VHS decks had no S-Video output (set hypothetical to allow it)".into());
+    }
+    if spec.dub.generations > 1
+        && spec.dub.link == SignalForm::SVideo
+        && !format.svideo_out
+        && !spec.hypothetical
+    {
+        return refuse(
+            "VHS decks had no S-Video link to dub over (set hypothetical to allow it)".into(),
+        );
+    }
+    let output = if spec.svideo_out {
+        SignalForm::SVideo
+    } else {
+        SignalForm::Composite
+    };
+    Ok(Machine::new(
+        input,
+        &format,
+        speed,
+        &spec.settings,
+        &spec.deck,
+        &spec.dub,
+        output,
+    )?)
 }
 
 fn speed_of<'a>(
@@ -258,7 +546,7 @@ fn speed_of<'a>(
 
 struct VhsModule {
     spec: VhsSpec,
-    state: Option<State>,
+    machine: Option<Machine>,
 }
 
 impl Module for VhsModule {
@@ -275,9 +563,9 @@ impl Module for VhsModule {
                 "one [ANALOG] input (composite or S-Video)".into(),
             ));
         };
-        let state = State::new(*input, &self.spec)?;
-        let output = state.output;
-        self.state = Some(state);
+        let m = machine(*input, &self.spec)?;
+        let output = m.format();
+        self.machine = Some(m);
         Ok(vec![SignalFormat::Analog(output)])
     }
 
@@ -288,31 +576,22 @@ impl Module for VhsModule {
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        let state = self.state.as_mut().expect("configured");
+        let machine = self.machine.as_mut().expect("configured");
         let Signal::Analog(field) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected an [ANALOG] field".into(),
             ));
         };
-        let fields = match state.splitter.as_mut() {
-            Some(s) => s.push(field),
-            None => vec![field],
-        };
-        for f in &fields {
-            state.emit(f, out, ctx)?;
+        for f in machine.push(field, &ctx.seeder)? {
+            out.push(0, Signal::Analog(f));
         }
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
-        let state = self.state.as_mut().expect("configured");
-        let fields = state
-            .splitter
-            .as_mut()
-            .map(YcSplitter::finish)
-            .unwrap_or_default();
-        for f in &fields {
-            state.emit(f, out, ctx)?;
+        let machine = self.machine.as_mut().expect("configured");
+        for f in machine.finish(&ctx.seeder)? {
+            out.push(0, Signal::Analog(f));
         }
         Ok(())
     }
@@ -335,7 +614,12 @@ mod tests {
                 speed: "sp".into(),
                 svideo_out: false,
                 hypothetical: false,
-                deck: DeckSettings::default(),
+                settings: DeckSettings {
+                    condition: typical(),
+                    ..DeckSettings::default()
+                },
+                deck: Tier::Consumer.deck(),
+                dub: DubSpec::default(),
             }
         );
         let e = |s: &str| ParamValue::Enum(s.into());
@@ -350,6 +634,14 @@ mod tests {
                     ("comb", ParamValue::Bool(false)),
                     ("noise", ParamValue::Float(0.5)),
                     ("crosstalk", ParamValue::Float(2.0)),
+                    ("tier", e("pro")),
+                    ("tbc", e("line")),
+                    ("nr", e("off")),
+                    ("picture", e("edit")),
+                    ("tracking", ParamValue::Float(0.4)),
+                    ("generations", ParamValue::Int(3)),
+                    ("dub_link", e("svideo")),
+                    ("dub_tbc", e("full")),
                 ],
             )
             .unwrap();
@@ -359,10 +651,26 @@ mod tests {
                 speed: "ep".into(),
                 svideo_out: true,
                 hypothetical: true,
-                deck: DeckSettings {
+                settings: DeckSettings {
                     comb: false,
                     noise: 0.5,
                     crosstalk: 2.0,
+                    condition: Condition {
+                        tracking: 0.4,
+                        ..typical()
+                    },
+                    tbc: TbcMode::Line,
+                },
+                deck: DeckSpec {
+                    tbc: TbcMode::Line,
+                    luma_nr: 0.0,
+                    picture: Picture::Edit,
+                    ..Tier::Pro.deck()
+                },
+                dub: DubSpec {
+                    generations: 3,
+                    link: SignalForm::SVideo,
+                    tbc: TbcMode::Full,
                 },
             }
         );

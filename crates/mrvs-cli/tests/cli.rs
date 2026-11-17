@@ -203,6 +203,8 @@ fn every_example_renders() {
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
             // 0.4 s of PAL composite converted to NTSC-M composite, digitised: 12 frames.
             "pal-to-ntsc-analog-x264" => (None, dir.join("analog-standards.mkv"), "h264", 12),
+            // 480i NTSC composite, a second-generation worn EP tape, digitised: 29.97 fps.
+            "vhs-ep-worn-x264" => (Some(s420), dir.join("vhs-worn.mkv"), "h264", 60),
             // 576i PAL composite through a VHS deck, digitised: 25 fps.
             "vhs-sp-x264" => (Some(s420), dir.join("vhs.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
@@ -218,7 +220,7 @@ fn every_example_renders() {
         let units = match name.as_str() {
             "pal-to-ntsc-x264" => 50,
             "pal-to-ntsc-analog-x264" => 20,
-            "bw-composite-x264" | "vhs-sp-x264" => 2 * want,
+            "bw-composite-x264" | "vhs-ep-worn-x264" | "vhs-sp-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -230,7 +232,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 9);
+    assert_eq!(count, 10);
 }
 
 #[test]
@@ -250,6 +252,7 @@ fn examples_are_saved_canonically() {
         "ntsc-480i-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
+        "vhs-ep-worn-x264",
         "vhs-sp-x264",
         "web-x264",
     ] {

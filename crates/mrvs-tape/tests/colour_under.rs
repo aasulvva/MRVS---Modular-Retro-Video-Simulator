@@ -3,112 +3,20 @@
 //! least 3 dB worse (PAL's LP 2.5); the playback comb cancelling the neighbouring track's chroma crosstalk;
 //! chroma that holds its hue through timing offsets; refusals; and a locked checksum.
 
-use mrvs_core::graph::Graph;
 use mrvs_core::module::{ParamValue, Registry, Seeder};
-use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
-use mrvs_measure::harness::capture_graph;
+use mrvs_measure::Line;
 use mrvs_measure::measure::{
     Vector, component_vectors, demodulate, minus_3db, multiburst_response, snr, sweep_response,
 };
-use mrvs_measure::{Line, test_registry};
 use mrvs_tape::colour_under::{ColourUnder, DeckSettings, PhaseScheme};
+
+mod common;
+use common::*;
 use mrvs_tape::formats::vhs::vhs;
-use mrvs_video::generate::analog_geometry;
 use mrvs_video::pattern::{Channel, Geometry};
 use mrvs_video::raster::Raster;
-
-const VHS: &str = "format.vhs";
-const A2A: &str = "convert.a2a";
-const PATTERN: &str = "input.analog_test_pattern";
-
-fn e(id: &str) -> ParamValue {
-    ParamValue::Enum(id.into())
-}
-
-fn registry() -> Registry {
-    let mut r = test_registry();
-    mrvs_tape::modules::register(&mut r).unwrap();
-    r
-}
-
-/// One module in a chain: type and parameter overrides.
-type Step<'a> = (&'a str, &'a [(&'a str, ParamValue)]);
-
-const NTSC_Y_C: (&str, &str, &str) = ("525", "svideo", "ntsc_m");
-const PAL_Y_C: (&str, &str, &str) = ("625", "svideo", "pal");
-
-/// An analog pattern (`standard`, `form`, `system` and `pattern` overrides, `fields` of it)
-/// through `steps`.
-fn chain(
-    r: &Registry,
-    (standard, form, system): (&str, &str, &str),
-    pattern: &[(&str, ParamValue)],
-    fields: u32,
-    steps: &[Step],
-) -> Vec<AnalogField> {
-    let rate = if standard == "625" {
-        50.0
-    } else {
-        60_000.0 / 1001.0
-    };
-    let mut params = vec![
-        ("standard", e(standard)),
-        ("form", e(form)),
-        ("system", e(system)),
-        // A little under `fields` fields.
-        (
-            "duration_s",
-            ParamValue::Float((f64::from(fields) - 0.5) / rate),
-        ),
-    ];
-    params.extend(pattern.iter().cloned());
-    let mut g = Graph::new();
-    let mut last = g.add_node(
-        PATTERN,
-        "Pattern",
-        r.params_for(PATTERN, None, &params).unwrap(),
-    );
-    for (k, (module, params)) in steps.iter().enumerate() {
-        let p = r
-            .params_for(module, None, params)
-            .unwrap_or_else(|e| panic!("{module}: {e}"));
-        let node = g.add_node(module, &format!("Step {k}"), p);
-        g.connect(last, 0, node, 0).unwrap();
-        last = node;
-    }
-    capture_graph(r, g, last, SignalKind::Analog, None)
-        .units
-        .iter()
-        .map(|u| match &**u {
-            Signal::Analog(f) => f.clone(),
-            _ => panic!("an analog field"),
-        })
-        .collect()
-}
-
-fn geometry(format: AnalogFormat) -> Geometry {
-    analog_geometry(&Raster::new(format).unwrap())
-}
-
-/// Eight lines from the middle of `field`'s channel `ch`.
-fn lines(field: &AnalogField, ch: usize) -> Vec<Line> {
-    let raster = Raster::new(*field.format()).unwrap();
-    let n = field.line_count();
-    (0..8)
-        .map(|k| Line::from_field_with(&raster, field, ch, n / 3 + k * n / 24))
-        .collect()
-}
-
-/// VHS with S-Video out (hypothetical) so luma is measured without a Y/C separator.
-fn deck(extra: &[(&'static str, ParamValue)]) -> Vec<(&'static str, ParamValue)> {
-    let mut p = vec![
-        ("output", e("svideo")),
-        ("hypothetical", ParamValue::Bool(true)),
-    ];
-    p.extend(extra.iter().cloned());
-    p
-}
 
 fn luma_response(source: (&str, &str, &str), speed: &str) -> Vec<(f64, f64)> {
     let r = registry();
@@ -278,7 +186,7 @@ fn bars_through(
         format.chroma.scheme = s;
     }
     let speed = format.speed("ep").unwrap().clone();
-    let mut deck = ColourUnder::new(*input[0].format(), &format, &speed, &settings).unwrap();
+    let mut deck = ColourUnder::new(*input[0].format(), &format, &speed, &settings, 0).unwrap();
     let seeder = Seeder::new(7, mrvs_core::graph::NodeId(1));
     let g = geometry(*input[0].format());
     input
@@ -341,12 +249,15 @@ fn bars_survive_the_round_trip() {
             }
         }
         // Timing offsets leave the hue against the burst: the chroma (burst and all) is put back
-        // on the subcarrier at each line's actual time, as AFC and APC make it.
+        // on the subcarrier at each line's actual time, as AFC and APC make it. This source is
+        // direct colour with up to ±400 ns of jitter, different on every line: its chroma phase
+        // jitters in absolute time, the record APC can't follow that, so it is recorded, and the
+        // chroma low-passes blur each line's turn a little into the next line's burst.
         let jittered = bars_through(system, None, quiet, Some(3.7), true);
         for (k, (a, b)) in jittered.last().unwrap().iter().zip(got).enumerate() {
             let da = (a.angle_deg() - b.angle_deg() + 540.0).rem_euclid(360.0) - 180.0;
             if b.amplitude() > 0.05 {
-                assert!(da.abs() < 1.0, "{system:?} bar {k} turned {da:.2}°");
+                assert!(da.abs() < 2.5, "{system:?} bar {k} turned {da:.2}°");
             }
         }
     }
@@ -379,8 +290,9 @@ fn crosstalk_error(system: ColorSystem, scheme: Option<PhaseScheme>, comb: bool)
         noise: 0.0,
         crosstalk: 1.0,
         comb,
+        ..DeckSettings::default()
     };
-    let mut deck = ColourUnder::new(*bars[0].format(), &format, &speed, &settings).unwrap();
+    let mut deck = ColourUnder::new(*bars[0].format(), &format, &speed, &settings, 0).unwrap();
     let seeder = Seeder::new(7, mrvs_core::graph::NodeId(1));
     deck.process(&bars[0], &seeder).unwrap();
     let out = deck.process(&grey[1], &seeder).unwrap();
@@ -526,24 +438,6 @@ fn composite_round_trip_decodes() {
     assert!(bars[1].amplitude() > 0.2 && bars[2].amplitude() > 0.2);
 }
 
-/// FNV-1a over the samples and offsets.
-fn checksum(fields: &[AnalogField]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    let mut eat = |bits: u32| {
-        for b in bits.to_le_bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x100_0000_01b3);
-        }
-    };
-    for f in fields {
-        for ch in 0..f.format().channel_count() {
-            f.channel(ch).iter().for_each(|v| eat(v.to_bits()));
-        }
-        f.timing_offsets().iter().for_each(|v| eat(v.to_bits()));
-    }
-    h
-}
-
 /// Noise and crosstalk on (EP), the same with 1 and 7 threads.
 #[test]
 fn deterministic_checksum() {
@@ -562,6 +456,7 @@ fn deterministic_checksum() {
                     &format,
                     &speed,
                     &DeckSettings::default(),
+                    0,
                 )
                 .unwrap();
                 let seeder = Seeder::new(42, mrvs_core::graph::NodeId(3));
@@ -579,4 +474,4 @@ fn deterministic_checksum() {
     assert_eq!(a, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0x04c7_cfbb_c778_b138;
+const CHECKSUM: u64 = 0x6bef_7116_30ed_bbeb;
