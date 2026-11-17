@@ -6,6 +6,7 @@ use mrvs_dsp::math::sinc;
 use mrvs_dsp::noise::white_gaussian;
 use rayon::prelude::*;
 
+use super::impair::FieldImpairments;
 use super::{ColourUnderFormat, DeckSettings, HeadModel, Lines, Speed};
 
 /// The seeder stream of the RF noise ("TN").
@@ -37,8 +38,13 @@ fn azimuth_loss(head: &HeadModel, width_um: f64, v: f64, f: f64) -> f64 {
 pub(super) struct Channel {
     head: Fir,
     crosstalk: Fir,
+    /// The neighbouring track read off-track: the head's response and the azimuth loss of half
+    /// a track's width.
+    off_track: Fir,
     crosstalk_level: f32,
     noise_sigma: f32,
+    /// Or'ed into the seeder streams: the generation.
+    generation_tag: u32,
 }
 
 impl Channel {
@@ -47,12 +53,16 @@ impl Channel {
         format: &ColourUnderFormat,
         speed: &Speed,
         settings: &DeckSettings,
+        generation_tag: u32,
     ) -> Channel {
         let v = format.writing_speed_m_s;
-        let h = &format.head;
+        let h = &settings.condition.worn(&format.head);
         let head = Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| head_response(h, v, f));
         let crosstalk = Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| {
             head_response(h, v, f) * azimuth_loss(h, speed.overlap_um, v, f)
+        });
+        let off_track = Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| {
+            head_response(h, v, f) * azimuth_loss(h, speed.track_um / 2.0, v, f)
         });
         // The carrier has unit amplitude (r.m.s. 1/√2); the noise over the whole sampled band
         // (fs/2) has the CNR's density.
@@ -63,35 +73,53 @@ impl Channel {
         Channel {
             head,
             crosstalk,
+            off_track,
+            generation_tag,
             crosstalk_level: (settings.crosstalk * speed.overlap_um / speed.track_um) as f32,
             noise_sigma: (sigma * settings.noise) as f32,
         }
     }
 
     /// What the head reads: the track through the head's response, the neighbouring track's
-    /// crosstalk (`neighbour`, which may be a line longer or shorter), and noise.
+    /// crosstalk (`neighbour`, which may be a line longer or shorter) and what mistracking
+    /// reads of it, all through the field's dropouts, clogging and tracking (`imp`), and noise.
     pub fn play(
         &self,
         lines: &Lines,
         rf: &[f32],
         neighbour: Option<&[f32]>,
+        imp: &FieldImpairments,
         seeder: &Seeder,
     ) -> Vec<f32> {
         let mut scratch = FirScratch::default();
         let mut out = vec![0.0; rf.len()];
         self.head.apply(rf, &mut out, &mut scratch);
-        if let Some(n) = neighbour.filter(|_| self.crosstalk_level > 0.0) {
+        if let Some(main) = &imp.main {
+            out.iter_mut().zip(main).for_each(|(o, g)| *o *= g);
+        }
+        if let Some(n) = neighbour {
             let mut x = vec![0.0; rf.len()];
             let len = n.len().min(rf.len());
             x[..len].copy_from_slice(&n[..len]);
             let mut y = vec![0.0; rf.len()];
-            self.crosstalk.apply(&x, &mut y, &mut scratch);
-            out.iter_mut()
-                .zip(&y)
-                .for_each(|(o, c)| *o += self.crosstalk_level * c);
+            if self.crosstalk_level > 0.0 {
+                // The overlap is a sliver of the neighbour's track: the dropouts, clogs and
+                // tracking of this one don't touch it.
+                self.crosstalk.apply(&x, &mut y, &mut scratch);
+                out.iter_mut()
+                    .zip(&y)
+                    .for_each(|(o, c)| *o += self.crosstalk_level * c);
+            }
+            if let Some(off) = &imp.off_track {
+                self.off_track.apply(&x, &mut y, &mut scratch);
+                out.iter_mut()
+                    .zip(&y)
+                    .zip(off)
+                    .for_each(|((o, c), g)| *o += g * c);
+            }
         }
         if self.noise_sigma > 0.0 {
-            let seeder = seeder.stream(NOISE_STREAM);
+            let seeder = seeder.stream(NOISE_STREAM | self.generation_tag);
             let field = lines.field.field_index();
             let sigma = self.noise_sigma;
             out.par_chunks_mut(lines.spl).enumerate().for_each_init(

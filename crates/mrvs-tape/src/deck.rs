@@ -1,0 +1,400 @@
+//! The deck around a tape engine, and dubbing: the Y/C split of a composite input, the playback's
+//! dropout compensator, built-in TBC, luma noise reduction and picture control, and generations
+//! (each copy recorded from the last one's playback over a composite or S-Video link, with an
+//! optional TBC on the link).
+//!
+//! Every format module shares this: the engine (`ColourUnder` so far) only records and plays
+//! back S-Video.
+
+use mrvs_core::error::CoreError;
+use mrvs_core::module::Seeder;
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
+use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_video::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
+use mrvs_video::raster::Raster;
+use mrvs_video::tbc::doc::Doc;
+use mrvs_video::tbc::{Tbc, TbcMode, TbcSpec};
+
+use crate::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings, Speed};
+
+/// The deck's class: what its playback electronics do unless set otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// A home deck: notch Y/C split, DOC, no TBC, no noise reduction.
+    Consumer,
+    /// An editing deck for the home studio: 1H comb, DOC, a line TBC, light noise reduction.
+    Prosumer,
+    /// A professional deck: 2H comb, DOC, a full TBC, light noise reduction.
+    Pro,
+}
+
+/// The playback's picture control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// Flat: no sharpening (for dubbing).
+    Edit,
+    Soft,
+    Normal,
+    Sharp,
+}
+
+impl Picture {
+    /// The gain on the luma's high frequencies (cored): negative softens.
+    fn amount(self) -> f32 {
+        match self {
+            Picture::Edit => 0.0,
+            Picture::Soft => -0.4,
+            Picture::Normal => 0.3,
+            Picture::Sharp => 0.8,
+        }
+    }
+}
+
+/// What the deck's playback electronics do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeckSpec {
+    /// How a composite input is split into Y and C before recording.
+    pub separation: Separation,
+    /// The dropout compensator.
+    pub doc: bool,
+    /// The built-in TBC (on Y and the chroma at baseband: see [`DeckSettings::tbc`]).
+    pub tbc: TbcMode,
+    /// Luma noise reduction: the share of the previous frame each still sample takes, 0 to
+    /// about 0.7.
+    pub luma_nr: f64,
+    pub picture: Picture,
+}
+
+impl Tier {
+    pub fn deck(self) -> DeckSpec {
+        match self {
+            Tier::Consumer => DeckSpec {
+                separation: Separation::Notch,
+                doc: true,
+                tbc: TbcMode::None,
+                luma_nr: 0.0,
+                picture: Picture::Normal,
+            },
+            Tier::Prosumer => DeckSpec {
+                separation: Separation::Comb2Line,
+                doc: true,
+                tbc: TbcMode::Line,
+                luma_nr: NR_LOW,
+                picture: Picture::Normal,
+            },
+            Tier::Pro => DeckSpec {
+                separation: Separation::Comb3Line,
+                doc: true,
+                tbc: TbcMode::Full,
+                luma_nr: NR_LOW,
+                picture: Picture::Normal,
+            },
+        }
+    }
+}
+
+/// The noise reduction's settings.
+pub const NR_LOW: f64 = 0.35;
+pub const NR_HIGH: f64 = 0.6;
+/// Differences above this (V) are motion, which the noise reduction leaves alone.
+const NR_MOTION_V: f32 = 0.04;
+/// The picture control's split frequency, Hz, and its coring, V.
+const PICTURE_SPLIT_HZ: f64 = 1.8e6;
+const PICTURE_CORING_V: f32 = 0.006;
+
+/// Dubbing: how many generations, and how each copy is fed from the last one's playback.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DubSpec {
+    /// 1: the recording itself; 2: a copy of it; up to 10.
+    pub generations: u32,
+    /// The link between the decks: composite or S-Video.
+    pub link: SignalForm,
+    /// A TBC on the link: an external one (`mrvs_video::tbc`) on the composite or S-Video
+    /// signal. A full one locks to the burst, which on a colour-under deck's output (crystal
+    /// chroma, jittering sync) corrects the timing only to the nearest subcarrier cycle, as
+    /// burst-locked TBCs did on heterodyne sources.
+    pub tbc: TbcMode,
+}
+
+impl Default for DubSpec {
+    fn default() -> Self {
+        DubSpec {
+            generations: 1,
+            link: SignalForm::Composite,
+            tbc: TbcMode::None,
+        }
+    }
+}
+
+/// The deck's playback electronics after the engine (its TBC is the engine's: see
+/// [`DeckSettings::tbc`]).
+struct Post {
+    raster: Raster,
+    doc: Option<Doc>,
+    luma_nr: f32,
+    /// The last output luma of each field parity, with its field index.
+    previous: [Option<(u64, Vec<f32>)>; 2],
+    picture: f32,
+    split: Fir,
+}
+
+impl Post {
+    fn new(format: AnalogFormat, spec: &DeckSpec) -> Result<Post, CoreError> {
+        let raster = Raster::new(format)?;
+        let fs = format.sample_rate.hz().to_f64();
+        Ok(Post {
+            doc: spec.doc.then(|| Doc::new(&format, &raster)),
+            raster,
+            luma_nr: spec.luma_nr.clamp(0.0, 0.9) as f32,
+            previous: [None, None],
+            picture: spec.picture.amount(),
+            split: Fir::lowpass(fs, PICTURE_SPLIT_HZ, 1.0e6, 50.0),
+        })
+    }
+
+    fn apply(&mut self, mut field: AnalogField) -> AnalogField {
+        if let Some(doc) = &self.doc {
+            doc.apply(&mut field);
+            field.clear_dropouts();
+        }
+        if self.luma_nr > 0.0 {
+            self.noise_reduction(&mut field);
+        }
+        if self.picture != 0.0 {
+            self.sharpen(&mut field);
+        }
+        field
+    }
+
+    /// The picture's samples of each line that has one.
+    fn active(&self, field: &AnalogField) -> Vec<(u32, std::ops::Range<usize>)> {
+        let fs_mhz = self.raster.fs_mhz();
+        let fim = field.field_in_frame();
+        let spl = field.samples_per_line() as usize;
+        (0..field.line_count())
+            .filter_map(|n| {
+                let a = self.raster.active(self.raster.frame_line(fim, n))?;
+                let from = ((a.from_us * fs_mhz) as usize).min(spl);
+                let to = ((a.to_us * fs_mhz) as usize).min(spl);
+                (from < to).then_some((n, from..to))
+            })
+            .collect()
+    }
+
+    /// Field-recursive luma noise reduction against the previous frame (the same parity),
+    /// gated by motion.
+    fn noise_reduction(&mut self, field: &mut AnalogField) {
+        let parity = field.field_in_frame().min(1);
+        let index = field.field_index();
+        let spl = field.samples_per_line() as usize;
+        let active = self.active(field);
+        let y = field.channel_mut(0);
+        if let Some((at, prev)) = &self.previous[parity]
+            && *at + 2 == index
+            && prev.len() == y.len()
+        {
+            let k = self.luma_nr;
+            for (n, range) in &active {
+                let base = *n as usize * spl;
+                for i in range.clone() {
+                    let d = prev[base + i] - y[base + i];
+                    let w = k * (1.0 - d.abs() / NR_MOTION_V).max(0.0);
+                    y[base + i] += w * d;
+                }
+            }
+        }
+        self.previous[parity] = Some((index, y.to_vec()));
+    }
+
+    /// The picture control: the luma's high frequencies, cored, added (or taken away).
+    fn sharpen(&self, field: &mut AnalogField) {
+        let spl = field.samples_per_line() as usize;
+        let active = self.active(field);
+        let mut scratch = FirScratch::default();
+        let mut low = vec![0.0; spl];
+        for (n, range) in active {
+            let line = field.line_mut(0, n);
+            self.split.apply(line, &mut low, &mut scratch);
+            for i in range {
+                let high = line[i] - low[i];
+                let cored = high.signum() * (high.abs() - PICTURE_CORING_V).max(0.0);
+                line[i] += self.picture * cored;
+            }
+        }
+    }
+}
+
+/// S-Video summed to composite.
+fn to_composite(field: &AnalogField) -> Result<AnalogField, CoreError> {
+    let format = AnalogFormat {
+        form: SignalForm::Composite,
+        ..*field.format()
+    };
+    let mut out = AnalogField::new(format, field.field_index())?;
+    for ((o, y), c) in out
+        .channel_mut(0)
+        .iter_mut()
+        .zip(field.channel(0))
+        .zip(field.channel(1))
+    {
+        *o = y + c;
+    }
+    out.copy_playback_from(field);
+    Ok(out)
+}
+
+/// One generation: a deck recording its input and playing it back, and what feeds the next.
+struct Stage {
+    splitter: Option<YcSplitter>,
+    engine: ColourUnder,
+    post: Post,
+    /// The form this stage hands on, and the TBC on the link to the next deck.
+    form: SignalForm,
+    link_tbc: Option<Tbc>,
+}
+
+impl Stage {
+    fn push(&mut self, field: AnalogField, seeder: &Seeder) -> Result<Vec<AnalogField>, CoreError> {
+        let fields = match &mut self.splitter {
+            Some(s) => s.push(field),
+            None => vec![field],
+        };
+        fields.iter().map(|f| self.emit(f, seeder)).collect()
+    }
+
+    fn finish(&mut self, seeder: &Seeder) -> Result<Vec<AnalogField>, CoreError> {
+        let fields = self
+            .splitter
+            .as_mut()
+            .map(YcSplitter::finish)
+            .unwrap_or_default();
+        fields.iter().map(|f| self.emit(f, seeder)).collect()
+    }
+
+    fn emit(&mut self, field: &AnalogField, seeder: &Seeder) -> Result<AnalogField, CoreError> {
+        let played = self.post.apply(self.engine.process(field, seeder)?);
+        let mut out = match self.form {
+            SignalForm::Composite => to_composite(&played)?,
+            _ => played,
+        };
+        if let Some(tbc) = &mut self.link_tbc {
+            out = tbc.process(&out);
+        }
+        Ok(out)
+    }
+}
+
+/// A deck (or a chain of them, for generations) on a colour-under format: composite or
+/// S-Video in, `output` out.
+pub struct Machine {
+    stages: Vec<Stage>,
+    output: AnalogFormat,
+}
+
+impl Machine {
+    /// `output` is the last deck's output form (composite or S-Video).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        input: AnalogFormat,
+        format: &ColourUnderFormat,
+        speed: &Speed,
+        settings: &DeckSettings,
+        deck: &DeckSpec,
+        dub: &DubSpec,
+        output: SignalForm,
+    ) -> Result<Machine, CoreError> {
+        let generations = dub.generations.clamp(1, 10);
+        let mut stages = Vec::new();
+        let mut feed = input;
+        for g in 0..generations {
+            let last = g + 1 == generations;
+            let splitter = match feed.form {
+                SignalForm::Composite => Some(YcSplitter::new(
+                    feed,
+                    deck.separation,
+                    DEFAULT_TRANSFORM_THRESHOLD,
+                )?),
+                SignalForm::SVideo => None,
+                other => {
+                    return Err(CoreError::Incompatible(format!(
+                        "a tape deck records composite or S-Video, not {other:?}"
+                    )));
+                }
+            };
+            let svideo = AnalogFormat {
+                form: SignalForm::SVideo,
+                ..feed
+            };
+            let settings = DeckSettings {
+                tbc: deck.tbc,
+                ..settings.clone()
+            };
+            let engine = ColourUnder::new(svideo, format, speed, &settings, g)?;
+            let post = Post::new(svideo, deck)?;
+            let form = if last { output } else { dub.link };
+            let handed = AnalogFormat { form, ..feed };
+            let link_tbc = match (last, dub.tbc) {
+                (true, _) | (_, TbcMode::None) => None,
+                (false, mode) => Some(Tbc::new(
+                    handed,
+                    &TbcSpec {
+                        mode,
+                        ..TbcSpec::default()
+                    },
+                )?),
+            };
+            stages.push(Stage {
+                splitter,
+                engine,
+                post,
+                form,
+                link_tbc,
+            });
+            feed = handed;
+        }
+        Ok(Machine {
+            stages,
+            output: feed,
+        })
+    }
+
+    pub fn format(&self) -> AnalogFormat {
+        self.output
+    }
+
+    /// Feeds one field in; returns what comes out (the splitters may hold some back).
+    pub fn push(
+        &mut self,
+        field: AnalogField,
+        seeder: &Seeder,
+    ) -> Result<Vec<AnalogField>, CoreError> {
+        self.feed(0, vec![field], seeder)
+    }
+
+    /// Drains every stage, in order.
+    pub fn finish(&mut self, seeder: &Seeder) -> Result<Vec<AnalogField>, CoreError> {
+        let mut out = Vec::new();
+        for g in 0..self.stages.len() {
+            let drained = self.stages[g].finish(seeder)?;
+            out.extend(self.feed(g + 1, drained, seeder)?);
+        }
+        Ok(out)
+    }
+
+    fn feed(
+        &mut self,
+        from: usize,
+        fields: Vec<AnalogField>,
+        seeder: &Seeder,
+    ) -> Result<Vec<AnalogField>, CoreError> {
+        let mut current = fields;
+        for stage in &mut self.stages[from..] {
+            let mut next = Vec::new();
+            for f in current {
+                next.extend(stage.push(f, seeder)?);
+            }
+            current = next;
+        }
+        Ok(current)
+    }
+}

@@ -95,11 +95,22 @@ impl Playback {
     /// Y and C (volts, RF rate) from what the head read. `offsets` are the lines' timing
     /// offsets at the RF rate: the chroma is put back on the subcarrier at each sample's actual
     /// time.
-    pub fn process(&self, lines: &Lines, rf: &[f32], offsets: &[f64]) -> (Vec<f32>, Vec<f32>) {
+    ///
+    /// `hue_turns` is each line's hue error (what the APC leaves of the deck's timing error).
+    pub fn process(
+        &self,
+        lines: &Lines,
+        rf: &[f32],
+        offsets: &[f64],
+        hue_turns: &[f64],
+    ) -> (Vec<f32>, Vec<f32>) {
         let mut scratch = FirScratch::default();
         let mut eq = vec![0.0; rf.len()];
         self.eq.apply(rf, &mut eq, &mut scratch);
-        let (y, c) = rayon::join(|| self.luma(&eq), || self.chroma(lines, &eq, offsets));
+        let (y, c) = rayon::join(
+            || self.luma(&eq),
+            || self.chroma(lines, &eq, offsets, hue_turns),
+        );
         (y, c.unwrap_or_else(|| vec![0.0; rf.len()]))
     }
 
@@ -118,7 +129,13 @@ impl Playback {
         b
     }
 
-    fn chroma(&self, lines: &Lines, rf: &[f32], offsets: &[f64]) -> Option<Vec<f32>> {
+    fn chroma(
+        &self,
+        lines: &Lines,
+        rf: &[f32],
+        offsets: &[f64],
+        hue_turns: &[f64],
+    ) -> Option<Vec<f32>> {
         let (q, lpf) = self.chroma.as_ref()?;
         let spl = lines.spl;
         // Heterodyne the colour-under band to baseband, ×2 so the low-pass leaves U' and V'.
@@ -170,7 +187,7 @@ impl Playback {
         for (n, offset) in offsets.iter().enumerate().take(lines.count()) {
             let abs = lines.abs(n);
             let switch = v_switch(q.system, abs) as f32;
-            let shift = cycles * offset / spl as f64;
+            let shift = cycles * offset / spl as f64 + hue_turns.get(n).copied().unwrap_or(0.0);
             let base = n * spl;
             for i in 0..spl {
                 let turns = q
