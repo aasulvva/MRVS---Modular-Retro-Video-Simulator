@@ -1,0 +1,643 @@
+//! `format.dvd`: DVD-Video (SPEC §2.4), around the MPEG engine ([`crate::mpeg`]): MPEG-2 MP@ML
+//! under the DVD-Video Book's rules ([`crate::formats::dvd`]), the encoder of a disc's maker
+//! (an authoring house or a recorder), and the player's output.
+
+use std::sync::Arc;
+
+use mrvs_core::Rational;
+use mrvs_core::module::{
+    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+};
+use mrvs_core::signal::{CodecId, FieldOrder, FrameFormat, Scan, Signal, SignalFormat, SignalKind};
+use mrvs_video::digital::Fit;
+use mrvs_video::digital::aspect::{ParConvention, aspect_of};
+use mrvs_video::modules::opt;
+use mrvs_video::modules::settings::{advanced, boolean, choice, float, integer};
+
+use crate::formats::dvd::{Coding, DvdStandard, MAX_VIDEO_BITRATE, Resolution, VBV_BITS, native};
+use crate::mpeg::{
+    BitrateMode, Effort, Gop, MpegEngine, MpegSpec, Played, PlayerOutput, RateControl,
+};
+
+pub const DVD: &str = "format.dvd";
+
+const STANDARDS: &[EnumOption] = &[
+    opt("auto", "Auto (625/50 for 25 and 50 Hz input, else 525/60)"),
+    opt("525", "525/60 (NTSC: 480 lines, 29.97 frames/s)"),
+    opt("625", "625/50 (PAL: 576 lines, 25 frames/s)"),
+];
+
+const RESOLUTIONS: &[EnumOption] = &[
+    opt("720", "720 (full D1)"),
+    opt("704", "704 (the nominal picture alone)"),
+    opt("352", "352 (half D1, recorders' LP and EP)"),
+    opt(
+        "352_sif",
+        "352 × 240/288 (SIF, progressive, recorders' SLP)",
+    ),
+];
+
+const ASPECTS: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto (16:9 for wide input at 720 and 704, else 4:3)",
+    ),
+    opt("4_3", "4:3"),
+    opt("16_9", "16:9 (anamorphic; 720 and 704 only)"),
+];
+
+const FILM: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto: soft 2:3 pulldown for 23.976 and 24 frames/s on 525",
+    ),
+    opt("off", "Off: converted to 29.97 frames/s interlaced first"),
+];
+
+const RATE_CONTROL: &[EnumOption] = &[opt("vbr", "Variable (VBR)"), opt("cbr", "Constant (CBR)")];
+
+const ENCODERS: &[EnumOption] = &[
+    opt(
+        "authoring",
+        "Authoring (careful, as a disc's mastering house)",
+    ),
+    opt("realtime", "Real-time (a DVD recorder's hardware encoder)"),
+];
+
+const PLAYERS: &[EnumOption] = &[
+    opt(
+        "interlaced",
+        "Interlaced (480i/576i; film through 2:3 pulldown)",
+    ),
+    opt(
+        "progressive",
+        "Progressive scan (pictures as decoded; film at 23.976)",
+    ),
+];
+
+const RECORDING: &str = "Recording";
+const ENCODING: &str = "Encoding";
+const PLAYER: &str = "Player";
+
+fn params() -> Vec<ParamSpec> {
+    vec![
+        choice(
+            "standard",
+            "Standard",
+            "The line system. Input at another raster or rate is converted to it first.",
+            RECORDING,
+            STANDARDS,
+            "auto",
+        ),
+        choice(
+            "resolution",
+            "Resolution",
+            "The coded raster's width (and, for SIF, half the lines).",
+            RECORDING,
+            RESOLUTIONS,
+            "720",
+        ),
+        choice(
+            "aspect",
+            "Aspect ratio",
+            "The picture's shape. 16:9 is recorded anamorphically and flagged in the stream.",
+            RECORDING,
+            ASPECTS,
+            "auto",
+        ),
+        choice(
+            "film",
+            "Film",
+            "How 23.976 and 24 frames/s progressive input goes on a 525-line disc: as film \
+             DVDs do it (24 pictures a second, flagged for the player's 2:3 pulldown), or \
+             converted to interlaced video first.",
+            RECORDING,
+            FILM,
+            "auto",
+        ),
+        choice(
+            "rate_control",
+            "Rate control",
+            "Variable bit rate spends bits where the picture needs them, up to the maximum; \
+             constant gives every second the same.",
+            ENCODING,
+            RATE_CONTROL,
+            "vbr",
+        ),
+        float(
+            "bitrate",
+            "Bit rate",
+            "The average (VBR) or constant (CBR) video bit rate. A single-layer disc holds two \
+             hours at about 4.5 Mbit/s.",
+            ENCODING,
+            (0.5, MAX_VIDEO_BITRATE as f64 / 1e6, Unit::MbitPerSecond),
+            6.0,
+        ),
+        float(
+            "max_bitrate",
+            "Maximum bit rate",
+            "The peak video rate (VBR). DVD allows 9.8 Mbit/s.",
+            ENCODING,
+            (0.5, MAX_VIDEO_BITRATE as f64 / 1e6, Unit::MbitPerSecond),
+            9.8,
+        ),
+        boolean(
+            "two_pass",
+            "Two passes",
+            "Analyse the whole programme first, then encode it, as discs are mastered. The \
+             converted frames are kept in a temporary file (about 0.9 GB a minute) and the \
+             output comes at the end.",
+            ENCODING,
+            false,
+        ),
+        integer(
+            "gop",
+            "GOP length",
+            "Pictures from one I-picture to the next. 0 is auto: 15 on 525, 12 on 625 and for \
+             film. DVD allows 18 (525) or 15 (625), fewer for film's repeated fields.",
+            ENCODING,
+            (0, 18, Unit::None),
+            0,
+        ),
+        integer(
+            "b_frames",
+            "B-pictures",
+            "B-pictures between references (M − 1); DVDs usually have two.",
+            ENCODING,
+            (0, 3, Unit::None),
+            2,
+        ),
+        advanced(boolean(
+            "closed_gops",
+            "Closed GOPs",
+            "Each GOP decodes on its own (needed at chapter and cell boundaries).",
+            ENCODING,
+            true,
+        )),
+        advanced(choice(
+            "encoder",
+            "Encoder",
+            "How hard the encoder works: an authoring encoder's careful decisions, or a \
+             recorder's real-time ones, which block sooner at low rates.",
+            ENCODING,
+            ENCODERS,
+            "authoring",
+        )),
+        choice(
+            "player",
+            "Output",
+            "What the player outputs.",
+            PLAYER,
+            PLAYERS,
+            "interlaced",
+        ),
+    ]
+}
+
+fn presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let e = |id: &str| ParamValue::Enum(id.into());
+    let b = ParamValue::Bool;
+    let preset =
+        |id, name, resolution: &str, mode: &str, rate, max, two_pass, encoder: &str| Preset {
+            id,
+            name,
+            values: vec![
+                ("resolution", e(resolution)),
+                ("rate_control", e(mode)),
+                ("bitrate", f(rate)),
+                ("max_bitrate", f(max)),
+                ("two_pass", b(two_pass)),
+                ("encoder", e(encoder)),
+            ],
+        };
+    vec![
+        preset(
+            "hollywood",
+            "Hollywood DVD (7 Mbit/s two-pass VBR)",
+            "720",
+            "vbr",
+            7.0,
+            9.8,
+            true,
+            "authoring",
+        ),
+        preset(
+            "xp_recorder",
+            "Recorder, XP (1 hour: 9 Mbit/s)",
+            "720",
+            "vbr",
+            9.0,
+            9.8,
+            false,
+            "realtime",
+        ),
+        preset(
+            "sp_recorder",
+            "Recorder, SP (2 hours: 5 Mbit/s)",
+            "720",
+            "vbr",
+            5.0,
+            8.0,
+            false,
+            "realtime",
+        ),
+        preset(
+            "lp_recorder",
+            "Recorder, LP (4 hours: 2.5 Mbit/s, half D1)",
+            "352",
+            "vbr",
+            2.5,
+            5.0,
+            false,
+            "realtime",
+        ),
+        preset(
+            "ep_recorder",
+            "Recorder, EP (6 hours: 1.6 Mbit/s, half D1)",
+            "352",
+            "vbr",
+            1.6,
+            3.5,
+            false,
+            "realtime",
+        ),
+        preset(
+            "slp_recorder",
+            "Recorder, SLP (8 hours: 1 Mbit/s, SIF)",
+            "352_sif",
+            "vbr",
+            1.0,
+            2.0,
+            false,
+            "realtime",
+        ),
+        preset(
+            "budget",
+            "Budget disc (3 Mbit/s CBR)",
+            "720",
+            "cbr",
+            3.0,
+            3.0,
+            false,
+            "realtime",
+        ),
+    ]
+}
+
+/// The DVD module.
+pub fn dvd() -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id: DVD,
+        name: "DVD-Video",
+        category: Category::Format,
+        description: "A DVD-Video disc and its player: FFmpeg's mpeg2video encoder under the \
+                      DVD-Video Book's rules (MPEG-2 MP@ML 4:2:0 at 720, 704 or 352 × 480/576 \
+                      or SIF, up to 9.8 Mbit/s through a 1.8 Mbit VBV buffer, GOPs of up to 18 \
+                      or 15 pictures), 4:3 or 16:9, VBR or CBR, one or two passes, with film \
+                      flagged for the player's 2:3 pulldown. Presets from a Hollywood disc to a \
+                      recorder's 8-hour mode. Outputs the player's picture and the MPEG-2 \
+                      video stream (.vob or .m2v).",
+        params: params(),
+        presets: presets(),
+        factory,
+    }
+}
+
+/// What the parameters ask for, before the input is known.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DvdSettings {
+    /// `None` follows the input's rate.
+    pub standard: Option<DvdStandard>,
+    pub resolution: Resolution,
+    /// `None`: auto.
+    pub wide: Option<bool>,
+    pub film: bool,
+    pub rate: RateControl,
+    /// 0: auto.
+    pub gop: u32,
+    pub b_frames: u32,
+    pub closed: bool,
+    pub two_pass: bool,
+    pub effort: Effort,
+    pub player: PlayerOutput,
+}
+
+pub fn settings(params: &Params) -> DvdSettings {
+    let mbit = |id| (params.f64(id) * 1e6).round() as u64;
+    let mode = match params.enum_id("rate_control") {
+        "cbr" => BitrateMode::Cbr,
+        _ => BitrateMode::Vbr,
+    };
+    let bitrate = mbit("bitrate");
+    DvdSettings {
+        standard: match params.enum_id("standard") {
+            "525" => Some(DvdStandard::Ntsc),
+            "625" => Some(DvdStandard::Pal),
+            _ => None,
+        },
+        resolution: match params.enum_id("resolution") {
+            "704" => Resolution::Cropped,
+            "352" => Resolution::Half,
+            "352_sif" => Resolution::Sif,
+            _ => Resolution::Full,
+        },
+        wide: match params.enum_id("aspect") {
+            "4_3" => Some(false),
+            "16_9" => Some(true),
+            _ => None,
+        },
+        film: params.enum_id("film") != "off",
+        rate: RateControl {
+            mode,
+            bitrate,
+            max_bitrate: match mode {
+                BitrateMode::Vbr => mbit("max_bitrate").max(bitrate),
+                BitrateMode::Cbr => bitrate,
+            },
+            vbv_bits: VBV_BITS,
+        },
+        gop: params.i64("gop") as u32,
+        b_frames: params.i64("b_frames") as u32,
+        closed: params.bool("closed_gops"),
+        two_pass: params.bool("two_pass"),
+        effort: match params.enum_id("encoder") {
+            "realtime" => Effort::Realtime,
+            _ => Effort::Authoring,
+        },
+        player: match params.enum_id("player") {
+            "progressive" => PlayerOutput::Progressive,
+            _ => PlayerOutput::Interlaced,
+        },
+    }
+}
+
+/// Whether `rate` is film's: 23.976 or 24 frames/s.
+fn is_film_rate(rate: Rational) -> bool {
+    rate == Rational::new(24000, 1001) || rate == Rational::integer(24)
+}
+
+/// The engine's spec for `input`.
+pub fn mpeg_spec(s: &DvdSettings, input: &FrameFormat) -> Result<MpegSpec, ModuleError> {
+    let standard = s
+        .standard
+        .unwrap_or_else(|| DvdStandard::for_rate(input.frame_rate));
+    let wide = match s.wide {
+        Some(true) if !s.resolution.allows_wide() => {
+            return Err(ModuleError::InvalidInput(
+                "DVD-Video allows 16:9 only at 720 and 704 samples a line".into(),
+            ));
+        }
+        Some(w) => w,
+        None => {
+            s.resolution.allows_wide()
+                && aspect_of(input.width, input.height, input.par, ParConvention::Itu) > 1.55
+        }
+    };
+    let pulldown = s.film
+        && standard == DvdStandard::Ntsc
+        && s.resolution != Resolution::Sif
+        && input.scan == Scan::Progressive
+        && is_film_rate(input.frame_rate);
+    let coding = match input.scan {
+        _ if pulldown => Coding::Film,
+        Scan::Progressive if input.frame_rate == standard.frame_rate() => Coding::Progressive,
+        Scan::Progressive => Coding::Interlaced(FieldOrder::Tff),
+        Scan::Interlaced(order) => Coding::Interlaced(order),
+    };
+    let gop = match s.gop {
+        0 if pulldown => 12,
+        0 => standard.usual_gop(),
+        n => n,
+    };
+    // A GOP's worst case in fields: with pulldown, its pictures alternate 3 and 2.
+    let fields = if pulldown {
+        gop / 2 * 5 + gop % 2 * 3
+    } else {
+        gop * 2
+    };
+    if fields > standard.max_gop_fields() {
+        return Err(ModuleError::InvalidInput(format!(
+            "a GOP of {gop} pictures lasts {fields} fields; DVD-Video allows {}",
+            standard.max_gop_fields()
+        )));
+    }
+    Ok(MpegSpec {
+        codec: CodecId::Mpeg2Video,
+        native: native(standard, s.resolution, wide, coding),
+        rate: s.rate,
+        gop: Gop {
+            length: gop,
+            b_frames: s.b_frames,
+            closed: s.closed,
+        },
+        two_pass: s.two_pass,
+        effort: s.effort,
+        pulldown,
+        player: s.player,
+        video_format: Some(standard.video_format()),
+        fit: Fit::Pad,
+    })
+}
+
+fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    Ok(Box::new(DvdModule {
+        settings: settings(params),
+        engine: None,
+    }))
+}
+
+struct DvdModule {
+    settings: DvdSettings,
+    engine: Option<MpegEngine>,
+}
+
+fn emit(played: Played, out: &mut Outputs) {
+    for f in played.frames {
+        out.push(0, Signal::Digital(f));
+    }
+    for p in played.packets {
+        out.push(1, Signal::RawDigital(p));
+    }
+}
+
+impl Module for DvdModule {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::Digital),
+                PortSpec::new("vob", SignalKind::RawDigital),
+            ],
+        }
+    }
+
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let [SignalFormat::Digital(input)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "DVD records one [DIGITAL] input".into(),
+            ));
+        };
+        let spec = mpeg_spec(&self.settings, input)?;
+        let engine = MpegEngine::new(*input, &spec, None)?;
+        let outputs = vec![
+            SignalFormat::Digital(engine.output()),
+            SignalFormat::RawDigital(engine.stream().clone()),
+        ];
+        self.engine = Some(engine);
+        Ok(outputs)
+    }
+
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        let engine = self.engine.as_mut().expect("configured");
+        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+            return Err(ModuleError::InvalidInput(
+                "expected a [DIGITAL] frame".into(),
+            ));
+        };
+        emit(engine.push(frame)?, out);
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        let engine = self.engine.as_mut().expect("configured");
+        emit(engine.finish()?, out);
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
+        let engine = self.engine.as_mut().expect("configured");
+        Ok(match engine.drain()? {
+            Some(played) => {
+                emit(played, out);
+                Flow::Continue
+            }
+            None => Flow::Done,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mrvs_core::module::Registry;
+    use mrvs_core::signal::{ChromaSiting, ColorModel, Colorimetry, Range, Subsampling};
+
+    fn registry() -> Registry {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        r
+    }
+
+    fn input(width: u32, height: u32, scan: Scan, rate: Rational) -> FrameFormat {
+        FrameFormat {
+            width,
+            height,
+            color_model: ColorModel::Rgb,
+            subsampling: Subsampling::S444,
+            siting: ChromaSiting::Center,
+            bit_depth: 8,
+            range: Range::Full,
+            colorimetry: Colorimetry::Bt709,
+            scan,
+            frame_rate: rate,
+            par: Rational::integer(1),
+        }
+    }
+
+    #[test]
+    fn parameters_map_to_the_settings() {
+        let r = registry();
+        assert_eq!(r.get(DVD).unwrap().category, Category::Format);
+        let s = settings(&r.params_for(DVD, None, &[]).unwrap());
+        assert_eq!(
+            s,
+            DvdSettings {
+                standard: None,
+                resolution: Resolution::Full,
+                wide: None,
+                film: true,
+                rate: RateControl {
+                    mode: BitrateMode::Vbr,
+                    bitrate: 6_000_000,
+                    max_bitrate: 9_800_000,
+                    vbv_bits: VBV_BITS,
+                },
+                gop: 0,
+                b_frames: 2,
+                closed: true,
+                two_pass: false,
+                effort: Effort::Authoring,
+                player: PlayerOutput::Interlaced,
+            }
+        );
+        let budget = settings(&r.params_for(DVD, Some("budget"), &[]).unwrap());
+        assert_eq!(budget.rate.mode, BitrateMode::Cbr);
+        assert_eq!(budget.rate.max_bitrate, 3_000_000);
+        assert_eq!(budget.effort, Effort::Realtime);
+        let hollywood = settings(&r.params_for(DVD, Some("hollywood"), &[]).unwrap());
+        assert!(hollywood.two_pass);
+        let slp = settings(&r.params_for(DVD, Some("slp_recorder"), &[]).unwrap());
+        assert_eq!(slp.resolution, Resolution::Sif);
+    }
+
+    #[test]
+    fn the_input_decides_standard_coding_and_aspect() {
+        let r = registry();
+        let s = settings(&r.params_for(DVD, None, &[]).unwrap());
+        let hd = input(
+            1920,
+            1080,
+            Scan::Interlaced(FieldOrder::Tff),
+            Rational::integer(25),
+        );
+        let spec = mpeg_spec(&s, &hd).unwrap();
+        assert_eq!(
+            (spec.native.height, spec.native.par),
+            (576, Rational::new(16, 11))
+        );
+        assert_eq!(spec.gop.length, 12);
+        assert!(!spec.pulldown);
+        let film = input(1920, 1080, Scan::Progressive, Rational::new(24000, 1001));
+        let spec = mpeg_spec(&s, &film).unwrap();
+        assert!(spec.pulldown);
+        assert_eq!(spec.native.frame_rate, Rational::new(24000, 1001));
+        assert_eq!(spec.gop.length, 12);
+        let p30 = input(720, 480, Scan::Progressive, Rational::NTSC_FRAME);
+        assert_eq!(mpeg_spec(&s, &p30).unwrap().native.scan, Scan::Progressive);
+        let p60 = input(1280, 720, Scan::Progressive, Rational::new(60000, 1001));
+        assert_eq!(
+            mpeg_spec(&s, &p60).unwrap().native.scan,
+            Scan::Interlaced(FieldOrder::Tff)
+        );
+
+        let half = DvdSettings {
+            resolution: Resolution::Half,
+            ..s
+        };
+        assert_eq!(
+            mpeg_spec(&half, &hd).unwrap().native.par,
+            Rational::new(24, 11)
+        );
+        let wide_half = DvdSettings {
+            wide: Some(true),
+            ..half
+        };
+        assert!(mpeg_spec(&wide_half, &hd).is_err());
+        let long = DvdSettings { gop: 15, ..s };
+        assert!(
+            mpeg_spec(&long, &film).is_err(),
+            "15 film pictures are 38 fields"
+        );
+        assert!(mpeg_spec(&long, &hd).is_ok());
+        let pal_long = DvdSettings { gop: 18, ..s };
+        assert!(mpeg_spec(&pal_long, &hd).is_err());
+    }
+}

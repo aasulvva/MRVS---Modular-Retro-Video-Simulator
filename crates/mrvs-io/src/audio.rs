@@ -121,6 +121,7 @@ fn copy_ok(container: Container, id: Id, rate: u32, channels: u32) -> bool {
         Container::Vob => matches!(id, AC3 | MP2),
         Container::Mpg => matches!(id, MP2 | MP3),
         Container::MpegTs => matches!(id, MP2 | MP3 | AAC | AC3 | EAC3),
+        Container::M2v => false,
     }
 }
 
@@ -155,7 +156,8 @@ fn transcode_target(container: Container, source_bits: usize) -> Target {
         // DV carries exactly one stereo pair.
         Container::Dv => t("pcm_s16le", Some(48_000), (2, 2), 0),
         Container::Vob => t("ac3", Some(48_000), (1, 6), 96_000),
-        Container::Mpg | Container::MpegTs => t("mp2", None, (1, 2), 112_000),
+        // `Writer::create` refuses audio for .m2v before it gets here.
+        Container::Mpg | Container::MpegTs | Container::M2v => t("mp2", None, (1, 2), 112_000),
     }
 }
 

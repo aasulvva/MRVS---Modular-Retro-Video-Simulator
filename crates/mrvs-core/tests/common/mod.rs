@@ -209,6 +209,39 @@ impl Module for Passthrough {
     }
 }
 
+/// Holds every input back and emits them one per [`Module::drain`] call, after the end.
+pub struct Hoarder {
+    held: std::collections::VecDeque<Arc<Signal>>,
+}
+
+impl Module for Hoarder {
+    fn ports(&self) -> Ports {
+        Gain.ports()
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(inputs.to_vec())
+    }
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        _: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        self.held.push_back(input);
+        Ok(())
+    }
+    fn drain(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
+        match self.held.pop_front() {
+            Some(unit) => {
+                out.push_shared(0, unit);
+                Ok(Flow::Continue)
+            }
+            None => Ok(Flow::Done),
+        }
+    }
+}
+
 /// Fails (`mode` 0), panics (`mode` 1) or emits a wrong format (`mode` 2) at unit `at`.
 pub struct Faulty {
     at: i64,
@@ -522,6 +555,11 @@ pub fn registry() -> Registry {
             enabled: p.bool("enabled"),
             variation: p.seed("variation"),
             field: 0,
+        }))
+    });
+    add("test.hoarder", Category::Utility, vec![], |_| {
+        Ok(Box::new(Hoarder {
+            held: Default::default(),
         }))
     });
     add("test.passthrough", Category::Utility, vec![], |_| {

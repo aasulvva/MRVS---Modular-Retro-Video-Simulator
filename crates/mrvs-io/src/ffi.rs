@@ -167,6 +167,58 @@ pub(crate) fn set_extradata(
     Ok(())
 }
 
+/// Hands an encoder that isn't open yet the first pass's statistics. libavcodec parses them
+/// while opening; call [`clear_stats_in`] right after.
+pub(crate) fn set_stats_in(
+    ctx: &mut ffmpeg::codec::Context,
+    stats: &str,
+) -> Result<(), ffmpeg::Error> {
+    // SAFETY: `ctx` wraps a valid, not yet opened `AVCodecContext`. The string is copied into
+    // an `av_malloc` buffer, NUL-terminated, which `clear_stats_in` frees.
+    unsafe {
+        let c = &mut *ctx.as_mut_ptr();
+        ffi::av_freep(std::ptr::addr_of_mut!(c.stats_in).cast());
+        let buf = ffi::av_mallocz(stats.len() + 1).cast::<u8>();
+        if buf.is_null() {
+            return Err(ffmpeg::Error::Other {
+                errno: libc::ENOMEM,
+            });
+        }
+        std::ptr::copy_nonoverlapping(stats.as_ptr(), buf, stats.len());
+        c.stats_in = buf.cast();
+    }
+    Ok(())
+}
+
+/// Frees the statistics [`set_stats_in`] gave an encoder, once it is open (libavcodec reads them
+/// only while opening, and leaves freeing them to the caller).
+pub(crate) fn clear_stats_in(ctx: &mut ffmpeg::codec::Context) {
+    // SAFETY: `ctx` wraps a valid `AVCodecContext`; `stats_in` is null or our `av_malloc`
+    // buffer, and `av_freep` nulls it.
+    unsafe {
+        let c = &mut *ctx.as_mut_ptr();
+        ffi::av_freep(std::ptr::addr_of_mut!(c.stats_in).cast());
+    }
+}
+
+/// A first-pass encoder's statistics for the pictures it has just coded, if any.
+pub(crate) fn stats_out(ctx: &ffmpeg::codec::Context) -> Option<String> {
+    // SAFETY: `ctx` wraps a valid `AVCodecContext`; `stats_out` is null or a NUL-terminated
+    // string owned by the encoder.
+    unsafe {
+        let c = &*ctx.as_ptr();
+        if c.stats_out.is_null() {
+            None
+        } else {
+            Some(
+                std::ffi::CStr::from_ptr(c.stats_out)
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        }
+    }
+}
+
 /// A codec context's bit rate (0 if unset).
 pub(crate) fn bit_rate(ctx: &ffmpeg::codec::Context) -> i64 {
     // SAFETY: `ctx` wraps a valid `AVCodecContext`; a plain int field.

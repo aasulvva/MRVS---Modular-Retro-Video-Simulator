@@ -8,7 +8,7 @@ use mrvs_core::signal::{
     CodecId, ContainerHint, Frame, FrameFormat, RawPacket, RawStreamInfo, Scan,
 };
 
-use crate::encode::{FieldCoding, VideoEncoder};
+use crate::encode::{FieldCoding, Pass, VideoEncoder};
 use crate::error::{Context, IoError, Result, is_again, unsupported};
 use crate::{ffi, info, meta, pixfmt};
 
@@ -31,20 +31,36 @@ pub(crate) fn ffmpeg_codec(codec: CodecId) -> Result<(Id, &'static str)> {
 /// `maxrate`, `bufsize`, `g`, `bf`, `flags`, … (MPEG-2's default 200 kbit/s is rarely
 /// wanted). Interlaced frames use interlaced DCT and motion estimation (MPEG-2, DV); MPEG-1
 /// has neither and codes them woven.
+///
+/// Two-pass encoding ([`RawEncoder::with_pass`]): encode everything with [`Pass::First`],
+/// take its [`RawEncoder::stats`], and encode it all again with [`Pass::Second`].
 pub struct RawEncoder {
     encoder: VideoEncoder,
     info: RawStreamInfo,
+    /// The first pass's statistics so far.
+    stats: String,
+    first_pass: bool,
 }
 
 impl RawEncoder {
     pub fn new(codec: CodecId, format: &FrameFormat, options: &[(String, String)]) -> Result<Self> {
+        RawEncoder::with_pass(codec, format, options, &Pass::One)
+    }
+
+    /// An encoder for one pass of a two-pass encode (or [`Pass::One`], as [`RawEncoder::new`]).
+    pub fn with_pass(
+        codec: CodecId,
+        format: &FrameFormat,
+        options: &[(String, String)],
+        pass: &Pass,
+    ) -> Result<Self> {
         let (_, name) = ffmpeg_codec(codec)?;
         let ffcodec = info::require_encoder(name)?;
         let coding = match (codec, format.scan) {
             (_, Scan::Progressive) | (CodecId::Mpeg1Video, _) => FieldCoding::None,
             _ => FieldCoding::DctMe,
         };
-        let encoder = VideoEncoder::open(format, ffcodec, options, coding, false)?;
+        let encoder = VideoEncoder::open(format, ffcodec, options, coding, false, pass)?;
         let bitrate = u64::try_from(ffi::bit_rate(encoder.context()))
             .ok()
             .filter(|&b| b > 0);
@@ -60,7 +76,18 @@ impl RawEncoder {
             extradata: ffi::extradata(encoder.context()),
             time_base: Rational::new(tb.numerator().into(), tb.denominator().into()),
         };
-        Ok(RawEncoder { encoder, info })
+        Ok(RawEncoder {
+            encoder,
+            info,
+            stats: String::new(),
+            first_pass: *pass == Pass::First,
+        })
+    }
+
+    /// A first pass's statistics for everything encoded so far (complete after
+    /// [`RawEncoder::finish`]), for [`Pass::Second`]. Empty for other passes.
+    pub fn stats(&self) -> &str {
+        &self.stats
     }
 
     /// The stream's description, for [`RawDecoder::new`] and [`crate::VideoTrack::Raw`].
@@ -83,6 +110,11 @@ impl RawEncoder {
     fn drain(&mut self) -> Result<Vec<RawPacket>> {
         let mut out = Vec::new();
         while let Some(packet) = self.encoder.receive()? {
+            if self.first_pass {
+                if let Some(stats) = ffi::stats_out(self.encoder.context()) {
+                    self.stats.push_str(&stats);
+                }
+            }
             out.push(RawPacket {
                 data: packet.data().unwrap_or_default().to_vec(),
                 pts: packet.pts(),
@@ -143,6 +175,18 @@ impl RawDecoder {
 
     /// Decodes one packet into the frames it completes (none, while the decoder reorders).
     pub fn decode(&mut self, packet: &RawPacket) -> Result<Vec<Frame>> {
+        Ok(untimed(self.decode_timed(packet)?))
+    }
+
+    /// Returns the frames still held by the decoder and resets it for a new stream.
+    pub fn flush(&mut self) -> Result<Vec<Frame>> {
+        Ok(untimed(self.flush_timed()?))
+    }
+
+    /// As [`RawDecoder::decode`], with each frame's timestamp (the decoder's best guess at its
+    /// presentation time, in the packets' time base), so pictures can be matched to packets
+    /// when damage drops some.
+    pub fn decode_timed(&mut self, packet: &RawPacket) -> Result<Vec<(Option<i64>, Frame)>> {
         let mut p = ffmpeg::Packet::copy(&packet.data);
         p.set_pts(packet.pts);
         p.set_dts(packet.dts);
@@ -163,8 +207,8 @@ impl RawDecoder {
         self.receive()
     }
 
-    /// Returns the frames still held by the decoder and resets it for a new stream.
-    pub fn flush(&mut self) -> Result<Vec<Frame>> {
+    /// As [`RawDecoder::flush`], with timestamps.
+    pub fn flush_timed(&mut self) -> Result<Vec<(Option<i64>, Frame)>> {
         self.decoder
             .send_eof()
             .context(|| "flushing the decoder".into())?;
@@ -173,12 +217,12 @@ impl RawDecoder {
         frames
     }
 
-    fn receive(&mut self) -> Result<Vec<Frame>> {
+    fn receive(&mut self) -> Result<Vec<(Option<i64>, Frame)>> {
         let mut frames = Vec::new();
         loop {
             let mut decoded = ffmpeg::frame::Video::empty();
             match self.decoder.receive_frame(&mut decoded) {
-                Ok(()) => frames.push(self.import(&decoded)?),
+                Ok(()) => frames.push((decoded.timestamp(), self.import(&decoded)?)),
                 Err(ffmpeg::Error::Eof) => break,
                 Err(e) if is_again(&e) => break,
                 Err(source) if self.options.strict => {
@@ -210,6 +254,10 @@ impl RawDecoder {
         };
         pixfmt::import(decoded, &planar, format)
     }
+}
+
+fn untimed(frames: Vec<(Option<i64>, Frame)>) -> Vec<Frame> {
+    frames.into_iter().map(|(_, f)| f).collect()
 }
 
 /// FFmpeg stream parameters for a raw stream.

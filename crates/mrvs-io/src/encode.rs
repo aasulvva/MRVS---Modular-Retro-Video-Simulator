@@ -102,6 +102,18 @@ impl EncoderSettings {
     }
 }
 
+/// Which pass of a two-pass encode a codec is opened for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Pass {
+    /// An ordinary, one-pass encode.
+    #[default]
+    One,
+    /// The first pass: the encoder collects statistics on every picture.
+    First,
+    /// The second pass, with the first pass's statistics.
+    Second(String),
+}
+
 /// Which interlace tools to switch on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FieldCoding {
@@ -149,6 +161,7 @@ impl VideoEncoder {
         options: &[(String, String)],
         field_coding: FieldCoding,
         global_header: bool,
+        pass: &Pass,
     ) -> Result<Self> {
         format.validate()?;
         let name = codec.name().to_string();
@@ -174,6 +187,15 @@ impl VideoEncoder {
             FieldCoding::Dct => flags |= CodecFlags::INTERLACED_DCT,
             FieldCoding::DctMe => flags |= CodecFlags::INTERLACED_DCT | CodecFlags::INTERLACED_ME,
         }
+        match pass {
+            Pass::One => {}
+            Pass::First => flags |= CodecFlags::PASS1,
+            Pass::Second(stats) => {
+                flags |= CodecFlags::PASS2;
+                ffi::set_stats_in(&mut ctx, stats)
+                    .context(|| "handing the encoder its first pass".into())?;
+            }
+        }
         ctx.set_flags(flags);
         ctx.set_threading(ffmpeg::threading::Config {
             kind: ffmpeg::threading::Type::Frame,
@@ -186,9 +208,12 @@ impl VideoEncoder {
         for (k, v) in options {
             dict.set(k, v);
         }
-        let encoder = ctx
+        let mut encoder = ctx
             .open_with(dict)
             .context(|| format!("opening the {name} encoder"))?;
+        if matches!(pass, Pass::Second(_)) {
+            ffi::clear_stats_in(&mut encoder);
+        }
         Ok(VideoEncoder {
             encoder,
             planar,
@@ -211,7 +236,14 @@ impl VideoEncoder {
         let codec = info::require_encoder(settings.codec.encoder_name())?;
         let coding = settings.field_coding(format.scan)?;
         let format = settings.coded_format(format);
-        VideoEncoder::open(&format, codec, &settings.options, coding, global_header)
+        VideoEncoder::open(
+            &format,
+            codec,
+            &settings.options,
+            coding,
+            global_header,
+            &Pass::One,
+        )
     }
 
     /// The format as coded (with the depth the codec stores).

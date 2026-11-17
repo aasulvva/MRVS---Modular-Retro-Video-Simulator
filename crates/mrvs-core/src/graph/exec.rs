@@ -180,15 +180,16 @@ impl Shared {
 /// Units a module emitted in one call: (output port, unit).
 type Emitted = Vec<(usize, Arc<Signal>)>;
 
-/// The three ways a node is driven.
+/// The ways a node is driven.
 enum Call {
     Generate,
     Process(usize, Arc<Signal>),
     Finish,
+    Drain,
 }
 
 /// Calls a module inside the pool, turning panics into errors. Returns the emitted units and,
-/// for `Generate`, whether the source is done.
+/// for `Generate` and `Drain`, whether the node is done.
 fn call(
     node: &mut PipelineNode,
     ctx: &Context,
@@ -206,6 +207,7 @@ fn call(
                 module.process(port, signal, &mut out, ctx).map(|()| false)
             }
             Call::Finish => module.finish(&mut out, ctx).map(|()| false),
+            Call::Drain => module.drain(&mut out, ctx).map(|flow| flow == Flow::Done),
         }))
     });
     let done = match result {
@@ -273,6 +275,8 @@ fn run_sequential(
     // An edge is closed once its producer has finished.
     let mut closed = vec![false; edges.len()];
     let mut done = vec![false; nodes.len()];
+    // Finished, and being drained.
+    let mut draining = vec![false; nodes.len()];
     let contexts: Vec<Context> = nodes
         .iter()
         .enumerate()
@@ -294,6 +298,20 @@ fn run_sequential(
             };
             let is_source = nodes[i].ports.inputs.is_empty();
             let mut finished = false;
+            if draining[i] {
+                if has_room(&queues) {
+                    let (units, drained) = call(&mut nodes[i], &contexts[i], shared, Call::Drain)?;
+                    deliver(&nodes[i], units, &mut queues);
+                    progressed = true;
+                    if drained {
+                        for &e in nodes[i].output_edges.iter().flatten() {
+                            closed[e] = true;
+                        }
+                        done[i] = true;
+                    }
+                }
+                continue;
+            }
             if is_source {
                 if has_room(&queues) {
                     let (units, source_done) =
@@ -331,10 +349,7 @@ fn run_sequential(
             if finished {
                 let (units, _) = call(&mut nodes[i], &contexts[i], shared, Call::Finish)?;
                 deliver(&nodes[i], units, &mut queues);
-                for &e in nodes[i].output_edges.iter().flatten() {
-                    closed[e] = true;
-                }
-                done[i] = true;
+                draining[i] = true;
                 progressed = true;
             }
         }
@@ -478,8 +493,18 @@ fn drive_node(
         }
     }
     let (units, _) = call(node, ctx, shared, Call::Finish)?;
-    send(&outputs, units, shared)
-    // `outputs` drops here, closing the downstream channels.
+    send(&outputs, units, shared)?;
+    loop {
+        if shared.stopped() {
+            return Err(RunError::Cancelled);
+        }
+        let (units, drained) = call(node, ctx, shared, Call::Drain)?;
+        send(&outputs, units, shared)?;
+        if drained {
+            return Ok(());
+        }
+    }
+    // `outputs` drops on return, closing the downstream channels.
 }
 
 fn send(

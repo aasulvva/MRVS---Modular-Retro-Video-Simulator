@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 use ffmpeg_the_third as ffmpeg;
 
 pub use audio::{AudioMode, AudioSource, Pitch};
-pub use encode::{EncoderSettings, InterlaceCoding, VideoCodec};
+pub use encode::{EncoderSettings, InterlaceCoding, Pass, VideoCodec};
 pub use error::{IoError, Result};
 pub use info::{
     ENCODER_HINT, FfmpegInfo, REQUIRED_ENCODERS, Version, ffmpeg_info, require_encoder,

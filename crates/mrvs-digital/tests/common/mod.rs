@@ -1,5 +1,5 @@
-//! Helpers shared by the DV tests: pattern frames in the native formats, PSNR, and the
-//! registry.
+//! Helpers shared by the DV and DVD tests: pattern frames, conversion as the engines do it,
+//! PSNR, and the registry.
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -90,4 +90,12 @@ pub fn psnr(a: &Frame, b: &Frame, plane: usize) -> f64 {
         n += 1;
     }
     10.0 * (n as f64 / err.max(1e-20)).log10()
+}
+
+/// `n` frames of `pattern` in the named raster (`"480i"`, `"1080p23.976"`, …), as 4:4:4.
+pub fn frames(raster: &str, pattern: &Pattern, n: u64) -> Vec<Frame> {
+    let r = DigitalRaster::find(raster).unwrap();
+    (0..n)
+        .map(|i| render_frame(pattern, &r, false, 8, i).unwrap())
+        .collect()
 }

@@ -2,3 +2,4 @@
 //! standard gives.
 
 pub mod dv25;
+pub mod dvd;
