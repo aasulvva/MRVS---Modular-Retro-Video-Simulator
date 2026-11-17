@@ -7,7 +7,7 @@ use mrvs_dsp::fm::{FmMap, FmModulator};
 use mrvs_dsp::math::sin_cos_turns;
 use mrvs_video::raster::Raster;
 
-use super::{ColourUnderFormat, Lines, PhaseScheme, qam, under_turns};
+use super::{ColourUnderFormat, Detail, Lines, PhaseScheme, qam, under_turns};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
 pub(super) const LUMA_TRANSITION_HZ: f64 = 1.5e6;
@@ -174,9 +174,42 @@ pub(super) fn subcarrier_to_uv(
     (u, v)
 }
 
+/// The detail enhancer at a sample rate: the split, and the envelope's release per sample.
+struct Enhancer {
+    split: Fir,
+    gain: f32,
+    knee: f32,
+    release: f32,
+}
+
+impl Enhancer {
+    fn new(fs: f64, d: &Detail) -> Enhancer {
+        Enhancer {
+            split: Fir::lowpass(fs, d.split_hz, 0.8e6, ATTEN_DB),
+            gain: d.gain as f32,
+            knee: d.knee as f32,
+            release: libm::exp(-1.0 / (d.release_s * fs)) as f32,
+        }
+    }
+
+    /// Boosts the high frequencies of `x` (deviation units) where their envelope is small.
+    fn apply(&self, x: &mut [f32], scratch: &mut FirScratch) {
+        let mut low = vec![0.0; x.len()];
+        self.split.apply(x, &mut low, scratch);
+        let mut envelope = 0.0f32;
+        for (v, l) in x.iter_mut().zip(&low) {
+            let high = *v - l;
+            envelope = high.abs().max(envelope * self.release);
+            let r = envelope / self.knee;
+            *v += self.gain * high / (1.0 + r * r);
+        }
+    }
+}
+
 pub(super) struct Record {
     raster: Raster,
     luma_lowpass: Fir,
+    detail: Option<Enhancer>,
     emphasis: NonLinearEmphasis,
     map: FmMap,
     fs: f64,
@@ -207,6 +240,7 @@ impl Record {
         Record {
             raster: raster.clone(),
             luma_lowpass: Fir::lowpass(fs, l.record_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
+            detail: l.detail.as_ref().map(|d| Enhancer::new(fs, d)),
             emphasis: emphasis(fs, format),
             map: fm_map(format),
             fs,
@@ -269,6 +303,9 @@ impl Record {
         let span = self.white_v - self.tip_v;
         for v in &mut a {
             *v = ((f64::from(*v) * gain - self.tip_v) / span) as f32;
+        }
+        if let Some(d) = &self.detail {
+            d.apply(&mut a, &mut scratch);
         }
         let mut b = vec![0.0; y.len()];
         self.emphasis.pre(&a, &mut b);

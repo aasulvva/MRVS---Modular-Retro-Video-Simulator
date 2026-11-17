@@ -90,6 +90,23 @@ pub struct LumaFm {
     /// The high-pass that clears the colour-under band from the FM, on record and playback, Hz
     /// (−6 dB).
     pub fm_highpass_hz: f64,
+    /// A record-side detail enhancer (VHS HQ's), if the deck has one.
+    pub detail: Option<Detail>,
+}
+
+/// A record-side detail enhancer: the luma's high frequencies boosted where they are small, so
+/// fine, low-contrast detail survives the FM channel's noise and large edges don't overshoot
+/// more (the boost is 1 + gain/(1 + (envelope/knee)²)).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// Where the high frequencies start, Hz (−6 dB).
+    pub split_hz: f64,
+    /// The boost of the smallest detail, as a gain added to 1.
+    pub gain: f64,
+    /// The detail's envelope (deviation units) at which the boost has halved.
+    pub knee: f64,
+    /// The envelope follower's release, s.
+    pub release_s: f64,
 }
 
 /// The colour-under chroma.

@@ -1,5 +1,6 @@
 //! The deck around a tape engine, and dubbing: the Y/C split of a composite input, the playback's
-//! dropout compensator, built-in TBC, luma noise reduction and picture control, and generations
+//! dropout compensator, built-in TBC, luma noise reduction (field-recursive, and VHS HQ's
+//! line-recursive YNR) and picture control, and generations
 //! (each copy recorded from the last one's playback over a composite or S-Video link, with an
 //! optional TBC on the link).
 //!
@@ -62,6 +63,9 @@ pub struct DeckSpec {
     /// Luma noise reduction: the share of the previous frame each still sample takes, 0 to
     /// about 0.7.
     pub luma_nr: f64,
+    /// VHS HQ's YNR: a recursive 1H vertical comb on the luma's high frequencies, its
+    /// correction limited so it takes out noise and leaves detail (JVC §3.4).
+    pub ynr: bool,
     pub picture: Picture,
 }
 
@@ -73,6 +77,7 @@ impl Tier {
                 doc: true,
                 tbc: TbcMode::None,
                 luma_nr: 0.0,
+                ynr: false,
                 picture: Picture::Normal,
             },
             Tier::Prosumer => DeckSpec {
@@ -80,6 +85,7 @@ impl Tier {
                 doc: true,
                 tbc: TbcMode::Line,
                 luma_nr: NR_LOW,
+                ynr: false,
                 picture: Picture::Normal,
             },
             Tier::Pro => DeckSpec {
@@ -87,6 +93,7 @@ impl Tier {
                 doc: true,
                 tbc: TbcMode::Full,
                 luma_nr: NR_LOW,
+                ynr: false,
                 picture: Picture::Normal,
             },
         }
@@ -98,6 +105,11 @@ pub const NR_LOW: f64 = 0.35;
 pub const NR_HIGH: f64 = 0.6;
 /// Differences above this (V) are motion, which the noise reduction leaves alone.
 const NR_MOTION_V: f32 = 0.04;
+/// The YNR's split (the luma above it is combed), Hz; how much of the limited line-to-line
+/// difference it takes out; and the limit, V.
+const YNR_SPLIT_HZ: f64 = 1.0e6;
+const YNR_SHARE: f32 = 0.5;
+const YNR_LIMIT_V: f32 = 0.02;
 /// The picture control's split frequency, Hz, and its coring, V.
 const PICTURE_SPLIT_HZ: f64 = 1.8e6;
 const PICTURE_CORING_V: f32 = 0.006;
@@ -136,6 +148,7 @@ struct Post {
     previous: [Option<(u64, Vec<f32>)>; 2],
     picture: f32,
     split: Fir,
+    ynr: Option<Fir>,
 }
 
 impl Post {
@@ -149,6 +162,9 @@ impl Post {
             previous: [None, None],
             picture: spec.picture.amount(),
             split: Fir::lowpass(fs, PICTURE_SPLIT_HZ, 1.0e6, 50.0),
+            ynr: spec
+                .ynr
+                .then(|| Fir::lowpass(fs, YNR_SPLIT_HZ, 0.8e6, 50.0)),
         })
     }
 
@@ -156,6 +172,9 @@ impl Post {
         if let Some(doc) = &self.doc {
             doc.apply(&mut field);
             field.clear_dropouts();
+        }
+        if self.ynr.is_some() {
+            self.ynr(&mut field);
         }
         if self.luma_nr > 0.0 {
             self.noise_reduction(&mut field);
@@ -204,6 +223,32 @@ impl Post {
             }
         }
         self.previous[parity] = Some((index, y.to_vec()));
+    }
+
+    /// The YNR: down the field, each picture line's high frequencies less a share of their
+    /// (limited) difference from the line above's, as already reduced.
+    fn ynr(&self, field: &mut AnalogField) {
+        let Some(split) = &self.ynr else { return };
+        let spl = field.samples_per_line() as usize;
+        let active = self.active(field);
+        let mut scratch = FirScratch::default();
+        let mut low = vec![0.0; spl];
+        let mut above: Option<(u32, Vec<f32>)> = None;
+        for (n, range) in active {
+            let line = field.line_mut(0, n);
+            split.apply(line, &mut low, &mut scratch);
+            let mut high: Vec<f32> = line.iter().zip(&low).map(|(x, l)| x - l).collect();
+            if let Some((m, prev)) = &above
+                && m + 1 == n
+            {
+                for i in range {
+                    let d = (high[i] - prev[i]).clamp(-YNR_LIMIT_V, YNR_LIMIT_V);
+                    high[i] -= YNR_SHARE * d;
+                    line[i] = low[i] + high[i];
+                }
+            }
+            above = Some((n, high));
+        }
     }
 
     /// The picture control: the luma's high frequencies, cored, added (or taken away).

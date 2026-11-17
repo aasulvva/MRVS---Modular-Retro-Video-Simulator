@@ -1,7 +1,8 @@
-//! The colour-under engine (#19) with the VHS parameter set (#20's figures): SP luma −6 dB at
-//! 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, unweighted luma SNR 42–46 dB (SP) and EP at
-//! least 3 dB worse (PAL's LP 2.5); the playback comb cancelling the neighbouring track's chroma crosstalk;
-//! chroma that holds its hue through timing offsets; refusals; and a locked checksum.
+//! The colour-under engine (#19) with the VHS parameter sets (#20's figures) on NTSC, PAL and
+//! PAL-M: SP luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, unweighted luma SNR
+//! 42–46 dB (SP) and EP at least 3 dB worse (PAL's LP 2.5); the playback comb cancelling the
+//! neighbouring track's chroma crosstalk (PAL-N too); chroma that holds its hue through timing
+//! offsets; refusals; and a locked checksum.
 
 use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
@@ -47,7 +48,7 @@ fn sweep(source: (&str, &str, &str), freqs: &[f64]) -> Vec<(f64, f64)> {
 
 #[test]
 fn luma_response_matches_vhs() {
-    for source in [NTSC_Y_C, PAL_Y_C] {
+    for source in [NTSC_Y_C, PAL_Y_C, PAL_M_Y_C] {
         let response = luma_response(source, "sp");
         for (mhz, db) in &response {
             println!("{} luma multiburst {mhz:.2} MHz: {db:+.2} dB", source.0);
@@ -72,16 +73,11 @@ fn luma_response_matches_vhs() {
 fn chroma_bandwidth_matches_vhs() {
     let r = registry();
     let decode = [("form", e("ypbpr"))];
-    for source in [NTSC_Y_C, PAL_Y_C] {
+    for source in [NTSC_Y_C, PAL_Y_C, PAL_M_Y_C] {
         let response = |steps: &[Step]| {
             let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
             let field = out.last().unwrap();
-            let system = if source.0 == "625" {
-                ColorSystem::Pal
-            } else {
-                ColorSystem::NtscM
-            };
-            let g = geometry(AnalogFormat::composite(system, 4));
+            let g = geometry(AnalogFormat::composite(system_of(source), 4));
             multiburst_response(&g, Channel::Chroma, &lines(field, 1))
         };
         let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
@@ -117,7 +113,7 @@ fn luma_snr(source: (&str, &str, &str), speed: &str) -> f64 {
 
 #[test]
 fn snr_matches_vhs() {
-    for source in [NTSC_Y_C, PAL_Y_C] {
+    for source in [NTSC_Y_C, PAL_Y_C, PAL_M_Y_C] {
         let sp = luma_snr(source, "sp");
         println!("{} SP luma SNR {sp:.2} dB", source.0);
         assert!((42.0..=46.0).contains(&sp), "{sp} dB");
@@ -174,14 +170,8 @@ fn bars_through(
     locked: bool,
 ) -> Vec<Vec<Vector>> {
     let r = registry();
-    let source = if system == ColorSystem::Pal {
-        PAL_Y_C
-    } else {
-        NTSC_Y_C
-    };
-    let input = chain(&r, source, &[("pattern", e("smpte_bars"))], 4, &[]);
-    let lines = if system == ColorSystem::Pal { 625 } else { 525 };
-    let mut format = vhs(lines).unwrap();
+    let input = chain(&r, y_c(system), &[("pattern", e("smpte_bars"))], 4, &[]);
+    let mut format = vhs(lines_of(system), Some(system), false).unwrap();
     if let Some(s) = scheme {
         format.chroma.scheme = s;
     }
@@ -210,7 +200,12 @@ fn bars_through(
 
 #[test]
 fn bars_survive_the_round_trip() {
-    for system in [ColorSystem::NtscM, ColorSystem::Pal] {
+    for system in [
+        ColorSystem::NtscM,
+        ColorSystem::Pal,
+        ColorSystem::PalM,
+        ColorSystem::PalN,
+    ] {
         let quiet = DeckSettings {
             noise: 0.0,
             crosstalk: 0.0,
@@ -218,12 +213,7 @@ fn bars_survive_the_round_trip() {
         };
         let reference = bars_through(system, None, quiet.clone(), None, true);
         let r = registry();
-        let source = if system == ColorSystem::Pal {
-            PAL_Y_C
-        } else {
-            NTSC_Y_C
-        };
-        let input = chain(&r, source, &[("pattern", e("smpte_bars"))], 1, &[]);
+        let input = chain(&r, y_c(system), &[("pattern", e("smpte_bars"))], 1, &[]);
         let g = geometry(*input[0].format());
         let n = input[0].line_count() / 2;
         let mut want = bars(&g, &input[0], n, true);
@@ -267,11 +257,7 @@ fn bars_survive_the_round_trip() {
 /// bars on field 0, then grey on field 1.
 fn crosstalk_error(system: ColorSystem, scheme: Option<PhaseScheme>, comb: bool) -> f64 {
     let r = registry();
-    let source = if system == ColorSystem::Pal {
-        PAL_Y_C
-    } else {
-        NTSC_Y_C
-    };
+    let source = y_c(system);
     let bars = chain(&r, source, &[("pattern", e("smpte_bars"))], 2, &[]);
     let grey = chain(
         &r,
@@ -280,8 +266,7 @@ fn crosstalk_error(system: ColorSystem, scheme: Option<PhaseScheme>, comb: bool)
         2,
         &[],
     );
-    let lines = if system == ColorSystem::Pal { 625 } else { 525 };
-    let mut format = vhs(lines).unwrap();
+    let mut format = vhs(lines_of(system), Some(system), false).unwrap();
     if let Some(s) = scheme {
         format.chroma.scheme = s;
     }
@@ -310,7 +295,12 @@ fn crosstalk_error(system: ColorSystem, scheme: Option<PhaseScheme>, comb: bool)
 
 #[test]
 fn comb_cancels_the_crosstalk() {
-    for system in [ColorSystem::NtscM, ColorSystem::Pal] {
+    for system in [
+        ColorSystem::NtscM,
+        ColorSystem::Pal,
+        ColorSystem::PalM,
+        ColorSystem::PalN,
+    ] {
         let with = crosstalk_error(system, None, true);
         let without = crosstalk_error(system, None, false);
         let unshifted = crosstalk_error(system, Some(PhaseScheme::None), true);
@@ -368,6 +358,11 @@ fn routes_and_refusals() {
     let err = configure(&r, &ep, pal).unwrap_err();
     assert!(err.contains("hypothetical"), "{err}");
     assert!(configure(&r, &[ep[0].clone(), hypothetical.clone()], pal).is_ok());
+    // PAL-M and PAL-N decks were real.
+    for system in [ColorSystem::PalM, ColorSystem::PalN] {
+        let f = AnalogFormat::composite(system, 2);
+        assert_eq!(configure(&r, &[], f).unwrap(), f);
+    }
     let pal60 = AnalogFormat::composite(ColorSystem::Pal60, 2);
     assert!(configure(&r, &[], pal60).is_err());
     assert!(configure(&r, std::slice::from_ref(&hypothetical), pal60).is_ok());
@@ -443,7 +438,7 @@ fn composite_round_trip_decodes() {
 fn deterministic_checksum() {
     let r = registry();
     let input = chain(&r, NTSC_Y_C, &[("pattern", e("smpte_bars"))], 3, &[]);
-    let format = vhs(525).unwrap();
+    let format = vhs(525, None, false).unwrap();
     let speed = format.speed("ep").unwrap().clone();
     let run = |threads| {
         rayon::ThreadPoolBuilder::new()
@@ -474,4 +469,4 @@ fn deterministic_checksum() {
     assert_eq!(a, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0x6bef_7116_30ed_bbeb;
+const CHECKSUM: u64 = 0x6ce0_5bf0_05f9_d090;

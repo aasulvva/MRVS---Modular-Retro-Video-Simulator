@@ -72,6 +72,7 @@
       "type": "format.vhs",
       "label": "VHS",
       "params": {
+        "chroma_delay": 100.0,
         "clog": 0.0,
         "comb": true,
         "crosstalk": 1.0,
@@ -83,6 +84,7 @@
         "edge_damage": 1.0,
         "generations": 2,
         "head_wear": 0.5,
+        "hq": false,
         "hypothetical": false,
         "jitter": 40.0,
         "noise": 1.0,
