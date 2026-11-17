@@ -9,6 +9,7 @@ renders a Test Pattern instead and needs no input.
 | `archive-prores.json` | ProRes 422 HQ in MOV | Y'CbCr 4:2:2 (10-bit coded) |
 | `bars-x264.json` | 2 s of SMPTE bars, 1080i50, lossless H.264 in MKV | none |
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
+| `dvd-scratched-x264.json` | The source on a DVD (MPEG-2 at 6 Mbit/s, 576i or 480i by its rate) from a badly scratched disc: scratches along the track lose whole ECC blocks every turn, and the player decodes through the damage, smeared until the next I-picture; lossless H.264 in MKV | anything |
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
 | `minidv-worn-x264.json` | The source recorded on miniDV (DV25, 625 or 525 by its rate) from a worn tape: error bursts past the deck's correction concealed with the previous frame's macroblocks, scattered by DV's shuffling, and a rarely clogging head; decoded, lossless H.264 in MKV | anything |
 | `ntsc-480i-x264.json` | The source converted to 720×480 29.97i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
@@ -42,6 +43,8 @@ mrvs render examples/vhs-sp-x264.json -i film.mkv -o vhs-hq.mkv --set VHS.hq=tru
 mrvs render examples/vhs-ep-worn-x264.json -i film.mkv -o rental.mkv --set VHS.generations=4 --set VHS.clog=0.1
 mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-clog.mkv --set miniDV.clog=0.3 --set miniDV.total_loss=blue
 mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-grey.mkv --set miniDV.concealment=grey
+mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-freeze.mkv --set DVD.on_error=freeze
+mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-ep.mkv --set DVD.resolution=352 --set DVD.bitrate=1.6
 ```
 
 The integration tests in `crates/mrvs-cli/tests/cli.rs` render every file here, and check that each
