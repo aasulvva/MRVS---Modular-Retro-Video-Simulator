@@ -5,7 +5,8 @@
 //!
 //! 1. **Record** (`record`): luma is low-passed, its sync tip brought to nominal (AGC),
 //!    pre-emphasised (level-dependent), clipped and frequency-modulated, then high-passed out of
-//!    the colour-under band. Chroma is band-limited to U/V at baseband against the exact
+//!    the colour-under band. SECAM's FM chroma is mixed down against a fixed oscillator
+//!    (MESECAM). QAM chroma is band-limited to U/V at baseband against the exact
 //!    subcarrier phase, its burst brought to nominal (ACC), turned by the head's per-line phase
 //!    scheme (counted along the track) and put on the colour-under carrier, whose phase is exact too (cycles per line as a
 //!    fraction, from the absolute line). The two are summed.
@@ -36,8 +37,8 @@ mod playback;
 mod record;
 
 pub use format::{
-    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, Speed,
-    head_of,
+    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, SecamUnder,
+    Speed, head_of,
 };
 pub use impair::Condition;
 
@@ -158,7 +159,8 @@ pub struct ColourUnder {
 impl ColourUnder {
     /// A deck for S-Video `input` on `format` at `speed`, the `generation`th copy (0: the
     /// first recording; each has its own random streams). Refuses anything but S-Video with
-    /// embedded sync on the format's line rate, and colour systems other than QAM and B/W.
+    /// embedded sync on the format's line rate, and colour systems other than QAM, B/W and (where
+    /// the format has a way to record it) SECAM.
     pub fn new(
         input: AnalogFormat,
         format: &ColourUnderFormat,
@@ -189,7 +191,8 @@ impl ColourUnder {
             )));
         }
         let system = input.color_system;
-        if system.is_some_and(|s| s.subcarrier().is_none() && !s.is_monochrome()) {
+        let secam = system == Some(ColorSystem::Secam) && format.chroma.secam.is_some();
+        if system.is_some_and(|s| s.subcarrier().is_none() && !s.is_monochrome()) && !secam {
             return Err(CoreError::Incompatible(format!(
                 "{} records QAM colour (NTSC, PAL) or B/W here, not {system:?}",
                 format.name

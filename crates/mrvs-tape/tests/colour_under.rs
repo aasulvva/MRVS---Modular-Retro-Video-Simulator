@@ -369,7 +369,10 @@ fn routes_and_refusals() {
     // B/W records luma only.
     let mono = AnalogFormat::composite(ColorSystem::Mono625, 2);
     assert_eq!(configure(&r, &[], mono).unwrap(), mono);
-    // Refused: component, RF, SECAM (MESECAM is to come) and HD.
+    // SECAM goes on tape as MESECAM.
+    let secam = AnalogFormat::composite(ColorSystem::Secam, 2);
+    assert_eq!(configure(&r, &[], secam).unwrap(), secam);
+    // Refused: component, RF and HD.
     let ypbpr = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 2);
     assert!(
         configure(&r, &[], ypbpr)
@@ -381,12 +384,6 @@ fn routes_and_refusals() {
         ..ntsc
     };
     assert!(configure(&r, &[], rf).is_err());
-    let secam = AnalogFormat::composite(ColorSystem::Secam, 2);
-    assert!(
-        configure(&r, &[hypothetical], secam)
-            .unwrap_err()
-            .contains("MESECAM")
-    );
     let hd = AnalogFormat {
         form: SignalForm::Composite,
         color_system: Some(ColorSystem::NtscM),
