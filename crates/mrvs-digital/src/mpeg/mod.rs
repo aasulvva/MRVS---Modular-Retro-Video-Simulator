@@ -5,7 +5,7 @@
 //!    `mrvs_video`'s [`Converter`].
 //! 2. **Encoding** with FFmpeg's `mpeg2video` (or `mpeg1video`) under the format's rate control
 //!    ([`RateControl`]: VBR or CBR, peak rate, VBV buffer), GOP structure ([`Gop`]) and encoder
-//!    effort ([`Effort`]). Two-pass encoding spools the converted frames ([`spool`]) and codes
+//!    effort ([`Effort`]). Two-pass encoding spools the converted frames ([`mrvs_io::Spool`]) and codes
 //!    them again at the end, streamed through [`MpegEngine::drain`].
 //! 3. **Soft 2:3 pulldown** ([`pulldown`]) for film on 525-line formats.
 //! 4. **The medium** ([`Medium`]): the bytes of each coded picture that don't play back.
@@ -19,7 +19,6 @@
 pub mod check;
 pub mod es;
 pub mod pulldown;
-pub mod spool;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -30,7 +29,7 @@ use mrvs_core::signal::{CodecId, FieldOrder, Frame, FrameFormat, RawPacket, RawS
 use mrvs_io::{Pass, RawDecodeOptions, RawDecoder, RawEncoder};
 use mrvs_video::digital::{Converter, Fit, RateMode, Spec};
 
-use spool::Spool;
+use mrvs_io::Spool;
 
 /// How the bit rate is controlled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -317,7 +316,7 @@ impl MpegEngine {
             decoder,
             medium,
             spool: if spec.two_pass {
-                Some(Spool::new(native)?)
+                Some(Spool::new(native, false)?)
             } else {
                 None
             },

@@ -216,14 +216,19 @@ pub(crate) fn import(
 }
 
 /// Copies a `[DIGITAL]` frame into a new FFmpeg frame of the planar format `p`, quantising to
-/// its depth (which may differ from the frame's nominal one).
-pub(crate) fn export(frame: &Frame, p: &Planar) -> ffmpeg::frame::Video {
+/// its depth (which may differ from the frame's nominal one), with an ordered dither if
+/// `dither` (see [`mrvs_core::signal::Plane::export_u16_dithered`]).
+pub(crate) fn export(frame: &Frame, p: &Planar, dither: bool) -> ffmpeg::frame::Video {
     let format = frame.format();
     let mut video = ffmpeg::frame::Video::new(p.pix, format.width, format.height);
     for i in 0..3 {
-        let codes = frame
-            .plane(i)
-            .export_u16(format.plane_kind(i), p.depth, format.range);
+        let plane = frame.plane(i);
+        let (kind, range) = (format.plane_kind(i), format.range);
+        let codes = if dither {
+            plane.export_u16_dithered(kind, p.depth, range)
+        } else {
+            plane.export_u16(kind, p.depth, range)
+        };
         let w = frame.plane(i).width() as usize;
         let dst = ffmpeg_plane(p.model, i);
         let stride = video.stride(dst);
@@ -300,7 +305,7 @@ mod tests {
                 plane.import_u16(&codes, kind, depth, Range::Limited);
             }
             let p = planar(pix).unwrap();
-            let video = export(&frame, &p);
+            let video = export(&frame, &p, false);
             assert_eq!(video.format(), pix);
             assert_eq!(import(&video, &p, f).unwrap(), frame, "{pix:?}");
         }
