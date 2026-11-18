@@ -540,6 +540,20 @@ pub(crate) struct PipelineEdge {
     pub(crate) format: SignalFormat,
 }
 
+/// A configured node's notice ([`Module::notices`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub node: NodeId,
+    pub label: String,
+    pub text: String,
+}
+
+impl std::fmt::Display for Notice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label, self.text)
+    }
+}
+
 /// The negotiated format on one connection (for `mrvs inspect`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeFormat {
@@ -559,6 +573,20 @@ impl Pipeline {
         self.nodes
             .iter()
             .flat_map(|n| n.module.output_files())
+            .collect()
+    }
+
+    /// Every node's [`Module::notices`], with its id and label, in execution order.
+    pub fn notices(&self) -> Vec<Notice> {
+        self.nodes
+            .iter()
+            .flat_map(|n| {
+                n.module.notices().into_iter().map(|text| Notice {
+                    node: n.id,
+                    label: n.label.clone(),
+                    text,
+                })
+            })
             .collect()
     }
 

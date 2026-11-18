@@ -351,8 +351,8 @@ fn range_set_and_seed() {
         s(s420),
         "-o",
         s(&out),
-        "--set",
-        "Output.preset=lossless",
+        "--preset",
+        "Output=lossless",
         "--set",
         "1.audio=none",
         "--threads",
@@ -367,11 +367,34 @@ fn range_set_and_seed() {
         s(&web),
         "--seed",
         "42",
-        "--set",
-        "Output.preset=small",
+        "--preset",
+        "Output=small",
     ]);
     assert!(inspect.contains("(seed 42)"), "{inspect}");
-    assert!(inspect.contains("preset = small  *"), "{inspect}");
+    assert!(inspect.contains("codec = x265  *"), "{inspect}");
+    assert!(inspect.contains("crf = 24  *"), "{inspect}");
+}
+
+/// Conversions the Video File Output makes are printed as warnings by render, validate and
+/// inspect.
+#[test]
+fn conversions_are_reported() {
+    let (s420, _) = clips();
+    let dir = scratch("notices");
+    let archive = example("archive-prores");
+    let out = dir.join("archive.mov");
+    let run = mrvs(&["render", s(&archive), "-i", s(s420), "-o", s(&out), "-y"]);
+    let (_, stderr) = text(&run);
+    assert!(run.status.success(), "{stderr}");
+    let warning = "warning: Output: 4:2:0 converted to 4:2:2: ProRes 422 HQ can't store 4:2:0";
+    assert!(stderr.contains(warning), "{stderr}");
+    let validate = mrvs(&["validate", s(&archive), "-i", s(s420), "-o", s(&out)]);
+    assert!(text(&validate).1.contains(warning), "{}", text(&validate).1);
+    let inspect = ok(&["inspect", s(&archive), "-i", s(s420), "-o", s(&out)]);
+    assert!(
+        inspect.contains("Notices:\n  Output: 4:2:0 converted to 4:2:2"),
+        "{inspect}"
+    );
 }
 
 #[test]
@@ -407,12 +430,29 @@ fn failures_explain_themselves() {
     );
     let err = render(&["--set", "Output.quality=3"]);
     assert!(
-        err.contains("has no parameter `quality` (parameters: path, preset, container, audio)"),
+        err.contains("has no parameter `quality` (parameters: path, container, audio, codec,"),
         "{err}"
     );
-    let err = render(&["--set", "Output.preset=tiny"]);
+    let err = render(&["--preset", "Output=tiny"]);
     assert!(
-        err.contains("has no option `tiny` (valid: lossless, archive"),
+        err.contains("has no preset `tiny` (presets: lossless, archive, high_quality, web, small)"),
+        "{err}"
+    );
+    let err = render(&["--set", "Output.codec=x265"]);
+    assert!(
+        err.contains("High is an x264 profile, not an x265 one"),
+        "{err}"
+    );
+    let err = render(&[
+        "--set",
+        "Output.codec=x265",
+        "--set",
+        "Output.profile=auto",
+        "--set",
+        "Output.tune=film",
+    ]);
+    assert!(
+        err.contains("x265 has no `film` tune; it has none, grain, psnr, ssim"),
         "{err}"
     );
     // Bad arguments are usage errors (exit code 2, from the argument parser).
@@ -434,8 +474,8 @@ fn failures_explain_themselves() {
     );
     let err = render(&["--range", "5.."]);
     assert!(err.contains("after the end of"), "{err}");
-    let err = render(&["--set", "Output.preset=archive"]);
-    assert!(err.contains("needs Y'CbCr 4:2:2 input"), "{err}");
+    let err = render(&["--preset", "Output=archive"]);
+    assert!(err.contains("ProRes can't be written to .mp4"), "{err}");
     assert!(!out.exists());
 
     let missing = dir.join("missing.mov");
@@ -502,7 +542,7 @@ fn modules_lists_every_type() {
         "{text}"
     );
     assert!(
-        text.contains("preset (one of lossless, archive, high_quality, web, small) = high_quality"),
+        text.contains("presets: lossless, archive, high_quality, web, small"),
         "{text}"
     );
     let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
@@ -567,7 +607,8 @@ fn modules_lists_every_type() {
     assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");
-    assert_eq!(output["params"][1]["default"], "high_quality");
+    assert_eq!(output["params"][3]["id"], "codec");
+    assert_eq!(output["params"][3]["default"], "x264");
     assert_eq!(
         output["params"][0]["extensions"],
         serde_json::json!(["mkv", "mp4", "mov", "mxf"])

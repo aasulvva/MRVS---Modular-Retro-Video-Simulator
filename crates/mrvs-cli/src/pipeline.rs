@@ -1,4 +1,5 @@
-//! Loading a pipeline file and applying the command line to it: relative paths, `--set`,
+//! Loading a pipeline file and applying the command line to it: relative paths, `--preset`,
+//! `--set`,
 //! `-i`/`-o` and `--seed`. With several outputs, each `-o` goes to the one output that takes
 //! its extension, or to the node `LABEL=FILE` names.
 
@@ -16,6 +17,9 @@ pub fn prepare(args: &PipelineArgs, registry: &Registry) -> Result<Graph, String
     let mut graph = load(&args.pipeline, registry, args.lenient)?;
     let base = args.pipeline.parent().unwrap_or(Path::new(""));
     resolve_relative(&mut graph, base);
+    for (node, preset) in &args.preset {
+        apply_preset(&mut graph, registry, node, preset)?;
+    }
     for assignment in &args.set {
         apply(&mut graph, assignment)?;
     }
@@ -109,6 +113,38 @@ pub fn find_node(graph: &Graph, name: &str) -> Result<NodeId, String> {
 }
 
 /// Applies one `--set`.
+/// Applies a node type's preset to a node (its values over the node's).
+fn apply_preset(
+    graph: &mut Graph,
+    registry: &Registry,
+    name: &str,
+    preset: &str,
+) -> Result<(), String> {
+    let id = find_node(graph, name).map_err(|e| format!("--preset {name}: {e}"))?;
+    let node = graph.node_mut(id).expect("found above");
+    let descriptor = registry.get(&node.type_id).map_err(|e| e.to_string())?;
+    let found = descriptor
+        .presets
+        .iter()
+        .find(|p| p.id == preset)
+        .ok_or_else(|| {
+            let ids: Vec<&str> = descriptor.presets.iter().map(|p| p.id).collect();
+            format!(
+                "--preset: \"{}\" ({}) has no preset `{preset}` ({})",
+                node.label,
+                node.type_id,
+                if ids.is_empty() {
+                    "it has none".to_string()
+                } else {
+                    format!("presets: {}", ids.join(", "))
+                }
+            )
+        })?;
+    node.params
+        .apply_preset(found)
+        .map_err(|e| format!("--preset \"{}\": {e}", node.label))
+}
+
 fn apply(graph: &mut Graph, a: &Assignment) -> Result<(), String> {
     let id = find_node(graph, &a.node).map_err(|e| format!("--set {}.{}: {e}", a.node, a.param))?;
     let node = graph.node_mut(id).expect("found above");

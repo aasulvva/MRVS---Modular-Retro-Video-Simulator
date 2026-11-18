@@ -1,5 +1,5 @@
 {
-  "mrvs_pipeline": 1,
+  "mrvs_pipeline": 2,
   "seed": 0,
   "nodes": [
     {
@@ -125,9 +125,25 @@
       "label": "Output",
       "params": {
         "audio": "none",
+        "bit_depth": "auto",
+        "bitrate": 8.0,
+        "codec": "x264",
         "container": "auto",
+        "crf": 18.0,
+        "dither": true,
+        "interlace": "auto",
+        "keyframe_interval": 2.0,
+        "level": "auto",
+        "maxrate": 0.0,
         "path": "",
-        "preset": "lossless"
+        "profile": "auto",
+        "prores_qscale": 0,
+        "prores_quant_matrix": "auto",
+        "rate_control": "lossless",
+        "speed": "slow",
+        "tune": "none",
+        "two_pass": false,
+        "vbv_buffer": 1.0
       }
     }
   ],

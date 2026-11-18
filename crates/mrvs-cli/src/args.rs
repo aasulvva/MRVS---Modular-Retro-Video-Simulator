@@ -1,4 +1,4 @@
-//! Parsing `--range` and `--set` values.
+//! Parsing `--range`, `--preset` and `--set` values.
 
 use mrvs_core::module::TimeRange;
 
@@ -83,6 +83,18 @@ pub fn parse_assignment(text: &str) -> Result<Assignment, String> {
         param: param.to_string(),
         value: value.to_string(),
     })
+}
+
+/// Parses `NODE=PRESET`.
+pub fn parse_preset(text: &str) -> Result<(String, String), String> {
+    match text.split_once('=') {
+        Some((node, preset)) if !node.is_empty() && !preset.is_empty() => {
+            Ok((node.to_string(), preset.to_string()))
+        }
+        _ => Err(format!(
+            "`{text}` isn't NODE=PRESET (for example Output=archive)"
+        )),
+    }
 }
 
 #[cfg(test)]

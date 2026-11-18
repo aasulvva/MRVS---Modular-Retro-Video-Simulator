@@ -108,14 +108,15 @@ block, TS packet or DVD sector), before decoding.
 
 ### Pipeline files and seeding
 - **Pipeline files** (`mrvs_core::file`) are versioned JSON:
-  - `{ "mrvs_pipeline": 1, "seed", "nodes", "edges", "gui" }`;
+  - `{ "mrvs_pipeline": 2, "seed", "nodes", "edges", "gui" }`;
   - parameters are stored by stable id;
   - the JSON Schema is committed in `docs/schema/`.
 - **Every parameter value is stored**, not just the changed ones, so changing a default never changes an existing pipeline.
   - A parameter missing from a file (one added later) takes its default.
   - So **a new parameter's default must reproduce the module's old behaviour.**
 - **Saving is canonical:** nodes, parameters and edges are sorted. Saving a loaded file reproduces it byte for byte.
-- **Old formats are upgraded on load** by a chain of migrations, one per version.
+- **Old formats are upgraded on load** by a chain of migrations, one per version (`file/migrate.rs`).
+  - Format 2 (#23): the Video File Output's `preset` parameter became its codec parameters. The migration writes each old preset out as the full set of values it stood for at format 2 (hard-coded: later changes to the descriptor presets must not change old files), with `dither` off, as format 1 rounded. A test in `mrvs-io/tests/modules.rs` checks each migrates to what the descriptor preset of the same name sets.
   - A fixture of every past version stays in `crates/mrvs-core/tests/fixtures/` and must keep loading.
   - Files from a newer MRVS are rejected with a clear message.
 - **Loading is strict by default:**
@@ -1038,7 +1039,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - `input.digital_video` (the Digital Video Source, SPEC §2.1) decodes a file and converts it with `mrvs_video::digital::Converter`: a raster preset or custom size and rate, the colour model and subsampling, colorimetry, aspect fitting and the rate-conversion mode. Advanced parameters override what the file says about its scan, aspect and colorimetry. Every parameter defaults to `source`/pass-through, so pipeline files saved before #9 behave the same; the raster presets set 4:4:4.
   - `input.analog_video` (the Analog Video Source, SPEC §2.1) decodes a file and renders it with `mrvs_video::analog_out::AnalogRenderer`: raster, sample rate, YPbPr or RGB, sync placement, pure analog or DAC (dot-clock presets and non-idealities), bandwidths and filter shape, aspect and fit. Its units are fields (whole frames on 240p/288p/progressive HD).
   - The two file sources share their file parameters, scaling and timing options and their range-checked frame reader (`file_source`).
-  - `output.video_file` encodes with a preset (lossless x264, ProRes 422 HQ, x264 CRF 16, x264 web, x265 Main 10). It is a minimal first version; #23 extends it and must keep existing pipeline files behaving the same.
+  - `output.video_file` (the Video File Output, SPEC §2.5) builds a `VideoSettings` from its parameters (`modules::output::settings`: codec, profile, bit depth, rate control, speed, tune, level, keyframe interval, interlace coding, ProRes qscale and matrix, dither) and encodes with a `VideoFileWriter`, created on the first frame. `configure` runs `check_video_file`, so a codec FFmpeg lacks, a profile of another codec, a tune or level the codec doesn't have, or audio the container can't take is refused before anything is written, and keeps the conversion notices for `Module::notices`. The five old presets are descriptor presets now (format 2 migration above).
   - The source's `expected_units` counts output frames at the output rate, so a render range with rate conversion keeps the running time and `AudioMode::Copy` stays in sync.
   - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
@@ -1048,9 +1049,10 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
 - **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It also marks the owned swscale context `Send`, so a source module can move between threads. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
 
 ### Command line (`mrvs-cli`)
-- `mrvs render` loads a pipeline (strictly unless `--lenient`), makes stored relative paths relative to the pipeline file, applies `--set`, binds `-i`/`-o` to the path parameters described above, sets `--seed`, then builds with the range and runs with an `indicatif` progress bar.
+- `mrvs render` loads a pipeline (strictly unless `--lenient`), makes stored relative paths relative to the pipeline file, applies `--preset NODE=ID` (a descriptor preset, `Params::apply_preset`) and then `--set`, binds `-i`/`-o` to the path parameters described above, sets `--seed`, then builds with the range and runs with an `indicatif` progress bar.
   - `-i` fills the one file input (with several, it asks for `--set`).
   - `-o` can be repeated. One file and one output: bound whatever the extension (the module refuses one it can't write). `LABEL=FILE`, when the text before the first `=` names a node, goes to that node. Every other file goes to the one output still free whose `ParamKind::Path { extensions }` takes its extension, settling them in turn until none is left; a file that none or several outputs take is an error naming them (and the `-o LABEL=…` to use).
+- After building, it prints every `Pipeline::notices` (from `Module::notices`: what modules convert that their parameters didn't spell out, like the Video File Output's chroma conversion) as `warning: LABEL: …`; `validate -i` prints them too and `inspect` lists them under the formats. The GUI shows them on the node.
 - After building (configuring creates no files), it asks the pipeline for every file its sinks will write (`Pipeline::output_files`, from `Module::output_files`: a Video File Output's file, a Raw Digital Output's and its `.mka` sidecar when there is audio for it). It refuses to overwrite any of them without `-y` or to write over its input, lists them when done, and deletes those a failed run created or started rewriting.
 - `inspect`, `validate` and `modules [--json]` read the same registry (`mrvs-cli/src/registry.rs`), which moves to a shared crate when the GUI needs it.
 - Runtime errors exit with code 1; argument errors with code 2.

@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use mrvs_core::module::TimeRange;
 
-use args::{Assignment, parse_assignment, parse_range};
+use args::{Assignment, parse_assignment, parse_preset, parse_range};
 
 /// MRVS: Modular Retro Video Simulator.
 #[derive(Parser)]
@@ -82,6 +82,10 @@ struct PipelineArgs {
     /// LABEL=FILE.
     #[arg(short, long, value_name = "[LABEL=]FILE")]
     output: Vec<PathBuf>,
+    /// Apply one of a node's presets (`mrvs modules` lists them) before any --set; NODE is a
+    /// node's label or id. Repeatable.
+    #[arg(long = "preset", value_name = "NODE=PRESET", value_parser = parse_preset)]
+    preset: Vec<(String, String)>,
     /// Set a parameter; NODE is a node's label or id. Repeatable.
     #[arg(long = "set", value_name = "NODE.PARAM=VALUE", value_parser = parse_assignment)]
     set: Vec<Assignment>,
