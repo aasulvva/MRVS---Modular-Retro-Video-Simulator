@@ -59,6 +59,14 @@ pub fn inspect(args: &PipelineArgs) -> Result<(), String> {
                 println!("  {text}");
                 println!("      {}", format.format);
             }
+            let notices = pipeline.notices();
+            if !notices.is_empty() {
+                println!();
+                println!("Notices:");
+                for notice in notices {
+                    println!("  {notice}");
+                }
+            }
         }
         Err(err) => {
             for text in &edges {
@@ -81,7 +89,10 @@ pub fn validate(args: &PipelineArgs) -> Result<(), String> {
     let graph = prepare(args, &registry)?;
     graph.check(&registry).map_err(|e| e.to_string())?;
     if args.input.is_some() {
-        graph.build(&registry).map_err(|e| e.to_string())?;
+        let pipeline = graph.build(&registry).map_err(|e| e.to_string())?;
+        for notice in pipeline.notices() {
+            eprintln!("warning: {notice}");
+        }
         println!("{}: valid", args.pipeline.display());
     } else {
         println!(

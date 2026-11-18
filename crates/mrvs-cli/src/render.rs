@@ -32,6 +32,9 @@ pub fn render(args: &PipelineArgs, render: &RenderArgs) -> Result<(), String> {
             },
         )
         .map_err(|e| e.to_string())?;
+    for notice in pipeline.notices() {
+        eprintln!("warning: {notice}");
+    }
     let outputs = pipeline.output_files();
     let mut before = Vec::new();
     for output in &outputs {

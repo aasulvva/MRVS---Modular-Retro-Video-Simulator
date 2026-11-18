@@ -1,0 +1,79 @@
+{
+  "mrvs_pipeline": 2,
+  "seed": 20260101,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "test.generator",
+      "label": "Tape source",
+      "params": {
+        "frames": 4
+      }
+    },
+    {
+      "id": 1,
+      "type": "test.noise",
+      "label": "Tape hiss",
+      "params": {
+        "amount": 0.08,
+        "distribution": "uniform",
+        "enabled": true,
+        "unused": 3,
+        "variation": 0
+      }
+    },
+    {
+      "id": 2,
+      "type": "test.sink",
+      "label": "Sink",
+      "params": {
+        "slot": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 260.0,
+        "y": 80.0
+      },
+      "2": {
+        "x": 480.0,
+        "y": 80.0
+      }
+    },
+    "viewport": {
+      "pan": [
+        0.0,
+        0.0
+      ],
+      "zoom": 1.0
+    }
+  }
+}

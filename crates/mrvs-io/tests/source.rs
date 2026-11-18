@@ -83,11 +83,8 @@ fn graph(
     let out = r
         .params_for(
             "output.video_file",
-            None,
-            &[
-                ("path", path(output)),
-                ("preset", ParamValue::Enum("lossless".into())),
-            ],
+            Some("lossless"),
+            &[("path", path(output))],
         )
         .unwrap();
     let out = g.add_node("output.video_file", "Output", out);

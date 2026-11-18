@@ -336,10 +336,10 @@ impl VideoSettings {
             && c != codec
         {
             return Err(unsupported(format!(
-                "{} is a {} profile, not a {} one",
+                "{} is {} profile, not {} one",
                 self.profile.name(),
-                codec_name(c),
-                codec_name(codec)
+                with_article(c),
+                with_article(codec)
             )));
         }
         if !Tune::for_codec(codec).contains(&self.tune) {
@@ -574,6 +574,15 @@ const fn codec_name(codec: VideoCodec) -> &'static str {
     }
 }
 
+/// "an x264", "an x265", "a ProRes".
+const fn with_article(codec: VideoCodec) -> &'static str {
+    match codec {
+        VideoCodec::X264 => "an x264",
+        VideoCodec::X265 => "an x265",
+        VideoCodec::ProRes => "a ProRes",
+    }
+}
+
 /// The deepest an encoder codes.
 const fn max_depth(codec: VideoCodec) -> u8 {
     match codec {
@@ -759,7 +768,7 @@ mod tests {
         assert!(err(s).contains("x265 has no level 1b"));
         let mut s = VideoSettings::new(VideoCodec::X264);
         s.profile = Profile::HevcMain10;
-        assert!(err(s).contains("Main 10 is a x265 profile"));
+        assert!(err(s).contains("Main 10 is an x265 profile, not an x264 one"));
         let mut s = VideoSettings::new(VideoCodec::X264);
         s.profile = Profile::H264High;
         s.bit_depth = Some(10);

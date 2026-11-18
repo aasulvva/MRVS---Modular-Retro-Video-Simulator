@@ -2,7 +2,7 @@
 //!
 //! ```json
 //! {
-//!   "mrvs_pipeline": 1,
+//!   "mrvs_pipeline": 2,
 //!   "seed": 1234,
 //!   "nodes": [
 //!     { "id": 0, "type": "format.vhs", "label": "VHS deck", "params": { "noise": 0.3 } }

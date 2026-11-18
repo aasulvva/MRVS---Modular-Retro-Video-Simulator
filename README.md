@@ -42,13 +42,16 @@ cargo run -p mrvs-cli -- info
 
 ```bash
 mrvs render pipeline.json -i input.mov -o output.mkv \
-    [--range 1:00..1:30] [--set Node.param=value]... [--seed N] [--threads N] [-y]
+    [--range 1:00..1:30] [--preset Node=preset]... [--set Node.param=value]... [--seed N] [--threads N] [-y]
 ```
 
 - `-i` and `-o` set the pipeline's file input and output. Relative paths stored in the file are relative to it.
 - `--range` renders part of the input (video and audio): `START..END` in seconds or `[hh:]mm:ss`, either side
   optional (`90..`, `..2:00`, `10:20.5`).
-- `--set` changes a parameter; the node is its label or id. `--seed` sets the pipeline seed.
+- `--preset` applies one of a node's presets (`mrvs modules` lists them), and `--set` then changes a parameter; the
+  node is its label or id. `--seed` sets the pipeline seed.
+- Conversions a module makes that its settings didn't spell out (chroma resampled for a codec profile, say) are
+  printed as warnings.
 - An existing output is only overwritten with `-y`. Errors exit with code 1.
 
 Other commands: `mrvs inspect pipeline.json [-i input]` (nodes, parameters and negotiated formats),

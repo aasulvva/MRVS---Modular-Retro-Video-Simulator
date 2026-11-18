@@ -60,14 +60,7 @@ fn graph(r: &Registry, input: &Path, output: &Path, preset: &str) -> Graph {
         .unwrap();
     let src = g.add_node("input.digital_video", "Source", src);
     let out = r
-        .params_for(
-            "output.video_file",
-            None,
-            &[
-                ("path", path(output)),
-                ("preset", ParamValue::Enum(preset.into())),
-            ],
-        )
+        .params_for("output.video_file", Some(preset), &[("path", path(output))])
         .unwrap();
     let out = g.add_node("output.video_file", "Output", out);
     g.connect(src, 0, out, 0).unwrap();
@@ -199,6 +192,49 @@ fn every_preset_reads_back_in_the_source_format() {
     }
 }
 
+/// Archive (ProRes 422) and Web (High, 4:2:0 8-bit) used to refuse input they can't store;
+/// now they convert it, and say so.
+#[test]
+fn presets_convert_what_they_cant_store() {
+    let dir = scratch("modules-convert");
+    let r = registry();
+    let tff = Scan::Interlaced(FieldOrder::Tff);
+    let s420 = indexed_clip(&dir, ycbcr(64, 48, Subsampling::S420, 8, tff));
+    let out = dir.join("archive.mov");
+    let g = graph(&r, &s420, &out, "archive");
+    let pipeline = g.build(&r).unwrap();
+    let notices: Vec<String> = pipeline.notices().iter().map(|n| n.to_string()).collect();
+    assert_eq!(
+        notices,
+        ["Output: 4:2:0 converted to 4:2:2 per field: ProRes 422 HQ can't store 4:2:0"]
+    );
+    assert_eq!(render(&g, &r, None), 50);
+    let (format, frames) = read_all(&out);
+    assert_eq!(format.subsampling, Subsampling::S422);
+    assert_eq!(index_of(&frames[49]), 49);
+}
+
+/// A format-1 pipeline's `preset` migrates to the parameters the descriptor preset of the same
+/// name sets (and keeps rounding, as format 1 did).
+#[test]
+fn old_presets_migrate_to_the_descriptor_presets() {
+    let r = registry();
+    for preset in ["lossless", "archive", "high_quality", "web", "small"] {
+        let v1 = format!(
+            r#"{{ "mrvs_pipeline": 1, "seed": 0, "nodes": [{{ "id": 0, "type": "output.video_file",
+                 "label": "Output", "params": {{ "audio": "source", "container": "auto",
+                 "path": "", "preset": "{preset}" }} }}], "edges": [] }}"#
+        );
+        let loaded = mrvs_core::file::load(&v1, &r, &Default::default()).unwrap();
+        let (_, node) = loaded.graph.nodes().next().unwrap();
+        let mut expected = r
+            .params_for("output.video_file", Some(preset), &[])
+            .unwrap();
+        expected.set("dither", ParamValue::Bool(false)).unwrap();
+        assert_eq!(node.params, expected, "{preset}");
+    }
+}
+
 #[test]
 fn invalid_outputs_fail_before_writing() {
     let dir = scratch("modules-invalid");
@@ -218,12 +254,7 @@ fn invalid_outputs_fail_before_writing() {
         assert!(err.contains(message), "{file}: {err}");
         assert!(!out.exists(), "{file} was created");
     };
-    check(
-        "a.mp4",
-        "archive",
-        None,
-        "the Archive (ProRes 422 HQ) preset needs Y'CbCr 4:2:2 input",
-    );
+    check("a.mp4", "archive", None, "ProRes can't be written to .mp4");
     check("b.avi", "lossless", None, "can't tell the container from");
     check("c.mxf", "lossless", None, "H.264 can't be written to .mxf");
     check(

@@ -1,15 +1,14 @@
 //! The module types backed by FFmpeg, for the pipeline graph:
 //!
 //! - `input.digital_video` ([`source`]): reads a video file as `[DIGITAL]` frames.
-//! - `output.video_file` ([`output`]): encodes `[DIGITAL]` frames into a file, passing the
-//!   source's audio through.
+//! - `output.video_file` ([`output`]): encodes `[DIGITAL]` frames into a file with x264, x265
+//!   or ProRes, passing the source's audio through.
 //! - `output.raw_digital` ([`raw_output`]): writes a digital format's `[RAW-DIGITAL]`
 //!   bitstream as it is (`.dv`, `.vob`, `.m2v`, …), with the source's audio in the file or in a
 //!   `.mka` sidecar.
 //!
-//! These are the first, minimal versions: the source passes the file's own format through and
-//! the output encodes it as it is. Scaling and format conversion come with the full modules
-//! (issues #9 and #23), which must keep the behaviour of existing pipeline files.
+//! The source converts to the format the pipeline asks for (by default the file's own); the
+//! output encodes it as it is, converting only what its codec profile can't store.
 
 pub mod analog_source;
 mod file_source;

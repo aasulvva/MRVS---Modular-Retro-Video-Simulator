@@ -1,104 +1,220 @@
-//! `output.video_file`: encodes `[DIGITAL]` frames into a video file, as they are, passing the
-//! source's audio through.
+//! `output.video_file`: encodes `[DIGITAL]` frames into a video file, as they are (no scaling,
+//! rate change or deinterlacing), with x264, x265 or ProRes, passing the source's audio
+//! through. What the chosen profile can't store is converted, and reported as notices.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Setup,
+    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit,
 };
-use mrvs_core::signal::{ColorModel, FrameFormat, Signal, SignalFormat, SignalKind, Subsampling};
+use mrvs_core::signal::{FrameFormat, Signal, SignalFormat, SignalKind};
 
 use super::frame_span;
-use crate::{AudioSource, Container, EncoderSettings, VideoCodec, VideoTrack, Writer};
+use crate::{
+    AudioCodec, AudioSource, Container, H264_LEVELS, InterlaceCoding, Profile, QuantMatrix,
+    RateControl, Speed, Tune, VideoCodec, VideoFileWriter, VideoSettings, check_video_file,
+};
 
 pub const TYPE_ID: &str = "output.video_file";
-
-/// The encoding presets.
-pub const PRESETS: &[EnumOption] = &[
-    EnumOption {
-        id: "lossless",
-        label: "Lossless (x264 QP 0)",
-    },
-    EnumOption {
-        id: "archive",
-        label: "Archive (ProRes 422 HQ)",
-    },
-    EnumOption {
-        id: "high_quality",
-        label: "High quality (x264 CRF 16)",
-    },
-    EnumOption {
-        id: "web",
-        label: "Web (x264 CRF 20, High, 4:2:0 8-bit)",
-    },
-    EnumOption {
-        id: "small",
-        label: "Small (x265 CRF 24, Main 10)",
-    },
-];
 
 /// The extensions `auto` recognises.
 pub const EXTENSIONS: &[&str] = &["mkv", "mp4", "mov", "mxf"];
 
+const fn opt(id: &'static str, label: &'static str) -> EnumOption {
+    EnumOption { id, label }
+}
+
 const CONTAINERS: &[EnumOption] = &[
-    EnumOption {
-        id: "auto",
-        label: "From the file extension",
-    },
-    EnumOption {
-        id: "mkv",
-        label: "Matroska (.mkv)",
-    },
-    EnumOption {
-        id: "mp4",
-        label: "MPEG-4 (.mp4)",
-    },
-    EnumOption {
-        id: "mov",
-        label: "QuickTime (.mov)",
-    },
-    EnumOption {
-        id: "mxf",
-        label: "MXF (.mxf)",
-    },
+    opt("auto", "From the file extension"),
+    opt("mkv", "Matroska (.mkv)"),
+    opt("mp4", "MPEG-4 (.mp4)"),
+    opt("mov", "QuickTime (.mov)"),
+    opt("mxf", "MXF (.mxf, ProRes only)"),
 ];
 
 const AUDIO: &[EnumOption] = &[
-    EnumOption {
-        id: "source",
-        label: "From the source file",
-    },
-    EnumOption {
-        id: "none",
-        label: "None",
-    },
+    opt(
+        "source",
+        "From the source file (copied, or the container's own codec)",
+    ),
+    opt("pcm", "From the source file, as PCM (MKV, MOV, MXF)"),
+    opt("aac", "From the source file, as AAC (MP4, MOV, MKV)"),
+    opt("none", "None"),
 ];
 
+const CODECS: &[EnumOption] = &[
+    opt("x264", "H.264 (x264)"),
+    opt("x265", "HEVC (x265)"),
+    opt("prores", "Apple ProRes (prores_ks)"),
+];
+
+/// Profile ids, each with its codec's prefix.
+const PROFILES: &[(EnumOption, Profile)] = &[
+    (
+        opt("auto", "Auto (the lowest that fits the input)"),
+        Profile::Auto,
+    ),
+    (
+        opt("h264_high", "H.264 High (4:2:0 8-bit)"),
+        Profile::H264High,
+    ),
+    (
+        opt("h264_high10", "H.264 High 10 (4:2:0 10-bit)"),
+        Profile::H264High10,
+    ),
+    (
+        opt("h264_high422", "H.264 High 4:2:2 (8/10-bit)"),
+        Profile::H264High422,
+    ),
+    (
+        opt("h264_high444", "H.264 High 4:4:4 Predictive (8/10-bit)"),
+        Profile::H264High444,
+    ),
+    (
+        opt("hevc_main", "HEVC Main (4:2:0 8-bit)"),
+        Profile::HevcMain,
+    ),
+    (
+        opt("hevc_main10", "HEVC Main 10 (4:2:0 10-bit)"),
+        Profile::HevcMain10,
+    ),
+    (
+        opt("hevc_main12", "HEVC Main 12 (4:2:0 12-bit)"),
+        Profile::HevcMain12,
+    ),
+    (
+        opt("hevc_main422_10", "HEVC Main 4:2:2 10"),
+        Profile::HevcMain422_10,
+    ),
+    (
+        opt("hevc_main444", "HEVC Main 4:4:4 (8-bit)"),
+        Profile::HevcMain444,
+    ),
+    (
+        opt("hevc_main444_10", "HEVC Main 4:4:4 10"),
+        Profile::HevcMain444_10,
+    ),
+    (
+        opt("prores_proxy", "ProRes 422 Proxy"),
+        Profile::ProResProxy,
+    ),
+    (opt("prores_lt", "ProRes 422 LT"), Profile::ProResLt),
+    (
+        opt("prores_standard", "ProRes 422"),
+        Profile::ProResStandard,
+    ),
+    (opt("prores_hq", "ProRes 422 HQ"), Profile::ProResHq),
+    (opt("prores_4444", "ProRes 4444"), Profile::ProRes4444),
+    (
+        opt("prores_4444xq", "ProRes 4444 XQ"),
+        Profile::ProRes4444Xq,
+    ),
+];
+
+const PROFILE_OPTIONS: &[EnumOption] = &{
+    let mut out = [opt("", ""); PROFILES.len()];
+    let mut i = 0;
+    while i < PROFILES.len() {
+        out[i] = PROFILES[i].0;
+        i += 1;
+    }
+    out
+};
+
+const BIT_DEPTHS: &[EnumOption] = &[
+    opt("auto", "Auto (the input's, as the profile allows)"),
+    opt("8", "8-bit"),
+    opt("10", "10-bit"),
+    opt("12", "12-bit (x265 Main 12)"),
+];
+
+const RATE_CONTROLS: &[EnumOption] = &[
+    opt("crf", "Constant quality (CRF)"),
+    opt("bitrate", "Target bitrate"),
+    opt("lossless", "Lossless"),
+];
+
+const SPEEDS: &[EnumOption] = &{
+    let mut out = [opt("", ""); Speed::ALL.len()];
+    let mut i = 0;
+    while i < Speed::ALL.len() {
+        let id = Speed::ALL[i].id();
+        out[i] = opt(id, id);
+        i += 1;
+    }
+    out
+};
+
+const TUNES: &[EnumOption] = &[
+    opt("none", "None"),
+    opt("film", "Film (x264)"),
+    opt("animation", "Animation (x264)"),
+    opt("grain", "Grain (x264, x265)"),
+    opt("psnr", "PSNR (x265)"),
+    opt("ssim", "SSIM (x265)"),
+];
+
+/// `auto`, then the H.264 levels (which include every HEVC level).
+const LEVELS: &[EnumOption] = &{
+    let mut out = [opt("auto", "Auto"); H264_LEVELS.len() + 1];
+    let mut i = 0;
+    while i < H264_LEVELS.len() {
+        out[i + 1] = opt(H264_LEVELS[i], H264_LEVELS[i]);
+        i += 1;
+    }
+    out
+};
+
+const INTERLACE: &[EnumOption] = &[
+    opt("auto", "Auto (fields for x264 and ProRes, woven for x265)"),
+    opt("fields", "Field coding"),
+    opt("woven", "Woven (frames, field order flagged)"),
+];
+
+const QUANT_MATRICES: &[EnumOption] = &[
+    opt("auto", "The profile's own"),
+    opt("default", "Default"),
+    opt("proxy", "Proxy"),
+    opt("lt", "LT"),
+    opt("standard", "Standard"),
+    opt("hq", "HQ"),
+];
+
+const OUTPUT: &str = "Output";
+const CODEC: &str = "Codec";
+const RATE: &str = "Rate control";
+const ENCODER: &str = "Encoder";
+const PRORES: &str = "ProRes";
+
 pub fn descriptor() -> ModuleDescriptor {
-    let spec = |id, name, description, kind, default| ParamSpec {
+    let spec = |id, name, description, group, kind, default| ParamSpec {
         id,
         name,
         description,
-        group: "Output",
+        group,
         advanced: false,
         kind,
         default,
     };
     let choice = |id: &str| ParamValue::Enum(id.into());
+    let enumeration = |options| ParamKind::Enum { options };
     ModuleDescriptor {
         type_id: TYPE_ID,
         name: "Video File Output",
         category: Category::Output,
-        description: "Encodes [DIGITAL] frames into a video file as they are (no scaling or \
-                      deinterlacing; interlaced material is coded as fields with its field order \
-                      flagged), with the source's audio passed through.",
+        description: "Encodes [DIGITAL] frames into a video file as they are (no scaling, rate \
+                      change or deinterlacing; interlaced material stays interlaced with its \
+                      field order flagged), with x264, x265 or ProRes, and the source's audio \
+                      passed through. Subsampling the profile can't store is converted, per \
+                      field for interlaced material, with a warning.",
         params: vec![
             spec(
                 "path",
                 "File",
                 "The file to write. `mrvs render -o` sets it.",
+                OUTPUT,
                 ParamKind::Path {
                     role: PathRole::Output,
                     extensions: EXTENSIONS,
@@ -106,32 +222,323 @@ pub fn descriptor() -> ModuleDescriptor {
                 ParamValue::Path(String::new()),
             ),
             spec(
-                "preset",
-                "Preset",
-                "Codec and quality. Archive needs 4:2:2 input and Web 4:2:0.",
-                ParamKind::Enum { options: PRESETS },
-                choice("high_quality"),
-            ),
-            spec(
                 "container",
                 "Container",
-                "The file format; `auto` picks it from the file's extension.",
-                ParamKind::Enum {
-                    options: CONTAINERS,
-                },
+                "The file format; `auto` picks it from the file's extension. x264 and x265 go in \
+                 MKV, MP4 or MOV; ProRes in MOV (or MKV, MXF).",
+                OUTPUT,
+                enumeration(CONTAINERS),
                 choice("auto"),
             ),
             spec(
                 "audio",
                 "Audio",
-                "Pass the source file's audio through (copied when the container takes it), or \
-                 write video only.",
-                ParamKind::Enum { options: AUDIO },
+                "The source file's audio, timed from its video's start: copied when the \
+                 container takes it, otherwise PCM (MKV, MOV, MXF) or AAC (MP4); or always PCM, \
+                 or always AAC (a source already in that codec is copied); or none.",
+                OUTPUT,
+                enumeration(AUDIO),
                 choice("source"),
             ),
+            spec(
+                "codec",
+                "Codec",
+                "x264 (H.264), x265 (HEVC) or ProRes. A codec FFmpeg lacks (`ffmpeg-free` has no \
+                 x264 or x265) is refused before anything is written; `mrvs info` lists them.",
+                CODEC,
+                enumeration(CODECS),
+                choice("x264"),
+            ),
+            spec(
+                "profile",
+                "Profile",
+                "The codec's profile; it sets the subsampling and bit depth stored. Auto picks \
+                 the lowest that holds the input (4:1:1 and 3:1:1 as 4:2:2, 4:1:0 as 4:2:0; \
+                 ProRes 422 HQ, or 4444 for 4:4:4). Anything else the profile can't store is \
+                 converted, per field for interlaced material. Lossless x264 is always High \
+                 4:4:4 Predictive. A profile of another codec is refused.",
+                CODEC,
+                enumeration(PROFILE_OPTIONS),
+                choice("auto"),
+            ),
+            spec(
+                "bit_depth",
+                "Bit depth",
+                "The depth coded: with an auto profile it helps choose it (8-bit 4:2:0 → \
+                 High/Main, 10-bit → High 10/Main 10); a profile that codes several depths \
+                 (H.264 High 4:2:2 and 4:4:4) codes this one. Reducing the depth dithers.",
+                CODEC,
+                enumeration(BIT_DEPTHS),
+                choice("auto"),
+            ),
+            spec(
+                "rate_control",
+                "Rate control",
+                "x264 and x265: constant quality, a target bitrate (one or two passes), or \
+                 mathematically lossless. ProRes ignores it: its profile sets the bitrate.",
+                RATE,
+                enumeration(RATE_CONTROLS),
+                choice("crf"),
+            ),
+            spec(
+                "crf",
+                "CRF",
+                "Constant quality, 0–51: lower is better (and bigger). 18 is visually \
+                 transparent for most material.",
+                RATE,
+                ParamKind::Float {
+                    min: 0.0,
+                    max: 51.0,
+                    unit: Unit::None,
+                },
+                ParamValue::Float(18.0),
+            ),
+            spec(
+                "bitrate",
+                "Bitrate",
+                "The average video bitrate (target bitrate mode).",
+                RATE,
+                ParamKind::Float {
+                    min: 0.05,
+                    max: 500.0,
+                    unit: Unit::MbitPerSecond,
+                },
+                ParamValue::Float(8.0),
+            ),
+            spec(
+                "two_pass",
+                "Two passes",
+                "Target bitrate: analyse the whole programme, then encode it, so the bits go \
+                 where they're needed. The frames are kept in a temporary file between the \
+                 passes and the file is written at the end.",
+                RATE,
+                ParamKind::Bool,
+                ParamValue::Bool(false),
+            ),
+            spec(
+                "maxrate",
+                "Maximum bitrate",
+                "Target bitrate: the peak rate (VBV); 0 for none.",
+                RATE,
+                ParamKind::Float {
+                    min: 0.0,
+                    max: 500.0,
+                    unit: Unit::MbitPerSecond,
+                },
+                ParamValue::Float(0.0),
+            ),
+            spec(
+                "vbv_buffer",
+                "VBV buffer",
+                "With a maximum bitrate: the decoder buffer, in seconds at the maximum bitrate.",
+                RATE,
+                ParamKind::Float {
+                    min: 0.1,
+                    max: 10.0,
+                    unit: Unit::Seconds,
+                },
+                ParamValue::Float(1.0),
+            ),
+            spec(
+                "speed",
+                "Speed",
+                "x264 and x265: the speed preset. Slower presets compress better. x264's profile \
+                 is a ceiling, and ultrafast turns off the tools that need High (it writes \
+                 Constrained Baseline).",
+                ENCODER,
+                enumeration(SPEEDS),
+                choice("slow"),
+            ),
+            spec(
+                "tune",
+                "Tune",
+                "Tunes the encoder for the material: x264 has film, animation and grain; x265 \
+                 grain, psnr and ssim. A tune the codec lacks is refused.",
+                ENCODER,
+                enumeration(TUNES),
+                choice("none"),
+            ),
+            spec(
+                "level",
+                "Level",
+                "x264 and x265: the level to declare (and stay within); auto lets the encoder \
+                 choose. HEVC has no 1b, 1.1–1.3, 2.2 or 3.2.",
+                ENCODER,
+                enumeration(LEVELS),
+                choice("auto"),
+            ),
+            spec(
+                "keyframe_interval",
+                "Keyframe interval",
+                "Seconds between keyframes (where a player can seek to).",
+                ENCODER,
+                ParamKind::Float {
+                    min: 0.04,
+                    max: 60.0,
+                    unit: Unit::Seconds,
+                },
+                ParamValue::Float(2.0),
+            ),
+            spec(
+                "interlace",
+                "Interlace coding",
+                "For interlaced input. Field coding: x264 MBAFF and ProRes interlaced pictures, \
+                 and x265 field pictures (each field a picture; FFmpeg-based players and MRVS \
+                 read them as frames, others may show half-height fields). Woven: each frame \
+                 coded as one picture, the field order still flagged; the pixels are the same, \
+                 only compression differs.",
+                ENCODER,
+                enumeration(INTERLACE),
+                choice("auto"),
+            ),
+            spec(
+                "prores_qscale",
+                "Quantiser scale",
+                "ProRes: a fixed quantiser, 1–31 (lower is better and bigger); 0 leaves the \
+                 rate to the profile.",
+                PRORES,
+                ParamKind::Int {
+                    min: 0,
+                    max: 31,
+                    unit: Unit::None,
+                },
+                ParamValue::Int(0),
+            ),
+            spec(
+                "prores_quant_matrix",
+                "Quantiser matrix",
+                "ProRes: the quantiser matrix; the profile's own by default.",
+                PRORES,
+                enumeration(QUANT_MATRICES),
+                choice("auto"),
+            ),
+            ParamSpec {
+                advanced: true,
+                ..spec(
+                    "dither",
+                    "Dither",
+                    "When the coded depth is below the input's (10-bit material in 8-bit High), \
+                     quantise with an ordered dither instead of rounding, so smooth gradients \
+                     don't band.",
+                    ENCODER,
+                    ParamKind::Bool,
+                    ParamValue::Bool(true),
+                )
+            },
         ],
-        presets: vec![],
+        presets: presets(),
         factory,
+    }
+}
+
+/// The encoding presets. Pipeline files from before format 2 named these in a `preset`
+/// parameter; the migration (`mrvs_core::file`) writes their values out.
+fn presets() -> Vec<Preset> {
+    let e = |v: &str| ParamValue::Enum(v.into());
+    let f = ParamValue::Float;
+    vec![
+        Preset {
+            id: "lossless",
+            name: "Lossless (x264 QP 0)",
+            values: vec![("codec", e("x264")), ("rate_control", e("lossless"))],
+        },
+        Preset {
+            id: "archive",
+            name: "Archive (ProRes 422 HQ)",
+            values: vec![("codec", e("prores")), ("profile", e("prores_hq"))],
+        },
+        Preset {
+            id: "high_quality",
+            name: "High quality (x264 CRF 16)",
+            values: vec![("codec", e("x264")), ("crf", f(16.0))],
+        },
+        Preset {
+            id: "web",
+            name: "Web (x264 CRF 20, High, 4:2:0 8-bit)",
+            values: vec![
+                ("codec", e("x264")),
+                ("profile", e("h264_high")),
+                ("crf", f(20.0)),
+            ],
+        },
+        Preset {
+            id: "small",
+            name: "Small (x265 CRF 24, Main 10)",
+            values: vec![
+                ("codec", e("x265")),
+                ("bit_depth", e("10")),
+                ("crf", f(24.0)),
+            ],
+        },
+    ]
+}
+
+/// The codec settings the parameters describe.
+pub fn settings(params: &Params) -> VideoSettings {
+    let codec = match params.enum_id("codec") {
+        "x265" => VideoCodec::X265,
+        "prores" => VideoCodec::ProRes,
+        _ => VideoCodec::X264,
+    };
+    let profile = PROFILES
+        .iter()
+        .find(|(o, _)| o.id == params.enum_id("profile"))
+        .map_or(Profile::Auto, |(_, p)| *p);
+    let mbit = |id| (params.f64(id) * 1000.0).round() as u32;
+    let rate = match params.enum_id("rate_control") {
+        "lossless" => RateControl::Lossless,
+        "bitrate" => {
+            let maxrate = (mbit("maxrate") > 0).then(|| mbit("maxrate"));
+            RateControl::Bitrate {
+                kbps: mbit("bitrate").max(1),
+                two_pass: params.bool("two_pass"),
+                maxrate,
+                bufsize: maxrate
+                    .map(|m| (f64::from(m) * params.f64("vbv_buffer")).round().max(1.0) as u32),
+            }
+        }
+        _ => RateControl::Crf(params.f64("crf")),
+    };
+    VideoSettings {
+        codec,
+        profile,
+        bit_depth: params.enum_id("bit_depth").parse().ok(),
+        rate,
+        speed: Speed::ALL
+            .into_iter()
+            .find(|s| s.id() == params.enum_id("speed"))
+            .unwrap_or_default(),
+        tune: match params.enum_id("tune") {
+            "film" => Tune::Film,
+            "animation" => Tune::Animation,
+            "grain" => Tune::Grain,
+            "psnr" => Tune::Psnr,
+            "ssim" => Tune::Ssim,
+            _ => Tune::None,
+        },
+        level: match params.enum_id("level") {
+            "auto" => None,
+            level => Some(level.to_string()),
+        },
+        keyframe_interval: params.f64("keyframe_interval"),
+        interlace: match params.enum_id("interlace") {
+            "fields" => InterlaceCoding::Fields,
+            "woven" => InterlaceCoding::Woven,
+            _ => InterlaceCoding::Auto,
+        },
+        prores_qscale: match params.i64("prores_qscale") {
+            q @ 1..=31 => Some(q as u8),
+            _ => None,
+        },
+        prores_quant_matrix: match params.enum_id("prores_quant_matrix") {
+            "default" => QuantMatrix::Default,
+            "proxy" => QuantMatrix::Proxy,
+            "lt" => QuantMatrix::Lt,
+            "standard" => QuantMatrix::Standard,
+            "hq" => QuantMatrix::Hq,
+            _ => QuantMatrix::Auto,
+        },
+        dither: params.bool("dither"),
     }
 }
 
@@ -143,85 +550,40 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         "mxf" => Some(Container::Mxf),
         _ => None,
     };
+    let audio = match params.enum_id("audio") {
+        "none" => None,
+        "pcm" => Some(AudioCodec::Pcm),
+        "aac" => Some(AudioCodec::Aac),
+        _ => Some(AudioCodec::Auto),
+    };
     Ok(Box::new(VideoFileOutput {
         path: params.path("path").map(PathBuf::from),
-        preset: params.enum_id("preset").to_string(),
+        settings: settings(params),
         container,
-        audio: params.enum_id("audio") == "source",
+        audio,
         setup: Setup::default(),
         plan: None,
         writer: None,
     }))
 }
 
-/// The encoder settings for a preset, and the input it needs.
-pub fn preset_settings(preset: &str, format: &FrameFormat) -> Result<EncoderSettings, String> {
-    // A keyframe every 2 s.
-    let gop = (2.0 * format.frame_rate.to_f64())
-        .round()
-        .max(1.0)
-        .to_string();
-    let x264 = |crf: &str| {
-        EncoderSettings::new(VideoCodec::X264)
-            .option("crf", crf)
-            .option("preset", "slow")
-            .option("g", gop.clone())
-    };
-    let needs = |subsampling: Subsampling, name: &str| {
-        if format.color_model == ColorModel::YCbCr && format.subsampling == subsampling {
-            Ok(())
-        } else {
-            Err(format!(
-                "the {name} preset needs Y'CbCr {} input, not {format}; chroma conversion comes \
-                 with the full Video File Output, so pick another preset for now",
-                match subsampling {
-                    Subsampling::S420 => "4:2:0",
-                    _ => "4:2:2",
-                }
-            ))
-        }
-    };
-    Ok(match preset {
-        "lossless" => EncoderSettings::x264_lossless()
-            .option("preset", "slow")
-            .option("g", gop),
-        "archive" => {
-            needs(Subsampling::S422, "Archive (ProRes 422 HQ)")?;
-            EncoderSettings::new(VideoCodec::ProRes)
-                .option("profile", "hq")
-                .option("vendor", "apl0")
-        }
-        "high_quality" => x264("16"),
-        "web" => {
-            needs(Subsampling::S420, "Web (x264 High)")?;
-            x264("20").option("profile", "high").bit_depth(8)
-        }
-        "small" => EncoderSettings::new(VideoCodec::X265)
-            .option("crf", "24")
-            .option("preset", "slow")
-            .option("g", gop)
-            .option("x265-params", "log-level=error")
-            .bit_depth(10),
-        other => return Err(format!("unknown preset `{other}`")),
-    })
-}
-
 struct Plan {
     path: PathBuf,
     container: Container,
     format: FrameFormat,
-    settings: EncoderSettings,
     audio: Option<AudioSource>,
+    notices: Vec<String>,
 }
 
 struct VideoFileOutput {
     path: Option<PathBuf>,
-    preset: String,
+    settings: VideoSettings,
     container: Option<Container>,
-    audio: bool,
+    /// `None`: no audio.
+    audio: Option<AudioCodec>,
     setup: Setup,
     plan: Option<Plan>,
-    writer: Option<Writer>,
+    writer: Option<VideoFileWriter>,
 }
 
 impl Module for VideoFileOutput {
@@ -237,7 +599,7 @@ impl Module for VideoFileOutput {
     }
 
     /// Checks everything the encode needs without creating the file, which is written from the
-    /// first frame on.
+    /// first frame on (with two passes, at the end).
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let [SignalFormat::Digital(format)] = inputs else {
             return Err(ModuleError::InvalidInput(
@@ -264,22 +626,21 @@ impl Module for VideoFileOutput {
                     ))
                 })?,
         };
-        let settings = preset_settings(&self.preset, format).map_err(ModuleError::InvalidInput)?;
-        crate::check_encode(container, format, &settings)?;
         let audio = match (self.audio, self.setup.inputs.first()) {
-            (true, Some(source)) => {
+            (Some(codec), Some(source)) => {
                 let (first, _) = frame_span(self.setup.range, format.frame_rate);
                 let start = first as f64 / format.frame_rate.to_f64();
-                Some(AudioSource::copy(source).starting_at(start))
+                Some(AudioSource::copy(source).starting_at(start).codec(codec))
             }
             _ => None,
         };
+        let resolved = check_video_file(container, format, &self.settings, audio.as_ref())?;
         self.plan = Some(Plan {
             path,
             container,
             format: *format,
-            settings,
             audio,
+            notices: resolved.notices,
         });
         Ok(vec![])
     }
@@ -303,11 +664,13 @@ impl Module for VideoFileOutput {
                     .plan
                     .as_ref()
                     .ok_or_else(|| ModuleError::Other("not configured".into()))?;
-                let video = VideoTrack::Encode {
-                    format: plan.format,
-                    settings: plan.settings.clone(),
-                };
-                let writer = Writer::create(&plan.path, plan.container, video, plan.audio.clone())?;
+                let writer = VideoFileWriter::create(
+                    &plan.path,
+                    plan.container,
+                    &plan.format,
+                    &self.settings,
+                    plan.audio.clone(),
+                )?;
                 self.writer.insert(writer)
             }
         };
@@ -319,6 +682,13 @@ impl Module for VideoFileOutput {
         self.plan.iter().map(|p| p.path.clone()).collect()
     }
 
+    fn notices(&self) -> Vec<String> {
+        self.plan
+            .as_ref()
+            .map(|p| p.notices.clone())
+            .unwrap_or_default()
+    }
+
     fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
         match self.writer.take() {
             Some(writer) => Ok(writer.finish()?),
@@ -326,5 +696,64 @@ impl Module for VideoFileOutput {
                 "no frames to write: the input produced none".into(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_enum_option_maps() {
+        let d = descriptor();
+        let mut params = Params::defaults(&d.params);
+        for (option, profile) in PROFILES {
+            params
+                .set("profile", ParamValue::Enum(option.id.into()))
+                .unwrap();
+            assert_eq!(settings(&params).profile, *profile, "{}", option.id);
+        }
+        for speed in Speed::ALL {
+            params
+                .set("speed", ParamValue::Enum(speed.id().into()))
+                .unwrap();
+            assert_eq!(settings(&params).speed, speed);
+        }
+        for tune in TUNES {
+            params
+                .set("tune", ParamValue::Enum(tune.id.into()))
+                .unwrap();
+            assert_eq!(settings(&params).tune.id(), tune.id);
+        }
+        assert_eq!(LEVELS.len(), H264_LEVELS.len() + 1);
+        assert!(
+            crate::HEVC_LEVELS
+                .iter()
+                .all(|l| LEVELS.iter().any(|o| o.id == *l))
+        );
+    }
+
+    #[test]
+    fn defaults_and_rate_controls() {
+        let d = descriptor();
+        let mut params = Params::defaults(&d.params);
+        let s = settings(&params);
+        assert_eq!(s, VideoSettings::new(VideoCodec::X264));
+        params
+            .set("rate_control", ParamValue::Enum("bitrate".into()))
+            .unwrap();
+        params.set("bitrate", ParamValue::Float(4.5)).unwrap();
+        params.set("maxrate", ParamValue::Float(8.0)).unwrap();
+        params.set("vbv_buffer", ParamValue::Float(0.5)).unwrap();
+        params.set("two_pass", ParamValue::Bool(true)).unwrap();
+        assert_eq!(
+            settings(&params).rate,
+            RateControl::Bitrate {
+                kbps: 4500,
+                two_pass: true,
+                maxrate: Some(8000),
+                bufsize: Some(4000)
+            }
+        );
     }
 }

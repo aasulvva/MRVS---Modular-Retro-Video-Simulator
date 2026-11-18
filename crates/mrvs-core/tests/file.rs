@@ -8,6 +8,7 @@ use mrvs_core::graph::{ExecMode, Graph, NodeId};
 use mrvs_core::module::{ParamError, ParamValue, Registry};
 
 const FIXTURE_V1: &str = include_str!("fixtures/pipeline-v1.json");
+const FIXTURE_V2: &str = include_str!("fixtures/pipeline-v2.json");
 
 fn strict() -> LoadOptions {
     LoadOptions::default()
@@ -81,17 +82,26 @@ fn round_trip_is_identical() {
     assert_eq!(load(&resaved).unwrap(), loaded);
 }
 
-/// Every format-1 file must keep loading, unchanged, in every future version.
+/// Every old file must keep loading in every future version: a format-1 file is upgraded (its
+/// modules here have nothing to migrate) and saved as the current format.
 #[test]
-fn v1_fixture_loads_and_saves_identically() {
+fn v1_fixture_loads_and_saves_upgraded() {
     let fixture = FIXTURE_V1.replace("\r\n", "\n");
     let g = load(&fixture).unwrap();
     assert_eq!(g.seed(), 20_260_101);
     assert_eq!(g.nodes().count(), 3);
     assert_eq!(g.node(NodeId(1)).unwrap().params.f64("amount"), 0.08);
-    assert_eq!(file::save(&g), fixture);
+    assert_eq!(file::save(&g), FIXTURE_V2.replace("\r\n", "\n"));
     let (_, units) = run(g, ExecMode::Sequential, 1);
     assert_eq!(units, 4);
+}
+
+/// Every format-2 file must keep loading, unchanged, in every future version.
+#[test]
+fn v2_fixture_loads_and_saves_identically() {
+    let fixture = FIXTURE_V2.replace("\r\n", "\n");
+    let g = load(&fixture).unwrap();
+    assert_eq!(file::save(&g), fixture);
 }
 
 #[test]
@@ -119,7 +129,7 @@ fn invalid_files_are_readable_errors() {
         load(r#"{ "mrvs_pipeline": 9, "seed": 1, "nodes": [] }"#),
         Err(LoadError::TooNew {
             found: 9,
-            supported: 1
+            supported: file::FORMAT_VERSION
         })
     );
     assert!(load_err(r#"{ "mrvs_pipeline": 0 }"#).contains("positive integer"));

@@ -1,12 +1,12 @@
 # Example pipelines
 
 Pipelines as the GUI saves them, with empty file paths so `-i` and `-o` fill them in. Most are a
-Digital Video Source feeding a Video File Output and differ in the output preset; `bars-x264.json`
+Digital Video Source feeding a Video File Output and differ in its codec settings; `bars-x264.json`
 renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` has two outputs.
 
 | File | Output | Input it needs |
 |---|---|---|
-| `archive-prores.json` | ProRes 422 HQ in MOV | Y'CbCr 4:2:2 (10-bit coded) |
+| `archive-prores.json` | ProRes 422 HQ (4:2:2 10-bit) in MOV | anything (other subsamplings are converted) |
 | `bars-x264.json` | 2 s of SMPTE bars, 1080i50, lossless H.264 in MKV | none |
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
 | `dvd-scratched-x264.json` | The source on a DVD (MPEG-2 at 6 Mbit/s, 576i or 480i by its rate) from a badly scratched disc: scratches along the track lose whole ECC blocks every turn, and the player decodes through the damage, smeared until the next I-picture; lossless H.264 in MKV | anything |
@@ -19,19 +19,25 @@ renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` has two
 | `vhs-ep-worn-x264.json` | The source as 480i NTSC composite, dubbed once (second generation) on a consumer deck from a worn EP tape: dropouts, wavy verticals, head-switch skew, worn heads and tracking noise at the bottom; digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-mesecam-x264.json` | The source as 576i SECAM composite, recorded and played back on VHS SP as MESECAM, digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-sp-x264.json` | The source as 576i PAL composite, recorded and played back on VHS SP, digitised by the ADC, lossless H.264 in MKV | anything |
-| `web-x264.json` | H.264 High, CRF 20, 8-bit, in MP4 | Y'CbCr 4:2:0 |
+| `web-x264.json` | H.264 High (4:2:0 8-bit), CRF 20, in MP4 | anything (converted to 4:2:0 8-bit) |
 
-The minimal output module doesn't convert chroma yet (that comes with the full Video File Output),
-so the archive and web presets refuse other subsamplings with a message saying so. The Digital
-Video Source can convert for them: `--set Source.format=ycbcr422` or `ycbcr420`. Its parameters
-all default to keeping the file as it is; `ntsc-480i-x264.json` shows a raster preset, which
-scales, fits the aspect (pad by default), converts the frame rate and interlaces.
+The Video File Output converts what its profile can't store (4:2:0 into ProRes 422, 4:2:2 into
+H.264 High, DV's 4:1:1, R'G'B'), per field for interlaced material, and `mrvs render` prints a
+warning saying so. `--preset Output=…` picks one of its presets (lossless, archive, high_quality,
+web, small); `--set` changes any setting after it (`codec`, `profile`, `rate_control`, `crf`,
+`bitrate`, `two_pass`, `speed`, `tune`, `level`, `interlace`, …; `mrvs modules` lists them). The
+Digital Video Source's parameters all default to keeping the file as it is; `ntsc-480i-x264.json`
+shows a raster preset, which scales, fits the aspect (pad by default), converts the frame rate and
+interlaces.
 
 ```bash
 mrvs render examples/web-x264.json -i tape.mov -o tape-web.mp4
 mrvs render examples/lossless-x264.json -i tape.mov -o part.mkv --range 1:00..1:30
-mrvs render examples/web-x264.json -i tape.mov -o tape.mkv --set Output.preset=small
-mrvs render examples/archive-prores.json -i phone.mp4 -o phone.mov --set Source.format=ycbcr422
+mrvs render examples/web-x264.json -i tape.mov -o tape.mkv --preset Output=small
+mrvs render examples/web-x264.json -i tape.mov -o tape.mp4 --set Output.rate_control=bitrate --set Output.bitrate=4 --set Output.two_pass=true
+mrvs render examples/web-x264.json -i tape.mov -o tape.mkv --set Output.codec=x265 --set Output.profile=auto --set Output.interlace=fields
+mrvs render examples/archive-prores.json -i phone.mp4 -o phone.mov      # 4:2:0 → 4:2:2, with a warning
+mrvs render examples/archive-prores.json -i tape.mov -o tape.mov --set Output.profile=prores_4444 --set Output.audio=pcm
 mrvs render examples/ntsc-480i-x264.json -i film.mkv -o ntsc.mkv --set Source.rate_conversion=pulldown
 mrvs inspect examples/archive-prores.json -i tape.mov     # nodes, parameters, negotiated formats
 mrvs render examples/bars-x264.json -o zone.mkv --set Bars.pattern=zone_plate --set Bars.raster=576i

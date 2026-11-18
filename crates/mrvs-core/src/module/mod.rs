@@ -230,4 +230,12 @@ pub trait Module: Send {
     fn output_files(&self) -> Vec<PathBuf> {
         Vec::new()
     }
+
+    /// What the user should know about how the module will process its input, known once
+    /// configured: conversions it makes that the parameters didn't spell out (chroma resampled
+    /// because the chosen profile can't store it, say). None by default. The GUI shows them as
+    /// warnings on the node; `mrvs render` prints them.
+    fn notices(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
