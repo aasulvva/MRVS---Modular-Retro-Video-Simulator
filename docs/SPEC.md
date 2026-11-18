@@ -410,7 +410,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 - A pipeline is a directed graph of modules saved as a versioned JSON file. A file saved by an older version still loads after a format change.
 - Every random process (noise, dropouts, jitter) is seeded, so the same pipeline file and seed produce the same output on any machine.
-- CLI: `mrvs render pipeline.json -i input.mp4 -o output.mkv [--seed N] [--set node.param=value]`.
+- CLI: `mrvs render pipeline.json -i input.mp4 -o output.mkv [--seed N] [--set node.param=value]`. A pipeline with several outputs takes `-o` once for each: a file goes to the output that takes its extension, or to the one named as `-o LABEL=FILE`.
 
 ## 4. Out of scope for now
 

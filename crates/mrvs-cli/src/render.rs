@@ -22,7 +22,17 @@ pub fn render(args: &PipelineArgs, render: &RenderArgs) -> Result<(), String> {
     let registry = registry();
     let graph = prepare(args, &registry)?;
     let inputs = paths(&graph, &registry, PathRole::Input);
-    let outputs = paths(&graph, &registry, PathRole::Output);
+    // Configuring creates no files, so the outputs can be checked against what the modules will
+    // write (an audio sidecar included).
+    let pipeline = graph
+        .build_with(
+            &registry,
+            &BuildOptions {
+                range: render.range,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let outputs = pipeline.output_files();
     let mut before = Vec::new();
     for output in &outputs {
         if inputs.iter().any(|input| same_file(input, output)) {
@@ -40,15 +50,6 @@ pub fn render(args: &PipelineArgs, render: &RenderArgs) -> Result<(), String> {
         }
         before.push((output.clone(), output.exists(), modified));
     }
-
-    let pipeline = graph
-        .build_with(
-            &registry,
-            &BuildOptions {
-                range: render.range,
-            },
-        )
-        .map_err(|e| e.to_string())?;
 
     let bar = ProgressBar::new_spinner();
     bar.set_style(spinner_style());

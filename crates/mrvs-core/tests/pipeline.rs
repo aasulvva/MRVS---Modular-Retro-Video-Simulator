@@ -291,7 +291,12 @@ fn setup_reaches_every_module_before_configure() {
         end: Some(4.0),
     };
     let options = BuildOptions { range: Some(range) };
-    g.build_with(&r, &options).unwrap();
+    let pipeline = g.build_with(&r, &options).unwrap();
+    // Sinks say what they will write; others (and `test.sink`) write nothing.
+    assert_eq!(
+        pipeline.output_files(),
+        [std::path::PathBuf::from("out.mkv")]
+    );
     let setup = setup_of(slot).unwrap();
     assert_eq!(setup.range, Some(range));
     // Input-role paths of sources only, in node order; output paths are not inputs.

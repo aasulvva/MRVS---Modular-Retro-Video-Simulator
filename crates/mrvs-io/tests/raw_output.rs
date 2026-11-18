@@ -392,16 +392,19 @@ fn repackaging_keeps_every_picture() {
 #[test]
 fn bad_outputs_fail_before_writing() {
     let dir = scratch("raw-out-refuse");
-    let source = clip(&dir, Container::Mkv, false);
+    let (loud, silent) = (
+        clip(&dir, Container::Mkv, true),
+        clip(&dir, Container::Mkv, false),
+    );
     let r = registry();
     let path = |p: &Path| ParamValue::Path(p.to_str().unwrap().into());
     let e = |s: &str| ParamValue::Enum(s.into());
-    let build = |out: &Path, container: &str, audio: &str| {
+    let pipeline = |source: &Path, out: &Path, container: &str, audio: &str| {
         let mut g = Graph::new();
         let src = g.add_node(
             "input.digital_video",
             "Source",
-            r.params_for("input.digital_video", None, &[("path", path(&source))])
+            r.params_for("input.digital_video", None, &[("path", path(source))])
                 .unwrap(),
         );
         let enc = g.add_node(ENCODE, "Encode", r.params_for(ENCODE, None, &[]).unwrap());
@@ -419,8 +422,13 @@ fn bad_outputs_fail_before_writing() {
         let o = g.add_node(RAW_OUT, "Raw", params);
         g.connect(src, 0, enc, 0).unwrap();
         g.connect(enc, 0, o, 0).unwrap();
-        g.build(&r).map(|_| ()).unwrap_err().to_string()
+        g.build(&r)
     };
+    let build =
+        |out: &Path, container: &str, audio: &str| match pipeline(&loud, out, container, audio) {
+            Ok(_) => panic!("{} was accepted", out.display()),
+            Err(e) => e.to_string(),
+        };
     let mov = dir.join("x.mov");
     assert_eq!(
         build(&mov, "native", "file"),
@@ -430,5 +438,16 @@ fn bad_outputs_fail_before_writing() {
     let mka = dir.join("x.mka");
     assert!(build(&mka, "vob", "sidecar").contains("would also be the audio sidecar's name"));
     assert!(build(Path::new(""), "native", "file").contains("no output file"));
+    // The files a render will write: the sidecar only when there is audio to put in it.
+    let vob = dir.join("x.vob");
+    let files = |source: &Path, audio: &str| {
+        pipeline(source, &vob, "native", audio)
+            .unwrap()
+            .output_files()
+    };
+    assert_eq!(files(&loud, "sidecar"), [vob.clone(), mka.clone()]);
+    assert_eq!(files(&loud, "never_convert"), [vob.clone(), mka.clone()]);
+    assert_eq!(files(&loud, "file"), std::slice::from_ref(&vob));
+    assert_eq!(files(&silent, "sidecar"), std::slice::from_ref(&vob));
     assert!(!mov.exists() && !mka.exists());
 }

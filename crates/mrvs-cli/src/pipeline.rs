@@ -1,5 +1,6 @@
 //! Loading a pipeline file and applying the command line to it: relative paths, `--set`,
-//! `-i`/`-o` and `--seed`.
+//! `-i`/`-o` and `--seed`. With several outputs, each `-o` goes to the one output that takes
+//! its extension, or to the node `LABEL=FILE` names.
 
 use std::path::{Path, PathBuf};
 
@@ -21,8 +22,8 @@ pub fn prepare(args: &PipelineArgs, registry: &Registry) -> Result<Graph, String
     if let Some(input) = &args.input {
         bind(&mut graph, registry, PathRole::Input, input)?;
     }
-    if let Some(output) = &args.output {
-        bind(&mut graph, registry, PathRole::Output, output)?;
+    if !args.output.is_empty() {
+        bind_outputs(&mut graph, registry, &args.output)?;
     }
     if let Some(seed) = args.seed {
         graph.set_seed(seed);
@@ -143,6 +144,29 @@ pub struct Slot {
     pub param: &'static str,
     /// The current value (empty: not set).
     pub path: String,
+    /// The extensions the parameter takes (empty: any).
+    pub extensions: &'static [&'static str],
+}
+
+impl Slot {
+    /// Whether the parameter takes `path`'s extension.
+    fn takes(&self, path: &Path) -> bool {
+        self.extensions.is_empty()
+            || path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| self.extensions.contains(&e.to_ascii_lowercase().as_str()))
+    }
+
+    /// `"Output" (.mkv, .mp4)`, for messages.
+    fn describe(&self) -> String {
+        if self.extensions.is_empty() {
+            format!("\"{}\"", self.label)
+        } else {
+            let exts: Vec<String> = self.extensions.iter().map(|e| format!(".{e}")).collect();
+            format!("\"{}\" ({})", self.label, exts.join(", "))
+        }
+    }
 }
 
 /// The path parameters with `role` on the pipeline's sources (inputs) or sinks (outputs).
@@ -161,11 +185,21 @@ pub fn slots(graph: &Graph, registry: &Registry, role: PathRole) -> Vec<Slot> {
             continue;
         }
         for (param, path) in node.params.paths(role) {
+            let extensions = node
+                .params
+                .specs()
+                .iter()
+                .find_map(|spec| match spec.kind {
+                    ParamKind::Path { extensions, .. } if spec.id == param => Some(extensions),
+                    _ => None,
+                })
+                .unwrap_or(&[]);
             slots.push(Slot {
                 node: id,
                 label: node.label.clone(),
                 param,
                 path: path.to_string(),
+                extensions,
             });
         }
     }
@@ -196,6 +230,141 @@ fn bind(graph: &mut Graph, registry: &Registry, role: PathRole, path: &Path) -> 
     let text = path
         .to_str()
         .ok_or_else(|| format!("{flag}: {} is not valid UTF-8", path.display()))?;
+    graph
+        .node_mut(slot.node)
+        .expect("listed by slots")
+        .params
+        .set(slot.param, ParamValue::Path(text.to_string()))
+        .map_err(|e| e.to_string())
+}
+
+/// Binds the `-o` files to the pipeline's file outputs. One file and one output: bound whatever
+/// its extension. `LABEL=FILE`, when LABEL names a node: that node's output. Otherwise each file
+/// goes to the one output still free that takes its extension, settling them in turn (`-o
+/// pic.mkv -o disc.vob`: only a Raw Digital Output takes .vob, which leaves .mkv to the Video
+/// File Output).
+fn bind_outputs(graph: &mut Graph, registry: &Registry, outputs: &[PathBuf]) -> Result<(), String> {
+    let mut free = slots(graph, registry, PathRole::Output);
+    if free.is_empty() {
+        return Err("-o: the pipeline has no file output".into());
+    }
+    if outputs.len() > free.len() {
+        return Err(format!(
+            "-o was given {} times, but the pipeline has {} file output{} ({})",
+            outputs.len(),
+            free.len(),
+            if free.len() == 1 { "" } else { "s" },
+            names(&free)
+        ));
+    }
+    if let ([output], [_]) = (outputs, free.as_slice()) {
+        if label_of(graph, output)?.is_none() {
+            return bind(graph, registry, PathRole::Output, output);
+        }
+    }
+    let mut plain = Vec::new();
+    for output in outputs {
+        match label_of(graph, output)? {
+            Some((node, path)) => {
+                let label = &graph.node(node).expect("found").label;
+                let mine: Vec<usize> = (0..free.len()).filter(|&i| free[i].node == node).collect();
+                let i = match mine.as_slice() {
+                    [i] => *i,
+                    [] if slots(graph, registry, PathRole::Output)
+                        .iter()
+                        .any(|s| s.node == node) =>
+                    {
+                        return Err(format!("-o: \"{label}\" is given more than one file"));
+                    }
+                    [] => return Err(format!("-o: \"{label}\" has no file output")),
+                    _ => {
+                        return Err(format!(
+                            "-o: \"{label}\" has several file outputs; set each with --set"
+                        ));
+                    }
+                };
+                let slot = free.remove(i);
+                set(graph, &slot, &path)?;
+            }
+            None => plain.push(output.clone()),
+        }
+    }
+    loop {
+        let settled = plain.iter().enumerate().find_map(|(k, path)| {
+            let takers: Vec<usize> = (0..free.len()).filter(|&i| free[i].takes(path)).collect();
+            match takers.as_slice() {
+                [i] => Some((k, *i)),
+                _ => None,
+            }
+        });
+        let Some((k, i)) = settled else { break };
+        let path = plain.remove(k);
+        let slot = free.remove(i);
+        set(graph, &slot, &path)?;
+    }
+    let Some(path) = plain.first() else {
+        return Ok(());
+    };
+    let takers: Vec<&Slot> = free.iter().filter(|s| s.takes(path)).collect();
+    let ext = path.extension().map_or("no extension".to_string(), |e| {
+        format!(".{}", e.to_string_lossy())
+    });
+    Err(match takers.as_slice() {
+        [] => format!(
+            "-o {}: no file output{} takes {ext} ({})",
+            path.display(),
+            if free.len() < slots(graph, registry, PathRole::Output).len() {
+                " left"
+            } else {
+                ""
+            },
+            free.iter()
+                .map(Slot::describe)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+        _ => format!(
+            "-o {}: it could go to {}; name one, as {}",
+            path.display(),
+            takers
+                .iter()
+                .map(|s| format!("\"{}\"", s.label))
+                .collect::<Vec<_>>()
+                .join(" or "),
+            takers
+                .iter()
+                .map(|s| format!("-o {}={}", s.label, path.display()))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ),
+    })
+}
+
+/// `LABEL=FILE` → the node LABEL names and FILE; `None` when the text before the first `=`
+/// names no node (the whole is then a file name).
+fn label_of(graph: &Graph, output: &Path) -> Result<Option<(NodeId, PathBuf)>, String> {
+    let text = output
+        .to_str()
+        .ok_or_else(|| format!("-o: {} is not valid UTF-8", output.display()))?;
+    Ok(text.split_once('=').and_then(|(label, file)| {
+        find_node(graph, label)
+            .ok()
+            .map(|node| (node, PathBuf::from(file)))
+    }))
+}
+
+fn names(slots: &[Slot]) -> String {
+    slots
+        .iter()
+        .map(|s| format!("\"{}\"", s.label))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn set(graph: &mut Graph, slot: &Slot, path: &Path) -> Result<(), String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| format!("-o: {} is not valid UTF-8", path.display()))?;
     graph
         .node_mut(slot.node)
         .expect("listed by slots")

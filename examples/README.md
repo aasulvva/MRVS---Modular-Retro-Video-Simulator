@@ -2,7 +2,7 @@
 
 Pipelines as the GUI saves them, with empty file paths so `-i` and `-o` fill them in. Most are a
 Digital Video Source feeding a Video File Output and differ in the output preset; `bars-x264.json`
-renders a Test Pattern instead and needs no input.
+renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` has two outputs.
 
 | File | Output | Input it needs |
 |---|---|---|
@@ -10,6 +10,7 @@ renders a Test Pattern instead and needs no input.
 | `bars-x264.json` | 2 s of SMPTE bars, 1080i50, lossless H.264 in MKV | none |
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
 | `dvd-scratched-x264.json` | The source on a DVD (MPEG-2 at 6 Mbit/s, 576i or 480i by its rate) from a badly scratched disc: scratches along the track lose whole ECC blocks every turn, and the player decodes through the damage, smeared until the next I-picture; lossless H.264 in MKV | anything |
+| `dvd-sp-vob.json` | Two outputs: the source recorded on a DVD recorder at SP (MPEG-2 at 5 Mbit/s, 576i or 480i by its rate), played back from a played disc (three fine scratches, all corrected), as lossless H.264 in MKV (`Output`); and the disc's own MPEG-2 stream, written by the Raw Digital Output as a `.vob` with the source's audio (as AC-3, unless it is already AC-3 or MP2) (`VOB`) | anything |
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
 | `minidv-worn-x264.json` | The source recorded on miniDV (DV25, 625 or 525 by its rate) from a worn tape: error bursts past the deck's correction concealed with the previous frame's macroblocks, scattered by DV's shuffling, and a rarely clogging head; decoded, lossless H.264 in MKV | anything |
 | `ntsc-480i-x264.json` | The source converted to 720×480 29.97i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
@@ -45,6 +46,18 @@ mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-clog.mkv --set mini
 mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-grey.mkv --set miniDV.concealment=grey
 mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-freeze.mkv --set DVD.on_error=freeze
 mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-ep.mkv --set DVD.resolution=352 --set DVD.bitrate=1.6
+```
+
+A pipeline with several outputs takes one `-o` for each: a file goes to the output that takes its
+extension (only the Raw Digital Output takes `.vob`, which leaves `.mkv` to the Video File Output),
+and when both would take it, `-o LABEL=FILE` names the output. `--set LABEL.path=FILE` works too.
+
+```bash
+mrvs render examples/dvd-sp-vob.json -i film.mkv -o picture.mkv -o disc.vob
+mrvs render examples/dvd-sp-vob.json -i film.mkv -o picture.mkv -o VOB=disc.mkv    # repackaged
+mrvs render examples/dvd-sp-vob.json -i film.mkv -o picture.mkv -o disc.m2v        # audio to disc.mka
+mrvs render examples/dvd-sp-vob.json -i film.mkv -o picture.mkv -o disc.vob --set VOB.audio=never_convert
+mrvs render examples/dvd-sp-vob.json -i film.mkv --set Output.path=picture.mkv --set VOB.path=disc.vob
 ```
 
 The integration tests in `crates/mrvs-cli/tests/cli.rs` render every file here, and check that each

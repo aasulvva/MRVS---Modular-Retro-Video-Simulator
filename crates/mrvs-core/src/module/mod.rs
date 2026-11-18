@@ -223,4 +223,11 @@ pub trait Module: Send {
     fn expected_units(&self) -> Option<u64> {
         None
     }
+
+    /// Sinks: the files they will create when run, known once configured (none by default), so
+    /// a front end can check them before anything is written and remove them after a failed
+    /// run. Configuring must not create them.
+    fn output_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 }

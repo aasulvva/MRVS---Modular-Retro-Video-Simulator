@@ -93,6 +93,9 @@ pub enum ParamKind {
     /// is how `mrvs render -i/-o` find the paths to fill in.
     Path {
         role: PathRole,
+        /// The file extensions it takes, lower-case and without the dot (empty: any). With
+        /// several outputs, `mrvs render -o` gives each path to the one output that takes it.
+        extensions: &'static [&'static str],
     },
 }
 
@@ -385,7 +388,7 @@ impl Params {
         self.specs
             .iter()
             .filter_map(move |spec| match (spec.kind, self.get(spec.id)) {
-                (ParamKind::Path { role: r }, Some(ParamValue::Path(v))) if r == role => {
+                (ParamKind::Path { role: r, .. }, Some(ParamValue::Path(v))) if r == role => {
                     Some((spec.id, v.as_str()))
                 }
                 _ => None,
@@ -465,6 +468,7 @@ mod tests {
                 advanced: false,
                 kind: ParamKind::Path {
                     role: PathRole::Input,
+                    extensions: &[],
                 },
                 default: ParamValue::Path(String::new()),
             },
