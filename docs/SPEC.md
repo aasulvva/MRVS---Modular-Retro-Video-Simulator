@@ -363,7 +363,15 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | **ProRes** (`prores_ks`) | Proxy, LT, 422, 422 HQ, 4444, 4444 XQ | Each profile sets the bitrate; a quality setting (qscale) and quantiser matrix fine-tune it | Interlaced coding, TFF or BFF | MOV |
 
   Subsampling that the chosen profile can't store (4:1:1, 4:1:0 or 3:1:1, or 4:2:2 into a 4:2:0 profile) is converted to the nearest supported subsampling, per field for interlaced material, and the GUI warns when this happens. Colour metadata (primaries, transfer, matrix, range), field order and pixel aspect ratio are always written.
-- **Raw Digital Output** (`[RAW-DIGITAL]`): dumps the stored bitstream as-is, for example a `.dv`, `.m2v`/`.vob`, `.mpg` or `.m2t`.
+- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: miniDV's and Digital8's `.dv`, DVD's `.vob` or `.m2v`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
+  - **Container:** *native* by default, from the file's extension, else the medium's own (`.dv`, `.vob`, `.m2t`, `.mxf`; `.m2v` for an elementary stream). Any other container the codec allows repackages the packets unchanged into it (DV → `.dv`, MOV, MKV, MXF; MPEG-2 → VOB, MPG, TS, MXF, MKV, M2V); a container the codec can't go in is refused with the ones it can. Repackaging keeps every coded picture byte for byte, so damage stays, but not the medium's own structure: a VOB's 2048-byte packs and navigation packs are gone, so the result is no longer a DVD file. In `.dv`, FFmpeg's muxer writes each frame's subcode and VAUX blocks itself (timecode, date, and the aspect flag from the stream), and its audio blocks when it carries audio; the header and video blocks are as recorded.
+  - **Audio** (passed through from the source file, timed from its video's start and trimmed by `--range`, as the Video File Output does):
+    - *In the file* (the default): copied when the container takes the codec, otherwise converted to the container's own (VOB → AC-3, `.dv` → 16-bit 48 kHz stereo PCM in the DIF stream, MPG/TS → MP2, MXF → 24-bit PCM). `.m2v` takes no audio, so it goes to a sidecar there.
+    - *Never converted:* copied into the file when the container takes the codec untouched, otherwise copied untouched to a sidecar.
+    - *Separate file:* always a sidecar.
+    - *None.*
+    - The sidecar has the output's name with a `.mka` extension. Matroska takes any audio codec, so it holds the source's packets unchanged over the rendered range, cut where the video ends, and lines up with the video file when the two are played together. A source without audio writes no sidecar.
+    - DV's own audio (damage, 12-bit modes) isn't simulated here: it is passed through (#106).
 - **Preview** (GUI only): picture, waveform monitor and vectorscope, with an option to show the full raster including blanking and sync.
 
 ### 2.6 Utility modules (`[DIGITAL]`)

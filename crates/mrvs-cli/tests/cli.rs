@@ -505,6 +505,7 @@ fn modules_lists_every_type() {
             "format.dvd",
             "format.minidv",
             "format.vhs",
+            "output.raw_digital",
             "output.video_file",
             "utility.crop_pad",
             "utility.resize",

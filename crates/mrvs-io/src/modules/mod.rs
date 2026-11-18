@@ -3,6 +3,9 @@
 //! - `input.digital_video` ([`source`]): reads a video file as `[DIGITAL]` frames.
 //! - `output.video_file` ([`output`]): encodes `[DIGITAL]` frames into a file, passing the
 //!   source's audio through.
+//! - `output.raw_digital` ([`raw_output`]): writes a digital format's `[RAW-DIGITAL]`
+//!   bitstream as it is (`.dv`, `.vob`, `.m2v`, …), with the source's audio in the file or in a
+//!   `.mka` sidecar.
 //!
 //! These are the first, minimal versions: the source passes the file's own format through and
 //! the output encodes it as it is. Scaling and format conversion come with the full modules
@@ -11,6 +14,7 @@
 pub mod analog_source;
 mod file_source;
 pub mod output;
+pub mod raw_output;
 pub mod source;
 
 use mrvs_core::Rational;
@@ -23,6 +27,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(source::descriptor())?;
     registry.register(analog_source::descriptor())?;
     registry.register(output::descriptor())?;
+    registry.register(raw_output::descriptor())?;
     Ok(())
 }
 

@@ -834,8 +834,9 @@ noise: each copy's filters trim the last one's high-frequency noise), copies kee
   - *Total loss* (every segment bad): freeze (the store, i.e. the last picture), or the deck's blue or black
     screen, DIF frames encoded once when the engine is built.
 - **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL]` output; the DIF frames the deck
-  outputs are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`). A render that starts
-  mid-stream (`--range`) starts with an empty concealment store, so its first damaged blocks are black.
+  outputs are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`, which the Raw Digital Output
+  writes from a pipeline). A render that starts mid-stream (`--range`) starts with an empty concealment store, so its
+  first damaged blocks are black.
 
 `format.minidv` and `format.digital8` (`mrvs_digital::modules::dv25`) are the consumer DV25 modules: one engine, two
 names (Digital8 is miniDV's bitstream on Hi8/Video8 tape). Output 0 is the decoded picture, output 1 the DIF stream.
@@ -1015,6 +1016,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - `AudioMode::Conform { speed, pitch }`, for pipelines that keep every frame and change the rate (PAL speed-up): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
   - Output timestamps count samples from the video's start, so audio can't drift. Over 10 minutes at 25 → 29.97 the worst offset is 4.7 ms for a resampling conform and 28 ms for a time-stretch; a copy is sample-exact.
   - Audio packets starting after the end of the video are dropped.
+  - `AudioWriter` writes the audio alone into a Matroska sidecar, always as a straight packet copy (whatever the codec), timed as a `Writer`'s audio is; its owner calls `write_until` with the video's end (`Writer::video_end`) as it writes. `audio_copies` tells, without creating anything, whether `AudioMode::Copy` would copy a source's audio into a container or convert it.
   - When audio must be re-encoded, each container gets what it takes:
 
     | Container | Audio |
@@ -1033,6 +1035,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - The source's `expected_units` counts output frames at the output rate, so a render range with rate conversion keeps the running time and `AudioMode::Copy` stays in sync.
   - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
+  - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-DIGITAL]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension, else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
 - **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.
 - **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It also marks the owned swscale context `Send`, so a source module can move between threads. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
 
