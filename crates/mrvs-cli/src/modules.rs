@@ -95,7 +95,14 @@ fn kind_summary(kind: &ParamKind) -> String {
         }
         ParamKind::Bool => "bool".to_string(),
         ParamKind::Seed => "seed".to_string(),
-        ParamKind::Path { role } => format!("{} file", role_name(*role)),
+        ParamKind::Path {
+            role,
+            extensions: [],
+        } => format!("{} file", role_name(*role)),
+        ParamKind::Path { role, extensions } => {
+            let exts: Vec<String> = extensions.iter().map(|e| format!(".{e}")).collect();
+            format!("{} file ({})", role_name(*role), exts.join(", "))
+        }
     }
     .trim_end()
     .to_string()
@@ -136,7 +143,9 @@ fn param(spec: &ParamSpec) -> Value {
         }),
         ParamKind::Bool => json!({ "kind": "bool" }),
         ParamKind::Seed => json!({ "kind": "seed" }),
-        ParamKind::Path { role } => json!({ "kind": "path", "role": role_name(role) }),
+        ParamKind::Path { role, extensions } => {
+            json!({ "kind": "path", "role": role_name(role), "extensions": extensions })
+        }
     };
     let map = p.as_object_mut().expect("an object");
     map.extend(extra.as_object().expect("an object").clone());

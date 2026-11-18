@@ -553,6 +553,15 @@ impl Pipeline {
         self.nodes.iter().map(|n| n.id).collect()
     }
 
+    /// The files the pipeline's sinks will create when it runs ([`Module::output_files`]), in
+    /// execution order. Nothing has been written yet.
+    pub fn output_files(&self) -> Vec<std::path::PathBuf> {
+        self.nodes
+            .iter()
+            .flat_map(|n| n.module.output_files())
+            .collect()
+    }
+
     /// The negotiated format of every connection.
     pub fn edge_formats(&self) -> Vec<EdgeFormat> {
         self.edges

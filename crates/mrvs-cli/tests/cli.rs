@@ -175,6 +175,17 @@ fn probe(path: &Path) -> (String, u64, Option<String>) {
     (video, frames, audio)
 }
 
+/// The audio codec of a file that holds audio alone.
+fn probe_audio(path: &Path) -> String {
+    mrvs_io::init().unwrap();
+    let ictx = ffmpeg::format::input(path).unwrap();
+    let stream = ictx.streams().best(ffmpeg::media::Type::Audio).unwrap();
+    ffmpeg::decoder::find(stream.parameters().id())
+        .unwrap()
+        .name()
+        .to_string()
+}
+
 fn frames(path: &Path) -> Vec<Frame> {
     let mut input = Input::open(path, &InputOverrides::default()).unwrap();
     std::iter::from_fn(|| input.next_frame().unwrap()).collect()
@@ -199,6 +210,8 @@ fn every_example_renders() {
             "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
             // 625 DVD (the clip is 25 fps) from a badly scratched disc, played: 25 fps.
             "dvd-scratched-x264" => (Some(s420), dir.join("dvd.mkv"), "h264", FRAMES),
+            // The same through a recorder at SP, with the disc's own stream beside the picture.
+            "dvd-sp-vob" => (Some(s420), dir.join("dvd-sp.mkv"), "h264", FRAMES),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
             "minidv-worn-x264" => (Some(s420), dir.join("minidv.mkv"), "h264", FRAMES),
@@ -216,7 +229,12 @@ fn every_example_renders() {
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
+        // A second output for the format's raw stream; `-o` matches each file by extension.
+        let raw = (name == "dvd-sp-vob").then(|| dir.join("dvd-sp.vob"));
         let mut args = vec!["render", s(&path), "-o", s(&out)];
+        if let Some(raw) = &raw {
+            args.extend(["-o", s(raw)]);
+        }
         if let Some(input) = input {
             args.extend(["-i", s(input)]);
         }
@@ -237,10 +255,17 @@ fn every_example_renders() {
         assert_eq!((video.as_str(), n), (codec, want), "{name}");
         // Test patterns have no audio; files pass theirs through.
         assert_eq!(audio.is_some(), input.is_some(), "{name}: audio");
+        if let Some(raw) = &raw {
+            assert!(stdout.contains(s(raw)), "{stdout}");
+            let (video, n, audio) = probe(raw);
+            // The clip's audio is PCM, which a VOB can't carry: it is converted to AC-3.
+            assert_eq!((video.as_str(), n), ("mpeg2video", want), "{name}: VOB");
+            assert_eq!(audio.as_deref(), Some("ac3"), "{name}: VOB audio");
+        }
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 13);
+    assert_eq!(count, 14);
 }
 
 #[test]
@@ -258,6 +283,7 @@ fn examples_are_saved_canonically() {
         "bars-x264",
         "bw-composite-x264",
         "dvd-scratched-x264",
+        "dvd-sp-vob",
         "lossless-x264",
         "minidv-worn-x264",
         "ntsc-480i-x264",
@@ -542,4 +568,97 @@ fn modules_lists_every_type() {
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");
     assert_eq!(output["params"][1]["default"], "high_quality");
+    assert_eq!(
+        output["params"][0]["extensions"],
+        serde_json::json!(["mkv", "mp4", "mov", "mxf"])
+    );
+    assert!(
+        text.contains("path (output file (.mkv, .mp4, .mov, .mxf))"),
+        "{text}"
+    );
+    let raw = modules
+        .iter()
+        .find(|m| m["type_id"] == "output.raw_digital")
+        .unwrap();
+    assert_eq!(raw["inputs"][0]["kind"], "[RAW-DIGITAL]");
+    assert_eq!(raw["params"][0]["extensions"][1], "vob");
+}
+
+#[test]
+fn several_outputs_each_get_a_file() {
+    let (s420, _) = clips();
+    let dir = scratch("several");
+    let vob = example("dvd-sp-vob");
+    let render = |outputs: &[&str], extra: &[&str]| {
+        let mut args = vec!["render", s(&vob), "-i", s(s420), "--range", "..0.4", "-y"];
+        for o in outputs {
+            args.extend(["-o", o]);
+        }
+        args.extend_from_slice(extra);
+        mrvs(&args)
+    };
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (pic, disc) = (path("pic.mkv"), path("disc.vob"));
+    // By extension, in either order: only the Raw Digital Output takes .vob.
+    for outputs in [[&pic, &disc], [&disc, &pic]] {
+        let out = render(&[outputs[0], outputs[1]], &[]);
+        let (stdout, stderr) = text(&out);
+        assert!(out.status.success(), "{stderr}");
+        // The files in execution order, whatever the order of -o.
+        assert!(
+            stdout.contains(&format!("to {pic}, {disc} in ")),
+            "{stdout}"
+        );
+        assert_eq!(probe(Path::new(&disc)).0, "mpeg2video");
+        assert_eq!(probe(Path::new(&pic)).0, "h264");
+    }
+    // By label: both take .mkv, so one is named.
+    let raw = path("raw.mkv");
+    let named = format!("VOB={raw}");
+    let out = render(&[&named, &pic], &[]);
+    assert!(out.status.success(), "{}", text(&out).1);
+    assert_eq!(probe(Path::new(&raw)).0, "mpeg2video");
+    let err = |outputs: &[&str]| {
+        let out = render(outputs, &[]);
+        assert!(!out.status.success());
+        text(&out).1
+    };
+    let e = err(&[&pic, &raw]);
+    assert!(
+        e.contains("it could go to \"Output\" or \"VOB\"; name one, as -o Output=")
+            && e.contains(" or -o VOB="),
+        "{e}"
+    );
+    let e = err(&[&path("x.avi"), &disc]);
+    assert!(
+        e.contains("no file output left takes .avi (\"Output\" (.mkv, .mp4, .mov, .mxf))"),
+        "{e}"
+    );
+    let e = err(&[&format!("Source={pic}")]);
+    assert!(e.contains("\"Source\" has no file output"), "{e}");
+    let e = err(&[&pic, &disc, &path("third.mkv")]);
+    assert!(
+        e.contains("-o was given 3 times, but the pipeline has 2 file outputs"),
+        "{e}"
+    );
+    let e = err(&[&format!("VOB={disc}"), &format!("VOB={raw}")]);
+    assert!(e.contains("\"VOB\" is given more than one file"), "{e}");
+
+    // A sidecar is one of the render's files: listed, and not overwritten without -y.
+    let sidecar = path("disc.mka");
+    let set = ["--set", "VOB.audio=sidecar"];
+    let out = render(&[&pic, &disc], &set);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains(&format!("{disc}, {sidecar}")), "{stdout}");
+    assert_eq!(probe_audio(Path::new(&sidecar)), "pcm_s16le");
+    std::fs::remove_file(&pic).unwrap();
+    std::fs::remove_file(&disc).unwrap();
+    let mut args = vec!["render", s(&vob), "-i", s(s420), "-o", &pic, "-o", &disc];
+    args.extend(set);
+    let e = fails(&args);
+    assert!(
+        e.contains(&format!("{sidecar} already exists; pass -y")),
+        "{e}"
+    );
 }

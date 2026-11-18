@@ -16,6 +16,11 @@ use crate::{AudioSource, AudioWriter, Container, VideoTrack, Writer, audio_copie
 
 pub const TYPE_ID: &str = "output.raw_digital";
 
+/// The extensions `native` recognises: those of the containers a raw codec goes in.
+pub const EXTENSIONS: &[&str] = &[
+    "dv", "vob", "m2v", "mpg", "mpeg", "m1v", "m2t", "ts", "m2ts", "mts", "mkv", "mov", "qt", "mxf",
+];
+
 /// The sidecar's extension (Matroska audio, which takes any codec untouched).
 pub const SIDECAR_EXTENSION: &str = "mka";
 
@@ -117,6 +122,7 @@ pub fn descriptor() -> ModuleDescriptor {
                 "The file to write. `mrvs render -o` sets it.",
                 ParamKind::Path {
                     role: PathRole::Output,
+                    extensions: EXTENSIONS,
                 },
                 ParamValue::Path(String::new()),
             ),
@@ -257,7 +263,7 @@ impl RawDigitalOutput {
         let (first, _) = frame_span(self.setup.range, info.coded_format.frame_rate);
         let start = first as f64 / info.coded_format.frame_rate.to_f64();
         let source = AudioSource::copy(input).starting_at(start);
-        Ok(match self.audio {
+        let plan = match self.audio {
             AudioChoice::None => None,
             AudioChoice::Sidecar => Some(AudioPlan::Sidecar(source)),
             AudioChoice::File if container == Container::M2v => Some(AudioPlan::Sidecar(source)),
@@ -267,6 +273,16 @@ impl RawDigitalOutput {
                 Some(false) => Some(AudioPlan::Sidecar(source)),
                 None => None,
             },
+        };
+        // A source without audio gets no sidecar, so it isn't listed as an output file.
+        Ok(match plan {
+            Some(AudioPlan::Sidecar(source))
+                if self.audio != AudioChoice::NeverConvert
+                    && audio_copies(&source, Container::Mkv)?.is_none() =>
+            {
+                None
+            }
+            plan => plan,
         })
     }
 
@@ -356,6 +372,17 @@ impl Module for RawDigitalOutput {
         Ok(())
     }
 
+    fn output_files(&self) -> Vec<PathBuf> {
+        let Some(plan) = &self.plan else {
+            return Vec::new();
+        };
+        let mut files = vec![plan.path.clone()];
+        if matches!(plan.audio, Some(AudioPlan::Sidecar(_))) {
+            files.push(sidecar_path(&plan.path));
+        }
+        files
+    }
+
     fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
         let Some(writer) = self.writer.take() else {
             return Err(ModuleError::Other(
@@ -427,6 +454,27 @@ mod tests {
             sidecar_path(Path::new("out/disc.vob")),
             Path::new("out/disc.mka")
         );
+    }
+
+    #[test]
+    fn extensions_are_the_raw_containers() {
+        let raw = |c: Container| {
+            [CodecId::DvVideo, CodecId::Mpeg1Video, CodecId::Mpeg2Video]
+                .into_iter()
+                .any(|codec| c.accepts_raw(codec))
+        };
+        for ext in EXTENSIONS {
+            let c = Container::from_path(format!("a.{ext}")).unwrap_or_else(|| panic!("{ext}"));
+            assert!(raw(c), "{ext}");
+        }
+        // Every extension `from_path` knows for such a container is listed, and no other.
+        for ext in [
+            "mkv", "mp4", "mov", "qt", "mxf", "dv", "vob", "m2t", "ts", "m2ts", "mts", "mpg",
+            "mpeg", "m1v", "m2v",
+        ] {
+            let c = Container::from_path(format!("a.{ext}")).unwrap();
+            assert_eq!(EXTENSIONS.contains(&ext), raw(c), "{ext}");
+        }
     }
 
     #[test]

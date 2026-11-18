@@ -68,6 +68,7 @@ pub(super) fn source_params() -> Vec<ParamSpec> {
             advanced: false,
             kind: ParamKind::Path {
                 role: PathRole::Input,
+                extensions: &[],
             },
             default: ParamValue::Path(String::new()),
         },

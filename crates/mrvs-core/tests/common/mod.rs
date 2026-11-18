@@ -393,9 +393,15 @@ pub struct HashSink {
     slot: i64,
     hash: u64,
     count: u64,
+    /// The file it claims to write (`test.file-sink`), for `Pipeline::output_files`.
+    file: Option<std::path::PathBuf>,
 }
 
 impl Module for HashSink {
+    fn output_files(&self) -> Vec<std::path::PathBuf> {
+        self.file.iter().cloned().collect()
+    }
+
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![PortSpec::new("in", SignalKind::Digital)],
@@ -440,7 +446,10 @@ pub fn path_param(id: &'static str, role: PathRole) -> ParamSpec {
         description: "",
         group: "",
         advanced: false,
-        kind: ParamKind::Path { role },
+        kind: ParamKind::Path {
+            role,
+            extensions: &[],
+        },
         default: ParamValue::Path(String::new()),
     }
 }
@@ -536,6 +545,7 @@ pub fn registry() -> Registry {
                 slot: p.i64("slot"),
                 hash: 0xcbf2_9ce4_8422_2325,
                 count: 0,
+                file: p.path("file").map(Into::into),
             }))
         },
     );
@@ -586,6 +596,7 @@ pub fn registry() -> Registry {
                 slot: p.i64("slot"),
                 hash: 0xcbf2_9ce4_8422_2325,
                 count: 0,
+                file: None,
             }))
         },
     );

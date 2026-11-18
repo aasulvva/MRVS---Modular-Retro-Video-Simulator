@@ -77,9 +77,11 @@ struct PipelineArgs {
     /// The input video: sets the path of the pipeline's file input.
     #[arg(short, long, value_name = "FILE")]
     input: Option<PathBuf>,
-    /// The output file: sets the path of the pipeline's file output.
-    #[arg(short, long, value_name = "FILE")]
-    output: Option<PathBuf>,
+    /// The output file: sets the path of the pipeline's file output. Repeat it for a pipeline
+    /// with several: each file goes to the output that takes its extension, or name the node as
+    /// LABEL=FILE.
+    #[arg(short, long, value_name = "[LABEL=]FILE")]
+    output: Vec<PathBuf>,
     /// Set a parameter; NODE is a node's label or id. Repeatable.
     #[arg(long = "set", value_name = "NODE.PARAM=VALUE", value_parser = parse_assignment)]
     set: Vec<Assignment>,

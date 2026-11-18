@@ -39,6 +39,9 @@ pub const PRESETS: &[EnumOption] = &[
     },
 ];
 
+/// The extensions `auto` recognises.
+pub const EXTENSIONS: &[&str] = &["mkv", "mp4", "mov", "mxf"];
+
 const CONTAINERS: &[EnumOption] = &[
     EnumOption {
         id: "auto",
@@ -98,6 +101,7 @@ pub fn descriptor() -> ModuleDescriptor {
                 "The file to write. `mrvs render -o` sets it.",
                 ParamKind::Path {
                     role: PathRole::Output,
+                    extensions: EXTENSIONS,
                 },
                 ParamValue::Path(String::new()),
             ),
@@ -309,6 +313,10 @@ impl Module for VideoFileOutput {
         };
         writer.write_frame(frame)?;
         Ok(())
+    }
+
+    fn output_files(&self) -> Vec<PathBuf> {
+        self.plan.iter().map(|p| p.path.clone()).collect()
     }
 
     fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
