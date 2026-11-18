@@ -125,6 +125,48 @@ fn copy_ok(container: Container, id: Id, rate: u32, channels: u32) -> bool {
     }
 }
 
+/// Whether [`AudioMode::Copy`] writes `source`'s audio into `container` untouched (rather than
+/// re-encoding it to the container's own codec), without creating anything. `Ok(None)` if the
+/// source has no audio.
+pub fn audio_copies(source: &AudioSource, container: Container) -> Result<Option<bool>> {
+    crate::init().context(|| "initialising FFmpeg".into())?;
+    let ictx = open_source(source)?;
+    Ok(audio_stream(&ictx, source)?.map(|stream| {
+        let params = stream.parameters();
+        copy_ok(
+            container,
+            params.id(),
+            params.sample_rate(),
+            params.ch_layout().channels(),
+        )
+    }))
+}
+
+fn open_source(source: &AudioSource) -> Result<ffmpeg::format::context::Input> {
+    ffmpeg::format::input(&source.path)
+        .context(|| format!("opening {} for its audio", source.path.display()))
+}
+
+/// The source's audio stream: the one it names, or FFmpeg's best (`None` if there is none).
+fn audio_stream<'a>(
+    ictx: &'a ffmpeg::format::context::Input,
+    source: &AudioSource,
+) -> Result<Option<ffmpeg::format::stream::Stream<'a>>> {
+    Ok(match source.stream {
+        Some(i) => Some(
+            ictx.stream(i)
+                .filter(|s| s.parameters().medium() == media::Type::Audio)
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "stream {i} of {} isn't audio",
+                        source.path.display()
+                    ))
+                })?,
+        ),
+        None => ictx.streams().best(media::Type::Audio),
+    })
+}
+
 /// The codec, rate and channels audio is re-encoded to for a container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Target {
@@ -185,26 +227,18 @@ enum Mode {
 
 impl AudioTrack {
     /// Opens the source's audio and adds its output stream to `octx` (before the header is
-    /// written). `Ok(None)` if the source has no audio.
+    /// written). `Ok(None)` if the source has no audio. With `force_copy`, [`AudioMode::Copy`]
+    /// copies the packets even when MRVS doesn't list the codec for `container` (for Matroska
+    /// sidecars, which take any audio codec FFmpeg can mux).
     pub(crate) fn open(
         source: &AudioSource,
         octx: &mut ffmpeg::format::context::Output,
         container: Container,
+        force_copy: bool,
     ) -> Result<Option<AudioTrack>> {
         let path = source.path.clone();
-        let ictx = ffmpeg::format::input(&path)
-            .context(|| format!("opening {} for its audio", path.display()))?;
-        let stream = match source.stream {
-            Some(i) => Some(
-                ictx.stream(i)
-                    .filter(|s| s.parameters().medium() == media::Type::Audio)
-                    .ok_or_else(|| {
-                        unsupported(format!("stream {i} of {} isn't audio", path.display()))
-                    })?,
-            ),
-            None => ictx.streams().best(media::Type::Audio),
-        };
-        let Some(stream) = stream else {
+        let ictx = open_source(source)?;
+        let Some(stream) = audio_stream(&ictx, source)? else {
             return Ok(None);
         };
         if !(source.start.is_finite() && source.start >= 0.0) {
@@ -234,7 +268,7 @@ impl AudioTrack {
             .contains(ffmpeg::format::Flags::GLOBAL_HEADER);
 
         let (mode, out_index) = match source.mode {
-            AudioMode::Copy if copy_ok(container, id, rate, channels) => {
+            AudioMode::Copy if force_copy || copy_ok(container, id, rate, channels) => {
                 let mut out = octx
                     .add_stream(ffmpeg::encoder::find(Id::None))
                     .context(|| "adding the audio stream".into())?;

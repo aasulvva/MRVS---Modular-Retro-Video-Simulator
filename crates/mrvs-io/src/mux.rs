@@ -209,6 +209,15 @@ pub fn check_encode(
     Ok(())
 }
 
+/// Checks, without creating anything, that raw `codec` packets can be written to `container`;
+/// the error lists the containers that take the codec.
+pub fn check_raw(container: Container, codec: CodecId) -> Result<()> {
+    container.check(
+        VideoKind::of_raw(codec)
+            .ok_or_else(|| unsupported("MRVS's intra-DCT streams have no container yet"))?,
+    )
+}
+
 /// The video a [`Writer`] writes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VideoTrack {
@@ -260,10 +269,7 @@ impl Writer {
             VideoTrack::Encode { settings, .. } => {
                 container.check(VideoKind::of_codec(settings.codec))?
             }
-            VideoTrack::Raw(info) => container
-                .check(VideoKind::of_raw(info.codec).ok_or_else(|| {
-                    unsupported("MRVS's intra-DCT streams have no container yet")
-                })?)?,
+            VideoTrack::Raw(info) => check_raw(container, info.codec)?,
         }
         if container == Container::M2v && audio.is_some() {
             return Err(unsupported(
@@ -312,7 +318,7 @@ impl Writer {
             }
         };
         let mut audio = match audio {
-            Some(source) => AudioTrack::open(&source, &mut octx, container)?,
+            Some(source) => AudioTrack::open(&source, &mut octx, container, false)?,
             None => None,
         };
         let mut options = ffmpeg::Dictionary::new();
@@ -343,6 +349,12 @@ impl Writer {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The end of the video written so far, in seconds from its start: what the audio is
+    /// written up to.
+    pub fn video_end(&self) -> f64 {
+        self.video_end
     }
 
     /// Encodes and writes the next frame (only for [`VideoTrack::Encode`]).
@@ -416,6 +428,70 @@ impl Writer {
             Some(audio) => audio.write_until(&mut self.octx, self.video_end),
             None => Ok(()),
         }
+    }
+}
+
+/// Writes a source's audio alone, copied untouched (the same codec and packets) into a
+/// Matroska file: the sidecar of a video file that can't, or shouldn't, carry it.
+///
+/// It is timed as a [`Writer`]'s audio is: from the source video's start (after
+/// [`AudioSource::start`]), cut where the video ends. Call [`AudioWriter::write_until`] as the
+/// video is written and [`AudioWriter::finish`] with the video's end.
+pub struct AudioWriter {
+    path: PathBuf,
+    octx: ffmpeg::format::context::Output,
+    audio: AudioTrack,
+}
+
+impl AudioWriter {
+    /// Creates the file, or returns `Ok(None)` without creating anything if the source has no
+    /// audio. `source` must copy ([`crate::AudioMode::Copy`]).
+    pub fn create(path: impl AsRef<Path>, source: &AudioSource) -> Result<Option<AudioWriter>> {
+        let path = path.as_ref().to_path_buf();
+        if source.mode != crate::AudioMode::Copy {
+            return Err(unsupported(
+                "an audio sidecar holds the source's packets untouched, so it can't conform them",
+            ));
+        }
+        crate::init().context(|| "initialising FFmpeg".into())?;
+        // Opened before the output, so a source without audio creates no file.
+        if crate::audio::audio_copies(source, Container::Mkv)?.is_none() {
+            return Ok(None);
+        }
+        let mut octx = ffmpeg::format::output_as(&path, Container::Mkv.muxer())
+            .context(|| format!("creating {}", path.display()))?;
+        let Some(mut audio) = AudioTrack::open(source, &mut octx, Container::Mkv, true)? else {
+            return Ok(None);
+        };
+        octx.write_header()
+            .context(|| format!("writing the header of {}", path.display()))?;
+        audio.started(&octx);
+        Ok(Some(AudioWriter { path, octx, audio }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes the audio that starts before `seconds` (from the video's start).
+    pub fn write_until(&mut self, seconds: f64) -> Result<()> {
+        self.audio.write_until(&mut self.octx, seconds)
+    }
+
+    /// Writes the audio up to `video_end` seconds and finishes the file.
+    pub fn finish(mut self, video_end: f64) -> Result<()> {
+        self.write_until(video_end)?;
+        self.octx
+            .write_trailer()
+            .context(|| format!("finishing {}", self.path.display()))
+    }
+}
+
+impl std::fmt::Debug for AudioWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioWriter")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
     }
 }
 
