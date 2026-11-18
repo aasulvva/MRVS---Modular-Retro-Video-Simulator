@@ -21,6 +21,8 @@ pub struct AudioSource {
     /// The audio stream to use; `None` picks FFmpeg's best audio stream.
     pub stream: Option<usize>,
     pub mode: AudioMode,
+    /// The codec written: the source's (copied) when the container takes it, or one chosen.
+    pub codec: AudioCodec,
     /// Where the written video starts, in seconds after the source video's first frame (in
     /// source time), when the pipeline skipped the frames before it (`mrvs render --range`).
     /// Audio before it is dropped.
@@ -35,6 +37,7 @@ impl AudioSource {
             path: path.into(),
             stream: None,
             mode: AudioMode::Copy,
+            codec: AudioCodec::Auto,
             start: 0.0,
         }
     }
@@ -46,6 +49,7 @@ impl AudioSource {
             path: path.into(),
             stream: None,
             mode: AudioMode::Conform { speed, pitch },
+            codec: AudioCodec::Auto,
             start: 0.0,
         }
     }
@@ -55,6 +59,70 @@ impl AudioSource {
     pub fn starting_at(mut self, seconds: f64) -> Self {
         self.start = seconds;
         self
+    }
+
+    /// Writes `codec` (see [`AudioSource::codec`]).
+    pub fn codec(mut self, codec: AudioCodec) -> Self {
+        self.codec = codec;
+        self
+    }
+}
+
+/// The audio codec a file gets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum AudioCodec {
+    /// The source's, copied, when the container takes it; otherwise the container's own
+    /// (PCM in MKV, MOV and MXF, AAC in MP4, …).
+    #[default]
+    Auto,
+    /// Uncompressed: 16-bit, or 24-bit from deeper sources (MKV, MOV, MXF). PCM sources the
+    /// container takes are copied.
+    Pcm,
+    /// AAC (MP4, MOV, MKV, TS). AAC sources are copied.
+    Aac,
+}
+
+impl AudioCodec {
+    /// Checks that `container` takes this codec.
+    pub fn check(self, container: Container) -> Result<()> {
+        let ok = match self {
+            AudioCodec::Auto => true,
+            AudioCodec::Pcm => {
+                matches!(container, Container::Mkv | Container::Mov | Container::Mxf)
+            }
+            AudioCodec::Aac => matches!(
+                container,
+                Container::Mkv | Container::Mp4 | Container::Mov | Container::MpegTs
+            ),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(unsupported(format!(
+                "{} audio can't go in .{}; use {}",
+                match self {
+                    AudioCodec::Pcm => "PCM",
+                    _ => "AAC",
+                },
+                container.extension(),
+                match self {
+                    AudioCodec::Pcm => "mkv, mov or mxf",
+                    _ => "mp4, mov, mkv or m2t",
+                }
+            )))
+        }
+    }
+
+    /// Whether a source codec is already this one (and can be copied).
+    fn is(self, id: Id) -> bool {
+        match self {
+            AudioCodec::Auto => true,
+            AudioCodec::Pcm => matches!(
+                id,
+                Id::PCM_S16LE | Id::PCM_S16BE | Id::PCM_S24LE | Id::PCM_S24BE
+            ),
+            AudioCodec::Aac => id == Id::AAC,
+        }
     }
 }
 
@@ -179,7 +247,7 @@ struct Target {
     bit_rate_per_channel: usize,
 }
 
-fn transcode_target(container: Container, source_bits: usize) -> Target {
+fn transcode_target(container: Container, codec: AudioCodec, source_bits: usize) -> Target {
     let pcm = if source_bits <= 2 {
         "pcm_s16le"
     } else {
@@ -191,6 +259,12 @@ fn transcode_target(container: Container, source_bits: usize) -> Target {
         channels,
         bit_rate_per_channel,
     };
+    match (codec, container) {
+        (AudioCodec::Pcm, Container::Mxf) => return t("pcm_s24le", Some(48_000), (1, 8), 0),
+        (AudioCodec::Pcm, _) => return t(pcm, None, (1, 8), 0),
+        (AudioCodec::Aac, _) => return t("aac", None, (1, 8), 96_000),
+        (AudioCodec::Auto, _) => {}
+    }
     match container {
         Container::Mkv | Container::Mov => t(pcm, None, (1, 8), 0),
         Container::Mxf => t("pcm_s24le", Some(48_000), (1, 8), 0),
@@ -268,7 +342,10 @@ impl AudioTrack {
             .contains(ffmpeg::format::Flags::GLOBAL_HEADER);
 
         let (mode, out_index) = match source.mode {
-            AudioMode::Copy if force_copy || copy_ok(container, id, rate, channels) => {
+            AudioMode::Copy
+                if force_copy
+                    || (source.codec.is(id) && copy_ok(container, id, rate, channels)) =>
+            {
                 let mut out = octx
                     .add_stream(ffmpeg::encoder::find(Id::None))
                     .context(|| "adding the audio stream".into())?;
@@ -301,7 +378,8 @@ impl AudioTrack {
                 let decoder = ffmpeg::codec::Context::from_parameters(params)
                     .and_then(|c| c.decoder().audio())
                     .context(|| format!("opening the {id:?} audio decoder"))?;
-                let transcoder = Transcoder::new(decoder, container, effect, global_header)?;
+                let transcoder =
+                    Transcoder::new(decoder, container, source.codec, effect, global_header)?;
                 let mut out = octx
                     .add_stream(ffmpeg::encoder::find(Id::None))
                     .context(|| "adding the audio stream".into())?;
@@ -434,10 +512,12 @@ impl Transcoder {
     fn new(
         decoder: ffmpeg::decoder::Audio,
         container: Container,
+        codec: AudioCodec,
         effect: Option<Effect>,
         global_header: bool,
     ) -> Result<Self> {
-        let target = transcode_target(container, decoder.format().bytes());
+        codec.check(container)?;
+        let target = transcode_target(container, codec, decoder.format().bytes());
         let codec = info::require_encoder(target.codec)?;
         let audio_codec = codec
             .audio()
@@ -712,12 +792,33 @@ mod tests {
         assert!(!copy_ok(Container::Mp4, Id::PCM_S16LE, 48_000, 2));
         assert!(!copy_ok(Container::Dv, Id::PCM_S16LE, 44_100, 2));
         assert!(!copy_ok(Container::Mxf, Id::PCM_S16LE, 44_100, 2));
-        assert_eq!(transcode_target(Container::Mp4, 2).codec, "aac");
-        assert_eq!(transcode_target(Container::Mov, 2).codec, "pcm_s16le");
-        assert_eq!(transcode_target(Container::Mov, 4).codec, "pcm_s24le");
-        assert_eq!(transcode_target(Container::Vob, 4).codec, "ac3");
-        assert_eq!(transcode_target(Container::MpegTs, 4).codec, "mp2");
-        assert_eq!(transcode_target(Container::Dv, 4).rate, Some(48_000));
-        assert_eq!(transcode_target(Container::Dv, 2).channels, (2, 2));
+        assert_eq!(
+            transcode_target(Container::Mp4, AudioCodec::Auto, 2).codec,
+            "aac"
+        );
+        assert_eq!(
+            transcode_target(Container::Mov, AudioCodec::Auto, 2).codec,
+            "pcm_s16le"
+        );
+        assert_eq!(
+            transcode_target(Container::Mov, AudioCodec::Auto, 4).codec,
+            "pcm_s24le"
+        );
+        assert_eq!(
+            transcode_target(Container::Vob, AudioCodec::Auto, 4).codec,
+            "ac3"
+        );
+        assert_eq!(
+            transcode_target(Container::MpegTs, AudioCodec::Auto, 4).codec,
+            "mp2"
+        );
+        assert_eq!(
+            transcode_target(Container::Dv, AudioCodec::Auto, 4).rate,
+            Some(48_000)
+        );
+        assert_eq!(
+            transcode_target(Container::Dv, AudioCodec::Auto, 2).channels,
+            (2, 2)
+        );
     }
 }

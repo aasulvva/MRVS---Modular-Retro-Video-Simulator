@@ -8,7 +8,8 @@ use ffmpeg::software::scaling;
 use ffmpeg_the_third as ffmpeg;
 use mrvs_core::Rational;
 use mrvs_core::signal::{
-    ChromaSiting, ColorModel, Colorimetry, Frame, FrameFormat, Range, Scan, Subsampling,
+    ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, Frame, FrameFormat, Parity, Range,
+    Scan, Subsampling,
 };
 
 use crate::error::{Context, IoError, Result, is_again, unsupported};
@@ -43,6 +44,10 @@ pub struct AudioStreamInfo {
 /// the first decoded frame (whose interlace flags win over the stream's field order); missing
 /// values are guessed from the frame size and codec, and [`InputOverrides`] replace any of
 /// them.
+///
+/// Field-coded HEVC (each field a half-height picture, as x265's `interlace=tff|bff` writes
+/// it) is decoded by FFmpeg as separate fields, flagged with their parity; they are woven back
+/// into interlaced frames at half the picture rate.
 pub struct Input {
     path: PathBuf,
     ictx: ffmpeg::format::context::Input,
@@ -51,6 +56,8 @@ pub struct Input {
     scaler: Option<crate::ffi::Scaler>,
     planar: Planar,
     format: FrameFormat,
+    /// Field-coded input: the format of one field picture.
+    field_format: Option<FrameFormat>,
     pending: VecDeque<ffmpeg::frame::Video>,
     eof_sent: bool,
     done: bool,
@@ -167,6 +174,7 @@ impl Input {
                 frame_rate,
                 par: Rational::ONE,
             },
+            field_format: None,
             pending: VecDeque::new(),
             eof_sent: false,
             done: false,
@@ -180,17 +188,44 @@ impl Input {
                 input.path.display()
             )));
         }
+        // Field-coded HEVC: pictures flagged interlaced, alternating in parity.
+        let mut field_order = None;
+        if codec_id == ffmpeg::codec::Id::HEVC
+            && let Some(first) = crate::ffi::interlaced(&input.pending[0])
+        {
+            if input.pending.len() < 2 {
+                input.decode_more()?;
+            }
+            if let Some(second) = input.pending.get(1).and_then(crate::ffi::interlaced)
+                && second != first
+            {
+                // A picture flagged top-field-first is a top field.
+                field_order = Some(first);
+            }
+        }
         let first = &input.pending[0];
         let pix = first.format();
         let planar = pixfmt::import_target(pix)
             .ok_or_else(|| unsupported(format!("pixel format {pix:?} can't be imported")))?;
-        let (width, height) = (first.width(), first.height());
+        let (width, picture_height) = (first.width(), first.height());
+        let height = match field_order {
+            Some(_) => 2 * picture_height,
+            None => picture_height,
+        };
         if planar.pix != pix {
             let flags =
                 scaling::Flags::POINT | scaling::Flags::ACCURATE_RND | scaling::Flags::BITEXACT;
             input.scaler = Some(crate::ffi::Scaler(
-                scaling::Context::get(pix, width, height, planar.pix, width, height, flags)
-                    .context(|| format!("converting {pix:?} to {:?}", planar.pix))?,
+                scaling::Context::get(
+                    pix,
+                    width,
+                    picture_height,
+                    planar.pix,
+                    width,
+                    picture_height,
+                    flags,
+                )
+                .context(|| format!("converting {pix:?} to {:?}", planar.pix))?,
             ));
         }
         let (range, colorimetry, scan, siting) = declared;
@@ -213,9 +248,18 @@ impl Input {
         // reads as TT). Progressive pictures can still carry woven fields the stream declares.
         let scan = overrides
             .scan
+            .or(field_order.map(Scan::Interlaced))
             .or(crate::ffi::interlaced(first).map(Scan::Interlaced))
             .or(scan)
             .unwrap_or(Scan::Progressive);
+        // The stream's rate is the field rate.
+        let frame_rate = match (field_order, overrides.frame_rate) {
+            (Some(_), None) => frame_rate.div(Rational::integer(2)),
+            _ => frame_rate,
+        };
+        if field_order.is_some() {
+            input.expected_frames = input.expected_frames.map(|n| n / 2);
+        }
         let siting = match planar.subsampling {
             Subsampling::S444 => ChromaSiting::Left,
             // FFmpeg has no name for DV 625's line-sequential chroma and reports it as top-left.
@@ -251,6 +295,15 @@ impl Input {
             par,
         };
         input.format.validate()?;
+        if field_order.is_some() {
+            let field = FrameFormat {
+                height: picture_height,
+                scan: Scan::Progressive,
+                ..input.format
+            };
+            field.validate()?;
+            input.field_format = Some(field);
+        }
         input.planar = planar;
         Ok(input)
     }
@@ -282,39 +335,78 @@ impl Input {
 
     /// The next frame in display order, or `None` at the end.
     pub fn next_frame(&mut self) -> Result<Option<Frame>> {
-        if self.pending.is_empty() && !self.decode_more()? {
-            return Ok(None);
+        let Some(field_format) = self.field_format else {
+            if self.pending.is_empty() && !self.decode_more()? {
+                return Ok(None);
+            }
+            let decoded = self
+                .pending
+                .pop_front()
+                .expect("decode_more queued a frame");
+            return self.import(&decoded, self.format).map(Some);
+        };
+        // Field pictures: two per frame (a last, unpaired field is dropped).
+        while self.pending.len() < 2 {
+            if !self.decode_more()? {
+                return Ok(None);
+            }
         }
-        let decoded = self
-            .pending
-            .pop_front()
-            .expect("decode_more queued a frame");
-        let frame = match &mut self.scaler {
+        let mut fields = Vec::with_capacity(2);
+        for _ in 0..2 {
+            let decoded = self.pending.pop_front().expect("two queued");
+            let parity = match crate::ffi::interlaced(&decoded) {
+                Some(FieldOrder::Tff) => Parity::Top,
+                Some(FieldOrder::Bff) => Parity::Bottom,
+                None => return Err(unsupported("a field-coded stream has an unflagged picture")),
+            };
+            let picture = self.import(&decoded, field_format)?;
+            fields.push(Field {
+                parity,
+                planes: [0, 1, 2].map(|p| picture.plane(p).clone()),
+            });
+        }
+        let (top, bottom) = match fields[0].parity {
+            Parity::Top => (&fields[0], &fields[1]),
+            Parity::Bottom => (&fields[1], &fields[0]),
+        };
+        if top.parity == bottom.parity {
+            return Err(unsupported(
+                "a field-coded stream has two fields of the same parity in a row",
+            ));
+        }
+        Ok(Some(Frame::weave(self.format, top, bottom)?))
+    }
+
+    /// Copies a decoded picture into a frame of `format` (its size).
+    fn import(&mut self, decoded: &ffmpeg::frame::Video, format: FrameFormat) -> Result<Frame> {
+        match &mut self.scaler {
             Some(scaler) => {
                 let mut converted = ffmpeg::frame::Video::empty();
                 scaler
                     .0
-                    .run(&decoded, &mut converted)
+                    .run(decoded, &mut converted)
                     .context(|| "converting the pixel format".into())?;
-                pixfmt::import(&converted, &self.planar, self.format)?
+                pixfmt::import(&converted, &self.planar, format)
             }
             None => {
                 if decoded.format() != self.planar.pix {
                     return Err(unsupported("pixel format changed mid-stream"));
                 }
-                pixfmt::import(&decoded, &self.planar, self.format)?
+                pixfmt::import(decoded, &self.planar, format)
             }
-        };
-        Ok(Some(frame))
+        }
     }
 
     /// Decodes and discards the next frame (cheaper than [`Input::next_frame`]: no pixel
     /// conversion). Returns false at the end.
     pub fn skip_frame(&mut self) -> Result<bool> {
-        if self.pending.is_empty() && !self.decode_more()? {
-            return Ok(false);
+        let pictures = if self.field_format.is_some() { 2 } else { 1 };
+        while self.pending.len() < pictures {
+            if !self.decode_more()? {
+                return Ok(false);
+            }
         }
-        self.pending.pop_front();
+        self.pending.drain(..pictures);
         Ok(true)
     }
 

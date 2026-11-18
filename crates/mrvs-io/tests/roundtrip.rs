@@ -153,7 +153,7 @@ fn lossy_round_trip(
 }
 
 #[test]
-fn x265_main422_10_woven() {
+fn x265_main422_10_woven_and_fields() {
     let format = ycbcr(
         128,
         96,
@@ -167,18 +167,10 @@ fn x265_main422_10_woven() {
         .option("x265-params", "log-level=error");
     let got = lossy_round_trip("x265", Container::Mkv, settings.clone(), format);
     assert_eq!(got, format);
-    // Field coding isn't offered for HEVC.
-    let err = Writer::create(
-        scratch("x265-fields").join("f.mkv"),
-        Container::Mkv,
-        VideoTrack::Encode {
-            format,
-            settings: settings.interlace(InterlaceCoding::Fields),
-        },
-        None,
-    )
-    .unwrap_err();
-    assert!(matches!(err, IoError::Unsupported(_)), "{err}");
+    // Field pictures read back as the same interlaced frames.
+    let fields = settings.interlace(InterlaceCoding::Fields);
+    let got = lossy_round_trip("x265-fields", Container::Mkv, fields, format);
+    assert_eq!(got, format);
 }
 
 #[test]

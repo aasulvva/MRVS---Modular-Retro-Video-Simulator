@@ -333,6 +333,33 @@ impl Plane {
         self.data.iter().map(|&v| map.to_code(v)).collect()
     }
 
+    /// Like [`Plane::export_u16`], with an ordered dither: an 8×8 Bayer pattern of offsets
+    /// within ±½ code is added before rounding, so precision below the code step survives as a
+    /// fine, fixed pattern instead of banding. Values that are already whole codes come out
+    /// unchanged. For quantising to fewer bits than the samples hold (10 → 8 bits, say).
+    pub fn export_u16_dithered(&self, kind: PlaneKind, bit_depth: u8, range: Range) -> Vec<u16> {
+        const BAYER: [[u8; 8]; 8] = [
+            [0, 32, 8, 40, 2, 34, 10, 42],
+            [48, 16, 56, 24, 50, 18, 58, 26],
+            [12, 44, 4, 36, 14, 46, 6, 38],
+            [60, 28, 52, 20, 62, 30, 54, 22],
+            [3, 35, 11, 43, 1, 33, 9, 41],
+            [51, 19, 59, 27, 49, 17, 57, 25],
+            [15, 47, 7, 39, 13, 45, 5, 37],
+            [63, 31, 55, 23, 61, 29, 53, 21],
+        ];
+        let map = CodeMap::new(kind, bit_depth, range);
+        let w = self.width as usize;
+        self.data
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                let t = BAYER[(i / w) % 8][(i % w) % 8];
+                map.to_code_offset(v, (f32::from(t) + 0.5) / 64.0 - 0.5)
+            })
+            .collect()
+    }
+
     /// 8-bit version of [`Plane::import_u16`].
     pub fn import_u8(&mut self, codes: &[u8], kind: PlaneKind, range: Range) {
         let wide: Vec<u16> = codes.iter().map(|&c| u16::from(c)).collect();
@@ -387,7 +414,12 @@ impl CodeMap {
     }
 
     fn to_code(&self, value: f32) -> u16 {
-        let code = (value * self.scale + self.offset).round();
+        self.to_code_offset(value, 0.0)
+    }
+
+    /// The code for `value` with `dither` (in codes) added before rounding.
+    fn to_code_offset(&self, value: f32, dither: f32) -> u16 {
+        let code = (value * self.scale + self.offset + dither).round();
         if code.is_nan() {
             return self.min as u16;
         }
@@ -603,6 +635,37 @@ mod tests {
             crate::signal::SignalFormat::Digital(pal).to_string(),
             "[DIGITAL] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 25i TFF \
              PAR 10:11"
+        );
+    }
+
+    #[test]
+    fn dither_keeps_fine_levels_on_average() {
+        // Flat 10-bit levels quantised to 8 bits: rounding is off by up to half a step (two
+        // 10-bit codes); the dither's mean over its 8×8 tile is within an eighth of a code.
+        for level in 400..408u16 {
+            let mut plane = Plane::new(64, 64);
+            plane.import_u16(&[level; 64 * 64], PlaneKind::Luma, 10, Range::Limited);
+            let mean = |codes: Vec<u16>| {
+                codes.iter().map(|&c| f64::from(c) * 4.0).sum::<f64>() / codes.len() as f64
+            };
+            let dithered = mean(plane.export_u16_dithered(PlaneKind::Luma, 8, Range::Limited));
+            let rounded = mean(plane.export_u16(PlaneKind::Luma, 8, Range::Limited));
+            let l = f64::from(level);
+            assert!(
+                (dithered - l).abs() <= 0.125,
+                "{level}: dithered {dithered}"
+            );
+            if level % 4 != 0 {
+                assert!((rounded - l).abs() >= 1.0, "{level}: rounded {rounded}");
+            }
+        }
+        // Whole codes stay whole.
+        let mut exact = Plane::new(16, 16);
+        let c8: Vec<u16> = (0..256).map(|i| 16 + (i % 200) as u16).collect();
+        exact.import_u16(&c8, PlaneKind::Chroma, 8, Range::Limited);
+        assert_eq!(
+            exact.export_u16_dithered(PlaneKind::Chroma, 8, Range::Limited),
+            c8
         );
     }
 

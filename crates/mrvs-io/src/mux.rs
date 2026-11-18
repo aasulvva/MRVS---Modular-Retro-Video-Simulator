@@ -6,7 +6,7 @@ use ffmpeg_the_third as ffmpeg;
 use mrvs_core::signal::{CodecId, ContainerHint, Frame, FrameFormat, RawPacket, RawStreamInfo};
 
 use crate::audio::{AudioSource, AudioTrack};
-use crate::encode::{EncoderSettings, VideoCodec, VideoEncoder};
+use crate::encode::{EncoderSettings, Pass, VideoCodec, VideoEncoder};
 use crate::error::{Context, Result, unsupported};
 use crate::{ffi, meta, raw};
 
@@ -263,6 +263,19 @@ impl Writer {
         video: VideoTrack,
         audio: Option<AudioSource>,
     ) -> Result<Writer> {
+        Writer::create_pass(path, container, video, audio, &Pass::One, None)
+    }
+
+    /// [`Writer::create`] with the encoder opened for `pass`, reading x264/x265 statistics from
+    /// `stats_file` (the second pass of a two-pass encode).
+    pub(crate) fn create_pass(
+        path: impl AsRef<Path>,
+        container: Container,
+        video: VideoTrack,
+        audio: Option<AudioSource>,
+        pass: &Pass,
+        stats_file: Option<&Path>,
+    ) -> Result<Writer> {
         let path = path.as_ref().to_path_buf();
         crate::init().context(|| "initialising FFmpeg".into())?;
         match &video {
@@ -270,6 +283,9 @@ impl Writer {
                 container.check(VideoKind::of_codec(settings.codec))?
             }
             VideoTrack::Raw(info) => check_raw(container, info.codec)?,
+        }
+        if let Some(audio) = &audio {
+            audio.codec.check(container)?;
         }
         if container == Container::M2v && audio.is_some() {
             return Err(unsupported(
@@ -285,13 +301,21 @@ impl Writer {
 
         let (out, video_index, frame_rate) = match &video {
             VideoTrack::Encode { format, settings } => {
-                let encoder = VideoEncoder::open_settings(format, settings, global_header)?;
+                let encoder =
+                    VideoEncoder::open_settings(format, settings, global_header, pass, stats_file)?;
                 let mut stream = octx
                     .add_stream(ffmpeg::encoder::find(ffmpeg::codec::Id::None))
                     .context(|| "adding the video stream".into())?;
                 stream.copy_parameters_from_context(encoder.context());
                 stream.set_time_base(encoder.time_base());
-                set_rates(&mut stream, format);
+                // Field pictures: the stream's pictures are fields, at the field rate.
+                set_rates(
+                    &mut stream,
+                    &FrameFormat {
+                        frame_rate: encoder.picture_rate(),
+                        ..*format
+                    },
+                );
                 let index = stream.index();
                 (
                     VideoOut::Encode(Box::new(encoder)),
