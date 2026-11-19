@@ -2237,6 +2237,7 @@ dependencies = [
  "libm",
  "rand_core",
  "rand_pcg",
+ "rayon",
  "realfft",
  "rustfft",
 ]
@@ -2266,6 +2267,7 @@ dependencies = [
  "png",
  "rfd",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

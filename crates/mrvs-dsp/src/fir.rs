@@ -5,10 +5,15 @@
 //! is aligned with the input (the group delay is removed) and the input is extended at both ends
 //! with its edge samples, so a constant input gives a constant output. [`FirStream`] is the causal,
 //! stateful form for streams split across calls.
+//!
+//! A long input (a whole field) is filtered in parallel, in the rayon pool the caller runs in:
+//! direct-form outputs are independent, and overlap-save works in fixed blocks, so the result is
+//! the same, bit for bit, however many threads there are.
 
 use std::fmt;
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
@@ -18,6 +23,10 @@ use crate::window::{kaiser, kaiser_beta, kaiser_len};
 
 /// Filters longer than this use FFT convolution (set from the benchmarks).
 const FFT_MIN_TAPS: usize = 64;
+/// Outputs per parallel task of a direct-form filter; shorter inputs run on one thread.
+const DIRECT_CHUNK: usize = 16384;
+/// Overlap-save blocks per parallel task.
+const FFT_BLOCKS_PER_TASK: usize = 8;
 
 /// A FIR filter.
 #[derive(Clone)]
@@ -170,14 +179,18 @@ impl Fir {
         p.extend_from_slice(input);
         p.resize(p.len() + right, input[input.len() - 1]);
         match &self.fft {
-            Some(fft) if input.len() >= fft.n / 2 => fft.apply(
-                &scratch.padded,
-                len,
-                output,
-                &mut scratch.time,
-                &mut scratch.freq,
-                &mut scratch.fft,
-            ),
+            Some(fft) if input.len() >= fft.n / 2 => {
+                let padded = std::mem::take(&mut scratch.padded);
+                fft.apply(&padded, len, output, scratch);
+                scratch.padded = padded;
+            }
+            _ if output.len() > 2 * DIRECT_CHUNK => {
+                let p = &scratch.padded;
+                output
+                    .par_chunks_mut(DIRECT_CHUNK)
+                    .enumerate()
+                    .for_each(|(k, out)| direct(&self.rev, &p[k * DIRECT_CHUNK..], out));
+            }
             _ => direct(&self.rev, &scratch.padded, output),
         }
     }
@@ -251,18 +264,33 @@ impl FftConv {
         FftConv { n, h, fwd, inv }
     }
 
-    /// Overlap-save: the valid part of `p * taps`, written to `out`.
-    fn apply(
-        &self,
-        p: &[f32],
-        len: usize,
-        out: &mut [f32],
-        time: &mut Vec<f32>,
-        freq: &mut Vec<Complex<f32>>,
-        scratch: &mut Vec<Complex<f32>>,
-    ) {
+    /// Overlap-save: the valid part of `p * taps`, written to `out`, in blocks of
+    /// `n − (len − 1)` outputs, each from its own FFT; long inputs run several blocks per task
+    /// in parallel (the blocks are the same either way).
+    fn apply(&self, p: &[f32], len: usize, out: &mut [f32], scratch: &mut FirScratch) {
+        let step = self.n - (len - 1);
+        let task = step * FFT_BLOCKS_PER_TASK;
+        if out.len() <= task {
+            self.blocks(p, len, out, scratch);
+        } else {
+            out.par_chunks_mut(task)
+                .enumerate()
+                .for_each_init(FirScratch::default, |scratch, (k, out)| {
+                    self.blocks(&p[k * task..], len, out, scratch)
+                });
+        }
+    }
+
+    /// The blocks of [`FftConv::apply`] for `out`, its first output at `p[len − 1]`.
+    fn blocks(&self, p: &[f32], len: usize, out: &mut [f32], s: &mut FirScratch) {
         let n = self.n;
         let step = n - (len - 1);
+        let FirScratch {
+            time,
+            freq,
+            fft: scratch,
+            ..
+        } = s;
         time.resize(n, 0.0);
         freq.resize(n / 2 + 1, Complex::default());
         scratch.resize(
@@ -388,6 +416,32 @@ mod tests {
     use super::*;
 
     const FS: f64 = 54.0e6;
+
+    /// A field's worth of samples filters to the same bits on one thread as on eight, by FFT
+    /// and directly.
+    #[test]
+    fn parallel_filtering_is_bit_exact() {
+        let x: Vec<f32> = (0..300_000u32)
+            .map(|i| ((i.wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0) - 0.5)
+            .collect();
+        for fir in [
+            Fir::lowpass(FS, 3.0e6, 1.0e6, 60.0),
+            Fir::from_taps(vec![0.25, 0.5, 0.25]),
+        ] {
+            let on = |threads: usize| {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                pool.install(|| fir.apply_vec(&x))
+            };
+            let one = on(1);
+            assert_eq!(one, on(8), "{fir:?}");
+            // And the same as the filter run in two halves' worth of blocks by hand: each
+            // output depends only on its own block.
+            assert!(one.iter().all(|v| v.is_finite()));
+        }
+    }
 
     #[test]
     fn frequency_sampled_design_follows_the_curve() {

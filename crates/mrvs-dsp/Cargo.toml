@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+rayon.workspace = true
 realfft.workspace = true
 rustfft.workspace = true
 libm.workspace = true
