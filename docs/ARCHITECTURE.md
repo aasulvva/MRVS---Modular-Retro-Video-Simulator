@@ -47,8 +47,11 @@ crates/
                  concealment, per-format parameter sets (DV25, DVD), the DVD as a medium (sector layout, disc
                  geometry, scratches, rot, ECC) and their format modules (miniDV, Digital8, DVD-Video)
   mrvs-camera    camera simulation
+  mrvs-frontend  what the two front ends share, so a pipeline renders the same from either: the registry of
+                 built-in module types, stored relative paths, the path parameters a render fills in, render
+                 ranges, and rendering (output checks, the run, removing a failed run's files)
   mrvs-cli       binary `mrvs`
-  mrvs-gui       binary `mrvs-gui`
+  mrvs-gui       binary `mrvs-gui`: the node-graph editor
 ```
 
 ## 3. Signal model
@@ -1054,8 +1057,39 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - `-o` can be repeated. One file and one output: bound whatever the extension (the module refuses one it can't write). `LABEL=FILE`, when the text before the first `=` names a node, goes to that node. Every other file goes to the one output still free whose `ParamKind::Path { extensions }` takes its extension, settling them in turn until none is left; a file that none or several outputs take is an error naming them (and the `-o LABEL=…` to use).
 - After building, it prints every `Pipeline::notices` (from `Module::notices`: what modules convert that their parameters didn't spell out, like the Video File Output's chroma conversion) as `warning: LABEL: …`; `validate -i` prints them too and `inspect` lists them under the formats. The GUI shows them on the node.
 - After building (configuring creates no files), it asks the pipeline for every file its sinks will write (`Pipeline::output_files`, from `Module::output_files`: a Video File Output's file, a Raw Digital Output's and its `.mka` sidecar when there is audio for it). It refuses to overwrite any of them without `-y` or to write over its input, lists them when done, and deletes those a failed run created or started rewriting.
-- `inspect`, `validate` and `modules [--json]` read the same registry (`mrvs-cli/src/registry.rs`), which moves to a shared crate when the GUI needs it.
+- `inspect`, `validate` and `modules [--json]` read the same registry, `mrvs_frontend::registry()`.
+- What the GUI also needs lives in `mrvs-frontend`: `paths` (`resolve_relative`, `find_node`, the `-i`/`-o` `Slot`s), `range` (`parse_range`) and `render` (`prepare` builds the pipeline and lists its notices, output files and those that exist; `Prepared::run` runs it with a progress callback and a cancel token and removes what a failed run wrote). The CLI keeps only its flags' semantics (`--preset`, `--set`, binding `-i`/`-o`) and the progress bar.
 - Runtime errors exit with code 1; argument errors with code 2.
+
+### GUI (`mrvs-gui`)
+- **eframe on wgpu** (Wayland and X11 on Linux, Windows), **`egui-snarl`** for the node editor, **`rfd`** for the
+  system file dialogs. The crate is a library (everything testable without a window) and a thin binary.
+- **The document** (`document.rs`) is a `Graph`, the file it came from, the graph as last saved (dirty is "differs
+  from it") and an undo history. Every edit goes through it: adding a node (defaults, a label unique in the graph,
+  numbered from the type's name), renaming (empty or taken labels are refused: labels name nodes on the command
+  line), connecting (`Graph::check_edge` for ports and signal kinds, plus a loop check; a refused connection changes
+  nothing and returns the `GraphError` text, which the GUI shows; a new connection into a used input replaces the
+  old one), parameters, presets (`Params::apply_preset`; the panel names the preset whose values the node has, else
+  "Custom") and resets. Saving writes `file::save(graph)` through a temporary file, so the GUI writes exactly what
+  `mrvs render` reads; stored paths stay as written and are resolved against the file only when rendering.
+- **Undo** (`history.rs`) keeps snapshots of the whole graph (it is `Clone + PartialEq`; up to 200). The app commits
+  at the end of a frame when nothing is being dragged, pressed or typed, so a slider drag or a node move is one step.
+- **The node editor** (`graph_view.rs`) is a view: the graph is the source of truth. Each frame the snarl is brought
+  in line with it (nodes added or removed, positions and connections changed by undo, open or the panels), shown,
+  and node moves are copied back into `Node::position` (stored under `gui` in the file). Ports come from
+  instantiating each node's module (factories are cheap), cached until its parameters change. Pins are coloured
+  and shaped by kind: `[DIGITAL]` blue squares, `[ANALOG]` orange circles, `[RAW-DIGITAL]` green triangles. The
+  background menu adds modules by category; dropping a wire on the background offers the types with a matching
+  port and connects the new node. Opening a pipeline fits the view to it.
+- **The palette** lists `Registry::iter()` by `Category`, filtered by every word of the search (name, id,
+  category, description). **The parameter panel** is generated from the `ParamSpec`s: groups in declaration order,
+  `advanced` ones under a disclosure, sliders with the unit (logarithmic over two decades or more), option lists by
+  label, a text field and random button for seeds, a text field and file dialog for paths (filtered by
+  `extensions`, open or save by `PathRole`), and a reset button on every row.
+- **Files:** New, Open, Open Recent (ten, kept with eframe's persistence), the built-in examples (`include_str!` of
+  `examples/`, a test keeps the list complete; they open untitled), Save and Save As. Replacing or closing a
+  document with unsaved changes asks first. A file that fails only on parameters is offered a lenient load, with
+  the ignored parameters listed.
 
 ## 4. Shared engines
 

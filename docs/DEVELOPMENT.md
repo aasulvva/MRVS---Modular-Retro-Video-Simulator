@@ -62,10 +62,21 @@ cargo bench -p mrvs-dsp            # DSP throughput (FIR, resampler, FM) at 54 M
 cargo run -p mrvs-cli -- info     # linked FFmpeg version, licence and required encoders
 cargo run -p mrvs-cli -- render examples/lossless-x264.json -i clip.mov -o /tmp/out.mkv --range 0:10
 cargo run -p mrvs-cli -- modules  # module types and their parameters
-cargo run -p mrvs-gui             # GUI (stub until #24)
+cargo run -p mrvs-gui             # GUI; optionally with a pipeline file to open
 ```
 
 `mrvs info` exits with an error if an encoder MRVS needs is missing. That is the quickest way to check an FFmpeg install.
+
+## GUI
+
+`mrvs-gui` (eframe and egui on wgpu, `egui-snarl` for the node editor) needs Rust 1.95 or newer (its own
+`rust-version`; the rest of the workspace builds with 1.85). It needs no extra build packages. At run time it needs a
+Vulkan, Metal, DX12 or OpenGL driver for wgpu, and on Linux a Wayland or X11 session (it picks Wayland when
+`WAYLAND_DISPLAY` is set; run it with `WAYLAND_DISPLAY=` to try X11) and `xdg-desktop-portal` for the file dialogs.
+
+`MRVS_GUI_SCREENSHOT=out.png cargo run -p mrvs-gui pipeline.json` opens the pipeline, saves the window as a PNG and
+quits; add `MRVS_GUI_SHOW=LABEL` to show that node's parameters. Use it for documentation screenshots and to check the
+GUI starts.
 
 ## Pipeline file format
 
@@ -123,8 +134,9 @@ crates/
   mrvs-tape      analog tape engines and format parameter sets
   mrvs-digital   digital format modules, damage and concealment
   mrvs-camera    camera simulation
+  mrvs-frontend  what the CLI and GUI share: the module registry, pipeline paths, render ranges, rendering
   mrvs-cli       `mrvs` binary
-  mrvs-gui       `mrvs-gui` binary
+  mrvs-gui       `mrvs-gui` binary (and a library, for its tests)
 ```
 
 See [SPEC.md](SPEC.md) for what MRVS does and [ARCHITECTURE.md](ARCHITECTURE.md) for how it is built.
