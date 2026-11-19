@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex};
 use mrvs_core::graph::exec::{ExecMode, Progress, RunOptions};
 use mrvs_core::graph::{BuildOptions, Graph, NodeId};
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, TimeRange, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
+    ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, TimeRange,
+    Unit,
 };
 use mrvs_core::signal::{AnalogField, Frame, Signal, SignalFormat, SignalKind};
 use mrvs_video::generate::{DigitalRaster, analog_geometry};
@@ -80,6 +81,7 @@ fn capture_descriptor() -> ModuleDescriptor {
                 advanced: false,
                 kind: ParamKind::Enum { options: KINDS },
                 default: ParamValue::Enum("digital".into()),
+                hints: ParamHints::default(),
             },
             ParamSpec {
                 id: "slot",
@@ -93,6 +95,7 @@ fn capture_descriptor() -> ModuleDescriptor {
                     unit: Unit::None,
                 },
                 default: ParamValue::Int(0),
+                hints: ParamHints::default(),
             },
         ],
         presets: vec![],

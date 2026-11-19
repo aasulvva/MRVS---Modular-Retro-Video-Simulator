@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
+    ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit,
 };
 use mrvs_core::signal::{FrameFormat, Signal, SignalFormat, SignalKind};
 
@@ -197,6 +197,7 @@ pub fn descriptor() -> ModuleDescriptor {
         advanced: false,
         kind,
         default,
+        hints: ParamHints::default(),
     };
     let choice = |id: &str| ParamValue::Enum(id.into());
     let enumeration = |options| ParamKind::Enum { options };

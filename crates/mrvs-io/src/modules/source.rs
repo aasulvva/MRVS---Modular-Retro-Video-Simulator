@@ -7,8 +7,9 @@
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup, TimeRange, Unit,
+    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup,
+    TimeRange, Unit,
 };
 use mrvs_core::signal::{
     ChromaSiting, ColorModel, Colorimetry, FieldOrder, FrameFormat, Scan, Signal, SignalFormat,
@@ -103,6 +104,7 @@ fn int(id: &'static str, name: &'static str, description: &'static str, default:
             unit: Unit::Samples,
         },
         default: ParamValue::Int(default),
+        hints: ParamHints::default(),
     }
 }
 

@@ -6,7 +6,9 @@
 //! options as the Analog Video Source.
 
 use mrvs_core::Rational;
-use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
+use mrvs_core::module::{
+    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit,
+};
 use mrvs_core::signal::{AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{HdRate, HdScan, LineStandard, SampleRate};
 
@@ -145,6 +147,7 @@ fn choice(
         advanced,
         kind: ParamKind::Enum { options },
         default: ParamValue::Enum(default.into()),
+        hints: ParamHints::default(),
     }
 }
 
@@ -165,6 +168,7 @@ fn number(
         advanced,
         kind: ParamKind::Float { min, max, unit },
         default: ParamValue::Float(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -185,6 +189,7 @@ fn int(
         advanced,
         kind: ParamKind::Int { min, max, unit },
         default: ParamValue::Int(default),
+        hints: ParamHints::default(),
     }
 }
 

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Context, EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, PathRole, TimeRange,
+    Context, EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params,
+    PathRole, TimeRange,
 };
 use mrvs_core::signal::{Colorimetry, FieldOrder, Frame, FrameFormat, Scan};
 use mrvs_video::digital::aspect::par_for;
@@ -54,6 +55,7 @@ pub(super) fn choice(
         advanced,
         kind: ParamKind::Enum { options },
         default: ParamValue::Enum(default.into()),
+        hints: ParamHints::default(),
     }
 }
 
@@ -71,6 +73,7 @@ pub(super) fn source_params() -> Vec<ParamSpec> {
                 extensions: &[],
             },
             default: ParamValue::Path(String::new()),
+            hints: ParamHints::default(),
         },
         choice(
             "source_scan",

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
+    ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, Unit,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_dsp::fir::Fir;
@@ -43,6 +43,7 @@ fn float(id: &'static str, default: f64) -> ParamSpec {
             unit: Unit::MHz,
         },
         default: ParamValue::Float(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -131,6 +132,7 @@ fn registry() -> Registry {
                     advanced: false,
                     kind: ParamKind::Enum { options: KINDS },
                     default: ParamValue::Enum("digital".into()),
+                    hints: ParamHints::default(),
                 },
                 float("cutoff_mhz", 4.0),
                 float("transition_mhz", 3.0),

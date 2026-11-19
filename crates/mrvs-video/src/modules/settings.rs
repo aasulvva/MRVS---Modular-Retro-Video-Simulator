@@ -3,7 +3,9 @@
 //! (`convert.a2a` and `convert.adc`), the RF systems (with `signal.rf`), and the helpers that
 //! build parameter specs (public, so the other crates' modules build theirs the same way).
 
-use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
+use mrvs_core::module::{
+    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit,
+};
 use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
@@ -29,6 +31,7 @@ pub fn spec(
         advanced: false,
         kind,
         default,
+        hints: ParamHints::default(),
     }
 }
 

@@ -18,6 +18,7 @@
 //! order in which units arrive *across* ports. Under that rule every executor mode produces the
 //! same output.
 
+pub mod hints;
 pub mod history;
 pub mod params;
 pub mod registry;
@@ -32,6 +33,7 @@ use thiserror::Error;
 use crate::graph::NodeId;
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
+pub use hints::{ParamHints, Special, When};
 pub use history::History;
 pub use params::{
     EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, PathRole, Preset, Unit,

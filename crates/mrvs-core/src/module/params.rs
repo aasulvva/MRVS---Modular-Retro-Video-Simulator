@@ -6,6 +6,8 @@ use std::fmt;
 
 use thiserror::Error;
 
+use super::hints::ParamHints;
+
 /// Unit of a numeric parameter, shown next to its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unit {
@@ -158,6 +160,9 @@ pub struct ParamSpec {
     pub advanced: bool,
     pub kind: ParamKind,
     pub default: ParamValue,
+    /// When it applies, what its special value means, its typical range: for the front ends
+    /// (see [`super::hints`]).
+    pub hints: ParamHints,
 }
 
 impl ParamSpec {
@@ -437,6 +442,7 @@ mod tests {
                     unit: Unit::MHz,
                 },
                 default: ParamValue::Float(3.0),
+                hints: ParamHints::default(),
             },
             ParamSpec {
                 id: "generations",
@@ -450,6 +456,7 @@ mod tests {
                     unit: Unit::None,
                 },
                 default: ParamValue::Int(1),
+                hints: ParamHints::default(),
             },
             ParamSpec {
                 id: "speed",
@@ -459,6 +466,7 @@ mod tests {
                 advanced: false,
                 kind: ParamKind::Enum { options: SPEEDS },
                 default: ParamValue::Enum("sp".into()),
+                hints: ParamHints::default(),
             },
             ParamSpec {
                 id: "file",
@@ -471,6 +479,7 @@ mod tests {
                     extensions: &[],
                 },
                 default: ParamValue::Path(String::new()),
+                hints: ParamHints::default(),
             },
             ParamSpec {
                 id: "hq",
@@ -480,6 +489,7 @@ mod tests {
                 advanced: true,
                 kind: ParamKind::Bool,
                 default: ParamValue::Bool(false),
+                hints: ParamHints::default(),
             },
         ]
     }

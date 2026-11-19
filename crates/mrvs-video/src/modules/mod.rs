@@ -41,9 +41,9 @@ pub mod tbc;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError, Setup, TimeRange,
-    Unit,
+    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError,
+    Setup, TimeRange, Unit,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 use mrvs_core::standards::{ColorSystem, Levels, LineStandard, SampleRate};
@@ -183,6 +183,7 @@ fn float(
         advanced: false,
         kind: ParamKind::Float { min, max, unit },
         default: ParamValue::Float(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -202,6 +203,7 @@ fn choice(
         advanced: false,
         kind: ParamKind::Enum { options },
         default: ParamValue::Enum(default.into()),
+        hints: ParamHints::default(),
     }
 }
 
@@ -236,6 +238,7 @@ fn pattern_params() -> Vec<ParamSpec> {
                 unit: Unit::None,
             },
             default: ParamValue::Int(5),
+            hints: ParamHints::default(),
         },
         ParamSpec {
             id: "modulated",
@@ -246,6 +249,7 @@ fn pattern_params() -> Vec<ParamSpec> {
             advanced: false,
             kind: ParamKind::Bool,
             default: ParamValue::Bool(false),
+            hints: ParamHints::default(),
         },
         float(
             "zone_h_mhz",
@@ -313,6 +317,7 @@ fn duration_param() -> ParamSpec {
             unit: Unit::Seconds,
         },
         default: ParamValue::Float(10.0),
+        hints: ParamHints::default(),
     }
 }
 
@@ -442,6 +447,7 @@ pub fn digital_descriptor() -> ModuleDescriptor {
                 unit: Unit::None,
             },
             default: ParamValue::Int(10),
+            hints: ParamHints::default(),
         },
         duration_param(),
     ]);
@@ -566,6 +572,7 @@ pub fn analog_descriptor() -> ModuleDescriptor {
                 unit: Unit::Multiplier,
             },
             default: ParamValue::Int(4),
+            hints: ParamHints::default(),
         },
         duration_param(),
     ]);
