@@ -47,6 +47,12 @@ their ports. Ports are coloured and shaped by signal type (`[DIGITAL]`, `[ANALOG
 connection between different types is refused with the reason. Selecting a node shows its parameters, presets and
 resets. File → Examples opens the example pipelines. The GUI saves the same pipeline files `mrvs render` reads.
 
+While you edit, the pipeline is checked in the background: a node whose settings imply a conversion (4:4:4 into a
+4:2:0 profile, say) gets a ⚠ with the reason, and the status bar says what still stops it rendering (an input or
+output file not set, a codec your FFmpeg lacks; such codecs are greyed out in the parameters). Render → Render…
+(Ctrl+R) picks the input and output files, the part to render and the seed, then renders in the background with
+progress and Cancel. It renders exactly what `mrvs render pipeline.json` renders from the saved file.
+
 ## Command line
 
 `mrvs render` runs a pipeline saved by the GUI (see [`examples/`](examples/README.md)):

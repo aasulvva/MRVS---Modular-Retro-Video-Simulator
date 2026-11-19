@@ -1,5 +1,6 @@
 //! The application window: menus, shortcuts, the three panels and the dialogs around them.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,8 +13,11 @@ use serde::{Deserialize, Serialize};
 use crate::document::Document;
 use crate::examples::EXAMPLES;
 use crate::graph_view::{Action, GraphView, kind_colour};
+use crate::live_check::{Checked, LiveCheck};
 use crate::palette::Palette;
 use crate::params_panel::{ParamsPanel, random_seed};
+use crate::render::resolved;
+use crate::render_dialog::RenderDialog;
 
 /// How many recent files File → Open Recent lists.
 const RECENT: usize = 10;
@@ -88,6 +92,12 @@ pub struct MrvsApp {
     quit: bool,
     /// The structural check of the graph as it was when last checked.
     check: Option<(Graph, Result<(), String>)>,
+    /// The background build, and its latest result (and whether it is for the graph as it is).
+    live: LiveCheck,
+    checked: Option<(Checked, bool)>,
+    render: RenderDialog,
+    /// The window was asked to close while a render runs: asking whether to stop it.
+    quit_render: bool,
     title: String,
     /// `MRVS_GUI_SCREENSHOT=FILE.png`: save the window to FILE after a few frames, then quit
     /// (for documentation screenshots and checking the GUI starts).
@@ -120,6 +130,10 @@ impl MrvsApp {
             allow_close: false,
             quit: false,
             check: None,
+            live: LiveCheck::default(),
+            checked: None,
+            render: RenderDialog::default(),
+            quit_render: false,
             title: String::new(),
             screenshot: std::env::var_os("MRVS_GUI_SCREENSHOT").map(|p| (PathBuf::from(p), 0)),
             show: std::env::var("MRVS_GUI_SHOW").ok(),
@@ -162,6 +176,21 @@ impl MrvsApp {
     #[doc(hidden)]
     pub fn selection(&self) -> Vec<NodeId> {
         self.view.selected().to_vec()
+    }
+
+    /// The render window (for tests).
+    #[doc(hidden)]
+    pub fn render_dialog(&self) -> &RenderDialog {
+        &self.render
+    }
+
+    /// The live check's latest result, if it is for the graph as it is (for tests).
+    #[doc(hidden)]
+    pub fn live_check(&self) -> Option<&Checked> {
+        self.checked
+            .as_ref()
+            .filter(|(_, current)| *current)
+            .map(|(c, _)| c)
     }
 
     fn info(&mut self, text: impl Into<String>) {
@@ -216,6 +245,7 @@ impl MrvsApp {
     fn set_document(&mut self, doc: Document) {
         self.doc = doc;
         self.check = None;
+        self.checked = None;
         self.view.fit();
         self.view.select(None);
     }
@@ -337,6 +367,9 @@ impl MrvsApp {
         if pressed(cmd, Key::O) {
             self.request(Replace::OpenDialog);
         }
+        if pressed(cmd, Key::R) {
+            self.render.open = true;
+        }
         // Text fields have their own undo.
         if !ctx.egui_wants_keyboard_input() {
             if pressed(shift, Key::Z) || pressed(cmd, Key::Y) {
@@ -421,6 +454,17 @@ impl MrvsApp {
                     self.delete_selected();
                 }
             });
+            ui.menu_button("Render", |ui| {
+                if ui.add(button("Render…", "Ctrl+R")).clicked() {
+                    self.render.open = true;
+                }
+                if ui
+                    .add_enabled(self.render.is_running(), egui::Button::new("Cancel Render"))
+                    .clicked()
+                {
+                    self.render.cancel();
+                }
+            });
             ui.menu_button("View", |ui| {
                 if ui
                     .add(button("Fit to Window", "double-click"))
@@ -433,20 +477,40 @@ impl MrvsApp {
         });
     }
 
-    fn status_bar(&mut self, ui: &mut Ui) {
-        // The structural check (no media opened), redone when the graph changes.
+    /// The structural check (ports and connections, no media opened), redone when the graph
+    /// changes.
+    fn structure(&mut self) -> Result<(), String> {
         if self
             .check
             .as_ref()
             .is_none_or(|(g, _)| g != self.doc.graph())
         {
-            let result = self
-                .doc
-                .graph()
-                .check(&self.registry)
-                .map_err(|e| e.to_string());
+            let result = match self.doc.graph().nodes().next() {
+                None => Err("the pipeline is empty".to_string()),
+                Some(_) => self
+                    .doc
+                    .graph()
+                    .check(&self.registry)
+                    .map_err(|e| e.to_string()),
+            };
             self.check = Some((self.doc.graph().clone(), result));
         }
+        self.check.as_ref().expect("set above").1.clone()
+    }
+
+    /// Why the pipeline can't render as it is, if it can't.
+    fn blocked(&self) -> Option<String> {
+        match self.check.as_ref().map(|(_, r)| r) {
+            Some(Err(e)) => Some(e.clone()),
+            _ => self
+                .checked
+                .as_ref()
+                .filter(|(_, current)| *current)
+                .and_then(|(c, _)| c.error.clone()),
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for kind in [
                 SignalKind::Digital,
@@ -456,14 +520,43 @@ impl MrvsApp {
                 ui.colored_label(kind_colour(kind), format!("⏺ {kind}"));
             }
             ui.separator();
-            match self.check.as_ref().map(|(_, r)| r) {
-                Some(Ok(())) => {
-                    ui.label("✔ Ready to render");
+            let warn = ui.visuals().warn_fg_color;
+            match (self.check.as_ref().map(|(_, r)| r), &self.checked) {
+                (Some(Err(e)), _) => {
+                    if self.doc.graph().nodes().next().is_some() {
+                        ui.colored_label(warn, format!("Not complete: {e}"));
+                    }
                 }
-                Some(Err(e)) if self.doc.graph().nodes().next().is_some() => {
-                    ui.colored_label(ui.visuals().warn_fg_color, format!("Not complete: {e}"));
+                (_, Some((checked, true))) => match &checked.error {
+                    Some(e) => {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("Can't render: {e}"));
+                    }
+                    None => {
+                        ui.label("✔ Ready to render");
+                        let count = checked.notice_count();
+                        if count > 0 {
+                            let list = self.notice_list(checked);
+                            ui.colored_label(
+                                warn,
+                                format!("⚠ {count} notice{}", if count == 1 { "" } else { "s" }),
+                            )
+                            .on_hover_text(list);
+                        }
+                    }
+                },
+                _ => {
+                    ui.weak("Checking…");
                 }
-                _ => {}
+            }
+            if let Some(status) = self.render.status() {
+                ui.separator();
+                if ui
+                    .link(status)
+                    .on_hover_text("Show the render window")
+                    .clicked()
+                {
+                    self.render.open = true;
+                }
             }
             if let Some(m) = &self.message {
                 ui.separator();
@@ -474,6 +567,20 @@ impl MrvsApp {
                 }
             }
         });
+    }
+
+    /// The notices as `label: text` lines.
+    fn notice_list(&self, checked: &Checked) -> String {
+        let graph = self.doc.graph();
+        checked
+            .notices
+            .iter()
+            .flat_map(|(id, texts)| {
+                let label = graph.node(*id).map_or("?", |n| n.label.as_str());
+                texts.iter().map(move |t| format!("{label}: {t}"))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The last refusal or confirmation, over the graph for a few seconds.
@@ -500,6 +607,34 @@ impl MrvsApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.quit_render {
+            let mut answer = None;
+            egui::Modal::new(egui::Id::new("quit-render")).show(ctx, |ui| {
+                ui.heading("A render is running");
+                ui.label("Stop it and quit? The file it was writing is removed.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Stop and quit").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Keep rendering").clicked()
+                        || ui.input(|i| i.key_pressed(Key::Escape))
+                    {
+                        answer = Some(false);
+                    }
+                });
+            });
+            if let Some(stop) = answer {
+                self.quit_render = false;
+                if stop {
+                    // Closing again goes on to the unsaved-changes question, if there is one;
+                    // dropping the job waits for the render to remove its partial file.
+                    self.render.cancel();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
         if let Some(what) = self.pending.clone() {
             let mut answer = None;
             egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
@@ -659,15 +794,27 @@ fn button<'a>(text: &'a str, shortcut: &'a str) -> egui::Button<'a> {
 impl eframe::App for MrvsApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.viewport().close_requested()) && self.doc.is_dirty() && !self.allow_close
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Replace::Quit);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            if self.render.is_running() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_render = true;
+            } else if self.doc.is_dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(Replace::Quit);
+            }
         }
         if std::mem::take(&mut self.quit) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.shortcuts(&ctx);
+
+        if self.structure().is_ok() {
+            let graph = resolved(&self.doc);
+            self.checked = self
+                .live
+                .update(&graph, &ctx)
+                .map(|(c, current)| (c.clone(), current));
+        }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -704,9 +851,11 @@ impl eframe::App for MrvsApp {
             });
         egui::CentralPanel::default().show(ui, |ui| {
             let mut refusal = None;
+            let none = BTreeMap::new();
+            let notices = self.checked.as_ref().map_or(&none, |(c, _)| &c.notices);
             let actions = self
                 .view
-                .show(ui, &mut self.doc, &self.registry, &mut refusal);
+                .show(ui, &mut self.doc, &self.registry, notices, &mut refusal);
             if let Some(reason) = refusal {
                 self.error(reason);
             }
@@ -714,6 +863,9 @@ impl eframe::App for MrvsApp {
             self.run_actions(actions);
         });
         self.dialogs(&ctx);
+        let blocked = self.blocked();
+        self.render
+            .show(&ctx, &mut self.doc, &self.registry, blocked.as_deref());
 
         // One undo step per gesture: commit once nothing is being dragged or typed.
         let busy = ctx.dragged_id().is_some()

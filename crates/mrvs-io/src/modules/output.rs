@@ -473,13 +473,19 @@ fn presets() -> Vec<Preset> {
     ]
 }
 
+/// The codec a `codec` option names (`None` for an option that isn't one).
+pub fn codec_for(option: &str) -> Option<VideoCodec> {
+    match option {
+        "x264" => Some(VideoCodec::X264),
+        "x265" => Some(VideoCodec::X265),
+        "prores" => Some(VideoCodec::ProRes),
+        _ => None,
+    }
+}
+
 /// The codec settings the parameters describe.
 pub fn settings(params: &Params) -> VideoSettings {
-    let codec = match params.enum_id("codec") {
-        "x265" => VideoCodec::X265,
-        "prores" => VideoCodec::ProRes,
-        _ => VideoCodec::X264,
-    };
+    let codec = codec_for(params.enum_id("codec")).unwrap_or(VideoCodec::X264);
     let profile = PROFILES
         .iter()
         .find(|(o, _)| o.id == params.enum_id("profile"))
@@ -739,6 +745,9 @@ mod tests {
         let mut params = Params::defaults(&d.params);
         let s = settings(&params);
         assert_eq!(s, VideoSettings::new(VideoCodec::X264));
+        for option in CODECS {
+            assert!(codec_for(option.id).is_some(), "{}", option.id);
+        }
         params
             .set("rate_control", ParamValue::Enum("bitrate".into()))
             .unwrap();

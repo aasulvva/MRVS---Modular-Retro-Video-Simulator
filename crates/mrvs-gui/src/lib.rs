@@ -7,6 +7,10 @@
 //! - [`graph_view`]: the node editor (`egui-snarl`) over the document's graph.
 //! - [`palette`]: the module types by category, searchable.
 //! - [`params_panel`]: the selected node's parameters, generated from their metadata.
+//! - [`render`]: rendering on a background thread, as `mrvs render` does; [`render_dialog`] is
+//!   its window.
+//! - [`live_check`]: the pipeline built in the background after each edit, for its notices and
+//!   errors.
 //! - [`app`]: the window, menus, shortcuts and dialogs.
 //! - [`examples`]: the example pipelines, built in.
 
@@ -15,5 +19,8 @@ pub mod document;
 pub mod examples;
 pub mod graph_view;
 pub mod history;
+pub mod live_check;
 pub mod palette;
 pub mod params_panel;
+pub mod render;
+pub mod render_dialog;

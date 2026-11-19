@@ -1100,6 +1100,29 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   file that can't be opened is reported in a dialog with its full path. Replacing or closing a
   document with unsaved changes asks first. A file that fails only on parameters is offered a lenient load, with
   the ignored parameters listed.
+- **Rendering** (`render.rs`, `render_dialog.rs`) is `mrvs_frontend::render`, the code behind `mrvs render`, on
+  the document's graph with relative paths resolved against the document's folder (an unsaved one: the working
+  folder), as `mrvs render` resolves them against the file. `prepare` builds it on the UI thread (it creates no
+  files) so its notices and the files it would overwrite are known first; overwriting asks. `RenderJob` runs
+  `Prepared::run` on its own thread: progress goes through the `ProgressFn` into a mutex the window reads each
+  frame (the callback asks for a repaint), Cancel sets the `CancelToken`, and the result is `Rendered::summary` or
+  the error with `Failed::cleanup_messages`. Dropping a job cancels it and waits, so quitting mid-render (which
+  asks first) leaves no partial file. The window isn't modal: the render works on a copy, so editing goes on. Its
+  file fields and seed edit the document (undoable, saved); range and threads are the render's own, as they are
+  options of `mrvs render`. The acceptance test (`tests/render.rs`) builds a pipeline through `Document`, saves
+  it, and checks that the GUI's render and a render of the saved file the way `mrvs render` does it decode to the
+  same frames (and that another seed changes them).
+- **The live check** (`live_check.rs`): when the structural check (`Graph::check`, every frame, cheap) passes,
+  the graph as a render would see it is built on a background thread, 300 ms after it last changed, with a fresh
+  registry. Building opens the inputs but creates no files, so it finds what only the modules know (an input or
+  output not set or unreadable, a codec the linked FFmpeg lacks) and collects `Pipeline::notices` by node. A
+  node with notices gets a ⚠ (the notices on hover) and a warning-coloured frame; the status bar counts them, or
+  shows the build error, which also disables Render. Results are kept with the graph they are for: a stale one
+  still marks the nodes (no flicker) but doesn't count as ready.
+- **Options this build can't use** come from `mrvs_frontend::option_unavailable(type, param, option)`: today the
+  Video File Output's codecs, through `mrvs_io::modules::output::codec_for` and `VideoCodec::available`, asked of
+  FFmpeg once per codec. The parameter panel greys them out with the reason, and marks a current value that is
+  one of them (a file from a machine whose FFmpeg has x264).
 
 ## 4. Shared engines
 

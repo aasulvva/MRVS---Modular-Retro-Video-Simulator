@@ -37,6 +37,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/dvd-sp-vob.json"),
     },
     Example {
+        file: "home-video-vhs-x264.json",
+        title: "Home video: VHS SP copy of a camcorder tape",
+        json: include_str!("../../../examples/home-video-vhs-x264.json"),
+    },
+    Example {
         file: "lossless-x264.json",
         title: "Lossless H.264 in MKV",
         json: include_str!("../../../examples/lossless-x264.json"),

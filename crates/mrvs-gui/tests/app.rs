@@ -179,3 +179,158 @@ fn the_examples_menu_opens_an_example() {
     harness.run_steps(3);
     assert_eq!(harness.state().document().graph().nodes().count(), 5);
 }
+
+/// Steps the app (in real time: the live check and renders run on threads) until `done`.
+fn wait_until(harness: &mut Harness<'_, MrvsApp>, what: &str, done: impl Fn(&MrvsApp) -> bool) {
+    let start = std::time::Instant::now();
+    while !done(harness.state()) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(120),
+            "timed out waiting for {what}"
+        );
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    harness.run_steps(2);
+}
+
+/// A scratch directory for this test process.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mrvs-gui-app-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The text field in the row labelled `label`: the nearest one to its right.
+fn field_rect(harness: &Harness<'_, MrvsApp>, label: &str) -> egui::Rect {
+    let row = harness.get_by_label(label).rect();
+    harness
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .map(|f| f.rect())
+        .filter(|r| (r.center().y - row.center().y).abs() < row.height() && r.left() > row.right())
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap_or_else(|| panic!("no field in the row {label}"))
+}
+
+/// Clicks the text field in the row labelled `label` and types `text` into it.
+fn type_into(harness: &mut Harness<'_, MrvsApp>, label: &str, text: &str) {
+    let rect = field_rect(harness, label);
+    click_at(harness, rect.center());
+    harness.event(egui::Event::Text(text.to_string()));
+    harness.run_steps(2);
+}
+
+#[test]
+fn the_live_check_finds_what_only_a_build_finds() {
+    // Complete as a graph, but its input file isn't set: only building it finds that.
+    let mut harness = app(Some("examples/vhs-sp-x264.json"));
+    wait_until(&mut harness, "the check", |app| app.live_check().is_some());
+    let error = harness.state().live_check().unwrap().error.clone();
+    assert!(
+        error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no input file"),
+        "{error:?}"
+    );
+    harness.get_by_label_contains("Can't render:");
+
+    // The bars need no input; with an output file set, it's ready.
+    let dir = scratch("check");
+    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bars-x264.json");
+    let json = std::fs::read_to_string(examples)
+        .unwrap()
+        .replace(r#""path": """#, r#""path": "bars.mkv""#);
+    std::fs::write(dir.join("bars.json"), json).unwrap();
+    let mut harness = app(Some(dir.join("bars.json").to_str().unwrap()));
+    wait_until(&mut harness, "the check", |app| app.live_check().is_some());
+    assert_eq!(harness.state().live_check().unwrap().error, None);
+    harness.get_by_label("✔ Ready to render");
+    assert!(!dir.join("bars.mkv").exists(), "checking writes nothing");
+}
+
+/// The render window's Render button (the menu and the window's title say "Render" too).
+fn click_render(harness: &mut Harness<'_, MrvsApp>) {
+    let rect = harness
+        .get_all_by_label("Render")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("a Render button");
+    click_at(harness, rect.center());
+}
+
+#[test]
+fn rendering_from_the_render_window() {
+    let output = scratch("render").join("bars.mkv");
+    let _ = std::fs::remove_file(&output);
+
+    let bars = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bars-x264.json");
+    let mut harness = app(Some(bars));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    harness.run_steps(3);
+    assert!(harness.state().render_dialog().open);
+
+    // The output field edits the document (so a save keeps it).
+    type_into(
+        &mut harness,
+        "Output: Output",
+        &output.display().to_string(),
+    );
+    type_into(&mut harness, "Range", "0..0.2");
+    let stored = |app: &MrvsApp| {
+        let graph = app.document().graph();
+        let (_, out) = graph
+            .nodes()
+            .find(|(_, n)| n.type_id == "output.video_file")
+            .unwrap();
+        out.params.path("path").map(|p| p.to_path_buf())
+    };
+    assert_eq!(stored(harness.state()), Some(output.clone()));
+
+    // Render is enabled once the check has seen the output file.
+    wait_until(&mut harness, "the check", |app| {
+        app.live_check().is_some_and(|c| c.error.is_none())
+    });
+    click_render(&mut harness);
+    wait_until(&mut harness, "the render", |app| {
+        app.render_dialog().outcome().is_some()
+    });
+    let (lines, error) = harness.state().render_dialog().outcome().unwrap();
+    assert!(!error, "{lines:?}");
+    assert!(lines[0].starts_with("Rendered 5 frames to "), "{lines:?}");
+    assert!(output.exists());
+
+    // Again: it asks before overwriting.
+    click_render(&mut harness);
+    harness.get_by_label("These files exist and will be overwritten:");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label("These files exist and will be overwritten:")
+            .is_none()
+    );
+
+    // A new seed from the window's dice is the pipeline's, and the side panel's field shows it.
+    let before = harness.state().document().graph().seed();
+    let dice = harness
+        .get_all_by_label("🎲")
+        .map(|n| n.rect())
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("the window's dice");
+    click_at(&mut harness, dice.center());
+    let seed = harness.state().document().graph().seed();
+    assert_ne!(seed, before);
+    let panel_label = harness
+        .get_all_by_label("Seed")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    let shown: Vec<String> = harness
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .filter(|f| (f.rect().center().y - panel_label.center().y).abs() < panel_label.height())
+        .filter(|f| f.rect().left() > panel_label.right())
+        .filter_map(|f| f.value())
+        .collect();
+    assert_eq!(shown, vec![seed.to_string()]);
+}

@@ -4,12 +4,13 @@
 use egui::Ui;
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::{ParamKind, ParamSpec, ParamValue, PathRole, Registry};
+use mrvs_frontend::option_unavailable;
 
 use crate::document::Document;
 
 /// Text being edited in a field that only applies when it's valid (labels, seeds).
 #[derive(Default)]
-struct Draft {
+pub(crate) struct Draft {
     /// What the draft is for, so it is dropped when the selection changes.
     key: String,
     text: String,
@@ -17,8 +18,10 @@ struct Draft {
 }
 
 impl Draft {
-    /// The draft for `key`, started from `current` if it was for something else.
-    fn for_key(&mut self, key: &str, current: &str) -> &mut Self {
+    /// The draft for `key`, started from `current` if it was for something else. A key that
+    /// includes the value (a seed) starts over when the value changes elsewhere (undo, the other
+    /// seed field), while invalid text being typed stays.
+    pub(crate) fn for_key(&mut self, key: &str, current: &str) -> &mut Self {
         if self.key != key {
             *self = Draft {
                 key: key.to_string(),
@@ -66,7 +69,11 @@ impl ParamsPanel {
                  the same file and seed render identically.",
             );
             let seed = doc.graph().seed();
-            if let Some(new) = seed_field(ui, self.seed.for_key("pipeline", &seed.to_string())) {
+            if let Some(new) = seed_field(
+                ui,
+                self.seed
+                    .for_key(&format!("pipeline {seed}"), &seed.to_string()),
+            ) {
                 doc.set_seed(new);
             }
         });
@@ -204,11 +211,10 @@ impl ParamsPanel {
 
     /// One parameter: name, editor, reset button.
     fn row(&mut self, ui: &mut Ui, doc: &mut Document, id: NodeId, spec: &ParamSpec, index: usize) {
-        let Some(value) = doc
+        let Some((type_id, value)) = doc
             .graph()
             .node(id)
-            .and_then(|n| n.params.get(spec.id))
-            .cloned()
+            .and_then(|n| Some((n.type_id.clone(), n.params.get(spec.id)?.clone())))
         else {
             return;
         };
@@ -224,6 +230,7 @@ impl ParamsPanel {
             ui.set_width(EDITOR_WIDTH);
             new = editor(
                 ui,
+                &type_id,
                 spec,
                 &value,
                 &mut self.seeds[index],
@@ -252,10 +259,11 @@ impl ParamsPanel {
 /// The width of the parameter editors' column.
 const EDITOR_WIDTH: f32 = 260.0;
 
-/// The editing widget for one value; returns a new value when the user changed it. `name` is
-/// the parameter's name label, which names the widget for screen readers.
+/// The editing widget for one value of a `type_id` node; returns a new value when the user
+/// changed it. `name` is the parameter's name label, which names the widget for screen readers.
 fn editor(
     ui: &mut Ui,
+    type_id: &str,
     spec: &ParamSpec,
     value: &ParamValue,
     draft: &mut Draft,
@@ -294,22 +302,39 @@ fn editor(
                 .find(|o| o.id == v)
                 .map_or(v.as_str(), |o| o.label);
             let mut choice = None;
+            // Options this build can't use (a codec FFmpeg lacks) are greyed out with the
+            // reason; a current value that is one of them is marked.
+            let unavailable = |option: &str| option_unavailable(type_id, spec.id, option);
+            let (selected, hover) = match unavailable(v) {
+                Some(why) => (
+                    egui::RichText::new(format!("⚠ {shown}")).color(ui.visuals().warn_fg_color),
+                    format!("{shown}\n\n{why}"),
+                ),
+                None => (egui::RichText::new(shown), shown.to_string()),
+            };
             // Long labels are cut short (shown in full on hover and in the list), so the row
             // keeps its width.
             egui::ComboBox::from_id_salt(salt)
-                .selected_text(shown)
+                .selected_text(selected)
                 .width(EDITOR_WIDTH)
                 .truncate()
                 .show_ui(ui, |ui| {
                     for o in options {
-                        if ui.selectable_label(o.id == v, o.label).clicked() && o.id != v {
+                        let why = unavailable(o.id);
+                        let response = ui
+                            .add_enabled(
+                                why.is_none() || o.id == v,
+                                egui::Button::selectable(o.id == v, o.label),
+                            )
+                            .on_disabled_hover_text(why.unwrap_or_default());
+                        if response.clicked() && o.id != v {
                             choice = Some(ParamValue::Enum(o.id.to_string()));
                         }
                     }
                 })
                 .response
                 .labelled_by(name)
-                .on_hover_text(shown);
+                .on_hover_text(hover);
             choice
         }
         (ParamKind::Bool, ParamValue::Bool(v)) => {
@@ -349,7 +374,7 @@ fn editor(
 
 /// A seed: a text field (a `u64` doesn't fit a slider) and a button for a new random one.
 /// Returns the new seed when it changed and is valid.
-fn seed_field(ui: &mut Ui, draft: &mut Draft) -> Option<u64> {
+pub(crate) fn seed_field(ui: &mut Ui, draft: &mut Draft) -> Option<u64> {
     let mut new = None;
     ui.horizontal(|ui| {
         let response = ui.add(egui::TextEdit::singleline(&mut draft.text).desired_width(170.0));
@@ -388,7 +413,7 @@ pub fn random_seed() -> u64 {
 }
 
 /// Asks for a file: one to open for an input path, one to save for an output path.
-fn pick_file(role: PathRole, extensions: &[&str], current: &str) -> Option<String> {
+pub(crate) fn pick_file(role: PathRole, extensions: &[&str], current: &str) -> Option<String> {
     let mut dialog = rfd::FileDialog::new();
     if !extensions.is_empty() {
         let name = match role {
