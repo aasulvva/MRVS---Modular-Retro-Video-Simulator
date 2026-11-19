@@ -1080,14 +1080,24 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   instantiating each node's module (factories are cheap), cached until its parameters change. Pins are coloured
   and shaped by kind: `[DIGITAL]` blue squares, `[ANALOG]` orange circles, `[RAW-DIGITAL]` green triangles. The
   background menu adds modules by category; dropping a wire on the background offers the types with a matching
-  port and connects the new node. Opening a pipeline fits the view to it.
+  port and connects the new node. Opening a pipeline fits the view to it, and until the view is panned or zoomed it
+  is fitted again whenever the editor's area changes (window or panel resized). The parameter panel is capped at
+  half the room beside the palette, and long option labels are cut short, so it can't squeeze out the editor.
+  **Selection** is the view's own, since
+  egui-snarl 0.12 selects only on Shift+click or with a rubber band: a press on a node (hit-tested in
+  `final_node_rect`, through the editor layer's pan and zoom; the last hit is the topmost) selects it, Shift adds or
+  removes it, a press on the background clears it, and a rubber band's result is taken over. Selected nodes get a
+  selection-coloured frame; snarl's own highlight is turned off. A new node from the palette is selected.
 - **The palette** lists `Registry::iter()` by `Category`, filtered by every word of the search (name, id,
   category, description). **The parameter panel** is generated from the `ParamSpec`s: groups in declaration order,
   `advanced` ones under a disclosure, sliders with the unit (logarithmic over two decades or more), option lists by
   label, a text field and random button for seeds, a text field and file dialog for paths (filtered by
   `extensions`, open or save by `PathRole`), and a reset button on every row.
 - **Files:** New, Open, Open Recent (ten, kept with eframe's persistence), the built-in examples (`include_str!` of
-  `examples/`, a test keeps the list complete; they open untitled), Save and Save As. Replacing or closing a
+  `examples/`, a test keeps the list complete; they open untitled), Save and Save As. A file named on the command
+  line is made absolute against the working directory; if it isn't there but its name is an example's
+  (`examples/vhs-sp-x264.json` from another directory), the built-in example opens, with a message saying so. A
+  file that can't be opened is reported in a dialog with its full path. Replacing or closing a
   document with unsaved changes asks first. A file that fails only on parameters is offered a lenient load, with
   the ignored parameters listed.
 

@@ -76,6 +76,8 @@ pub struct MrvsApp {
     /// Waiting for "save changes?" before this.
     pending: Option<Replace>,
     lenient: Option<Lenient>,
+    /// Why a file couldn't be opened, shown until dismissed.
+    open_error: Option<String>,
     /// Parameters a lenient load ignored, shown until dismissed.
     warnings: Vec<String>,
     /// A rename in progress: the node, the text and the last refusal.
@@ -90,7 +92,7 @@ pub struct MrvsApp {
     /// `MRVS_GUI_SCREENSHOT=FILE.png`: save the window to FILE after a few frames, then quit
     /// (for documentation screenshots and checking the GUI starts).
     screenshot: Option<(PathBuf, u32)>,
-    /// With a screenshot, `MRVS_GUI_SHOW=LABEL` shows that node's parameters.
+    /// `MRVS_GUI_SHOW=LABEL`: select that node at start (for screenshots of its parameters).
     show: Option<String>,
 }
 
@@ -112,6 +114,7 @@ impl MrvsApp {
             message: None,
             pending: None,
             lenient: None,
+            open_error: None,
             warnings: Vec::new(),
             rename: None,
             allow_close: false,
@@ -122,9 +125,43 @@ impl MrvsApp {
             show: std::env::var("MRVS_GUI_SHOW").ok(),
         };
         if let Some(file) = file {
-            app.open(&file, false);
+            app.open_argument(&file);
         }
         app
+    }
+
+    /// Opens the pipeline named on the command line. A relative path is relative to the working
+    /// directory; when that has no such file but it names one of the examples
+    /// (`examples/vhs-sp-x264.json` run from elsewhere), the built-in example opens instead.
+    fn open_argument(&mut self, file: &Path) {
+        let path = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+        let example = file
+            .file_name()
+            .and_then(|name| EXAMPLES.iter().position(|e| name == e.file));
+        match example {
+            Some(i) if !path.exists() => {
+                self.open_example(i, false);
+                self.info(format!(
+                    "{} isn't in {}; opened the built-in example of that name",
+                    file.display(),
+                    std::env::current_dir()
+                        .map_or_else(|_| "?".into(), |d| d.display().to_string())
+                ));
+            }
+            _ => self.open(&path, false),
+        }
+    }
+
+    /// The pipeline being edited (for tests).
+    #[doc(hidden)]
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+
+    /// The selected nodes (for tests).
+    #[doc(hidden)]
+    pub fn selection(&self) -> Vec<NodeId> {
+        self.view.selected().to_vec()
     }
 
     fn info(&mut self, text: impl Into<String>) {
@@ -180,6 +217,7 @@ impl MrvsApp {
         self.doc = doc;
         self.check = None;
         self.view.fit();
+        self.view.select(None);
     }
 
     fn open(&mut self, path: &Path, lenient: bool) {
@@ -196,7 +234,10 @@ impl MrvsApp {
                     error: e.to_string(),
                 });
             }
-            Err(e) => self.error(format!("{}: {e}", path.display())),
+            Err(e) => {
+                self.error(format!("{}: {e}", path.display()));
+                self.open_error = Some(format!("{}\n\n{e}", path.display()));
+            }
         }
     }
 
@@ -274,8 +315,8 @@ impl MrvsApp {
         }
     }
 
-    fn delete_selected(&mut self, ctx: &egui::Context) {
-        for id in self.view.selected(ctx) {
+    fn delete_selected(&mut self) {
+        for id in self.view.selected().to_vec() {
             self.doc.remove_node(id);
         }
     }
@@ -304,7 +345,7 @@ impl MrvsApp {
                 self.undo();
             }
             if pressed(Modifiers::NONE, Key::Delete) {
-                self.delete_selected(ctx);
+                self.delete_selected();
             }
         }
     }
@@ -375,9 +416,9 @@ impl MrvsApp {
                     self.redo();
                 }
                 ui.separator();
-                let selected = !self.view.selected(ui.ctx()).is_empty();
+                let selected = !self.view.selected().is_empty();
                 if ui.add_enabled(selected, button("Delete", "Del")).clicked() {
-                    self.delete_selected(ui.ctx());
+                    self.delete_selected();
                 }
             });
             ui.menu_button("View", |ui| {
@@ -520,6 +561,20 @@ impl MrvsApp {
             }
         }
 
+        if let Some(error) = &self.open_error {
+            let mut close = false;
+            egui::Modal::new(egui::Id::new("open-error")).show(ctx, |ui| {
+                ui.heading("Couldn't open the pipeline");
+                ui.label(error);
+                ui.add_space(8.0);
+                close = ui.button("OK").clicked()
+                    || ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter));
+            });
+            if close {
+                self.open_error = None;
+            }
+        }
+
         if !self.warnings.is_empty() {
             let mut open = true;
             egui::Window::new("Opened with defaults")
@@ -622,25 +677,27 @@ impl eframe::App for MrvsApp {
             .show(ui, |ui| {
                 if let Some(type_id) = self.palette.show(ui, &self.registry) {
                     let at = GraphView::next_position(self.doc.graph());
-                    if let Err(e) = self.doc.add_node(&self.registry, type_id, at) {
-                        self.error(e);
+                    match self.doc.add_node(&self.registry, type_id, at) {
+                        Ok(id) => self.view.select(Some(id)),
+                        Err(e) => self.error(e),
                     }
                 }
             });
-        let selected = match self.view.selected(&ctx).as_slice() {
+        if let Some(label) = self.show.take() {
+            let mut nodes = self.doc.graph().nodes();
+            let id = nodes.find(|(_, n)| n.label == label).map(|(id, _)| id);
+            self.view.select(id);
+        }
+        let selected = match self.view.selected() {
             [id] => Some(*id),
-            _ => self
-                .show
-                .as_ref()
-                .filter(|_| self.screenshot.is_some())
-                .and_then(|label| {
-                    let mut nodes = self.doc.graph().nodes();
-                    nodes.find(|(_, n)| n.label == *label).map(|(id, _)| id)
-                }),
+            _ => None,
         };
+        // Capped so that a wide parameter (a long option or path) can't squeeze out the editor.
+        let room = ui.available_width();
         egui::Panel::right("params")
             .resizable(true)
             .default_size(380.0)
+            .size_range(280.0..=(room * 0.5).max(300.0))
             .show(ui, |ui| {
                 self.params
                     .show(ui, &mut self.doc, &self.registry, selected);

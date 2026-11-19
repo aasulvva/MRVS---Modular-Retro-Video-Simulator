@@ -4,12 +4,17 @@
 //! line with it (nodes added or removed, positions and connections changed by undo, open or the
 //! panels), shows it, then copies node moves back. Every connection the user draws goes through
 //! [`Document::connect`], which refuses wrong ones with the reason.
+//!
+//! **Selection** is the view's own: egui-snarl 0.12 selects a node only on Shift+click or with a
+//! rubber band, never on a plain click. A press on a node selects it (Shift adds or removes it),
+//! a press on the background clears the selection, and a rubber band's result is taken over.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use egui::{Color32, Pos2, Ui};
+use egui::{Color32, Pos2, Stroke, Ui};
 use egui_snarl::ui::{
-    AnyPins, PinInfo, PinPlacement, PinShape, SnarlPin, SnarlStyle, SnarlViewer, SnarlWidget,
+    AnyPins, PinInfo, PinPlacement, PinShape, SelectionStyle, SnarlPin, SnarlStyle, SnarlViewer,
+    SnarlWidget,
 };
 use egui_snarl::{InPin, InPinId, OutPin, OutPinId, Snarl};
 use mrvs_core::graph::{Edge, Graph, NodeId};
@@ -97,6 +102,14 @@ pub struct GraphView {
     style: SnarlStyle,
     /// Fit the view to the graph on the next frame.
     fit: bool,
+    /// The editor's area when the view was last fitted, while the user hasn't panned or zoomed
+    /// since: when the area changes (the parameter panel appears or is resized) the view is
+    /// fitted again.
+    fitted: Option<egui::Rect>,
+    /// The selected nodes, in the order they were selected.
+    selected: Vec<NodeId>,
+    /// Snarl's own selection as last seen, to notice when a rubber band changes it.
+    snarl_selected: Vec<NodeId>,
 }
 
 impl GraphView {
@@ -111,6 +124,12 @@ impl GraphView {
         let style = SnarlStyle {
             pin_placement: Some(PinPlacement::Edge),
             collapsible: Some(true),
+            // Snarl's selection isn't the one shown (see the module docs); `node_frame` draws ours.
+            select_style: Some(SelectionStyle {
+                fill: Color32::TRANSPARENT,
+                stroke: Stroke::NONE,
+                ..SelectionStyle::default()
+            }),
             ..SnarlStyle::new()
         };
         GraphView {
@@ -121,6 +140,9 @@ impl GraphView {
             type_ports,
             style,
             fit: true,
+            fitted: None,
+            selected: Vec::new(),
+            snarl_selected: Vec::new(),
         }
     }
 
@@ -131,7 +153,17 @@ impl GraphView {
     }
 
     /// The nodes selected in the editor.
-    pub fn selected(&self, ctx: &egui::Context) -> Vec<NodeId> {
+    pub fn selected(&self) -> &[NodeId] {
+        &self.selected
+    }
+
+    /// Selects just `id` (or nothing).
+    pub fn select(&mut self, id: Option<NodeId>) {
+        self.selected = id.into_iter().collect();
+    }
+
+    /// Snarl's own selection (Shift+click, rubber band).
+    fn snarl_selection(&self, ctx: &egui::Context) -> Vec<NodeId> {
         egui_snarl::ui::get_selected_nodes(egui::Id::new(SNARL_ID), ctx)
             .into_iter()
             .filter_map(|id| self.snarl.get_node(id).copied())
@@ -158,7 +190,41 @@ impl GraphView {
     ) -> Vec<Action> {
         self.ports.update(doc.graph(), registry);
         self.sync_from(doc.graph());
-        let fit = std::mem::take(&mut self.fit).then(|| (ui.max_rect(), bounds(doc.graph())));
+        self.selected.retain(|id| doc.graph().node(*id).is_some());
+        // Where the primary button went down this frame, if it was in the editor and not on a
+        // menu, popup or dialog over it (those are on higher layers than the editor's).
+        let shift = ui.input(|i| i.modifiers.shift);
+        let pressed = ui
+            .input(|i| {
+                i.pointer
+                    .primary_pressed()
+                    .then(|| i.pointer.interact_pos())
+            })
+            .flatten()
+            .filter(|pos| {
+                ui.max_rect().contains(*pos)
+                    && ui
+                        .ctx()
+                        .layer_id_at(*pos)
+                        .is_none_or(|layer| layer.order == egui::Order::Background)
+            });
+        let area = ui.max_rect();
+        let moved = ui.input(|i| {
+            let inside = i.pointer.latest_pos().is_some_and(|p| area.contains(p));
+            inside
+                && (i.smooth_scroll_delta != egui::Vec2::ZERO
+                    || i.zoom_delta() != 1.0
+                    || i.pointer.is_decidedly_dragging())
+        });
+        if moved {
+            self.fitted = None;
+        } else if self.fitted.is_some_and(|r| r != area) {
+            self.fit = true;
+        }
+        let fit = std::mem::take(&mut self.fit).then(|| {
+            self.fitted = Some(area);
+            (area, bounds(doc.graph()))
+        });
         let mut viewer = Viewer {
             doc,
             registry,
@@ -167,13 +233,38 @@ impl GraphView {
             message,
             actions: Vec::new(),
             fit: fit.and_then(|(view, nodes)| Some((view, nodes?))),
+            pressed,
+            hit: None,
+            selected: &self.selected,
+            highlight: ui.visuals().selection.stroke.color,
         };
         SnarlWidget::new()
             .id(egui::Id::new(SNARL_ID))
             .style(self.style)
             .show(&mut self.snarl, &mut viewer, ui);
         let actions = std::mem::take(&mut viewer.actions);
+        let hit = viewer.hit;
         self.sync_back(doc.graph_mut());
+
+        let snarl_selected = self.snarl_selection(ui.ctx());
+        if pressed.is_some()
+            && let Some(id) = hit
+        {
+            if !shift {
+                self.selected = vec![id];
+            } else if let Some(i) = self.selected.iter().position(|s| *s == id) {
+                self.selected.remove(i);
+            } else {
+                self.selected.push(id);
+            }
+        } else if pressed.is_some() && !shift {
+            // The background.
+            self.selected.clear();
+        } else if snarl_selected != self.snarl_selected && !snarl_selected.is_empty() {
+            // A rubber band.
+            self.selected = snarl_selected.clone();
+        }
+        self.snarl_selected = snarl_selected;
         actions
     }
 
@@ -313,6 +404,13 @@ struct Viewer<'a> {
     actions: Vec<Action>,
     /// The editor's screen area and the graph's bounds, when the view should fit the graph.
     fit: Option<(egui::Rect, egui::Rect)>,
+    /// Where the primary button went down this frame, in the editor.
+    pressed: Option<Pos2>,
+    /// The topmost node under the pointer when it went down.
+    hit: Option<NodeId>,
+    selected: &'a [NodeId],
+    /// The selection colour.
+    highlight: Color32,
 }
 
 impl Viewer<'_> {
@@ -366,6 +464,40 @@ impl Viewer<'_> {
 }
 
 impl SnarlViewer<NodeId> for Viewer<'_> {
+    fn node_frame(
+        &mut self,
+        default: egui::Frame,
+        node: egui_snarl::NodeId,
+        _inputs: &[InPin],
+        _outputs: &[OutPin],
+        snarl: &Snarl<NodeId>,
+    ) -> egui::Frame {
+        if self.selected.contains(&snarl[node]) {
+            default.stroke(Stroke::new(2.0, self.highlight))
+        } else {
+            default
+        }
+    }
+
+    fn final_node_rect(
+        &mut self,
+        node: egui_snarl::NodeId,
+        rect: egui::Rect,
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) {
+        // `rect` is in graph coordinates; the node's layer transform maps it to the screen.
+        // Called bottom to top, so the last hit is the node on top.
+        let Some(pos) = self.pressed else { return };
+        let on_screen = ui
+            .ctx()
+            .layer_transform_to_global(ui.layer_id())
+            .map_or(rect, |t| t * rect);
+        if on_screen.contains(pos) {
+            self.hit = Some(snarl[node]);
+        }
+    }
+
     fn current_transform(
         &mut self,
         to_global: &mut egui::emath::TSTransform,
