@@ -382,6 +382,12 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
     - The sidecar has the output's name with a `.mka` extension. Matroska takes any audio codec, so it holds the source's packets unchanged over the rendered range, cut where the video ends, and lines up with the video file when the two are played together. A source without audio writes no sidecar.
     - DV's own audio (damage, 12-bit modes) isn't simulated here: it is passed through (#106).
 - **Preview** (GUI only): picture, waveform monitor and vectorscope, with an option to show the full raster including blanking and sync.
+  - Any node's output can be previewed (a sink at its input); an `[ANALOG]` signal through a default ADC.
+  - The timeline scrubs the pipeline's length; frames and fields can be stepped one at a time.
+  - Frames are cached, and the cache is dropped when anything the previewed node depends on changes (not when a node moves or something downstream changes). A changed parameter shows on a 480i VHS pipeline in under a second in Fast quality.
+  - Quality: *Full* is the render's; *Fast* halves the analog sample rates that are `auto` (×2 instead of ×4, the tape's RF too): close to the render, not identical.
+  - A frame is the render's frame: the run starts a frame early so the modules with memory have settled.
+  - The cost of each module (time, share, time per unit) is shown for the preview's runs and in the render window, to find the bottleneck.
 
 ### 2.6 Utility modules (`[DIGITAL]`)
 

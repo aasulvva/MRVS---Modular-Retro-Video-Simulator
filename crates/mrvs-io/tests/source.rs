@@ -99,7 +99,15 @@ fn render(
     out: &Path,
     range: Option<TimeRange>,
 ) -> (u64, FrameFormat, Vec<Frame>) {
-    let pipeline = g.build_with(r, &BuildOptions { range }).unwrap();
+    let pipeline = g
+        .build_with(
+            r,
+            &BuildOptions {
+                range,
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
     let report = pipeline.run(&RunOptions::default()).unwrap();
     assert_eq!(report.source_units, report.sink_units);
     let (format, frames) = read_all(out);
@@ -335,4 +343,60 @@ fn rate_conversion_over_a_range() {
         sequence,
         [0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 7]
     );
+}
+
+/// A lossless clip in `container` with a keyframe every 12 frames and B-frames, each frame
+/// carrying its index.
+fn gop_clip(dir: &Path, name: &str, container: Container, n: u64) -> PathBuf {
+    let path = dir.join(name);
+    let format = ycbcr(64, 48, Subsampling::S420, 8, Scan::Progressive);
+    let video = VideoTrack::Encode {
+        format,
+        settings: EncoderSettings::x264_lossless()
+            .option("preset", "ultrafast")
+            .option("g", "12")
+            .option("bf", "2"),
+    };
+    let mut w = Writer::create(&path, container, video, None).unwrap();
+    for i in 0..n {
+        let mut f = Frame::new(format).unwrap();
+        f.plane_mut(0).data_mut().fill(level(i));
+        w.write_frame(&f).unwrap();
+    }
+    w.finish().unwrap();
+    path
+}
+
+/// Seeking lands on exactly the frame that skipping from the start reaches, keyframe or not, so
+/// a render range far into a file is quick to start and has the same frames (#25).
+#[test]
+fn seeking_finds_the_frame_skipping_finds() {
+    let dir = scratch("source-seek");
+    for (name, container) in [("gop.mkv", Container::Mkv), ("gop.mp4", Container::Mp4)] {
+        let clip = gop_clip(&dir, name, container, 80);
+        let (_, all) = read_all(&clip);
+        assert_eq!(all.len(), 80);
+        for n in [0, 5, 11, 12, 13, 47, 60, 79] {
+            let mut input = Input::open(&clip, &InputOverrides::default()).unwrap();
+            assert!(input.seek_to_frame(n).unwrap(), "{name}: frame {n}");
+            let frame = input.next_frame().unwrap().unwrap();
+            assert_eq!(index_of(&frame), n, "{name}");
+            assert_eq!(frame.plane(0).data(), all[n as usize].plane(0).data());
+        }
+        let mut input = Input::open(&clip, &InputOverrides::default()).unwrap();
+        assert!(!input.seek_to_frame(90).unwrap(), "{name}: past the end");
+
+        // A range from 2.5 s is frames 63 to 79 at 25 fps: past `SEEK_AFTER`, so it seeks.
+        let r = registry();
+        let out = dir.join(format!("range-{name}.mkv"));
+        let g = graph(&r, &clip, &out, None, &[]);
+        let range = TimeRange {
+            start: 2.5,
+            end: None,
+        };
+        let (n, _, frames) = render(&r, &g, &out, Some(range));
+        assert_eq!(n, 17, "{name}");
+        let indices: Vec<u64> = frames.iter().map(index_of).collect();
+        assert_eq!(indices, (63..80).collect::<Vec<_>>(), "{name}");
+    }
 }

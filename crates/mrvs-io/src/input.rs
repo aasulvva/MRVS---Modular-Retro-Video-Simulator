@@ -64,6 +64,11 @@ pub struct Input {
     start_time: Option<f64>,
     expected_frames: Option<u64>,
     audio: Vec<AudioStreamInfo>,
+    /// For seeking: the stream's time base, its own frame rate (what its timestamps step by,
+    /// whatever an override says) and the first frame's timestamp.
+    time_base: f64,
+    stream_rate: Option<Rational>,
+    first_ts: Option<i64>,
 }
 
 impl Input {
@@ -92,21 +97,18 @@ impl Input {
         let to_secs = |ts: i64| f64::from(tb) * ts as f64;
         let start_time = (video.start_time() != ffmpeg::ffi::AV_NOPTS_VALUE)
             .then(|| to_secs(video.start_time()));
-        let frame_rate = overrides
-            .frame_rate
-            .or_else(|| meta::rational_from_ffmpeg(params.framerate()))
-            .or_else(|| {
-                meta::stream_frame_rate(
-                    meta::rational_from_ffmpeg(video.avg_frame_rate()),
-                    meta::rational_from_ffmpeg(video.rate()),
-                )
-            })
-            .ok_or_else(|| {
-                unsupported(format!(
-                    "{} doesn't say its frame rate; set it explicitly",
-                    path.display()
-                ))
-            })?;
+        let stream_rate = meta::rational_from_ffmpeg(params.framerate()).or_else(|| {
+            meta::stream_frame_rate(
+                meta::rational_from_ffmpeg(video.avg_frame_rate()),
+                meta::rational_from_ffmpeg(video.rate()),
+            )
+        });
+        let frame_rate = overrides.frame_rate.or(stream_rate).ok_or_else(|| {
+            unsupported(format!(
+                "{} doesn't say its frame rate; set it explicitly",
+                path.display()
+            ))
+        })?;
         let expected_frames = if video.frames() > 0 {
             Some(video.frames() as u64)
         } else if video.duration() > 0 {
@@ -181,6 +183,9 @@ impl Input {
             start_time,
             expected_frames,
             audio,
+            time_base: f64::from(tb),
+            stream_rate,
+            first_ts: None,
         };
         if !input.decode_more()? {
             return Err(unsupported(format!(
@@ -203,6 +208,7 @@ impl Input {
                 field_order = Some(first);
             }
         }
+        input.first_ts = input.pending[0].timestamp();
         let first = &input.pending[0];
         let pix = first.format();
         let planar = pixfmt::import_target(pix)
@@ -408,6 +414,50 @@ impl Input {
         }
         self.pending.drain(..pictures);
         Ok(true)
+    }
+
+    /// Moves so that the next frame is frame `n` (counted from the first, as
+    /// [`Input::skip_frame`] counts), by seeking to the keyframe before it and decoding from
+    /// there: the same frames as skipping, without decoding the whole file up to `n`. Frames are
+    /// found by their timestamps, so this needs a constant-rate stream that has them.
+    ///
+    /// Returns false when it can't land on frame `n` exactly (no timestamps, field-coded
+    /// pictures, a container that can't seek, or a seek that went past `n`); the input is then
+    /// at an unknown position, and the caller should open the file again and skip.
+    pub fn seek_to_frame(&mut self, n: u64) -> Result<bool> {
+        let (Some(first_ts), Some(rate)) = (self.first_ts, self.stream_rate) else {
+            return Ok(false);
+        };
+        if self.field_format.is_some() || self.time_base <= 0.0 {
+            return Ok(false);
+        }
+        let (fps, time_base) = (rate.to_f64(), self.time_base);
+        let index = |ts: i64| ((ts - first_ts) as f64 * time_base * fps).round() as i64;
+        let target_s = first_ts as f64 * self.time_base + n as f64 / fps;
+        // Half a frame early, so rounding can't put the keyframe we want past the target.
+        let target = ((target_s - 0.5 / fps) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
+        if self.ictx.seek(target, ..=target).is_err() {
+            return Ok(false);
+        }
+        self.decoder.flush();
+        self.pending.clear();
+        self.eof_sent = false;
+        self.done = false;
+        loop {
+            if self.pending.is_empty() && !self.decode_more()? {
+                return Ok(false);
+            }
+            let Some(ts) = self.pending[0].timestamp() else {
+                return Ok(false);
+            };
+            match index(ts).cmp(&(n as i64)) {
+                std::cmp::Ordering::Less => {
+                    self.pending.pop_front();
+                }
+                std::cmp::Ordering::Equal => return Ok(true),
+                std::cmp::Ordering::Greater => return Ok(false),
+            }
+        }
     }
 
     /// Decodes until at least one frame is queued. Returns false at the end of the stream.

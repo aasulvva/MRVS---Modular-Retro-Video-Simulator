@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, hint,
+    Params, PortSpec, Ports, Quality, Setup, TimeRange, hint,
 };
 use mrvs_core::signal::{
     AnalogFormat, FrameFormat, Scan, Signal, SignalForm, SignalFormat, SignalKind,
@@ -99,10 +99,12 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     let encoder = encoding(params, form)?;
     // Settings errors show at once when the raster is fixed.
     if let Some(standard) = analog::standard(params) {
-        analog::spec(params, standard)?;
+        analog::spec(params, standard, Quality::Full)?;
     }
     Ok(Box::new(DacModule {
         params: params.clone(),
+        quality: Quality::Full,
+        range: None,
         form,
         encoder,
         renderer: None,
@@ -172,6 +174,8 @@ pub fn auto_standard(input: &FrameFormat) -> Result<LineStandard, ModuleError> {
 
 struct DacModule {
     params: Params,
+    quality: Quality,
+    range: Option<TimeRange>,
     form: SignalForm,
     encoder: EncoderSpec,
     renderer: Option<AnalogRenderer>,
@@ -201,6 +205,11 @@ impl Module for DacModule {
         }
     }
 
+    fn setup(&mut self, setup: &Setup) {
+        self.quality = setup.quality;
+        self.range = setup.range;
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let [SignalFormat::Digital(input)] = inputs else {
             return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
@@ -209,12 +218,18 @@ impl Module for DacModule {
             Some(s) => s,
             None => auto_standard(input)?,
         };
-        let mut spec = analog::spec(&self.params, standard)?;
+        let mut spec = analog::spec(&self.params, standard, self.quality)?;
         if self.form.is_encoded() {
             // The encoder takes YPbPr with sync on Y.
             spec.format.sync = AnalogFormat::component(standard, SignalForm::YPbPr, 1).sync;
         }
-        let renderer = AnalogRenderer::new(*input, &spec)?;
+        let mut renderer = AnalogRenderer::new(*input, &spec)?;
+        if let Some(range) = self.range {
+            // The first frame in is the source's first inside the range (assuming the rate
+            // hasn't changed on the way).
+            let first = range.first_unit(input.frame_rate);
+            renderer.start_at(first as f64 / input.frame_rate.to_f64());
+        }
         let mut format = renderer.format();
         if self.form.is_encoded() {
             let e = Encoder::new(format, &self.encoder)?;
@@ -321,7 +336,7 @@ mod tests {
                 ],
             )
             .unwrap();
-        let spec = analog::spec(&p, analog::standard(&p).unwrap()).unwrap();
+        let spec = analog::spec(&p, analog::standard(&p).unwrap(), Quality::Full).unwrap();
         let crate::analog_out::Horizontal::Dac(dac) = spec.horizontal else {
             panic!("a DAC spec");
         };

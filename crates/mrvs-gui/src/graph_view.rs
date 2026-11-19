@@ -128,6 +128,8 @@ pub struct GraphView {
     pub show_formats: bool,
     /// Label analog connections with their signal form.
     pub show_forms: bool,
+    /// The node the preview shows, marked on it.
+    pub previewed: Option<NodeId>,
 }
 
 impl GraphView {
@@ -166,6 +168,7 @@ impl GraphView {
             snarl_selected: Vec::new(),
             show_formats: true,
             show_forms: true,
+            previewed: None,
         }
     }
 
@@ -269,6 +272,7 @@ impl GraphView {
             warn: ui.visuals().warn_fg_color,
             checked,
             show_formats: self.show_formats,
+            previewed: self.previewed,
             node_rects: BTreeMap::new(),
             in_pins: BTreeMap::new(),
             out_pins: BTreeMap::new(),
@@ -454,6 +458,7 @@ struct Viewer<'a> {
     /// What the live check found.
     checked: &'a Checked,
     show_formats: bool,
+    previewed: Option<NodeId>,
     /// Where things were drawn this frame, in graph coordinates: each node's rect, and the
     /// height of each input and output pin.
     node_rects: BTreeMap<NodeId, egui::Rect>,
@@ -696,6 +701,9 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             ui.add(egui::Label::new(egui::RichText::new(&n.label).strong()).extend());
             if name != n.label {
                 ui.add(egui::Label::new(egui::RichText::new(name).weak()).extend());
+            }
+            if self.previewed == Some(id) {
+                ui.label("👁").on_hover_text("In the preview");
             }
             if let Some(err) = self.ports.error(id) {
                 ui.colored_label(ui.visuals().error_fg_color, "⚠")

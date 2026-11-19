@@ -68,7 +68,15 @@ fn graph(r: &Registry, input: &Path, output: &Path, preset: &str) -> Graph {
 }
 
 fn render(g: &Graph, r: &Registry, range: Option<TimeRange>) -> u64 {
-    let pipeline = g.build_with(r, &BuildOptions { range }).unwrap();
+    let pipeline = g
+        .build_with(
+            r,
+            &BuildOptions {
+                range,
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
     let report = pipeline.run(&RunOptions::default()).unwrap();
     assert_eq!(report.source_units, report.sink_units);
     report.source_units
@@ -99,7 +107,13 @@ fn a_range_renders_only_its_frames() {
         end: Some(1.5),
     };
     let pipeline = g
-        .build_with(&r, &BuildOptions { range: Some(range) })
+        .build_with(
+            &r,
+            &BuildOptions {
+                range: Some(range),
+                ..BuildOptions::default()
+            },
+        )
         .unwrap();
     assert!(!out.exists(), "building must not create the output");
     let progress_total = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -150,7 +164,13 @@ fn a_range_renders_only_its_frames() {
         ),
     ] {
         let err = g
-            .build_with(&r, &BuildOptions { range: Some(range) })
+            .build_with(
+                &r,
+                &BuildOptions {
+                    range: Some(range),
+                    ..BuildOptions::default()
+                },
+            )
             .unwrap_err()
             .to_string();
         assert!(err.contains(message), "{err}");

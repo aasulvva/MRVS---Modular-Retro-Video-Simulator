@@ -420,7 +420,13 @@ pub fn capture_port(
     let sink = graph.add_node(CAPTURE_TYPE_ID, "Capture", sink_params);
     graph.connect(node, port, sink, 0).expect("nodes exist");
     let pipeline = graph
-        .build_with(registry, &BuildOptions { range })
+        .build_with(
+            registry,
+            &BuildOptions {
+                range,
+                ..BuildOptions::default()
+            },
+        )
         .unwrap_or_else(|e| panic!("building the test pipeline: {e}"));
     let expected = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&expected);

@@ -54,6 +54,9 @@ use crate::pattern::{Channel, Family, Pattern};
 pub const DIGITAL_TYPE_ID: &str = "input.test_pattern";
 pub const ANALOG_TYPE_ID: &str = "input.analog_test_pattern";
 
+/// The analog test pattern's default sample rate, × 13.5 MHz.
+const DEFAULT_MULTIPLIER: u32 = 4;
+
 /// Registers the module types of this crate.
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(digital_descriptor())?;
@@ -603,7 +606,7 @@ pub fn analog_descriptor() -> ModuleDescriptor {
                 max: 16,
                 unit: Unit::Multiplier,
             },
-            default: ParamValue::Int(4),
+            default: ParamValue::Int(DEFAULT_MULTIPLIER as i64),
             hints: ParamHints::default(),
         },
         duration_param(),
@@ -739,6 +742,14 @@ impl Module for AnalogPatternSource {
 
     fn setup(&mut self, setup: &Setup) {
         self.run.range = setup.range;
+        // A fast preview halves the default rate (a rate set to something else stays).
+        let multiplier = self.format.sample_rate.multiplier;
+        if multiplier == DEFAULT_MULTIPLIER {
+            self.format.sample_rate = SampleRate::for_standard(
+                self.format.line_standard,
+                setup.quality.multiplier(multiplier),
+            );
+        }
     }
 
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {

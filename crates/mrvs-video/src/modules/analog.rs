@@ -7,7 +7,8 @@
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit, When, hint,
+    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Quality, Unit,
+    When, hint,
 };
 use mrvs_core::signal::{AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{HdRate, HdScan, LineStandard, SampleRate};
@@ -631,8 +632,12 @@ fn standard_of(id: &str, lines: i64) -> Option<LineStandard> {
 }
 
 /// The analog spec `params` describe on `standard`. `form` `rgb` renders RGB; any other
-/// renders YPbPr.
-pub fn spec(params: &Params, standard: LineStandard) -> Result<AnalogSpec, ModuleError> {
+/// renders YPbPr. An `auto` sample rate follows `quality` ([`Quality::multiplier`]).
+pub fn spec(
+    params: &Params,
+    standard: LineStandard,
+    quality: Quality,
+) -> Result<AnalogSpec, ModuleError> {
     let e = |id| params.enum_id(id);
     standard.validate()?;
     let form = match e("form") {
@@ -651,7 +656,7 @@ pub fn spec(params: &Params, standard: LineStandard) -> Result<AnalogSpec, Modul
     };
     let multiplier = e("sample_rate")
         .parse()
-        .unwrap_or_else(|_| default_multiplier(standard));
+        .unwrap_or_else(|_| quality.multiplier(default_multiplier(standard)));
     let format = AnalogFormat {
         sync,
         sample_rate: SampleRate::for_standard(standard, multiplier),

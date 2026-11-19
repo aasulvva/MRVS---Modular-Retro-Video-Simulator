@@ -56,6 +56,12 @@ While you edit, the pipeline is checked in the background: a node whose settings
 output file not set, a codec your FFmpeg lacks; such codecs are greyed out in the parameters). Render → Render…
 (Ctrl+R) picks the input and output files, the part to render and the seed, then renders in the background with
 progress and Cancel. It renders exactly what `mrvs render pipeline.json` renders from the saved file.
+Its Details show what each module costs, and which one is the bottleneck.
+
+The preview under the graph shows the selected node's output (📌 keeps it on one node; an analog signal is shown
+through a default ADC). Scrub the timeline, or step with ← → (a frame) and Shift+← → (a field). It updates when you
+change anything the node depends on; Fast quality halves the analog sample rates for quicker updates. Its Cost menu
+shows where the preview's time goes.
 
 ## Command line
 

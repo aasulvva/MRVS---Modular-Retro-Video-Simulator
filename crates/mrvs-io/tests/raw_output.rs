@@ -175,7 +175,15 @@ fn render(source: &Path, outputs: &[(&Path, &str, &str)], range: Option<TimeRang
         let node = g.add_node(RAW_OUT, &format!("Raw {i}"), params);
         g.connect(enc, 0, node, 0).unwrap();
     }
-    let pipeline = g.build_with(&r, &BuildOptions { range }).unwrap();
+    let pipeline = g
+        .build_with(
+            &r,
+            &BuildOptions {
+                range,
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
     pipeline.run(&RunOptions::default()).unwrap();
 }
 

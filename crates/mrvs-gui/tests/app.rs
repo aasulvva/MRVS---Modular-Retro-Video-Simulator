@@ -299,6 +299,14 @@ fn rendering_from_the_render_window() {
     assert!(!error, "{lines:?}");
     assert!(lines[0].starts_with("Rendered 5 frames to "), "{lines:?}");
     assert!(output.exists());
+    // Its Details: what each module cost.
+    let costs = harness.state().render_dialog().costs();
+    let labels: Vec<&str> = costs.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(costs.iter().all(|c| c.calls > 0));
+    harness.get_by_label("Details").click();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Bottleneck: ");
 
     // Again: it asks before overwriting.
     click_render(&mut harness);
@@ -448,4 +456,68 @@ fn ports_show_the_negotiated_formats() {
         1,
         "the panel's"
     );
+}
+
+/// The VHS SP example with a test pattern for its source, so it previews without a file.
+fn pattern_pipeline() -> PathBuf {
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/vhs-sp-x264.json"
+    );
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(example).unwrap()).unwrap();
+    let source = &mut json["nodes"][0];
+    source["type"] = "input.analog_test_pattern".into();
+    source["params"] = serde_json::json!({ "standard": "625", "system": "pal", "duration_s": 1.0 });
+    let path = scratch("preview").join("pattern.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    path
+}
+
+/// Clicking a node previews it; the keys step through its frames and fields.
+#[test]
+fn the_preview_shows_the_selected_node() {
+    let file = pattern_pipeline();
+    let mut harness = app(Some(file.to_str().unwrap()));
+    click_node(&mut harness, "VHS");
+    let vhs = node_id(&harness, "VHS");
+    wait_until(&mut harness, "the VHS preview", |app| {
+        let panel = app.preview_panel();
+        assert!(
+            panel.preview().error().is_none(),
+            "{:?}",
+            panel.preview().error()
+        );
+        panel.previewed() == Some(vhs) && panel.is_current()
+    });
+    let info = harness
+        .state()
+        .preview_panel()
+        .preview()
+        .info()
+        .unwrap()
+        .clone();
+    assert_eq!(info.frames, Some(25));
+    assert_eq!(info.fields_per_frame, 2);
+    harness.get_by_label("Cost");
+
+    // The keys, with the pointer over the picture: a frame on, then a field.
+    let timeline = harness.get_by_label("⏮").rect();
+    harness.hover_at(timeline.center() - egui::vec2(0.0, 80.0));
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(harness.state().preview_panel().frame(), (1, None));
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(harness.state().preview_panel().frame(), (1, Some(1)));
+    wait_until(&mut harness, "frame 1's second field", |app| {
+        app.preview_panel().is_current()
+    });
+
+    // The output shows what feeds it: the ADC's frames.
+    click_node(&mut harness, "Output");
+    wait_until(&mut harness, "the output's preview", |app| {
+        app.preview_panel().is_current()
+    });
+    harness.get_by_label("Output (its input)");
 }

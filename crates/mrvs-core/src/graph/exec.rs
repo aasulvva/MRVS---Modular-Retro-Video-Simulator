@@ -14,12 +14,12 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Select, Sender, bounded};
 use thiserror::Error;
 
-use super::{Pipeline, PipelineEdge, PipelineNode};
+use super::{NodeId, Pipeline, PipelineEdge, PipelineNode};
 use crate::module::{Context, Flow, ModuleError, Outputs, Seeder};
 use crate::signal::Signal;
 
@@ -59,6 +59,8 @@ pub struct RunOptions {
     pub queue_capacity: usize,
     pub cancel: CancelToken,
     pub progress: Option<ProgressFn>,
+    /// Where to keep each node's cost, for a front end to read while the run goes on.
+    pub stats: Option<Arc<RunStats>>,
 }
 
 impl Default for RunOptions {
@@ -69,8 +71,93 @@ impl Default for RunOptions {
             queue_capacity: 2,
             cancel: CancelToken::new(),
             progress: None,
+            stats: None,
         }
     }
+}
+
+/// What one node has cost so far in a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeCost {
+    pub node: NodeId,
+    pub label: String,
+    /// The module type (`format.vhs`); empty for nodes a front end added, such as preview taps.
+    pub type_id: String,
+    /// Wall time spent inside the module's calls, its line-parallel work included.
+    pub busy: Duration,
+    pub calls: u64,
+    /// Units it was given (none for a source).
+    pub units_in: u64,
+    /// Units it emitted.
+    pub units_out: u64,
+}
+
+impl NodeCost {
+    /// Busy time per unit handled: per unit emitted for a source, per unit received otherwise.
+    pub fn per_unit(&self) -> Option<Duration> {
+        let units = if self.units_in > 0 {
+            self.units_in
+        } else {
+            self.units_out
+        };
+        (units > 0).then(|| self.busy / units.min(u32::MAX as u64) as u32)
+    }
+}
+
+/// Each node's cost in a run ([`RunOptions::stats`]), in run order. One `RunStats` serves one
+/// run: [`Pipeline::run`] resets it when it starts.
+///
+/// The nodes' calls overlap in pipelined mode, so the busy times add up to more than the run's
+/// wall time; the busiest node is the one that limits how fast the run goes.
+#[derive(Debug, Default)]
+pub struct RunStats {
+    nodes: Mutex<Vec<NodeCost>>,
+}
+
+impl RunStats {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A copy of every node's cost so far, in run order (empty before the run starts).
+    pub fn snapshot(&self) -> Vec<NodeCost> {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<NodeCost>> {
+        self.nodes.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn start(&self, nodes: &[PipelineNode]) {
+        *self.lock() = nodes
+            .iter()
+            .map(|n| NodeCost {
+                node: n.id,
+                label: n.label.clone(),
+                type_id: n.type_id.clone(),
+                busy: Duration::ZERO,
+                calls: 0,
+                units_in: 0,
+                units_out: 0,
+            })
+            .collect();
+    }
+
+    fn add(&self, index: usize, busy: Duration, units_in: u64, units_out: u64) {
+        if let Some(cost) = self.lock().get_mut(index) {
+            cost.busy += busy;
+            cost.calls += 1;
+            cost.units_in += units_in;
+            cost.units_out += units_out;
+        }
+    }
+}
+
+/// The node that cost the most, and its share of all the nodes' busy time (0 to 1).
+pub fn bottleneck(costs: &[NodeCost]) -> Option<(&NodeCost, f64)> {
+    let total: Duration = costs.iter().map(|c| c.busy).sum();
+    let top = costs.iter().max_by_key(|c| c.busy)?;
+    (total > Duration::ZERO).then(|| (top, top.busy.as_secs_f64() / total.as_secs_f64()))
 }
 
 /// Errors from running a pipeline.
@@ -119,7 +206,11 @@ impl Pipeline {
             .filter(|n| n.ports.inputs.is_empty())
             .map(|n| n.module.expected_units())
             .sum::<Option<u64>>();
+        if let Some(stats) = &options.stats {
+            stats.start(&self.nodes);
+        }
         let shared = Shared {
+            stats: options.stats.clone(),
             seed: self.seed,
             user_cancel: options.cancel.clone(),
             cancel: CancelToken::new(),
@@ -145,6 +236,7 @@ impl Pipeline {
 
 /// State shared by every node during a run.
 struct Shared {
+    stats: Option<Arc<RunStats>>,
     seed: u64,
     user_cancel: CancelToken,
     /// Internal stop flag: set by the user's token or by the first error.
@@ -198,6 +290,8 @@ fn call(
 ) -> Result<(Emitted, bool), RunError> {
     let mut out = Outputs::default();
     let module = &mut node.module;
+    let units_in = u64::from(matches!(what, Call::Process(..)));
+    let started = Instant::now();
     let result = shared.pool.install(|| {
         catch_unwind(AssertUnwindSafe(|| match what {
             Call::Generate => module
@@ -210,6 +304,14 @@ fn call(
             Call::Drain => module.drain(&mut out, ctx).map(|flow| flow == Flow::Done),
         }))
     });
+    if let Some(stats) = &shared.stats {
+        stats.add(
+            ctx.node,
+            started.elapsed(),
+            units_in,
+            out.units.len() as u64,
+        );
+    }
     let done = match result {
         Ok(Ok(done)) => done,
         Ok(Err(source)) => {

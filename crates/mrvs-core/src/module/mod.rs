@@ -159,6 +159,45 @@ impl TimeRange {
     pub fn contains(&self, t: f64) -> bool {
         t >= self.start && self.end.is_none_or(|end| t < end)
     }
+
+    /// The first unit (frame or field) at `rate` units per second, counted from the start of the
+    /// input, that starts at or after `start`. Unit `k` starts at `k / rate`; a start given in
+    /// rounded seconds (0.033 for frame 1 at 29.97) still finds its frame.
+    pub fn first_unit(&self, rate: crate::Rational) -> u64 {
+        Self::unit_at(self.start, rate)
+    }
+
+    /// [`TimeRange::first_unit`] for the end: the first unit past the range, if it has an end.
+    pub fn end_unit(&self, rate: crate::Rational) -> Option<u64> {
+        self.end.map(|end| Self::unit_at(end, rate))
+    }
+
+    fn unit_at(t: f64, rate: crate::Rational) -> u64 {
+        (t * rate.to_f64() - 1e-6).ceil().max(0.0) as u64
+    }
+}
+
+/// How carefully to simulate: a render is always [`Quality::Full`]; a preview can trade
+/// fidelity for speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Quality {
+    #[default]
+    Full,
+    /// Analog signals whose sample rate is left on `auto`, and the RF of the tape formats, run at
+    /// half the rate (2 × 13.5 MHz instead of 4 ×): about twice as fast, and close to a full
+    /// render, but not identical to one.
+    Fast,
+}
+
+impl Quality {
+    /// The sample-rate multiplier to use where `full` is the one a full-quality render picks
+    /// on its own (an `auto` rate): `full` itself, or half of it (at least 1) when fast.
+    pub fn multiplier(self, full: u32) -> u32 {
+        match self {
+            Quality::Full => full,
+            Quality::Fast => (full / 2).max(1),
+        }
+    }
 }
 
 /// Render-wide settings every module sees before it is configured.
@@ -166,6 +205,8 @@ impl TimeRange {
 pub struct Setup {
     /// Sources render only this part of their input (`mrvs render --range`).
     pub range: Option<TimeRange>,
+    /// Modules with a choice of internal rate honour it; everything else ignores it.
+    pub quality: Quality,
     /// The input-role path parameters of the pipeline's source nodes, in node id order (empty
     /// paths left out). An output can pass the first input's audio through without a parameter
     /// of its own pointing at the file.

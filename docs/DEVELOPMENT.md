@@ -95,6 +95,16 @@ lists them.
 `mrvs render` renders its file. Cargo runs it in `crates/mrvs-gui`, not the repository root, which is also how it
 checks that a relative `examples/…` argument still opens.
 
+`crates/mrvs-gui/tests/preview.rs` is the preview's: it times a parameter change to the new preview frame on a
+480i VHS pipeline, and checks the time only in a release build (a debug build just reports it). Run it with
+
+```bash
+cargo test --release -p mrvs-gui --test preview -- --nocapture
+```
+
+to see the times for a deck as it comes and a worn dub, in Full and Fast quality, and each module's share. Run it on
+an otherwise idle machine: it measures wall time.
+
 ## Pipeline file format
 
 The schema in `docs/schema/` is generated from the serde types in `crates/mrvs-core/src/file/mod.rs`, and a test fails if it is stale. To regenerate it:

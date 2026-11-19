@@ -15,6 +15,7 @@ use mrvs_video::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
 use mrvs_video::raster::Raster;
 use mrvs_video::tbc::doc::Doc;
 use mrvs_video::tbc::{Tbc, TbcMode, TbcSpec};
+use rayon::prelude::*;
 
 use crate::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings, Speed};
 
@@ -307,6 +308,18 @@ impl Stage {
         fields.iter().map(|f| self.emit(f, seeder)).collect()
     }
 
+    fn push_all(
+        &mut self,
+        fields: Vec<AnalogField>,
+        seeder: &Seeder,
+    ) -> Result<Vec<AnalogField>, CoreError> {
+        let mut out = Vec::new();
+        for f in fields {
+            out.extend(self.push(f, seeder)?);
+        }
+        Ok(out)
+    }
+
     fn finish(&mut self, seeder: &Seeder) -> Result<Vec<AnalogField>, CoreError> {
         let fields = self
             .splitter
@@ -333,6 +346,12 @@ impl Stage {
 /// S-Video in, `output` out.
 pub struct Machine {
     stages: Vec<Stage>,
+    /// What each deck after the first has yet to take from the one before. The decks work on
+    /// successive fields at once (the second plays the field before the one the first is
+    /// recording), so a dub's decks run in parallel; each sees the same fields in the same
+    /// order as it would one field at a time, so the output is the same, a field later per
+    /// extra deck.
+    waiting: Vec<Vec<AnalogField>>,
     output: AnalogFormat,
 }
 
@@ -398,6 +417,7 @@ impl Machine {
             feed = handed;
         }
         Ok(Machine {
+            waiting: vec![Vec::new(); stages.len() - 1],
             stages,
             output: feed,
         })
@@ -407,39 +427,41 @@ impl Machine {
         self.output
     }
 
-    /// Feeds one field in; returns what comes out (the splitters may hold some back).
+    /// Feeds one field in; returns what comes out (the splitters may hold some back, and each
+    /// deck after the first works a field behind the one before).
     pub fn push(
         &mut self,
         field: AnalogField,
         seeder: &Seeder,
     ) -> Result<Vec<AnalogField>, CoreError> {
-        self.feed(0, vec![field], seeder)
+        let inputs: Vec<Vec<AnalogField>> = std::iter::once(vec![field])
+            .chain(self.waiting.iter_mut().map(std::mem::take))
+            .collect();
+        let outputs = self
+            .stages
+            .par_iter_mut()
+            .zip(inputs)
+            .map(|(stage, fields)| stage.push_all(fields, seeder))
+            .collect::<Vec<_>>();
+        let mut outputs = outputs.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let last = outputs.pop().expect("a deck");
+        self.waiting = outputs;
+        Ok(last)
     }
 
-    /// Drains every stage, in order.
+    /// Drains every stage, in order: what it was waiting to take, then what it holds.
     pub fn finish(&mut self, seeder: &Seeder) -> Result<Vec<AnalogField>, CoreError> {
-        let mut out = Vec::new();
+        let mut carried = Vec::new();
         for g in 0..self.stages.len() {
-            let drained = self.stages[g].finish(seeder)?;
-            out.extend(self.feed(g + 1, drained, seeder)?);
+            let mut fields = match g {
+                0 => Vec::new(),
+                _ => std::mem::take(&mut self.waiting[g - 1]),
+            };
+            fields.append(&mut carried);
+            let stage = &mut self.stages[g];
+            carried = stage.push_all(fields, seeder)?;
+            carried.extend(stage.finish(seeder)?);
         }
-        Ok(out)
-    }
-
-    fn feed(
-        &mut self,
-        from: usize,
-        fields: Vec<AnalogField>,
-        seeder: &Seeder,
-    ) -> Result<Vec<AnalogField>, CoreError> {
-        let mut current = fields;
-        for stage in &mut self.stages[from..] {
-            let mut next = Vec::new();
-            for f in current {
-                next.extend(stage.push(f, seeder)?);
-            }
-            current = next;
-        }
-        Ok(current)
+        Ok(carried)
     }
 }
