@@ -212,6 +212,8 @@ fn every_example_renders() {
             "dvd-scratched-x264" => (Some(s420), dir.join("dvd.mkv"), "h264", FRAMES),
             // The same through a recorder at SP, with the disc's own stream beside the picture.
             "dvd-sp-vob" => (Some(s420), dir.join("dvd-sp.mkv"), "h264", FRAMES),
+            // 576i PAL composite, a second-generation home-video copy, digitised: 25 fps.
+            "home-video-vhs-x264" => (Some(s420), dir.join("home-video.mkv"), "h264", FRAMES),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
             "minidv-worn-x264" => (Some(s420), dir.join("minidv.mkv"), "h264", FRAMES),
@@ -244,9 +246,11 @@ fn every_example_renders() {
         let units = match name.as_str() {
             "pal-to-ntsc-x264" => 50,
             "pal-to-ntsc-analog-x264" => 20,
-            "bw-composite-x264" | "vhs-ep-worn-x264" | "vhs-mesecam-x264" | "vhs-sp-x264" => {
-                2 * want
-            }
+            "bw-composite-x264"
+            | "home-video-vhs-x264"
+            | "vhs-ep-worn-x264"
+            | "vhs-mesecam-x264"
+            | "vhs-sp-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -265,7 +269,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 14);
+    assert_eq!(count, 15);
 }
 
 #[test]

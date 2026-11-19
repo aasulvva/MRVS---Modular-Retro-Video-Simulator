@@ -1,14 +1,18 @@
 //! What the two front ends, `mrvs` (the CLI) and `mrvs-gui`, share, so a pipeline renders the same
 //! from either: the built-in module types ([`registry`]), the file paths in a pipeline
-//! ([`paths`]), render ranges ([`range`]) and rendering itself ([`render`]).
+//! ([`paths`]), render ranges ([`range`]), rendering itself ([`render`]) and the options this
+//! build can't use ([`available`]).
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
 
+pub mod available;
 pub mod paths;
 pub mod range;
 pub mod render;
 
 use mrvs_core::module::Registry;
+
+pub use available::option_unavailable;
 
 /// Every built-in module type.
 pub fn registry() -> Registry {

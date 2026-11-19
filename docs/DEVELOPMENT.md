@@ -79,7 +79,9 @@ quits; add `MRVS_GUI_SHOW=LABEL` to select that node first, which shows its para
 screenshots and to check the GUI starts.
 
 `crates/mrvs-gui/tests/app.rs` drives the real app without a window (`egui_kittest`): it clicks nodes, menus and
-widgets and checks the document. Cargo runs it in `crates/mrvs-gui`, not the repository root, which is also how it
+widgets, renders from the render window and waits for the live check, and checks the document.
+`crates/mrvs-gui/tests/render.rs` is the acceptance test: a pipeline built in the GUI renders the same as
+`mrvs render` renders its file. Cargo runs it in `crates/mrvs-gui`, not the repository root, which is also how it
 checks that a relative `examples/…` argument still opens.
 
 ## Pipeline file format

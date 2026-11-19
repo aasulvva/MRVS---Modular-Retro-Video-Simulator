@@ -2262,6 +2262,7 @@ dependencies = [
  "egui_kittest",
  "mrvs-core",
  "mrvs-frontend",
+ "mrvs-io",
  "png",
  "rfd",
  "serde",

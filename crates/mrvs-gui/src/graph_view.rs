@@ -186,6 +186,7 @@ impl GraphView {
         ui: &mut Ui,
         doc: &mut Document,
         registry: &Registry,
+        notices: &BTreeMap<NodeId, Vec<String>>,
         message: &mut Option<String>,
     ) -> Vec<Action> {
         self.ports.update(doc.graph(), registry);
@@ -237,6 +238,8 @@ impl GraphView {
             hit: None,
             selected: &self.selected,
             highlight: ui.visuals().selection.stroke.color,
+            warn: ui.visuals().warn_fg_color,
+            notices,
         };
         SnarlWidget::new()
             .id(egui::Id::new(SNARL_ID))
@@ -411,6 +414,10 @@ struct Viewer<'a> {
     selected: &'a [NodeId],
     /// The selection colour.
     highlight: Color32,
+    /// The warning colour.
+    warn: Color32,
+    /// What the live check said about each node.
+    notices: &'a BTreeMap<NodeId, Vec<String>>,
 }
 
 impl Viewer<'_> {
@@ -472,8 +479,11 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
         _outputs: &[OutPin],
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
-        if self.selected.contains(&snarl[node]) {
+        let id = snarl[node];
+        if self.selected.contains(&id) {
             default.stroke(Stroke::new(2.0, self.highlight))
+        } else if self.notices.contains_key(&id) {
+            default.stroke(Stroke::new(1.5, self.warn))
         } else {
             default
         }
@@ -592,6 +602,9 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             if let Some(err) = self.ports.error(id) {
                 ui.colored_label(ui.visuals().error_fg_color, "⚠")
                     .on_hover_text(err);
+            } else if let Some(notices) = self.notices.get(&id) {
+                ui.colored_label(self.warn, "⚠")
+                    .on_hover_text(notices.join("\n"));
             }
         })
         .response
