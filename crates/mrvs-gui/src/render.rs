@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use mrvs_core::graph::exec::ProgressFn;
-use mrvs_core::graph::{CancelToken, Graph, Progress};
+use mrvs_core::graph::{CancelToken, Graph, NodeCost, Progress, RunStats};
 use mrvs_frontend::paths::resolve_relative;
 use mrvs_frontend::render::{Failed, Prepared, Rendered};
 
@@ -53,6 +53,7 @@ pub struct RenderJob {
     thread: Option<JoinHandle<()>>,
     started: Instant,
     outputs: Vec<PathBuf>,
+    stats: Arc<RunStats>,
 }
 
 impl RenderJob {
@@ -62,6 +63,7 @@ impl RenderJob {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let cancel = CancelToken::new();
         let outputs = prepared.outputs.clone();
+        let stats = Arc::new(RunStats::new());
         let repaint = Arc::new(repaint);
         let progress: ProgressFn = {
             let (shared, repaint) = (shared.clone(), repaint.clone());
@@ -73,9 +75,9 @@ impl RenderJob {
         let thread = std::thread::Builder::new()
             .name("mrvs-render".into())
             .spawn({
-                let (shared, cancel) = (shared.clone(), cancel.clone());
+                let (shared, cancel, stats) = (shared.clone(), cancel.clone(), stats.clone());
                 move || {
-                    let result = prepared.run(Some(progress), cancel);
+                    let result = prepared.run_with(Some(progress), cancel, Some(stats));
                     lock(&shared).result = Some(result);
                     repaint();
                 }
@@ -87,7 +89,13 @@ impl RenderJob {
             thread: Some(thread),
             started: Instant::now(),
             outputs,
+            stats,
         }
+    }
+
+    /// What each node has cost so far, in run order.
+    pub fn costs(&self) -> Vec<NodeCost> {
+        self.stats.snapshot()
     }
 
     /// The latest progress, once the render has produced anything.

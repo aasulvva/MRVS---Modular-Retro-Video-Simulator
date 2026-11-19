@@ -6,11 +6,12 @@
 //! relative paths must already be resolved ([`crate::paths::resolve_relative`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use mrvs_core::graph::exec::ProgressFn;
 use mrvs_core::graph::{
-    BuildOptions, CancelToken, Graph, Notice, Pipeline, RunError, RunOptions, RunReport,
+    BuildOptions, CancelToken, Graph, Notice, Pipeline, RunError, RunOptions, RunReport, RunStats,
 };
 use mrvs_core::module::{PathRole, Registry, TimeRange};
 
@@ -154,9 +155,20 @@ impl Prepared {
         progress: Option<ProgressFn>,
         cancel: CancelToken,
     ) -> Result<Rendered, Failed> {
+        self.run_with(progress, cancel, None)
+    }
+
+    /// [`Prepared::run`], keeping each node's cost in `stats` as it goes.
+    pub fn run_with(
+        self,
+        progress: Option<ProgressFn>,
+        cancel: CancelToken,
+        stats: Option<Arc<RunStats>>,
+    ) -> Result<Rendered, Failed> {
         let mut options = RunOptions {
             progress,
             cancel,
+            stats,
             ..RunOptions::default()
         };
         if let Some(threads) = self.threads {

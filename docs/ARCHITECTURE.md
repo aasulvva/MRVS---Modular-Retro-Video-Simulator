@@ -107,13 +107,17 @@ block, TS packet or DVD sector), before decoding.
 - **The registry** maps stable ids (`format.vhs`) to descriptors and factories. Factories must be cheap: heavy setup belongs in `configure`.
 - **A `Graph`** (nodes and edges, what pipeline files store) builds into a `Pipeline`. Building checks ports and signal kinds, requires one connection per input, rejects cycles, and negotiates every edge's format. Errors name the nodes involved.
   - `Graph::check` runs only the structural checks, without configuring anything, so it never opens media.
-  - `Graph::build_with` takes render-wide options. Before `configure`, every module gets `Module::setup(&Setup)`: the render range (`--range`, which sources honour) and the input files of the source nodes (so an output can pass the source's audio through). The default `setup` ignores it.
+  - `Graph::build_with` takes render-wide options (`BuildOptions`). Before `configure`, every module gets `Module::setup(&Setup)`: the render range (`--range`, which sources honour), the quality, and the input files of the source nodes (so an output can pass the source's audio through). The default `setup` ignores it.
+  - **Ranges keep absolute numbers.** A ranged run's units are numbered as in the whole run: a file source seeks to its first frame, and the analog renderers (the analog source, the DAC, the analog test pattern) start their field count at `TimeRange::first_unit × fields per frame`. Seeds hang on node, field and line, so a ranged render is that slice of the whole render once the stateful modules (loops, recursive NR, the deck's previous field) have had a frame to settle; the preview relies on it.
+  - **Quality** (`module::Quality`): `Full` renders, `Fast` is the preview's speed mode. The modules with an `auto` oversampling halve it (`Quality::multiplier`: the analog source's, DAC's and test pattern's ×4 to ×2, the colour-under engine's RF ×4 to ×2, still above every FM carrier's band); everything else ignores it.
+  - **Taps** (`Graph::build_tapped(registry, options, taps, tap)`): the graph pruned to what the tapped ports depend on (so downstream outputs never open their files), built without needing a sink, with an internal sink on each tapped port that hands its units to the `TapFn`. The preview is built this way.
   - `configure` must not create files or have other side effects, so `inspect` and `validate` are safe. Outputs open their files on the first unit.
 - **The executor** has two modes:
-  - *sequential*: one thread steps the nodes in order; used for previews;
-  - *pipelined*: one thread per node, connected by bounded channels.
+  - *sequential*: one thread steps the nodes in order;
+  - *pipelined*: one thread per node, connected by bounded channels; renders and the preview use it.
   
   Both run module calls in a rayon pool of the configured size, keep memory bounded by queue capacity, check every emitted unit against its negotiated format, turn panics into errors, and support cancellation and progress.
+- **Cost per node:** given `RunOptions::stats` (an `Arc<RunStats>` the caller keeps), the executor times every module call and counts units in and out, per node (`RunStats::snapshot() -> Vec<NodeCost>`, readable while the run goes). A call's wall time includes the rayon work it fans out, so in pipelined mode the node with the most busy time is what limits the run (`graph::bottleneck`, with its share of all the nodes' time). The render window and the preview show it.
 - **Determinism rule:** a module's output may depend on the order of units within each input port, never on arrival order across ports. Under that rule both modes and any thread count give bit-identical output, and a test enforces this.
 
 ### Pipeline files and seeding
@@ -149,6 +153,7 @@ block, TS packet or DVD sector), before decoding.
 ### DSP conventions (`mrvs-dsp`)
 - **Precision:** samples are `f32`. Filter design and IIR state are `f64`, because low corners at high sample rates (emphasis around 100 kHz at 54 MS/s) are ill-conditioned in `f32`.
 - **Alignment:** block filters work in "same" mode, so the output is aligned with the input (the group delay is removed) and the edges are extended with the edge sample. Streaming forms (`FirStream`, delay lines, the FM modulator) keep state, so splitting a stream into chunks doesn't change the output.
+- **Threads:** `Fir::apply` on a long input (a field) filters in parallel in the caller's rayon pool: direct-form outputs in chunks, overlap-save in fixed runs of blocks, so the result is the same bit for bit on any number of threads.
 - **Allocation:** nothing allocates in inner loops. Processing writes into caller-provided slices. Filters are `Sync` and can be shared between threads; each thread keeps its own scratch buffers.
 - **Bit-identical output on every machine:**
   - design maths uses the pure-Rust `libm`, never the platform's maths library;
@@ -777,7 +782,9 @@ above 40 mV of difference), VHS HQ's YNR if set (`DeckSpec::ynr`, JVC's recursiv
 each line's luma above 1 MHz less half its difference from the line above's, as already reduced, the difference
 limited to 20 mV, so noise goes and detail stays) and the picture control (the luma above 1.8 MHz, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
 soft, edit, normal, sharp), on the picture only. Each copy is fed over a composite or S-Video link, optionally through
-an external TBC; held fields are drained stage by stage in `finish`. Tiers: consumer (notch, DOC, no TBC, no NR),
+an external TBC; held fields are drained stage by stage in `finish`. The decks of a dub run in parallel, each a field
+behind the one before it (the second plays field n − 1 while the first records field n): each still sees the same
+fields in the same order, so the output is the same, a field later per extra deck, in about half the time. Tiers: consumer (notch, DOC, no TBC, no NR),
 prosumer (1H comb, DOC, line TBC, light NR) and pro (2H comb, DOC, full TBC, light NR).
 
 `format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs::vhs(lines, system, hq)` holds the
@@ -1052,6 +1059,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - `output.video_file` (the Video File Output, SPEC §2.5) builds a `VideoSettings` from its parameters (`modules::output::settings`: codec, profile, bit depth, rate control, speed, tune, level, keyframe interval, interlace coding, ProRes qscale and matrix, dither) and encodes with a `VideoFileWriter`, created on the first frame. `configure` runs `check_video_file`, so a codec FFmpeg lacks, a profile of another codec, a tune or level the codec doesn't have, or audio the container can't take is refused before anything is written, and keeps the conversion notices for `Module::notices`. The five old presets are descriptor presets now (format 2 migration above).
   - The source's `expected_units` counts output frames at the output rate, so a render range with rate conversion keeps the running time and `AudioMode::Copy` stays in sync.
   - A render range starts at the first frame whose start time is at or after `start` and stops before `end`. The output starts the audio at that frame's source time (`AudioSource::start`), so the sync holds.
+  - Reaching the start: from frame 48 on, the reader seeks (`Input::seek_to_frame`: to the keyframe before, half a frame early, then decodes and drops frames until the timestamp's frame number is the one wanted); before that, or if the container can't land exactly, it decodes from the start and skips. A test checks that both give the same frames from MKV and MP4 with long GOPs.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
   - Path parameters list the extensions they take (`ParamKind::Path { extensions }`, empty for any; `mrvs modules` shows them), so `-o` can match files to outputs: the Video File Output's four containers, and the Raw Digital Output's `EXTENSIONS`, every extension `Container::from_path` maps to a container a raw codec goes in.
   - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-DIGITAL]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension, else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
@@ -1134,6 +1142,37 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   options of `mrvs render`. The acceptance test (`tests/render.rs`) builds a pipeline through `Document`, saves
   it, and checks that the GUI's render and a render of the saved file the way `mrvs render` does it decode to the
   same frames (and that another seed changes them).
+- **Module cost:** the render window's *Details* (collapsed) is `cost::cost_table` over `RenderJob::costs`, live
+  during the render and kept after it: each module's units, busy time, share of the modules' time (a bar) and time
+  per unit, the most expensive first and named as the bottleneck. The times overlap (modules run at once, and each
+  call's time includes the threads it fans out to), so the shares say what limits the render, not what it adds up to.
+- **The preview** (`mrvs_frontend::preview`, GUI-free; `preview_panel.rs` draws it) is a bottom panel under the
+  editor (View → *Preview*). It shows the selected node (📌 pins it; the node gets a 👁), a sink at its input, an
+  output port of the node's choosing. Each frame the panel calls `Preview::update(graph, target, quality, frame)`:
+  - *What runs:* the graph as a render sees it, through `Graph::build_tapped`, so only what the target depends on
+    runs and no output writes. An `[ANALOG]` target gets a default ADC ("Preview ADC") for its picture, and its
+    raw fields are kept for the scopes. `[RAW-DIGITAL]` has no picture and says to preview the node that decodes it.
+  - *Where:* a run starts a frame before the one wanted (`PREROLL_FRAMES`), as a render range, so the frame is the
+    whole render's (ranges keep absolute numbers); it stops four frames past it (`LOOKAHEAD_FRAMES`) and carries on
+    when the playhead moves into that, so stepping forward doesn't restart it. The frame rate for the range comes
+    from the last run, or a first build without a range.
+  - *When:* the cache (frames as RGBA, by number, up to 512 MB, dropping the furthest from the playhead) belongs to
+    a `Key`: the type, parameters and connections of the nodes upstream of the target, the seed, the target and the
+    quality. Moving a node, renaming it or changing anything downstream keeps it; anything else drops it, cancels
+    the run and starts another once the graph has been still for 100 ms (`DEBOUNCE`). Until then the old picture
+    stays, dimmed, under "Updating…".
+  - *The panel:* the picture letterboxed to its display aspect (from the PAR), as a frame or, with *Fields*, one
+    field line-doubled; a timeline (slider with the cached frames under it, ⏮ ◀ ▶ ⏭, timecode, frame and field);
+    ← → a frame, Shift+← → a field, Home and End; Full or Fast quality; "Updated in …", and a *Cost* menu with the
+    run's `cost_table`.
+  - *The target:* the acceptance test (`tests/preview.rs`, NTSC test pattern → composite → VHS → ADC, preview 5 s
+    in, the tape's noise changed a little either side of the format's through `Document`) times a change to the new
+    frame, debounce and build included, and checks Fast quality's is under a second. In a release build on a
+    20-thread machine: a VHS deck as it comes, about 0.6 s Fast and 1.0 to 1.1 s Full; a worn EP tape dubbed once,
+    about 0.7 s Fast and 1.3 to 1.4 s Full. More noise is slower (the non-linear de-emphasis solves more samples by
+    bisection): at three times the format's, the dub takes about 1.5 s Fast and 3 s Full. Most of the time is the
+    deck's playback (de-emphasis and FM demodulation run down the field, one sample after another), then the
+    source and the ADC.
 - **The live check** (`live_check.rs`): when the structural check (`Graph::check`, every frame, cheap) passes,
   the graph as a render would see it is built on a background thread, 300 ms after it last changed, with a fresh
   registry. Building opens the inputs but creates no files, so it finds what only the modules know (an input or

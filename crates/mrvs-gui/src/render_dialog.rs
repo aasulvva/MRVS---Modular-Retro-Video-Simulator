@@ -5,13 +5,18 @@
 //! The file fields edit the document's path parameters and the seed field its seed, so the saved
 //! file renders the same from `mrvs render`. The range and threads are this render's only, as
 //! they are options of `mrvs render` rather than part of the file.
+//!
+//! Its Details show what each module has cost, live while it renders and kept after, so the
+//! bottleneck is plain.
 
 use egui::{Key, Ui};
+use mrvs_core::graph::NodeCost;
 use mrvs_core::module::{ParamValue, PathRole, Registry};
 use mrvs_frontend::paths::slots;
 use mrvs_frontend::range::parse_range;
 use mrvs_frontend::render::{Prepared, RenderOptions, prepare};
 
+use crate::cost::cost_table;
 use crate::document::Document;
 use crate::params_panel::{Draft, pick_file, seed_field};
 use crate::render::{RenderJob, base_dir, describe, resolved};
@@ -35,6 +40,8 @@ pub struct RenderDialog {
     notices: Vec<String>,
     job: Option<RenderJob>,
     outcome: Option<Outcome>,
+    /// What each module cost in the last render.
+    costs: Vec<NodeCost>,
 }
 
 impl RenderDialog {
@@ -104,7 +111,9 @@ impl RenderDialog {
         let Some(result) = self.job.as_mut().and_then(RenderJob::finished) else {
             return;
         };
-        self.job = None;
+        if let Some(job) = self.job.take() {
+            self.costs = job.costs();
+        }
         self.outcome = Some(match result {
             Ok(rendered) => Outcome {
                 lines: vec![rendered.summary()],
@@ -276,6 +285,25 @@ impl RenderDialog {
                 }
             }
         }
+
+        let costs = match &self.job {
+            Some(job) => job.costs(),
+            None => self.costs.clone(),
+        };
+        if !costs.is_empty() {
+            egui::CollapsingHeader::new("Details")
+                .id_salt("render-details")
+                .show(ui, |ui| cost_table(ui, "render-costs", &costs, registry));
+        }
+    }
+
+    /// What each module cost in the running render, or the last one (for tests).
+    #[doc(hidden)]
+    pub fn costs(&self) -> Vec<NodeCost> {
+        match &self.job {
+            Some(job) => job.costs(),
+            None => self.costs.clone(),
+        }
     }
 
     /// A row per input (or output) file of the pipeline's sources (or sinks).
@@ -320,6 +348,7 @@ impl RenderDialog {
     ) {
         self.outcome = None;
         self.notices.clear();
+        self.costs.clear();
         let options = RenderOptions {
             range,
             threads: (self.threads > 0).then_some(self.threads),

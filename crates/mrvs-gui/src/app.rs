@@ -1,4 +1,5 @@
-//! The application window: menus, shortcuts, the three panels and the dialogs around them.
+//! The application window: menus, shortcuts, the panels (palette, parameters, preview) around
+//! the graph, and the dialogs.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +16,7 @@ use crate::graph_view::{Action, GraphView, kind_colour};
 use crate::live_check::{Checked, LiveCheck};
 use crate::palette::Palette;
 use crate::params_panel::{ParamsPanel, random_seed};
+use crate::preview_panel::PreviewPanel;
 use crate::render::resolved;
 use crate::render_dialog::RenderDialog;
 
@@ -28,6 +30,8 @@ const TOAST: Duration = Duration::from_secs(6);
 #[serde(default)]
 struct Settings {
     recent: Vec<PathBuf>,
+    /// The preview panel is closed (View → Preview).
+    hide_preview: bool,
 }
 
 impl Settings {
@@ -95,12 +99,13 @@ pub struct MrvsApp {
     live: LiveCheck,
     checked: Option<(Checked, bool)>,
     render: RenderDialog,
+    preview: PreviewPanel,
     /// The window was asked to close while a render runs: asking whether to stop it.
     quit_render: bool,
     title: String,
     /// `MRVS_GUI_SCREENSHOT=FILE.png`: save the window to FILE after a few frames, then quit
     /// (for documentation screenshots and checking the GUI starts).
-    screenshot: Option<(PathBuf, u32)>,
+    screenshot: Option<(PathBuf, u32, bool)>,
     /// `MRVS_GUI_SHOW=LABEL`: select that node at start (for screenshots of its parameters).
     show: Option<String>,
 }
@@ -114,6 +119,7 @@ impl MrvsApp {
             .unwrap_or_default();
         let registry = mrvs_frontend::registry();
         let mut app = MrvsApp {
+            preview: PreviewPanel::new(&cc.egui_ctx, registry.clone()),
             view: GraphView::new(&registry),
             registry,
             doc: Document::new(random_seed()),
@@ -134,7 +140,8 @@ impl MrvsApp {
             render: RenderDialog::default(),
             quit_render: false,
             title: String::new(),
-            screenshot: std::env::var_os("MRVS_GUI_SCREENSHOT").map(|p| (PathBuf::from(p), 0)),
+            screenshot: std::env::var_os("MRVS_GUI_SCREENSHOT")
+                .map(|p| (PathBuf::from(p), 0, false)),
             show: std::env::var("MRVS_GUI_SHOW").ok(),
         };
         if let Some(file) = file {
@@ -163,6 +170,12 @@ impl MrvsApp {
             }
             _ => self.open(&path, false),
         }
+    }
+
+    /// The preview panel (for tests).
+    #[doc(hidden)]
+    pub fn preview_panel(&self) -> &PreviewPanel {
+        &self.preview
     }
 
     /// The pipeline being edited (for tests).
@@ -485,6 +498,15 @@ impl MrvsApp {
                     .on_hover_text(
                         "Label analog connections with their form: composite, S-Video, YPbPr…",
                     );
+                ui.separator();
+                let mut preview = !self.settings.hide_preview;
+                if ui
+                    .checkbox(&mut preview, "Preview")
+                    .on_hover_text("The selected node's output, under the graph")
+                    .changed()
+                {
+                    self.settings.hide_preview = !preview;
+                }
             });
         });
     }
@@ -820,8 +842,8 @@ impl eframe::App for MrvsApp {
         }
         self.shortcuts(&ctx);
 
+        let graph = resolved(&self.doc);
         if self.structure().is_ok() {
-            let graph = resolved(&self.doc);
             self.checked = self
                 .live
                 .update(&graph, &ctx)
@@ -864,6 +886,22 @@ impl eframe::App for MrvsApp {
                 self.params
                     .show(ui, &mut self.doc, &self.registry, selected, checked);
             });
+        if self.settings.hide_preview {
+            self.preview.close(&graph);
+            self.view.previewed = None;
+        } else {
+            let height = ui.available_height();
+            egui::Panel::bottom("preview")
+                .resizable(true)
+                .default_size(340.0)
+                .size_range(140.0..=(height * 0.75).max(160.0))
+                .show(ui, |ui| {
+                    let view = &self.view;
+                    self.preview
+                        .show(ui, &graph, &self.registry, selected, |id| view.ports(id));
+                });
+            self.view.previewed = self.preview.previewed();
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             let mut refusal = None;
             let checked = self.checked.as_ref().map_or(&none, |(c, _)| c);
@@ -905,12 +943,19 @@ impl eframe::App for MrvsApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let Some((path, frames)) = &mut self.screenshot else {
+        // Let the layout settle (panels and node sizes take a frame or two), and the preview
+        // arrive (for up to a minute), first.
+        let preview = &self.preview;
+        let settled = self.settings.hide_preview
+            || preview.previewed().is_none()
+            || preview.is_current()
+            || preview.preview().error().is_some();
+        let Some((path, frames, sent)) = &mut self.screenshot else {
             return;
         };
         *frames += 1;
-        // Let the layout settle (panels and node sizes take a frame or two) first.
-        if *frames == 10 {
+        if !*sent && *frames >= 10 && (settled || *frames > 3600) {
+            *sent = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         ctx.request_repaint();

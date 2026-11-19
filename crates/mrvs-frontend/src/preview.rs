@@ -4,7 +4,7 @@
 //! - **What runs:** [`Graph::build_tapped`] keeps only the nodes upstream of the target, so the
 //!   outputs downstream never open their files. An `[ANALOG]` target gets a default ADC after
 //!   it (labelled "Preview ADC") for its picture; its raw fields are tapped too.
-//! - **Where it starts:** a run starts a couple of frames ([`PREROLL_FRAMES`]) before the frame
+//! - **Where it starts:** a run starts a frame ([`PREROLL_FRAMES`]) before the frame
 //!   wanted, as a render range, so loops and filters have settled by then; sources number their
 //!   units from the start of the file, so the frames match a whole render's. It stops a few
 //!   frames ([`LOOKAHEAD_FRAMES`]) past the one wanted, and carries on when the GUI asks for
@@ -36,8 +36,10 @@ use mrvs_video::colour::Matrix;
 /// How long the graph must stay unchanged before a new run starts (a slider drag is many
 /// changes).
 pub const DEBOUNCE: Duration = Duration::from_millis(100);
-/// Frames run before the one wanted.
-pub const PREROLL_FRAMES: u64 = 2;
+/// Frames run before the one wanted. One is enough for a VHS deck's frame to be the whole
+/// run's, bit for bit; a dub (two decks) differs on a few lines at the top by a few percent,
+/// which two frames would settle at the cost of half again the time to the first picture.
+pub const PREROLL_FRAMES: u64 = 1;
 /// Frames run past the one wanted.
 pub const LOOKAHEAD_FRAMES: u64 = 4;
 /// What the cache may hold before it drops the frames furthest from the one wanted.
