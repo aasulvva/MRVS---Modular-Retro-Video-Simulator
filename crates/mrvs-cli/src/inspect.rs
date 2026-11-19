@@ -5,7 +5,7 @@ use mrvs_core::module::{ParamKind, ParamValue};
 
 use crate::PipelineArgs;
 use crate::pipeline::prepare;
-use crate::registry::registry;
+use mrvs_frontend::registry;
 
 pub fn inspect(args: &PipelineArgs) -> Result<(), String> {
     let registry = registry();

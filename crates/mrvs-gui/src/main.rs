@@ -1,8 +1,20 @@
-//! `mrvs-gui`: the MRVS graphical node-graph editor (not implemented yet).
+//! `mrvs-gui [PIPELINE.json]`: the MRVS graphical pipeline editor.
 
-fn main() {
-    println!(
-        "mrvs-gui {}: GUI not implemented yet (see issue #24)",
-        env!("CARGO_PKG_VERSION")
-    );
+use std::path::PathBuf;
+
+fn main() -> eframe::Result<()> {
+    let file = std::env::args_os().nth(1).map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("MRVS")
+            .with_app_id("mrvs-gui")
+            .with_inner_size([1440.0, 880.0])
+            .with_min_inner_size([800.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "mrvs-gui",
+        options,
+        Box::new(|cc| Ok(Box::new(mrvs_gui::app::MrvsApp::new(cc, file)))),
+    )
 }

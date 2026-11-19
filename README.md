@@ -36,6 +36,17 @@ With Rust, libclang and FFmpeg 8.1 development files installed (see [DEVELOPMENT
 cargo run -p mrvs-cli -- info
 ```
 
+## GUI
+
+```bash
+cargo run -p mrvs-gui [pipeline.json]
+```
+
+Build a pipeline by adding modules from the palette (or right-clicking the graph) and dragging connections between
+their ports. Ports are coloured and shaped by signal type (`[DIGITAL]`, `[ANALOG]`, `[RAW-DIGITAL]`), and a
+connection between different types is refused with the reason. Selecting a node shows its parameters, presets and
+resets. File → Examples opens the example pipelines. The GUI saves the same pipeline files `mrvs render` reads.
+
 ## Command line
 
 `mrvs render` runs a pipeline saved by the GUI (see [`examples/`](examples/README.md)):

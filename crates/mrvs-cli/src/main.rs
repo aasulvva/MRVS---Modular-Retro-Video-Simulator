@@ -5,7 +5,6 @@ mod args;
 mod inspect;
 mod modules;
 mod pipeline;
-mod registry;
 mod render;
 
 use std::path::PathBuf;
@@ -14,7 +13,8 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use mrvs_core::module::TimeRange;
 
-use args::{Assignment, parse_assignment, parse_preset, parse_range};
+use args::{Assignment, parse_assignment, parse_preset};
+use mrvs_frontend::range::parse_range;
 
 /// MRVS: Modular Retro Video Simulator.
 #[derive(Parser)]

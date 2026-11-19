@@ -11,6 +11,7 @@ repository = "https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator"
 
 [workspace.dependencies]
 mrvs-core = { path = "crates/mrvs-core" }
+mrvs-frontend = { path = "crates/mrvs-frontend" }
 mrvs-io = { path = "crates/mrvs-io" }
 mrvs-dsp = { path = "crates/mrvs-dsp" }
 mrvs-video = { path = "crates/mrvs-video" }
@@ -35,6 +36,10 @@ libm = "0.2"
 png = "0.18"
 libc = "0.2"
 rand_core = "0.10"
+eframe = { version = "0.36", features = ["persistence"] }
+egui = "0.36"
+egui-snarl = "0.12"
+rfd = "0.18"
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 
 [workspace.lints.rust]

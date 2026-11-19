@@ -1,0 +1,708 @@
+//! The application window: menus, shortcuts, the three panels and the dialogs around them.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::{Key, KeyboardShortcut, Modifiers, Ui};
+use mrvs_core::graph::{Graph, NodeId};
+use mrvs_core::module::Registry;
+use mrvs_core::signal::SignalKind;
+use serde::{Deserialize, Serialize};
+
+use crate::document::Document;
+use crate::examples::EXAMPLES;
+use crate::graph_view::{Action, GraphView, kind_colour};
+use crate::palette::Palette;
+use crate::params_panel::{ParamsPanel, random_seed};
+
+/// How many recent files File → Open Recent lists.
+const RECENT: usize = 10;
+/// How long a refusal or confirmation stays on top of the graph.
+const TOAST: Duration = Duration::from_secs(6);
+
+/// What the app remembers between runs.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    recent: Vec<PathBuf>,
+}
+
+impl Settings {
+    fn remember(&mut self, path: &Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(RECENT);
+    }
+}
+
+/// Something that replaces the document, waiting for an answer about unsaved changes.
+#[derive(Debug, Clone)]
+enum Replace {
+    New,
+    OpenDialog,
+    Open(PathBuf),
+    Example(usize),
+    Quit,
+}
+
+/// A pipeline that failed to load only because of bad parameters, offered for a lenient load.
+struct Lenient {
+    source: Source,
+    error: String,
+}
+
+#[derive(Clone)]
+enum Source {
+    File(PathBuf),
+    Example(usize),
+}
+
+struct Message {
+    text: String,
+    error: bool,
+    at: Instant,
+}
+
+/// The MRVS GUI.
+pub struct MrvsApp {
+    registry: Registry,
+    doc: Document,
+    view: GraphView,
+    palette: Palette,
+    params: ParamsPanel,
+    settings: Settings,
+    message: Option<Message>,
+    /// Waiting for "save changes?" before this.
+    pending: Option<Replace>,
+    lenient: Option<Lenient>,
+    /// Parameters a lenient load ignored, shown until dismissed.
+    warnings: Vec<String>,
+    /// A rename in progress: the node, the text and the last refusal.
+    rename: Option<(NodeId, String, Option<String>)>,
+    /// The window may close (the user answered about unsaved changes).
+    allow_close: bool,
+    /// Close the window at the start of the next frame.
+    quit: bool,
+    /// The structural check of the graph as it was when last checked.
+    check: Option<(Graph, Result<(), String>)>,
+    title: String,
+    /// `MRVS_GUI_SCREENSHOT=FILE.png`: save the window to FILE after a few frames, then quit
+    /// (for documentation screenshots and checking the GUI starts).
+    screenshot: Option<(PathBuf, u32)>,
+    /// With a screenshot, `MRVS_GUI_SHOW=LABEL` shows that node's parameters.
+    show: Option<String>,
+}
+
+impl MrvsApp {
+    /// The app, opening `file` if given.
+    pub fn new(cc: &eframe::CreationContext<'_>, file: Option<PathBuf>) -> Self {
+        let settings = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
+            .unwrap_or_default();
+        let registry = mrvs_frontend::registry();
+        let mut app = MrvsApp {
+            view: GraphView::new(&registry),
+            registry,
+            doc: Document::new(random_seed()),
+            palette: Palette::default(),
+            params: ParamsPanel::default(),
+            settings,
+            message: None,
+            pending: None,
+            lenient: None,
+            warnings: Vec::new(),
+            rename: None,
+            allow_close: false,
+            quit: false,
+            check: None,
+            title: String::new(),
+            screenshot: std::env::var_os("MRVS_GUI_SCREENSHOT").map(|p| (PathBuf::from(p), 0)),
+            show: std::env::var("MRVS_GUI_SHOW").ok(),
+        };
+        if let Some(file) = file {
+            app.open(&file, false);
+        }
+        app
+    }
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.message = Some(Message {
+            text: text.into(),
+            error: false,
+            at: Instant::now(),
+        });
+    }
+
+    fn error(&mut self, text: impl Into<String>) {
+        self.message = Some(Message {
+            text: text.into(),
+            error: true,
+            at: Instant::now(),
+        });
+    }
+
+    /// Replaces the document, asking first if it has unsaved changes.
+    fn request(&mut self, what: Replace) {
+        if self.doc.is_dirty() {
+            self.pending = Some(what);
+        } else {
+            self.perform(what);
+        }
+    }
+
+    fn perform(&mut self, what: Replace) {
+        match what {
+            Replace::New => {
+                self.set_document(Document::new(random_seed()));
+                self.info("New pipeline");
+            }
+            Replace::OpenDialog => {
+                let mut dialog = rfd::FileDialog::new().add_filter("MRVS pipeline", &["json"]);
+                if let Some(dir) = self.doc.path().and_then(Path::parent) {
+                    dialog = dialog.set_directory(dir);
+                }
+                if let Some(path) = dialog.pick_file() {
+                    self.open(&path, false);
+                }
+            }
+            Replace::Open(path) => self.open(&path, false),
+            Replace::Example(i) => self.open_example(i, false),
+            Replace::Quit => {
+                self.allow_close = true;
+                self.quit = true;
+            }
+        }
+    }
+
+    fn set_document(&mut self, doc: Document) {
+        self.doc = doc;
+        self.check = None;
+        self.view.fit();
+    }
+
+    fn open(&mut self, path: &Path, lenient: bool) {
+        match Document::open(path, &self.registry, lenient) {
+            Ok((doc, warnings)) => {
+                self.set_document(doc);
+                self.settings.remember(path);
+                self.warnings = warnings.iter().map(ToString::to_string).collect();
+                self.info(format!("Opened {}", path.display()));
+            }
+            Err(e) if e.lenient_would_help() && !lenient => {
+                self.lenient = Some(Lenient {
+                    source: Source::File(path.to_path_buf()),
+                    error: e.to_string(),
+                });
+            }
+            Err(e) => self.error(format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn open_example(&mut self, index: usize, lenient: bool) {
+        let example = EXAMPLES[index];
+        match Document::parse(example.json, &self.registry, None, lenient) {
+            Ok((doc, warnings)) => {
+                self.set_document(doc);
+                self.warnings = warnings.iter().map(ToString::to_string).collect();
+                self.info(format!(
+                    "Opened the example {} (Save As to keep it)",
+                    example.file
+                ));
+            }
+            Err(e) if !lenient && matches!(e, mrvs_core::file::LoadError::Param { .. }) => {
+                self.lenient = Some(Lenient {
+                    source: Source::Example(index),
+                    error: e.to_string(),
+                });
+            }
+            Err(e) => self.error(format!("{}: {e}", example.file)),
+        }
+    }
+
+    /// Saves to the document's file, or asks where. Returns whether it saved.
+    fn save(&mut self) -> bool {
+        match self.doc.path().map(Path::to_path_buf) {
+            Some(path) => self.save_to(&path),
+            None => self.save_as(),
+        }
+    }
+
+    fn save_as(&mut self) -> bool {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("MRVS pipeline", &["json"])
+            .set_file_name(match self.doc.path() {
+                Some(_) => self.doc.title(),
+                None => "pipeline.json".to_string(),
+            });
+        if let Some(dir) = self.doc.path().and_then(Path::parent) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut path) = dialog.save_file() else {
+            return false;
+        };
+        if path.extension().is_none() {
+            path.set_extension("json");
+        }
+        self.save_to(&path)
+    }
+
+    fn save_to(&mut self, path: &Path) -> bool {
+        match self.doc.save_as(path) {
+            Ok(()) => {
+                self.settings.remember(path);
+                self.info(format!("Saved {}", path.display()));
+                true
+            }
+            Err(e) => {
+                self.error(format!("Couldn't save {}: {e}", path.display()));
+                false
+            }
+        }
+    }
+
+    fn undo(&mut self) {
+        if !self.doc.undo() {
+            self.info("Nothing to undo");
+        }
+    }
+
+    fn redo(&mut self) {
+        if !self.doc.redo() {
+            self.info("Nothing to redo");
+        }
+    }
+
+    fn delete_selected(&mut self, ctx: &egui::Context) {
+        for id in self.view.selected(ctx) {
+            self.doc.remove_node(id);
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let cmd = Modifiers::COMMAND;
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        // Shifted shortcuts first: Ctrl+Z also matches Ctrl+Shift+Z.
+        if pressed(shift, Key::S) {
+            self.save_as();
+        } else if pressed(cmd, Key::S) {
+            self.save();
+        }
+        if pressed(cmd, Key::N) {
+            self.request(Replace::New);
+        }
+        if pressed(cmd, Key::O) {
+            self.request(Replace::OpenDialog);
+        }
+        // Text fields have their own undo.
+        if !ctx.egui_wants_keyboard_input() {
+            if pressed(shift, Key::Z) || pressed(cmd, Key::Y) {
+                self.redo();
+            } else if pressed(cmd, Key::Z) {
+                self.undo();
+            }
+            if pressed(Modifiers::NONE, Key::Delete) {
+                self.delete_selected(ctx);
+            }
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.add(button("New", "Ctrl+N")).clicked() {
+                    self.request(Replace::New);
+                }
+                if ui.add(button("Open…", "Ctrl+O")).clicked() {
+                    self.request(Replace::OpenDialog);
+                }
+                ui.menu_button("Open Recent", |ui| {
+                    if self.settings.recent.is_empty() {
+                        ui.weak("No recent files");
+                    }
+                    let mut chosen = None;
+                    for path in &self.settings.recent {
+                        if ui.button(path.display().to_string()).clicked() {
+                            chosen = Some(path.clone());
+                        }
+                    }
+                    if !self.settings.recent.is_empty() {
+                        ui.separator();
+                        if ui.button("Clear").clicked() {
+                            self.settings.recent.clear();
+                        }
+                    }
+                    if let Some(path) = chosen {
+                        self.request(Replace::Open(path));
+                    }
+                });
+                ui.menu_button("Examples", |ui| {
+                    for (i, example) in EXAMPLES.iter().enumerate() {
+                        if ui
+                            .button(example.title)
+                            .on_hover_text(example.file)
+                            .clicked()
+                        {
+                            self.request(Replace::Example(i));
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.add(button("Save", "Ctrl+S")).clicked() {
+                    self.save();
+                }
+                if ui.add(button("Save As…", "Ctrl+Shift+S")).clicked() {
+                    self.save_as();
+                }
+                ui.separator();
+                if ui.button("Quit").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                if ui
+                    .add_enabled(self.doc.can_undo(), button("Undo", "Ctrl+Z"))
+                    .clicked()
+                {
+                    self.undo();
+                }
+                if ui
+                    .add_enabled(self.doc.can_redo(), button("Redo", "Ctrl+Shift+Z"))
+                    .clicked()
+                {
+                    self.redo();
+                }
+                ui.separator();
+                let selected = !self.view.selected(ui.ctx()).is_empty();
+                if ui.add_enabled(selected, button("Delete", "Del")).clicked() {
+                    self.delete_selected(ui.ctx());
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if ui
+                    .add(button("Fit to Window", "double-click"))
+                    .on_hover_text("Show the whole pipeline (or double-click the background)")
+                    .clicked()
+                {
+                    self.view.fit();
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        // The structural check (no media opened), redone when the graph changes.
+        if self
+            .check
+            .as_ref()
+            .is_none_or(|(g, _)| g != self.doc.graph())
+        {
+            let result = self
+                .doc
+                .graph()
+                .check(&self.registry)
+                .map_err(|e| e.to_string());
+            self.check = Some((self.doc.graph().clone(), result));
+        }
+        ui.horizontal(|ui| {
+            for kind in [
+                SignalKind::Digital,
+                SignalKind::Analog,
+                SignalKind::RawDigital,
+            ] {
+                ui.colored_label(kind_colour(kind), format!("⏺ {kind}"));
+            }
+            ui.separator();
+            match self.check.as_ref().map(|(_, r)| r) {
+                Some(Ok(())) => {
+                    ui.label("✔ Ready to render");
+                }
+                Some(Err(e)) if self.doc.graph().nodes().next().is_some() => {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("Not complete: {e}"));
+                }
+                _ => {}
+            }
+            if let Some(m) = &self.message {
+                ui.separator();
+                if m.error {
+                    ui.colored_label(ui.visuals().error_fg_color, &m.text);
+                } else {
+                    ui.label(&m.text);
+                }
+            }
+        });
+    }
+
+    /// The last refusal or confirmation, over the graph for a few seconds.
+    fn toast(&self, ui: &Ui) {
+        let Some(m) = self.message.as_ref().filter(|m| m.error) else {
+            return;
+        };
+        let age = m.at.elapsed();
+        if age > TOAST {
+            return;
+        }
+        ui.ctx().request_repaint_after(TOAST - age);
+        let rect = ui.max_rect();
+        egui::Area::new(egui::Id::new("toast"))
+            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 16.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(rect.width() * 0.8);
+                    ui.colored_label(ui.visuals().error_fg_color, &m.text);
+                });
+            });
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(what) = self.pending.clone() {
+            let mut answer = None;
+            egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
+                ui.heading("Unsaved changes");
+                ui.label(format!(
+                    "Save the changes to \"{}\" first?",
+                    self.doc.title()
+                ));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        answer = Some(Some(true));
+                    }
+                    if ui.button("Don't save").clicked() {
+                        answer = Some(Some(false));
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        answer = Some(None);
+                    }
+                });
+            });
+            match answer {
+                Some(Some(save)) => {
+                    self.pending = None;
+                    if !save || self.save() {
+                        self.perform(what);
+                    }
+                }
+                Some(None) => self.pending = None,
+                None => {}
+            }
+        }
+
+        if let Some(offer) = &self.lenient {
+            let mut answer = None;
+            egui::Modal::new(egui::Id::new("lenient")).show(ctx, |ui| {
+                ui.heading("The pipeline has parameters this version can't use");
+                ui.label(&offer.error);
+                ui.label("Open it anyway, with those parameters at their defaults?");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Open with defaults").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        answer = Some(false);
+                    }
+                });
+            });
+            if let Some(yes) = answer {
+                let source = offer.source.clone();
+                self.lenient = None;
+                if yes {
+                    match source {
+                        Source::File(path) => self.open(&path, true),
+                        Source::Example(i) => self.open_example(i, true),
+                    }
+                }
+            }
+        }
+
+        if !self.warnings.is_empty() {
+            let mut open = true;
+            egui::Window::new("Opened with defaults")
+                .open(&mut open)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.label("These parameters were ignored; the nodes use their defaults:");
+                    for w in &self.warnings {
+                        ui.label(format!("• {w}"));
+                    }
+                });
+            if !open {
+                self.warnings.clear();
+            }
+        }
+
+        if let Some((id, text, error)) = &mut self.rename {
+            let mut done = None;
+            egui::Modal::new(egui::Id::new("rename")).show(ctx, |ui| {
+                ui.heading("Rename");
+                let response = ui.text_edit_singleline(text);
+                response.request_focus();
+                if let Some(e) = error {
+                    ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                }
+                ui.horizontal(|ui| {
+                    let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if ui.button("Rename").clicked() || enter {
+                        done = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        done = Some(false);
+                    }
+                });
+            });
+            match done {
+                Some(true) => match self.doc.rename(*id, text) {
+                    Ok(()) => self.rename = None,
+                    Err(e) => *error = Some(e),
+                },
+                Some(false) => self.rename = None,
+                None => {}
+            }
+        }
+    }
+
+    fn run_actions(&mut self, actions: Vec<Action>) {
+        for action in actions {
+            match action {
+                Action::Rename(id) => {
+                    if let Some(node) = self.doc.graph().node(id) {
+                        self.rename = Some((id, node.label.clone(), None));
+                    }
+                }
+                Action::Duplicate(id) => {
+                    self.doc.duplicate_node(id);
+                }
+                Action::Delete(id) => self.doc.remove_node(id),
+            }
+        }
+    }
+}
+
+fn write_png(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let [w, h] = image.size;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&bytes))
+        .map_err(|e| e.to_string())
+}
+
+/// A menu entry with its shortcut.
+fn button<'a>(text: &'a str, shortcut: &'a str) -> egui::Button<'a> {
+    egui::Button::new(text).shortcut_text(shortcut)
+}
+
+impl eframe::App for MrvsApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) && self.doc.is_dirty() && !self.allow_close
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Replace::Quit);
+        }
+        if std::mem::take(&mut self.quit) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.shortcuts(&ctx);
+
+        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("palette")
+            .resizable(true)
+            .default_size(210.0)
+            .show(ui, |ui| {
+                if let Some(type_id) = self.palette.show(ui, &self.registry) {
+                    let at = GraphView::next_position(self.doc.graph());
+                    if let Err(e) = self.doc.add_node(&self.registry, type_id, at) {
+                        self.error(e);
+                    }
+                }
+            });
+        let selected = match self.view.selected(&ctx).as_slice() {
+            [id] => Some(*id),
+            _ => self
+                .show
+                .as_ref()
+                .filter(|_| self.screenshot.is_some())
+                .and_then(|label| {
+                    let mut nodes = self.doc.graph().nodes();
+                    nodes.find(|(_, n)| n.label == *label).map(|(id, _)| id)
+                }),
+        };
+        egui::Panel::right("params")
+            .resizable(true)
+            .default_size(380.0)
+            .show(ui, |ui| {
+                self.params
+                    .show(ui, &mut self.doc, &self.registry, selected);
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            let mut refusal = None;
+            let actions = self
+                .view
+                .show(ui, &mut self.doc, &self.registry, &mut refusal);
+            if let Some(reason) = refusal {
+                self.error(reason);
+            }
+            self.toast(ui);
+            self.run_actions(actions);
+        });
+        self.dialogs(&ctx);
+
+        // One undo step per gesture: commit once nothing is being dragged or typed.
+        let busy = ctx.dragged_id().is_some()
+            || ctx.input(|i| i.pointer.any_down())
+            || ctx.egui_wants_keyboard_input();
+        if !busy {
+            self.doc.commit();
+        }
+
+        let title = format!(
+            "{}{} — MRVS",
+            self.doc.title(),
+            if self.doc.is_dirty() { " *" } else { "" }
+        );
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let Some((path, frames)) = &mut self.screenshot else {
+            return;
+        };
+        *frames += 1;
+        // Let the layout settle (panels and node sizes take a frame or two) first.
+        if *frames == 10 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        ctx.request_repaint();
+        let image = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = image {
+            if let Err(e) = write_png(path, &image) {
+                eprintln!("error: couldn't write {}: {e}", path.display());
+            }
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, eframe::APP_KEY, &self.settings);
+    }
+}

@@ -6,7 +6,7 @@ use mrvs_core::module::{
 use serde_json::{Value, json};
 
 use crate::inspect::show;
-use crate::registry::registry;
+use mrvs_frontend::registry;
 
 pub fn modules(as_json: bool) -> Result<(), String> {
     let registry = registry();

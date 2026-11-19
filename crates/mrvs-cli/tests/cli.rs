@@ -270,14 +270,7 @@ fn every_example_renders() {
 
 #[test]
 fn examples_are_saved_canonically() {
-    let registry = {
-        let mut r = mrvs_core::module::Registry::new();
-        mrvs_io::modules::register(&mut r).unwrap();
-        mrvs_video::modules::register(&mut r).unwrap();
-        mrvs_tape::modules::register(&mut r).unwrap();
-        mrvs_digital::modules::register(&mut r).unwrap();
-        r
-    };
+    let registry = mrvs_frontend::registry();
     for name in [
         "archive-prores",
         "bars-x264",

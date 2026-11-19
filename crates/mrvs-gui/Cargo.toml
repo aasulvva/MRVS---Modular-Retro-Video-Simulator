@@ -3,14 +3,27 @@ name = "mrvs-gui"
 description = "MRVS graphical node-graph editor and preview."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.95"
 license.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "mrvs-gui"
 path = "src/main.rs"
+
+[dependencies]
+mrvs-core.workspace = true
+mrvs-frontend.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-snarl.workspace = true
+rfd.workspace = true
+png.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

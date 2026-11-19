@@ -6,6 +6,15 @@ all-features = true
 
 [advisories]
 version = 2
+# Unmaintained (no fix to upgrade to), deep in the GUI's window stack: winit's Wayland title bar
+# (sctk-adwaita → ttf-parser) and the accessibility bridge (accesskit → zbus/zvariant). Drop
+# these when eframe moves off them.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser, via winit's sctk-adwaita; no upgrade yet" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant, via accesskit_unix; no upgrade yet" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names, via accesskit_unix; no upgrade yet" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, via accesskit_unix; no upgrade yet" },
+]
 
 [licenses]
 version = 2
@@ -22,6 +31,11 @@ allow = [
     "MPL-2.0",
     "WTFPL",
     "GPL-3.0-or-later",
+    # Boost: clipboard-win and error-code (the GUI's clipboard on Windows).
+    "BSL-1.0",
+    # The fonts egui bundles (epaint_default_fonts): font data, not code.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 
 [bans]

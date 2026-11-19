@@ -1,0 +1,603 @@
+//! The node editor: an [`egui_snarl`] view of the document's [`Graph`].
+//!
+//! The graph is the source of truth. Each frame [`GraphView::show`] first brings the snarl in
+//! line with it (nodes added or removed, positions and connections changed by undo, open or the
+//! panels), shows it, then copies node moves back. Every connection the user draws goes through
+//! [`Document::connect`], which refuses wrong ones with the reason.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use egui::{Color32, Pos2, Ui};
+use egui_snarl::ui::{
+    AnyPins, PinInfo, PinPlacement, PinShape, SnarlPin, SnarlStyle, SnarlViewer, SnarlWidget,
+};
+use egui_snarl::{InPin, InPinId, OutPin, OutPinId, Snarl};
+use mrvs_core::graph::{Edge, Graph, NodeId};
+use mrvs_core::module::{Category, Params, Ports, Registry};
+use mrvs_core::signal::SignalKind;
+
+use crate::document::Document;
+
+/// The id of the snarl widget (for its selection).
+const SNARL_ID: &str = "mrvs-pipeline";
+
+/// The colour of a signal kind's pins and wires.
+pub fn kind_colour(kind: SignalKind) -> Color32 {
+    match kind {
+        SignalKind::Digital => Color32::from_rgb(0x4c, 0x9b, 0xe8),
+        SignalKind::Analog => Color32::from_rgb(0xf0, 0x9a, 0x3e),
+        SignalKind::RawDigital => Color32::from_rgb(0x5c, 0xc0, 0x7a),
+    }
+}
+
+/// The pin shape of a signal kind (so kinds differ by more than colour).
+fn kind_shape(kind: SignalKind) -> PinShape {
+    match kind {
+        SignalKind::Digital => PinShape::Square,
+        SignalKind::Analog => PinShape::Circle,
+        SignalKind::RawDigital => PinShape::Triangle,
+    }
+}
+
+/// Something the user asked for from a node's or the graph's menu, done after the frame.
+#[derive(Debug, Clone)]
+pub enum Action {
+    Rename(NodeId),
+    Duplicate(NodeId),
+    Delete(NodeId),
+}
+
+/// The ports of each node, made by instantiating its module (factories are cheap), refreshed
+/// when its type or parameters change.
+#[derive(Default)]
+struct PortCache {
+    nodes: BTreeMap<NodeId, (String, Params, Result<Ports, String>)>,
+}
+
+impl PortCache {
+    fn update(&mut self, graph: &Graph, registry: &Registry) {
+        self.nodes.retain(|id, _| graph.node(*id).is_some());
+        for (id, node) in graph.nodes() {
+            let fresh = self
+                .nodes
+                .get(&id)
+                .is_some_and(|(t, p, _)| *t == node.type_id && *p == node.params);
+            if !fresh {
+                let ports = registry
+                    .instantiate(&node.type_id, &node.params)
+                    .map(|m| m.ports())
+                    .map_err(|e| e.to_string());
+                self.nodes
+                    .insert(id, (node.type_id.clone(), node.params.clone(), ports));
+            }
+        }
+    }
+
+    fn get(&self, id: NodeId) -> Option<&Ports> {
+        self.nodes.get(&id).and_then(|(_, _, p)| p.as_ref().ok())
+    }
+
+    fn error(&self, id: NodeId) -> Option<&str> {
+        self.nodes
+            .get(&id)
+            .and_then(|(_, _, p)| p.as_ref().err())
+            .map(String::as_str)
+    }
+}
+
+/// The editor's view state.
+pub struct GraphView {
+    snarl: Snarl<NodeId>,
+    to_snarl: BTreeMap<NodeId, egui_snarl::NodeId>,
+    /// Where each node was last put (from the graph, or moved by the user and copied back).
+    placed: BTreeMap<NodeId, Pos2>,
+    ports: PortCache,
+    /// The ports of every module type with its defaults, for the dropped-wire menu.
+    type_ports: BTreeMap<&'static str, Ports>,
+    style: SnarlStyle,
+    /// Fit the view to the graph on the next frame.
+    fit: bool,
+}
+
+impl GraphView {
+    pub fn new(registry: &Registry) -> Self {
+        let type_ports = registry
+            .iter()
+            .filter_map(|d| {
+                let module = (d.factory)(&Params::defaults(&d.params)).ok()?;
+                Some((d.type_id, module.ports()))
+            })
+            .collect();
+        let style = SnarlStyle {
+            pin_placement: Some(PinPlacement::Edge),
+            collapsible: Some(true),
+            ..SnarlStyle::new()
+        };
+        GraphView {
+            snarl: Snarl::new(),
+            to_snarl: BTreeMap::new(),
+            placed: BTreeMap::new(),
+            ports: PortCache::default(),
+            type_ports,
+            style,
+            fit: true,
+        }
+    }
+
+    /// Fits the view to the whole graph on the next frame (after opening a pipeline). A
+    /// double-click on the background does the same.
+    pub fn fit(&mut self) {
+        self.fit = true;
+    }
+
+    /// The nodes selected in the editor.
+    pub fn selected(&self, ctx: &egui::Context) -> Vec<NodeId> {
+        egui_snarl::ui::get_selected_nodes(egui::Id::new(SNARL_ID), ctx)
+            .into_iter()
+            .filter_map(|id| self.snarl.get_node(id).copied())
+            .collect()
+    }
+
+    /// Where a node added from the palette goes: right of the rightmost node.
+    pub fn next_position(graph: &Graph) -> [f32; 2] {
+        graph
+            .nodes()
+            .filter_map(|(_, n)| n.position)
+            .max_by(|a, b| a[0].total_cmp(&b[0]))
+            .map_or([40.0, 80.0], |[x, y]| [x + 280.0, y])
+    }
+
+    /// Shows the editor. Problems (a refused connection) go to `message`; menu choices come
+    /// back as actions.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        doc: &mut Document,
+        registry: &Registry,
+        message: &mut Option<String>,
+    ) -> Vec<Action> {
+        self.ports.update(doc.graph(), registry);
+        self.sync_from(doc.graph());
+        let fit = std::mem::take(&mut self.fit).then(|| (ui.max_rect(), bounds(doc.graph())));
+        let mut viewer = Viewer {
+            doc,
+            registry,
+            ports: &self.ports,
+            type_ports: &self.type_ports,
+            message,
+            actions: Vec::new(),
+            fit: fit.and_then(|(view, nodes)| Some((view, nodes?))),
+        };
+        SnarlWidget::new()
+            .id(egui::Id::new(SNARL_ID))
+            .style(self.style)
+            .show(&mut self.snarl, &mut viewer, ui);
+        let actions = std::mem::take(&mut viewer.actions);
+        self.sync_back(doc.graph_mut());
+        actions
+    }
+
+    /// Brings the snarl in line with the graph.
+    fn sync_from(&mut self, graph: &Graph) {
+        let gone: Vec<NodeId> = self
+            .to_snarl
+            .keys()
+            .filter(|id| graph.node(**id).is_none())
+            .copied()
+            .collect();
+        for id in gone {
+            if let Some(s) = self.to_snarl.remove(&id) {
+                self.snarl.remove_node(s);
+            }
+            self.placed.remove(&id);
+        }
+        let auto = auto_layout(graph);
+        for (id, node) in graph.nodes() {
+            let want = node
+                .position
+                .map(|[x, y]| Pos2::new(x, y))
+                .unwrap_or_else(|| auto[&id]);
+            match self.to_snarl.get(&id) {
+                None => {
+                    let s = self.snarl.insert_node(want, id);
+                    self.to_snarl.insert(id, s);
+                    self.placed.insert(id, want);
+                }
+                Some(&s) if self.placed.get(&id) != Some(&want) => {
+                    if let Some(info) = self.snarl.get_node_info_mut(s) {
+                        info.pos = want;
+                    }
+                    self.placed.insert(id, want);
+                }
+                Some(_) => {}
+            }
+        }
+        // Connections: the graph's, where the ports exist.
+        let want: BTreeSet<(OutPinId, InPinId)> = graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let (from, to) = (self.ports.get(e.from)?, self.ports.get(e.to)?);
+                (e.from_port < from.outputs.len() && e.to_port < to.inputs.len()).then(|| {
+                    (
+                        OutPinId {
+                            node: self.to_snarl[&e.from],
+                            output: e.from_port,
+                        },
+                        InPinId {
+                            node: self.to_snarl[&e.to],
+                            input: e.to_port,
+                        },
+                    )
+                })
+            })
+            .collect();
+        let have: BTreeSet<(OutPinId, InPinId)> = self.snarl.wires().collect();
+        if want != have {
+            for (out, inp) in &have {
+                self.snarl.disconnect(*out, *inp);
+            }
+            for (out, inp) in want {
+                self.snarl.connect(out, inp);
+            }
+        }
+    }
+
+    /// Copies nodes the user moved back into the graph.
+    fn sync_back(&mut self, graph: &mut Graph) {
+        for (&id, &s) in &self.to_snarl {
+            let Some(info) = self.snarl.get_node_info(s) else {
+                continue;
+            };
+            if self.placed.get(&id) != Some(&info.pos) {
+                if let Some(node) = graph.node_mut(id) {
+                    node.position = Some([info.pos.x, info.pos.y]);
+                }
+                self.placed.insert(id, info.pos);
+            }
+        }
+    }
+}
+
+/// The area the graph's nodes cover, roughly (nodes are about 260 × 110 points), or `None` for
+/// an empty graph.
+fn bounds(graph: &Graph) -> Option<egui::Rect> {
+    let auto = auto_layout(graph);
+    graph
+        .nodes()
+        .map(|(id, n)| {
+            n.position
+                .map_or_else(|| auto[&id], |[x, y]| Pos2::new(x, y))
+        })
+        .map(|p| egui::Rect::from_min_size(p, egui::vec2(260.0, 110.0)))
+        .reduce(|a, b| a.union(b))
+}
+
+/// Positions for nodes without one: a column per step from the sources, in id order.
+fn auto_layout(graph: &Graph) -> BTreeMap<NodeId, Pos2> {
+    let mut depth: BTreeMap<NodeId, usize> = graph.nodes().map(|(id, _)| (id, 0)).collect();
+    // Longest path from a source, bounded so a cycle can't loop forever.
+    for _ in 0..depth.len() {
+        let mut changed = false;
+        for e in graph.edges() {
+            let (Some(&a), Some(&b)) = (depth.get(&e.from), depth.get(&e.to)) else {
+                continue;
+            };
+            if b < a + 1 {
+                depth.insert(e.to, a + 1);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut rows: BTreeMap<usize, usize> = BTreeMap::new();
+    depth
+        .into_iter()
+        .map(|(id, d)| {
+            let row = rows.entry(d).or_default();
+            let pos = Pos2::new(40.0 + 280.0 * d as f32, 80.0 + 160.0 * *row as f32);
+            *row += 1;
+            (id, pos)
+        })
+        .collect()
+}
+
+struct Viewer<'a> {
+    doc: &'a mut Document,
+    registry: &'a Registry,
+    ports: &'a PortCache,
+    type_ports: &'a BTreeMap<&'static str, Ports>,
+    message: &'a mut Option<String>,
+    actions: Vec<Action>,
+    /// The editor's screen area and the graph's bounds, when the view should fit the graph.
+    fit: Option<(egui::Rect, egui::Rect)>,
+}
+
+impl Viewer<'_> {
+    fn input_kind(&self, id: NodeId, port: usize) -> Option<SignalKind> {
+        self.ports.get(id)?.inputs.get(port).map(|p| p.kind)
+    }
+
+    fn output_kind(&self, id: NodeId, port: usize) -> Option<SignalKind> {
+        self.ports.get(id)?.outputs.get(port).map(|p| p.kind)
+    }
+
+    /// Adds a node of `type_id` at `pos` (graph coordinates).
+    fn add(&mut self, type_id: &str, pos: Pos2) -> Option<NodeId> {
+        match self.doc.add_node(self.registry, type_id, [pos.x, pos.y]) {
+            Ok(id) => Some(id),
+            Err(e) => {
+                *self.message = Some(e);
+                None
+            }
+        }
+    }
+
+    /// The add-node menu: module types by category, optionally only those `keep` accepts.
+    /// Returns the chosen type.
+    fn type_menu(&self, ui: &mut Ui, keep: impl Fn(&'static str) -> bool) -> Option<&'static str> {
+        let mut chosen = None;
+        let mut category: Option<Category> = None;
+        let types: Vec<_> = self.registry.iter().filter(|d| keep(d.type_id)).collect();
+        if types.is_empty() {
+            ui.label("No module takes this signal.");
+        }
+        for (i, d) in types.iter().enumerate() {
+            if category == Some(d.category) {
+                continue;
+            }
+            category = Some(d.category);
+            let group: Vec<_> = types[i..]
+                .iter()
+                .take_while(|t| t.category == d.category)
+                .collect();
+            ui.menu_button(crate::palette::category_name(d.category), |ui| {
+                for t in group {
+                    if ui.button(t.name).on_hover_text(t.description).clicked() {
+                        chosen = Some(t.type_id);
+                    }
+                }
+            });
+        }
+        chosen
+    }
+}
+
+impl SnarlViewer<NodeId> for Viewer<'_> {
+    fn current_transform(
+        &mut self,
+        to_global: &mut egui::emath::TSTransform,
+        _snarl: &mut Snarl<NodeId>,
+    ) {
+        if let Some((view, nodes)) = self.fit.take() {
+            let nodes = nodes.expand(60.0);
+            let scale = (view.width() / nodes.width())
+                .min(view.height() / nodes.height())
+                .clamp(0.3, 1.0);
+            *to_global = egui::emath::TSTransform::new(
+                view.center().to_vec2() - nodes.center().to_vec2() * scale,
+                scale,
+            );
+        }
+    }
+
+    fn title(&mut self, node: &NodeId) -> String {
+        self.doc
+            .graph()
+            .node(*node)
+            .map_or_else(String::new, |n| n.label.clone())
+    }
+
+    fn inputs(&mut self, node: &NodeId) -> usize {
+        self.ports.get(*node).map_or(0, |p| p.inputs.len())
+    }
+
+    fn outputs(&mut self, node: &NodeId) -> usize {
+        self.ports.get(*node).map_or(0, |p| p.outputs.len())
+    }
+
+    fn show_input(
+        &mut self,
+        pin: &InPin,
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) -> impl SnarlPin + 'static {
+        let id = snarl[pin.id.node];
+        let Some(port) = self.ports.get(id).and_then(|p| p.inputs.get(pin.id.input)) else {
+            return PinInfo::default();
+        };
+        ui.add(egui::Label::new(port.name).extend())
+            .on_hover_text(format!("input: {} {}", port.name, port.kind));
+        PinInfo::default()
+            .with_shape(kind_shape(port.kind))
+            .with_fill(kind_colour(port.kind))
+            .with_wire_color(kind_colour(port.kind))
+    }
+
+    fn show_output(
+        &mut self,
+        pin: &OutPin,
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) -> impl SnarlPin + 'static {
+        let id = snarl[pin.id.node];
+        let Some(port) = self
+            .ports
+            .get(id)
+            .and_then(|p| p.outputs.get(pin.id.output))
+        else {
+            return PinInfo::default();
+        };
+        ui.add(egui::Label::new(port.name).extend())
+            .on_hover_text(format!("output: {} {}", port.name, port.kind));
+        PinInfo::default()
+            .with_shape(kind_shape(port.kind))
+            .with_fill(kind_colour(port.kind))
+            .with_wire_color(kind_colour(port.kind))
+    }
+
+    fn show_header(
+        &mut self,
+        node: egui_snarl::NodeId,
+        _inputs: &[InPin],
+        _outputs: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) {
+        let id = snarl[node];
+        let Some(n) = self.doc.graph().node(id) else {
+            return;
+        };
+        let descriptor = self.registry.get(&n.type_id).ok();
+        let name = descriptor.map_or("?", |d| d.name);
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(&n.label).strong()).extend());
+            if name != n.label {
+                ui.add(egui::Label::new(egui::RichText::new(name).weak()).extend());
+            }
+            if let Some(err) = self.ports.error(id) {
+                ui.colored_label(ui.visuals().error_fg_color, "⚠")
+                    .on_hover_text(err);
+            }
+        })
+        .response
+        .on_hover_text(descriptor.map_or("", |d| d.description));
+    }
+
+    fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
+        let (a, b) = (snarl[from.id.node], snarl[to.id.node]);
+        match self
+            .doc
+            .connect(self.registry, a, from.id.output, b, to.id.input)
+        {
+            Ok(()) => {
+                snarl.drop_inputs(to.id);
+                snarl.connect(from.id, to.id);
+            }
+            Err(reason) => *self.message = Some(reason),
+        }
+    }
+
+    fn disconnect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
+        let edge = Edge {
+            from: snarl[from.id.node],
+            from_port: from.id.output,
+            to: snarl[to.id.node],
+            to_port: to.id.input,
+        };
+        self.doc.disconnect(&edge);
+        snarl.disconnect(from.id, to.id);
+    }
+
+    fn drop_outputs(&mut self, pin: &OutPin, snarl: &mut Snarl<NodeId>) {
+        for remote in &pin.remotes {
+            self.disconnect(pin, &snarl.in_pin(*remote), snarl);
+        }
+    }
+
+    fn drop_inputs(&mut self, pin: &InPin, snarl: &mut Snarl<NodeId>) {
+        for remote in &pin.remotes {
+            self.disconnect(&snarl.out_pin(*remote), pin, snarl);
+        }
+    }
+
+    fn has_graph_menu(&mut self, _pos: Pos2, _snarl: &mut Snarl<NodeId>) -> bool {
+        true
+    }
+
+    fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, _snarl: &mut Snarl<NodeId>) {
+        ui.label("Add a module");
+        if let Some(type_id) = self.type_menu(ui, |_| true) {
+            self.add(type_id, pos);
+            ui.close();
+        }
+    }
+
+    fn has_dropped_wire_menu(&mut self, _src: AnyPins, _snarl: &mut Snarl<NodeId>) -> bool {
+        true
+    }
+
+    fn show_dropped_wire_menu(
+        &mut self,
+        pos: Pos2,
+        ui: &mut Ui,
+        src: AnyPins,
+        snarl: &mut Snarl<NodeId>,
+    ) {
+        // Offer the module types that can take (or feed) the dragged signal, and connect the
+        // new node to it.
+        let (kind, from_output) = match src {
+            AnyPins::Out(pins) => {
+                let Some(pin) = pins.first() else { return };
+                (self.output_kind(snarl[pin.node], pin.output), true)
+            }
+            AnyPins::In(pins) => {
+                let Some(pin) = pins.first() else { return };
+                (self.input_kind(snarl[pin.node], pin.input), false)
+            }
+        };
+        let Some(kind) = kind else { return };
+        let type_ports = self.type_ports;
+        let first_port = |type_id: &str| {
+            type_ports.get(type_id).and_then(|p| {
+                let list = if from_output { &p.inputs } else { &p.outputs };
+                list.iter().position(|port| port.kind == kind)
+            })
+        };
+        ui.label(format!(
+            "Add a module {} {kind}",
+            if from_output { "taking" } else { "making" }
+        ));
+        let Some(type_id) = self.type_menu(ui, |t| first_port(t).is_some()) else {
+            return;
+        };
+        ui.close();
+        let Some(new) = self.add(type_id, pos) else {
+            return;
+        };
+        let port = first_port(type_id).expect("offered only types with a matching port");
+        let result = match src {
+            AnyPins::Out(pins) => pins.iter().try_for_each(|pin| {
+                self.doc
+                    .connect(self.registry, snarl[pin.node], pin.output, new, port)
+            }),
+            AnyPins::In(pins) => pins.iter().try_for_each(|pin| {
+                self.doc
+                    .connect(self.registry, new, port, snarl[pin.node], pin.input)
+            }),
+        };
+        if let Err(reason) = result {
+            *self.message = Some(reason);
+        }
+        // The snarl picks the node and its connections up from the graph next frame.
+    }
+
+    fn has_node_menu(&mut self, _node: &NodeId) -> bool {
+        true
+    }
+
+    fn show_node_menu(
+        &mut self,
+        node: egui_snarl::NodeId,
+        _inputs: &[InPin],
+        _outputs: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) {
+        let id = snarl[node];
+        if ui.button("Rename…").clicked() {
+            self.actions.push(Action::Rename(id));
+            ui.close();
+        }
+        if ui.button("Duplicate").clicked() {
+            self.actions.push(Action::Duplicate(id));
+            ui.close();
+        }
+        if ui.button("Delete").clicked() {
+            self.actions.push(Action::Delete(id));
+            ui.close();
+        }
+    }
+}

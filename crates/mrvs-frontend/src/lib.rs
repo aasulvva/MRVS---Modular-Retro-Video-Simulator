@@ -1,4 +1,12 @@
-//! The module types the CLI knows. Moves to a shared crate when the GUI needs the same list.
+//! What the two front ends, `mrvs` (the CLI) and `mrvs-gui`, share, so a pipeline renders the same
+//! from either: the built-in module types ([`registry`]), the file paths in a pipeline
+//! ([`paths`]), render ranges ([`range`]) and rendering itself ([`render`]).
+//!
+//! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
+
+pub mod paths;
+pub mod range;
+pub mod render;
 
 use mrvs_core::module::Registry;
 
