@@ -20,7 +20,7 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -84,7 +84,7 @@ const OPTICAL: &str = "Optical";
 /// The optical method's settings (they do nothing for the others).
 fn optical_params() -> Vec<ParamSpec> {
     let d = OpticalSpec::default();
-    vec![
+    let mut p = vec![
         float(
             "phosphor_ms",
             "Monitor phosphor decay",
@@ -132,7 +132,19 @@ fn optical_params() -> Vec<ParamSpec> {
             (-10.0, 10.0, Unit::Percent),
             d.geometry * 100.0,
         ),
-    ]
+    ];
+    hint(
+        &mut p,
+        &[
+            "phosphor_ms",
+            "flicker",
+            "lag",
+            "optical_bandwidth",
+            "geometry",
+        ],
+        |s| s.only_when(When::Is("method", &["optical"])),
+    );
+    p
 }
 
 fn params() -> Vec<ParamSpec> {
@@ -185,6 +197,9 @@ fn params() -> Vec<ParamSpec> {
         SYNCS,
         "as_input",
     ));
+    super::settings::encoded_only(&mut params);
+    super::settings::component_output_hints(&mut params);
+    hint(&mut params, &["system", "form", "method"], |s| s.key());
     params
 }
 

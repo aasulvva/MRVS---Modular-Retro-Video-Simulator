@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit,
+    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
+    ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit, When,
+    hint,
 };
 use mrvs_core::signal::{FrameFormat, Signal, SignalFormat, SignalKind};
 
@@ -197,6 +198,7 @@ pub fn descriptor() -> ModuleDescriptor {
         advanced: false,
         kind,
         default,
+        hints: ParamHints::default(),
     };
     let choice = |id: &str| ParamValue::Enum(id.into());
     let enumeration = |options| ParamKind::Enum { options };
@@ -209,7 +211,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       field order flagged), with x264, x265 or ProRes, and the source's audio \
                       passed through. Subsampling the profile can't store is converted, per \
                       field for interlaced material, with a warning.",
-        params: vec![
+        params: hints(vec![
             spec(
                 "path",
                 "File",
@@ -425,7 +427,7 @@ pub fn descriptor() -> ModuleDescriptor {
                     ParamValue::Bool(true),
                 )
             },
-        ],
+        ]),
         presets: presets(),
         factory,
     }
@@ -703,6 +705,63 @@ impl Module for VideoFileOutput {
             )),
         }
     }
+}
+
+/// What applies to each codec: x264's and x265's profiles, rate control, speed, tune and level;
+/// ProRes's own settings. The codec and rate control are the key modes.
+fn hints(mut p: Vec<ParamSpec>) -> Vec<ParamSpec> {
+    const X264: When = When::Is("codec", &["x264"]);
+    const X265: When = When::Is("codec", &["x265"]);
+    const PRORES: When = When::Is("codec", &["prores"]);
+    const NOT_PRORES: When = When::Not(&PRORES);
+    const CRF: When = When::All(&[NOT_PRORES, When::Is("rate_control", &["crf"])]);
+    const BITRATE: When = When::All(&[NOT_PRORES, When::Is("rate_control", &["bitrate"])]);
+    const VBV: When = When::All(&[BITRATE, When::Above("maxrate", 0.0)]);
+    let p_ = &mut p;
+    hint(p_, &["codec", "rate_control"], |s| s.key());
+    hint(p_, &["profile"], |s| {
+        PROFILES.iter().fold(s, |s, (o, _)| {
+            let when = if o.id.starts_with("h264_") {
+                X264
+            } else if o.id.starts_with("hevc_") {
+                X265
+            } else if o.id.starts_with("prores_") {
+                PRORES
+            } else {
+                return s;
+            };
+            s.option_only_when(o.id, when)
+        })
+    });
+    // ProRes is 10-bit; only x265 codes 12.
+    hint(p_, &["bit_depth"], |s| {
+        s.option_only_when("8", NOT_PRORES)
+            .option_only_when("12", X265)
+    });
+    hint(p_, &["rate_control", "speed", "level", "tune"], |s| {
+        s.only_when(NOT_PRORES)
+    });
+    hint(p_, &["tune"], |s| {
+        s.option_only_when("film", X264)
+            .option_only_when("animation", X264)
+            .option_only_when("psnr", X265)
+            .option_only_when("ssim", X265)
+    });
+    hint(p_, &["crf"], |s| s.only_when(CRF).typical(14.0, 28.0));
+    hint(p_, &["bitrate", "two_pass", "maxrate"], |s| {
+        s.only_when(BITRATE)
+    });
+    hint(p_, &["bitrate"], |s| s.typical(1.0, 50.0));
+    hint(p_, &["maxrate"], |s| s.special(0.0, "none"));
+    hint(p_, &["vbv_buffer"], |s| s.only_when(VBV).typical(0.5, 3.0));
+    hint(p_, &["keyframe_interval"], |s| s.typical(0.5, 10.0));
+    hint(p_, &["prores_qscale", "prores_quant_matrix"], |s| {
+        s.only_when(PRORES)
+    });
+    hint(p_, &["prores_qscale"], |s| {
+        s.special(0.0, "from the profile")
+    });
+    p
 }
 
 #[cfg(test)]

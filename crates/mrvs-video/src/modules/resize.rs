@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mrvs_core::Rational;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, hint,
 };
 use mrvs_core::signal::{Frame, FrameFormat, Scan, Signal, SignalFormat, SignalKind};
 
@@ -228,7 +228,11 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Scales frames to another size with a point, bilinear, bicubic or Lanczos \
                       kernel, field by field for interlaced material. The picture keeps its \
                       shape unless set to stretch.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -295,6 +299,11 @@ impl Module for ResizeModule {
         out.push(0, Signal::Digital(resizer.run(frame)?));
         Ok(())
     }
+}
+
+/// 0 keeps the input's size.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["width", "height"], |s| s.special(0.0, "the input's"));
 }
 
 #[cfg(test)]

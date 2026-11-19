@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
+use super::hints::check_hints;
 use super::params::{ParamError, ParamValue, Params, Preset};
 use super::{Category, Module, ModuleError, ParamSpec};
 
@@ -61,7 +62,7 @@ impl Registry {
     }
 
     /// Adds a module type. Rejects duplicate ids, duplicate parameter ids, defaults that fail
-    /// their own spec, and presets that don't apply.
+    /// their own spec, presets that don't apply, and bad hints ([`check_hints`]).
     pub fn register(&mut self, descriptor: ModuleDescriptor) -> Result<(), RegistryError> {
         let type_id = descriptor.type_id;
         if self.types.contains_key(type_id) {
@@ -86,6 +87,7 @@ impl Registry {
                 .apply_preset(preset)
                 .map_err(|e| invalid(format!("preset `{}`: {e}", preset.id)))?;
         }
+        check_hints(&descriptor.params, &descriptor.presets).map_err(invalid)?;
         self.types.insert(type_id, descriptor);
         Ok(())
     }
@@ -148,6 +150,7 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::module::ParamHints;
     use crate::module::{ParamKind, Ports, Unit};
     use crate::signal::SignalFormat;
 
@@ -179,6 +182,7 @@ mod tests {
                     unit: Unit::Multiplier,
                 },
                 default: ParamValue::Float(1.0),
+                hints: ParamHints::default(),
             }],
             presets: vec![Preset {
                 id: "half",

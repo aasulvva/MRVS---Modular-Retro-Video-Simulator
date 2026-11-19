@@ -3,7 +3,9 @@
 //! (`convert.a2a` and `convert.adc`), the RF systems (with `signal.rf`), and the helpers that
 //! build parameter specs (public, so the other crates' modules build theirs the same way).
 
-use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
+use mrvs_core::module::{
+    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit, When, hint,
+};
 use mrvs_core::signal::SignalForm;
 
 use super::{opt, system_of};
@@ -29,6 +31,7 @@ pub fn spec(
         advanced: false,
         kind,
         default,
+        hints: ParamHints::default(),
     }
 }
 
@@ -147,7 +150,7 @@ const SETUPS: &[EnumOption] = &[
 /// The encoder's settings: the colour system (in `system_group`) and how it encodes (in
 /// `group`). Read them with [`encoding`].
 pub(crate) fn encoder_params(system_group: &'static str, group: &'static str) -> Vec<ParamSpec> {
-    vec![
+    let mut p = vec![
         choice(
             "system",
             "Colour system",
@@ -238,7 +241,59 @@ pub(crate) fn encoder_params(system_group: &'static str, group: &'static str) ->
             "SECAM",
             true,
         )),
-    ]
+    ];
+    hint(&mut p, &["q_bandwidth"], |s| {
+        s.only_when(IQ).typical(0.4, 0.6)
+    });
+    hint(&mut p, &["chroma_bandwidth"], |s| s.typical(0.5, 1.5));
+    hint(&mut p, &["luma_bandwidth"], |s| {
+        s.special(0.0, "as it comes").typical(3.0, 5.5)
+    });
+    hint(&mut p, &["secam_deviation"], |s| s.typical(90.0, 110.0));
+    hint(
+        &mut p,
+        &["secam_deviation", "secam_bell_q", "secam_bottles"],
+        |s| s.only_when(SECAM),
+    );
+    p
+}
+
+/// The encoder's own conditions: Q's bandwidth on the I/Q axes, the SECAM settings when the
+/// system is (or may be, on auto) SECAM.
+const IQ: When = When::Is("chroma_axes", &["iq"]);
+const SECAM: When = When::Is("system", &["auto", "secam"]);
+/// A `form` parameter that is composite or S-Video.
+pub(crate) const ENCODED: When = When::Is("form", &["composite", "svideo"]);
+/// A `form` parameter that is component, and one that is YPbPr.
+pub(crate) const COMPONENT: When = When::Is("form", &["ypbpr", "rgb"]);
+pub(crate) const YPBPR: When = When::Is("form", &["ypbpr"]);
+
+/// A2A's and the analog standards converter's component output settings: the levels for YPbPr,
+/// the sync for YPbPr and RGB (on green for RGB only).
+pub(crate) fn component_output_hints(p: &mut [ParamSpec]) {
+    hint(p, &["levels"], |s| s.only_when(YPBPR));
+    hint(p, &["sync"], |s| {
+        s.only_when(COMPONENT)
+            .option_only_when("sync_on_green", When::Is("form", &["rgb"]))
+    });
+}
+
+/// For a module whose `form` parameter may be component: the [`encoder_params`] (but the
+/// system, which some modules use either way) apply only to a composite or S-Video output.
+pub(crate) fn encoded_only(p: &mut [ParamSpec]) {
+    const ENCODED_IQ: When = When::All(&[ENCODED, IQ]);
+    const ENCODED_SECAM: When = When::All(&[ENCODED, SECAM]);
+    hint(
+        p,
+        &["chroma_axes", "chroma_bandwidth", "luma_notch", "setup"],
+        |s| s.only_when(ENCODED),
+    );
+    hint(p, &["q_bandwidth"], |s| s.only_when(ENCODED_IQ));
+    hint(
+        p,
+        &["secam_deviation", "secam_bell_q", "secam_bottles"],
+        |s| s.only_when(ENCODED_SECAM),
+    );
 }
 
 /// What [`encoder_params`] describe, making `form`, with no errors.
@@ -323,7 +378,7 @@ const PAL_DECODERS: &[EnumOption] = &[
 
 /// The Y/C separation choice and Transform PAL's threshold, in `group`.
 pub(crate) fn separation_params(group: &'static str) -> [ParamSpec; 2] {
-    [
+    let [separation, threshold] = [
         choice(
             "separation",
             "Y/C separation",
@@ -346,7 +401,12 @@ pub(crate) fn separation_params(group: &'static str) -> [ParamSpec; 2] {
             (0.0, 1.0, Unit::None),
             DEFAULT_TRANSFORM_THRESHOLD,
         )),
-    ]
+    ];
+    let threshold = threshold.only_when(When::Is(
+        "separation",
+        &["transform_pal_2d", "transform_pal_3d"],
+    ));
+    [separation, threshold]
 }
 
 /// The Y/C separation [`separation_params`] choose.
@@ -501,6 +561,24 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
             d.motion_threshold_percent,
         )),
     ]);
+    let p = &mut params;
+    hint(p, &["motion_threshold"], |s| {
+        s.only_when(When::Is("separation", &["adaptive_3d"]))
+    });
+    hint(p, &["demod_q_bandwidth"], |s| {
+        s.only_when(When::Is("demod_axes", &["iq"]))
+            .typical(0.4, 0.6)
+    });
+    hint(p, &["demod_bandwidth"], |s| s.typical(0.5, 1.5));
+    hint(p, &["killer", "killer_noise"], |s| s.special(0.0, "never"));
+    hint(p, &["killer"], |s| s.typical(5.0, 30.0));
+    hint(p, &["killer_noise"], |s| s.typical(5.0, 20.0));
+    hint(p, &["killer_hysteresis"], |s| {
+        s.only_when(When::Any(&[
+            When::Above("killer", 0.0),
+            When::Above("killer_noise", 0.0),
+        ]))
+    });
     params
 }
 

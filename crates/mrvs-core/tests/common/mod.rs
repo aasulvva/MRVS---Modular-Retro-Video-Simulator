@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use mrvs_core::Rational;
 use mrvs_core::graph::{ExecMode, Graph, NodeId, RunOptions};
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamKind,
-    ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Registry, Setup, Unit,
+    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Registry,
+    Setup, Unit,
 };
 use mrvs_core::signal::{
     AnalogField, AnalogFormat, ChromaSiting, ColorModel, Colorimetry, FieldOrder, Frame,
@@ -37,6 +38,7 @@ pub fn int_param(id: &'static str, max: i64, default: i64) -> ParamSpec {
             unit: Unit::None,
         },
         default: ParamValue::Int(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -313,6 +315,7 @@ pub fn noise_params() -> Vec<ParamSpec> {
         advanced: false,
         kind,
         default,
+        hints: ParamHints::default(),
     };
     vec![
         spec(
@@ -451,6 +454,7 @@ pub fn path_param(id: &'static str, role: PathRole) -> ParamSpec {
             extensions: &[],
         },
         default: ParamValue::Path(String::new()),
+        hints: ParamHints::default(),
     }
 }
 

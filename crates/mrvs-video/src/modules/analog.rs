@@ -6,7 +6,9 @@
 //! options as the Analog Video Source.
 
 use mrvs_core::Rational;
-use mrvs_core::module::{EnumOption, ModuleError, ParamKind, ParamSpec, ParamValue, Params, Unit};
+use mrvs_core::module::{
+    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit, When, hint,
+};
 use mrvs_core::signal::{AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{HdRate, HdScan, LineStandard, SampleRate};
 
@@ -145,6 +147,7 @@ fn choice(
         advanced,
         kind: ParamKind::Enum { options },
         default: ParamValue::Enum(default.into()),
+        hints: ParamHints::default(),
     }
 }
 
@@ -165,6 +168,7 @@ fn number(
         advanced,
         kind: ParamKind::Float { min, max, unit },
         default: ParamValue::Float(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -185,6 +189,7 @@ fn int(
         advanced,
         kind: ParamKind::Int { min, max, unit },
         default: ParamValue::Int(default),
+        hints: ParamHints::default(),
     }
 }
 
@@ -532,7 +537,68 @@ pub fn params(variant: &Variant) -> Vec<ParamSpec> {
         convention_param(),
     ];
     params.extend(timing_params());
+    hints(&mut params);
     params
+}
+
+/// When the analog parameters apply: the DAC's in DAC mode (its width and clock only for a
+/// custom DAC), the custom B/W weights for custom B/W, the line count on 240p and 288p, the pan
+/// when the picture is cropped; and what their 0s mean.
+fn hints(p: &mut [ParamSpec]) {
+    const DAC: When = When::Is("mode", &["dac"]);
+    const CUSTOM_DAC: When = When::All(&[DAC, When::Is("dot_clock", &["custom"])]);
+    hint(p, &["raster", "form", "mode"], |s| s.key());
+    hint(
+        p,
+        &[
+            "dot_clock",
+            "dac_height",
+            "h_offset_us",
+            "dac_bits",
+            "level_error_pct",
+            "glitch_pvs",
+        ],
+        |s| s.only_when(DAC),
+    );
+    hint(p, &["dot_clock"], |s| s.key());
+    hint(p, &["dac_width", "dot_clock_mhz"], |s| {
+        s.only_when(CUSTOM_DAC)
+    });
+    hint(p, &["mono_red", "mono_green", "mono_blue"], |s| {
+        s.only_when(When::Is("monochrome", &["custom"]))
+    });
+    // The DAC's auto raster may be 240p or 288p, from its input.
+    let auto = p.iter().any(|s| {
+        s.id == "raster" && matches!(s.kind, ParamKind::Enum { options } if options.iter().any(|o| o.id == "auto"))
+    });
+    let low = if auto {
+        When::Is("raster", &["auto", "240p", "288p"])
+    } else {
+        When::Is("raster", &["240p", "288p"])
+    };
+    hint(p, &["lines"], |s| {
+        s.only_when(low).special(0.0, "the normal count")
+    });
+    hint(p, &["bandwidth_1", "bandwidth_2", "bandwidth_3"], |s| {
+        s.special(0.0, "auto")
+    });
+    hint(p, &["dac_height"], |s| {
+        s.special(0.0, "all the active lines")
+    });
+    hint(p, &["dac_bits"], |s| {
+        s.special(0.0, "ideal").typical(4.0, 10.0)
+    });
+    hint(p, &["level_error_pct"], |s| s.typical(-5.0, 5.0));
+    hint(p, &["pan"], |s| {
+        s.only_when(When::Is("fit", &["crop", "14_9"]))
+    });
+    hint(p, &["anti_flicker"], |s| s.special(0.0, "off"));
+    // Sync on green needs RGB; separate sync channels need a component signal.
+    hint(p, &["sync"], |s| {
+        s.option_only_when("sync_on_green", When::Is("form", &["rgb"]))
+            .option_only_when("separate", When::Is("form", &["ypbpr", "rgb"]))
+            .option_only_when("separate_hv", When::Is("form", &["ypbpr", "rgb"]))
+    });
 }
 
 /// The line standard the `raster` and `lines` params name; `None` for a raster id that isn't

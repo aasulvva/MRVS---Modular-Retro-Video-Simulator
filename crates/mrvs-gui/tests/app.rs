@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use mrvs_core::graph::NodeId;
 use mrvs_gui::app::MrvsApp;
 
@@ -333,4 +333,119 @@ fn rendering_from_the_render_window() {
         .filter_map(|f| f.value())
         .collect();
     assert_eq!(shown, vec![seed.to_string()]);
+}
+
+/// Picks `option` in the drop-down of the parameter named `name`.
+fn choose(harness: &mut Harness<'_, MrvsApp>, name: &str, option: &str) {
+    harness
+        .get_all_by_label(name)
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox)
+        .unwrap_or_else(|| panic!("no drop-down {name}"))
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label(option).click();
+    harness.run_steps(3);
+}
+
+#[test]
+fn settings_follow_the_modes() {
+    let examples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/vhs-sp-x264.json"
+    );
+    let mut harness = app(Some(examples));
+
+    // The DAC's settings show only in DAC mode, and the mode shows on the node.
+    click_node(&mut harness, "Source");
+    assert!(
+        harness.query_by_label("DAC pixels").is_none(),
+        "pure analog"
+    );
+    let modes = |h: &Harness<'_, MrvsApp>| {
+        h.get_all_by_label_contains(" · ")
+            .filter_map(|n| n.accesskit_node().value())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        modes(&harness).iter().any(|m| m.contains("Pure analog")),
+        "{:?}",
+        modes(&harness)
+    );
+    choose(&mut harness, "Horizontal", "DAC (pixels at a dot clock)");
+    harness.get_by_label("DAC pixels");
+    assert!(harness.query_by_label("Custom DAC width").is_none());
+    assert!(
+        modes(&harness)
+            .iter()
+            .any(|m| m.contains("DAC (pixels at a dot clock) · 320 px")),
+        "{:?}",
+        modes(&harness)
+    );
+
+    // ProRes's settings show with ProRes; an x264 profile is reset when the codec changes,
+    // with a note, in the same undo step.
+    click_node(&mut harness, "Output");
+    assert!(harness.query_by_label("Quantiser scale").is_none());
+    choose(&mut harness, "Profile", "H.264 High (4:2:0 8-bit)");
+    harness.run_steps(3);
+    choose(&mut harness, "Codec", "Apple ProRes (prores_ks)");
+    harness.get_by_label("Quantiser scale");
+    let output = node_id(&harness, "Output");
+    let value = |h: &Harness<'_, MrvsApp>, id: &str| {
+        h.state()
+            .document()
+            .graph()
+            .node(output)
+            .unwrap()
+            .params
+            .enum_id(id)
+            .to_string()
+    };
+    assert_eq!(value(&harness, "profile"), "auto");
+    let note = harness
+        .state()
+        .status_message()
+        .unwrap_or_default()
+        .to_string();
+    assert!(note.contains("Profile reset to"), "{note}");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(value(&harness, "codec"), "x264");
+    assert_eq!(value(&harness, "profile"), "h264_high");
+}
+
+#[test]
+fn ports_show_the_negotiated_formats() {
+    let dir = scratch("formats");
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/pal-to-ntsc-analog-x264.json"
+    );
+    let json = std::fs::read_to_string(example)
+        .unwrap()
+        .replace(r#""path": """#, r#""path": "out.mkv""#);
+    std::fs::write(dir.join("p.json"), json).unwrap();
+    let mut harness = app(Some(dir.join("p.json").to_str().unwrap()));
+    wait_until(&mut harness, "the check", |app| app.live_check().is_some());
+    assert_eq!(harness.state().live_check().unwrap().error, None);
+    harness.run_steps(2);
+    // The pattern's output and the converter's input, as they were negotiated.
+    assert_eq!(harness.get_all_by_label("625 PAL composite").count(), 2);
+    assert_eq!(harness.get_all_by_label("525 NTSC-M composite").count(), 2);
+
+    // The side panel has them in full.
+    click_node(&mut harness, "Converter");
+    harness.get_by_label("Signals");
+    assert!(harness.get_all_by_label("In: in").count() >= 1);
+
+    // They can be turned off.
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    harness.get_by_label("Port formats").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.get_all_by_label("625 PAL composite").count(),
+        1,
+        "the panel's"
+    );
 }

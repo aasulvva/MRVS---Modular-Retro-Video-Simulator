@@ -145,7 +145,14 @@ fn fails(args: &[&str]) -> String {
     let out = mrvs(args);
     let (_, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(1), "mrvs {args:?}:\n{stderr}");
-    assert!(stderr.starts_with("error: "), "{stderr}");
+    // Warnings (a `--set` that doesn't apply, say) may come first.
+    assert!(
+        stderr
+            .lines()
+            .skip_while(|l| l.starts_with("warning: "))
+            .any(|l| l.starts_with("error: ")),
+        "{stderr}"
+    );
     stderr
 }
 
@@ -452,6 +459,10 @@ fn failures_explain_themselves() {
         err.contains("x265 has no `film` tune; it has none, grain, psnr, ssim"),
         "{err}"
     );
+    assert!(
+        err.starts_with("warning: --set Output.tune: `film` only applies when codec = x264"),
+        "{err}"
+    );
     // Bad arguments are usage errors (exit code 2, from the argument parser).
     let usage = mrvs(&[
         "render",
@@ -699,4 +710,68 @@ fn several_outputs_each_get_a_file() {
         e.contains(&format!("{sidecar} already exists; pass -y")),
         "{e}"
     );
+}
+
+#[test]
+fn parameter_hints_are_listed_and_checked() {
+    let listing = ok(&["modules"]);
+    assert!(
+        listing.contains("          only when codec = prores"),
+        "{listing}"
+    );
+    assert!(
+        listing.contains(
+            "options h264_high, h264_high10, h264_high422, h264_high444 only when codec = x264"
+        ),
+        "{listing}"
+    );
+    assert!(listing.contains("          typical 14–28"), "{listing}");
+    assert!(listing.contains("          0: as it comes"), "{listing}");
+    let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
+    let output = json["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["type_id"] == "output.video_file")
+        .unwrap();
+    let param = |id: &str| {
+        output["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(param("prores_qscale")["when"], "codec = prores");
+    assert_eq!(
+        param("prores_qscale")["special"]["label"],
+        "from the profile"
+    );
+    assert_eq!(param("crf")["typical"], serde_json::json!([14.0, 28.0]));
+    assert_eq!(param("codec")["key"], true);
+    assert_eq!(param("profile")["options"][1]["when"], "codec = x264");
+
+    // A --set that has no effect with the other values is allowed, with a warning.
+    let bars = example("bars-x264");
+    let out = mrvs(&[
+        "validate",
+        s(&bars),
+        "-o",
+        "out.mkv",
+        "--set",
+        "Output.prores_qscale=5",
+        "--set",
+        "Output.tune=psnr",
+    ]);
+    let (stdout, stderr) = text(&out);
+    assert!(
+        stderr.contains("`prores_qscale` only applies when codec = prores"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("`psnr` only applies when codec = x265"),
+        "{stderr}"
+    );
+    assert!(out.status.success(), "{stdout}{stderr}");
 }

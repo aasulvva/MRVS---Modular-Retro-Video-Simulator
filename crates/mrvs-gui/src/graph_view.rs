@@ -8,6 +8,11 @@
 //! **Selection** is the view's own: egui-snarl 0.12 selects a node only on Shift+click or with a
 //! rubber band, never on a plain click. A press on a node selects it (Shift adds or removes it),
 //! a press on the background clears the selection, and a rubber band's result is taken over.
+//!
+//! **What the live check found** shows on the graph: the format negotiated on each port next to
+//! its name, the signal form (composite, S-Video, YPbPr…) on each analog connection, and each
+//! node's notices. The node's key modes (VHS's tape speed) show in its body. The port formats
+//! and connection labels can be turned off (View menu).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,9 +24,18 @@ use egui_snarl::ui::{
 use egui_snarl::{InPin, InPinId, OutPin, OutPinId, Snarl};
 use mrvs_core::graph::{Edge, Graph, NodeId};
 use mrvs_core::module::{Category, Params, Ports, Registry};
-use mrvs_core::signal::SignalKind;
+use mrvs_core::signal::{SignalFormat, SignalKind};
 
 use crate::document::Document;
+use crate::live_check::Checked;
+use crate::params_panel::value_text;
+
+/// The automatic layout's column and row spacing.
+const COLUMN: f32 = 360.0;
+const ROW: f32 = 200.0;
+
+/// How wide a node's key modes may run before they wrap.
+const BODY_WIDTH: f32 = 200.0;
 
 /// The id of the snarl widget (for its selection).
 const SNARL_ID: &str = "mrvs-pipeline";
@@ -110,6 +124,10 @@ pub struct GraphView {
     selected: Vec<NodeId>,
     /// Snarl's own selection as last seen, to notice when a rubber band changes it.
     snarl_selected: Vec<NodeId>,
+    /// Show the negotiated format next to each port.
+    pub show_formats: bool,
+    /// Label analog connections with their signal form.
+    pub show_forms: bool,
 }
 
 impl GraphView {
@@ -123,6 +141,9 @@ impl GraphView {
             .collect();
         let style = SnarlStyle {
             pin_placement: Some(PinPlacement::Edge),
+            // Inputs, the key modes, then outputs, stacked: the key modes and the port formats
+            // make a node taller rather than wider.
+            node_layout: Some(egui_snarl::ui::NodeLayout::sandwich()),
             collapsible: Some(true),
             // Snarl's selection isn't the one shown (see the module docs); `node_frame` draws ours.
             select_style: Some(SelectionStyle {
@@ -143,6 +164,8 @@ impl GraphView {
             fitted: None,
             selected: Vec::new(),
             snarl_selected: Vec::new(),
+            show_formats: true,
+            show_forms: true,
         }
     }
 
@@ -153,6 +176,11 @@ impl GraphView {
     }
 
     /// The nodes selected in the editor.
+    /// A node's ports, as last built.
+    pub fn ports(&self, id: NodeId) -> Option<&Ports> {
+        self.ports.get(id)
+    }
+
     pub fn selected(&self) -> &[NodeId] {
         &self.selected
     }
@@ -176,7 +204,7 @@ impl GraphView {
             .nodes()
             .filter_map(|(_, n)| n.position)
             .max_by(|a, b| a[0].total_cmp(&b[0]))
-            .map_or([40.0, 80.0], |[x, y]| [x + 280.0, y])
+            .map_or([40.0, 80.0], |[x, y]| [x + COLUMN, y])
     }
 
     /// Shows the editor. Problems (a refused connection) go to `message`; menu choices come
@@ -186,7 +214,7 @@ impl GraphView {
         ui: &mut Ui,
         doc: &mut Document,
         registry: &Registry,
-        notices: &BTreeMap<NodeId, Vec<String>>,
+        checked: &Checked,
         message: &mut Option<String>,
     ) -> Vec<Action> {
         self.ports.update(doc.graph(), registry);
@@ -239,7 +267,11 @@ impl GraphView {
             selected: &self.selected,
             highlight: ui.visuals().selection.stroke.color,
             warn: ui.visuals().warn_fg_color,
-            notices,
+            checked,
+            show_formats: self.show_formats,
+            node_rects: BTreeMap::new(),
+            in_pins: BTreeMap::new(),
+            out_pins: BTreeMap::new(),
         };
         SnarlWidget::new()
             .id(egui::Id::new(SNARL_ID))
@@ -247,6 +279,9 @@ impl GraphView {
             .show(&mut self.snarl, &mut viewer, ui);
         let actions = std::mem::take(&mut viewer.actions);
         let hit = viewer.hit;
+        if self.show_forms {
+            form_labels(ui, &viewer, area);
+        }
         self.sync_back(doc.graph_mut());
 
         let snarl_selected = self.snarl_selection(ui.ctx());
@@ -363,7 +398,7 @@ fn bounds(graph: &Graph) -> Option<egui::Rect> {
             n.position
                 .map_or_else(|| auto[&id], |[x, y]| Pos2::new(x, y))
         })
-        .map(|p| egui::Rect::from_min_size(p, egui::vec2(260.0, 110.0)))
+        .map(|p| egui::Rect::from_min_size(p, egui::vec2(300.0, 150.0)))
         .reduce(|a, b| a.union(b))
 }
 
@@ -391,7 +426,7 @@ fn auto_layout(graph: &Graph) -> BTreeMap<NodeId, Pos2> {
         .into_iter()
         .map(|(id, d)| {
             let row = rows.entry(d).or_default();
-            let pos = Pos2::new(40.0 + 280.0 * d as f32, 80.0 + 160.0 * *row as f32);
+            let pos = Pos2::new(40.0 + COLUMN * d as f32, 80.0 + ROW * *row as f32);
             *row += 1;
             (id, pos)
         })
@@ -416,11 +451,39 @@ struct Viewer<'a> {
     highlight: Color32,
     /// The warning colour.
     warn: Color32,
-    /// What the live check said about each node.
-    notices: &'a BTreeMap<NodeId, Vec<String>>,
+    /// What the live check found.
+    checked: &'a Checked,
+    show_formats: bool,
+    /// Where things were drawn this frame, in graph coordinates: each node's rect, and the
+    /// height of each input and output pin.
+    node_rects: BTreeMap<NodeId, egui::Rect>,
+    in_pins: BTreeMap<(NodeId, usize), f32>,
+    out_pins: BTreeMap<(NodeId, usize), f32>,
 }
 
 impl Viewer<'_> {
+    /// The values of the node's key-mode parameters that apply: `SP`, `Consumer deck`.
+    fn key_modes(&self, id: NodeId) -> Vec<String> {
+        let Some(node) = self.doc.graph().node(id) else {
+            return Vec::new();
+        };
+        let params = &node.params;
+        params
+            .specs()
+            .iter()
+            .filter(|s| s.hints.key && params.applies(s.id))
+            .filter_map(|s| {
+                let value = params.get(s.id)?;
+                Some(match value {
+                    mrvs_core::module::ParamValue::Enum(_) => value_text(s, value),
+                    mrvs_core::module::ParamValue::Bool(true) => s.name.to_string(),
+                    mrvs_core::module::ParamValue::Bool(false) => return None,
+                    _ => format!("{} {}", s.name, value_text(s, value)),
+                })
+            })
+            .collect()
+    }
+
     fn input_kind(&self, id: NodeId, port: usize) -> Option<SignalKind> {
         self.ports.get(id)?.inputs.get(port).map(|p| p.kind)
     }
@@ -482,7 +545,7 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
         let id = snarl[node];
         if self.selected.contains(&id) {
             default.stroke(Stroke::new(2.0, self.highlight))
-        } else if self.notices.contains_key(&id) {
+        } else if self.checked.notices.contains_key(&id) {
             default.stroke(Stroke::new(1.5, self.warn))
         } else {
             default
@@ -498,6 +561,7 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
     ) {
         // `rect` is in graph coordinates; the node's layer transform maps it to the screen.
         // Called bottom to top, so the last hit is the node on top.
+        self.node_rects.insert(snarl[node], rect);
         let Some(pos) = self.pressed else { return };
         let on_screen = ui
             .ctx()
@@ -550,8 +614,25 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
         let Some(port) = self.ports.get(id).and_then(|p| p.inputs.get(pin.id.input)) else {
             return PinInfo::default();
         };
-        ui.add(egui::Label::new(port.name).extend())
-            .on_hover_text(format!("input: {} {}", port.name, port.kind));
+        let format = self.checked.input(id, pin.id.input);
+        let hover = port_hover("input", port.name, port.kind, format);
+        let rect = ui
+            .horizontal(|ui| {
+                ui.add(egui::Label::new(port.name).extend())
+                    .on_hover_text(&hover);
+                if self.show_formats
+                    && let Some(format) = format
+                {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(format.short()).small().weak())
+                            .extend(),
+                    )
+                    .on_hover_text(&hover);
+                }
+            })
+            .response
+            .rect;
+        self.in_pins.insert((id, pin.id.input), rect.center().y);
         PinInfo::default()
             .with_shape(kind_shape(port.kind))
             .with_fill(kind_colour(port.kind))
@@ -572,8 +653,25 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
         else {
             return PinInfo::default();
         };
-        ui.add(egui::Label::new(port.name).extend())
-            .on_hover_text(format!("output: {} {}", port.name, port.kind));
+        let format = self.checked.output(id, pin.id.output);
+        let hover = port_hover("output", port.name, port.kind, format);
+        let rect = ui
+            .horizontal(|ui| {
+                if self.show_formats
+                    && let Some(format) = format
+                {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(format.short()).small().weak())
+                            .extend(),
+                    )
+                    .on_hover_text(&hover);
+                }
+                ui.add(egui::Label::new(port.name).extend())
+                    .on_hover_text(&hover);
+            })
+            .response
+            .rect;
+        self.out_pins.insert((id, pin.id.output), rect.center().y);
         PinInfo::default()
             .with_shape(kind_shape(port.kind))
             .with_fill(kind_colour(port.kind))
@@ -602,13 +700,31 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             if let Some(err) = self.ports.error(id) {
                 ui.colored_label(ui.visuals().error_fg_color, "⚠")
                     .on_hover_text(err);
-            } else if let Some(notices) = self.notices.get(&id) {
+            } else if let Some(notices) = self.checked.notices.get(&id) {
                 ui.colored_label(self.warn, "⚠")
                     .on_hover_text(notices.join("\n"));
             }
         })
         .response
         .on_hover_text(descriptor.map_or("", |d| d.description));
+    }
+
+    fn has_body(&mut self, node: &NodeId) -> bool {
+        !self.key_modes(*node).is_empty()
+    }
+
+    fn show_body(
+        &mut self,
+        node: egui_snarl::NodeId,
+        _inputs: &[InPin],
+        _outputs: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeId>,
+    ) {
+        let modes = self.key_modes(snarl[node]);
+        ui.set_max_width(BODY_WIDTH);
+        ui.add(egui::Label::new(egui::RichText::new(modes.join(" · ")).small()).wrap())
+            .on_hover_text("The node's key modes (its parameters are in the panel)");
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
@@ -744,5 +860,54 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             self.actions.push(Action::Delete(id));
             ui.close();
         }
+    }
+}
+
+/// A port's tooltip: its name, kind and the negotiated format in full.
+fn port_hover(what: &str, name: &str, kind: SignalKind, format: Option<&SignalFormat>) -> String {
+    match format {
+        Some(format) => format!("{what}: {name}\n{format}"),
+        None => format!("{what}: {name} {kind}"),
+    }
+}
+
+/// Labels each analog connection with its signal form, at the middle of its wire.
+fn form_labels(ui: &Ui, viewer: &Viewer<'_>, area: egui::Rect) {
+    let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new(SNARL_ID));
+    let ctx = ui.ctx();
+    let to_global = ctx.layer_transform_to_global(layer).unwrap_or_default();
+    let painter = ctx
+        .layer_painter(layer)
+        .with_clip_rect(to_global.inverse() * area);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let colour = kind_colour(SignalKind::Analog);
+    for f in &viewer.checked.formats {
+        let SignalFormat::Analog(format) = &f.format else {
+            continue;
+        };
+        let e = f.edge;
+        let (Some(from), Some(to), Some(&y0), Some(&y1)) = (
+            viewer.node_rects.get(&e.from),
+            viewer.node_rects.get(&e.to),
+            viewer.out_pins.get(&(e.from, e.from_port)),
+            viewer.in_pins.get(&(e.to, e.to_port)),
+        ) else {
+            continue;
+        };
+        let mid = egui::pos2((from.right() + to.left()) / 2.0, (y0 + y1) / 2.0);
+        let mut text = format.form.name().to_string();
+        if let Some(first) = text.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let galley = painter.layout_no_wrap(text, font.clone(), colour);
+        let rect = egui::Rect::from_center_size(mid, galley.size()).expand2(egui::vec2(4.0, 1.0));
+        painter.rect(
+            rect,
+            3.0,
+            ui.visuals().extreme_bg_color,
+            Stroke::new(1.0, colour),
+            egui::StrokeKind::Outside,
+        );
+        painter.galley(rect.center() - galley.size() / 2.0, galley, colour);
     }
 }

@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use mrvs_core::graph::{BuildOptions, Graph, NodeId};
+use mrvs_core::graph::{BuildOptions, EdgeFormat, Graph, NodeId};
+use mrvs_core::signal::SignalFormat;
 
 /// How long the graph must stay unchanged before it is built.
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -19,9 +20,27 @@ pub struct Checked {
     pub error: Option<String>,
     /// Each node's notices.
     pub notices: BTreeMap<NodeId, Vec<String>>,
+    /// The format negotiated on each connection.
+    pub formats: Vec<EdgeFormat>,
 }
 
 impl Checked {
+    /// The format arriving at input `port` of `node`.
+    pub fn input(&self, node: NodeId, port: usize) -> Option<&SignalFormat> {
+        self.formats
+            .iter()
+            .find(|f| f.edge.to == node && f.edge.to_port == port)
+            .map(|f| &f.format)
+    }
+
+    /// The format leaving output `port` of `node` (if it is connected).
+    pub fn output(&self, node: NodeId, port: usize) -> Option<&SignalFormat> {
+        self.formats
+            .iter()
+            .find(|f| f.edge.from == node && f.edge.from_port == port)
+            .map(|f| &f.format)
+    }
+
     /// How many notices there are.
     pub fn notice_count(&self) -> usize {
         self.notices.values().map(Vec::len).sum()
@@ -104,11 +123,13 @@ pub fn check(graph: &Graph) -> Checked {
             Checked {
                 error: None,
                 notices,
+                formats: pipeline.edge_formats(),
             }
         }
         Err(e) => Checked {
             error: Some(e.to_string()),
             notices: BTreeMap::new(),
+            formats: Vec::new(),
         },
     }
 }

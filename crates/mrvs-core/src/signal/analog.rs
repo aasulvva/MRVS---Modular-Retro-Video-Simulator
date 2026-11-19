@@ -24,6 +24,17 @@ pub enum SignalForm {
 }
 
 impl SignalForm {
+    /// `composite`, `S-Video`, `YPbPr`, `RGB`, `RF`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            SignalForm::Rf => "RF",
+            SignalForm::Composite => "composite",
+            SignalForm::SVideo => "S-Video",
+            SignalForm::YPbPr => "YPbPr",
+            SignalForm::Rgb => "RGB",
+        }
+    }
+
     /// Names of the signal channels (not counting a separate sync channel).
     pub const fn channel_names(self) -> &'static [&'static str] {
         match self {

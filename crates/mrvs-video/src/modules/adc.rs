@@ -10,7 +10,7 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Seeder, Unit,
+    Params, PortSpec, Ports, Seeder, Unit, When, hint,
 };
 use mrvs_core::signal::{
     AnalogField, AnalogFormat, Frame, FrameFormat, Signal, SignalForm, SignalFormat, SignalKind,
@@ -149,7 +149,11 @@ pub fn descriptor() -> ModuleDescriptor {
                       13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch \
                       clamp, AGC and 8- or 10-bit quantisation. RF is received and composite \
                       and S-Video decoded first, with the receiver's and decoder's settings.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: Vec::new(),
         factory,
     }
@@ -339,6 +343,18 @@ impl Module for AdcModule {
         }
         Ok(())
     }
+}
+
+/// The custom clock with a custom clock, the filter's strength with the filter; the clock and
+/// depth are the key modes.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["sample_rate", "bits"], |s| s.key());
+    hint(p, &["sample_rate_mhz"], |s| {
+        s.only_when(When::Is("sample_rate", &["custom"]))
+    });
+    hint(p, &["anti_alias_strength"], |s| {
+        s.only_when(When::Is("anti_alias", &["true"]))
+    });
 }
 
 #[cfg(test)]

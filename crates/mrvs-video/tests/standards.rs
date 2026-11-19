@@ -242,7 +242,7 @@ fn formats_and_counts() {
         assert_eq!(out.len() as u64, c.output_count(4));
         assert_eq!(
             out[0].format().to_string(),
-            "720×480 Y'CbCr 4:2:2 8-bit limited BT.601-525 29.97i BFF PAR 10:11",
+            "720×480 Y'CbCr 4:2:2 8-bit limited BT.601-525 59.94i BFF PAR 10:11",
             "{method:?}"
         );
         // And back.

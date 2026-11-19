@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports,
+    Params, PortSpec, Ports, hint,
 };
 use mrvs_core::signal::{
     AnalogFormat, FrameFormat, Scan, Signal, SignalForm, SignalFormat, SignalKind,
@@ -17,7 +17,7 @@ use mrvs_core::standards::{HdRate, HdScan, LineStandard};
 
 use super::analog::{self, RASTERS};
 use super::opt;
-use super::settings::{encoder_params, encoding};
+use super::settings::{self, encoder_params, encoding};
 use crate::analog_out::AnalogRenderer;
 use crate::composite::{Encoder, EncoderSpec};
 
@@ -65,6 +65,8 @@ fn params() -> Vec<ParamSpec> {
     encoder[0].description = "Composite or S-Video output: the colour encoding. Auto uses \
         NTSC-M on 525 lines and PAL on 625.";
     params.extend(encoder);
+    settings::encoded_only(&mut params);
+    hint(&mut params, &["system"], |s| s.only_when(settings::ENCODED));
     params
 }
 

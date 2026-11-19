@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, ParamValue,
-    Params, PortSpec, Ports, Preset, Unit,
+    Params, PortSpec, Ports, Preset, Unit, hint,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -192,7 +192,11 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
         name,
         category: Category::Signal,
         description,
-        params: params(kind),
+        params: {
+            let mut p = params(kind);
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory: match kind {
             Kind::Composite => |p| factory(p, Kind::Composite),
@@ -329,6 +333,22 @@ impl Module for SignalModule {
         }
         Ok(())
     }
+}
+
+/// Typical errors of real encoders and links (no noise unless asked for).
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["video_level", "sync_level"], |s| {
+        s.typical(90.0, 110.0)
+    });
+    hint(p, &["chroma_level", "burst_level"], |s| {
+        s.typical(80.0, 120.0)
+    });
+    hint(p, &["black_level"], |s| s.typical(-5.0, 5.0));
+    hint(p, &["hue"], |s| s.typical(-10.0, 10.0));
+    hint(p, &["chroma_delay"], |s| s.typical(-150.0, 150.0));
+    hint(p, &["snr_db"], |s| {
+        s.special(0.0, "no noise").typical(35.0, 60.0)
+    });
 }
 
 #[cfg(test)]

@@ -57,6 +57,9 @@ pub fn modules(as_json: bool) -> Result<(), String> {
                 kind_summary(&spec.kind),
                 show(&spec.kind, &spec.default)
             );
+            for line in hint_lines(spec) {
+                println!("          {line}");
+            }
         }
         if !d.presets.is_empty() {
             let ids: Vec<&str> = d.presets.iter().map(|p| p.id).collect();
@@ -64,6 +67,44 @@ pub fn modules(as_json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What a parameter's hints say, a line each: `only when codec = prores`, `typical 14–28`,
+/// `0: none`, `option h264_high only when codec = x264`.
+fn hint_lines(spec: &ParamSpec) -> Vec<String> {
+    let h = &spec.hints;
+    let mut lines = Vec::new();
+    if let Some(when) = &h.when {
+        lines.push(format!("only when {when}"));
+    }
+    // Options under the same condition on one line.
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for (option, when) in &h.options {
+        let when = when.to_string();
+        match groups.iter_mut().find(|(w, _)| *w == when) {
+            Some((_, options)) => options.push(option),
+            None => groups.push((when, vec![option])),
+        }
+    }
+    for (when, options) in groups {
+        let word = if options.len() == 1 {
+            "option"
+        } else {
+            "options"
+        };
+        lines.push(format!("{word} {} only when {when}", options.join(", ")));
+    }
+    let mut numbers = Vec::new();
+    if let Some((low, high)) = h.typical {
+        numbers.push(format!("typical {low}–{high}"));
+    }
+    if let Some(special) = h.special {
+        numbers.push(format!("{}: {}", special.value, special.label));
+    }
+    if !numbers.is_empty() {
+        lines.push(numbers.join("; "));
+    }
+    lines
 }
 
 fn category_name(c: Category) -> &'static str {
@@ -138,7 +179,13 @@ fn param(spec: &ParamSpec) -> Value {
             "kind": "enum",
             "options": options
                 .iter()
-                .map(|o| json!({ "id": o.id, "label": o.label }))
+                .map(|o| {
+                    let mut option = json!({ "id": o.id, "label": o.label });
+                    if let Some((_, when)) = spec.hints.options.iter().find(|(id, _)| *id == o.id) {
+                        option["when"] = json!(when.to_string());
+                    }
+                    option
+                })
                 .collect::<Vec<_>>(),
         }),
         ParamKind::Bool => json!({ "kind": "bool" }),
@@ -149,6 +196,22 @@ fn param(spec: &ParamSpec) -> Value {
     };
     let map = p.as_object_mut().expect("an object");
     map.extend(extra.as_object().expect("an object").clone());
+    let h = &spec.hints;
+    if let Some(when) = &h.when {
+        map.insert("when".into(), json!(when.to_string()));
+    }
+    if let Some((low, high)) = h.typical {
+        map.insert("typical".into(), json!([low, high]));
+    }
+    if let Some(special) = h.special {
+        map.insert(
+            "special".into(),
+            json!({ "value": special.value, "label": special.label }),
+        );
+    }
+    if h.key {
+        map.insert("key".into(), json!(true));
+    }
     p
 }
 

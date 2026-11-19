@@ -96,6 +96,13 @@ block, TS packet or DVD sector), before decoding.
 - **Temporal context** (previous and next fields, for comb filters, DV concealment and tube lag) is kept by the module itself with the `History` helper. A module that needs the next field emits each unit one call late.
 - **Units travel as `Arc<Signal>`.** Fan-out shares them without copying, and a module that edits in place takes ownership with `Arc::unwrap_or_clone`, which only copies if the unit is shared.
 - **Parameters** are typed specs with units, ranges, groups and an advanced flag, so the GUI panels and CLI `--set` can be generated from them. Presets apply atomically.
+- **Parameter hints** (`ParamSpec::hints`, `mrvs_core::module::hints`) are for the front ends and never change what a module does:
+  - *when it applies* (`When`: an enum or bool parameter's value, a numeric one above a number, and `All`/`Any`/`Not` of those), and *when each option of an enum applies*. The DAC's settings apply in DAC mode, ProRes's with ProRes, an H.264 profile with x264, a PAL system on 625 lines, a ghost's settings with that many ghosts;
+  - a *special value* with a meaning of its own (`0`: "as it comes", "auto", "none");
+  - the *typical range* (real equipment or normal use, inside the limits; values outside it are allowed, for exaggeration);
+  - whether it is a *key mode* (VHS's tape speed and deck, the analog source's mode), shown on the node.
+  
+  Modules add them where they declare their parameters (the builders `only_when`, `option_only_when`, `special`, `typical`, `key`, or `hint(specs, ids, f)` for shared sets, so `settings.rs` hints its encoder and decoder settings once for every module that has them). Registering checks them (`check_hints`): conditions name the type's own parameters and their real options, special values and typical ranges are legal, and the defaults (and every preset over them) leave each enum on an option that applies. `Params::applies`, `option_applies` and `fix_options` (each option that stopped applying back to its default, or the first that applies) are what the front ends use. A test keeps every example free of values that don't apply.
 - **Path parameters** (`ParamKind::Path { role }`) name files. The role (`Input` or `Output`) is how the CLI finds what `-i` and `-o` fill in: input-role paths on source nodes and output-role paths on sink nodes. An empty path means "not set".
 - **The registry** maps stable ids (`format.vhs`) to descriptors and factories. Factories must be cheap: heavy setup belongs in `configure`.
 - **A `Graph`** (nodes and edges, what pipeline files store) builds into a `Pipeline`. Building checks ports and signal kinds, requires one connection per input, rejects cycles, and negotiates every edge's format. Errors name the nodes involved.
@@ -1088,11 +1095,26 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   `final_node_rect`, through the editor layer's pan and zoom; the last hit is the topmost) selects it, Shift adds or
   removes it, a press on the background clears it, and a rubber band's result is taken over. Selected nodes get a
   selection-coloured frame; snarl's own highlight is turned off. A new node from the palette is selected.
+  Nodes use snarl's *sandwich* layout (inputs, body, outputs, stacked), so what they show makes them taller rather
+  than wider. **What a node shows**: next to each port, the format the live check negotiated on it
+  (`SignalFormat::short`: `625 PAL composite`, `720×480 59.94i 4:4:4 10-bit`; in full on hover); in the body, its
+  key modes' values (`SP (standard play) · Consumer …`), wrapped at 200 px; and on each analog connection, its
+  signal form (composite, S-Video, YPbPr, RGB, RF) in a label at the middle of the wire. egui-snarl 0.12 never
+  calls its wire-widget hook, so the labels are painted on the editor's layer after it, from the node rects and pin
+  rows the viewer records as it draws. View → *Port formats* and *Connection signal forms* turn them off. The
+  automatic layout's columns are 360 apart and rows 200, room for the wider nodes and the labels between them.
 - **The palette** lists `Registry::iter()` by `Category`, filtered by every word of the search (name, id,
   category, description). **The parameter panel** is generated from the `ParamSpec`s: groups in declaration order,
   `advanced` ones under a disclosure, sliders with the unit (logarithmic over two decades or more), option lists by
   label, a text field and random button for seeds, a text field and file dialog for paths (filtered by
-  `extensions`, open or save by `PathRole`), and a reset button on every row.
+  `extensions`, open or save by `PathRole`), and a reset button on every row. With the hints: parameters that
+  don't apply aren't shown (their values stay) and options that don't apply aren't listed (a current one that
+  doesn't, from a file written elsewhere, is marked with the condition); a special value shows as its meaning in
+  the value box (`auto`, which can also be typed); a line under the editor gives the typical range (in the warning
+  colour, with a tooltip, outside it) and what the special value means; the name's tooltip lists what each preset
+  sets it to. When an edit (a value, a reset, a preset) makes an option of the node stop applying (an H.264 profile
+  after switching to ProRes), `Document` puts it back with `Params::fix_options` in the same undo step and the
+  status bar says what changed and why. A **Signals** section lists the node's ports with their formats in full.
 - **Files:** New, Open, Open Recent (ten, kept with eframe's persistence), the built-in examples (`include_str!` of
   `examples/`, a test keeps the list complete; they open untitled), Save and Save As. A file named on the command
   line is made absolute against the working directory; if it isn't there but its name is an example's

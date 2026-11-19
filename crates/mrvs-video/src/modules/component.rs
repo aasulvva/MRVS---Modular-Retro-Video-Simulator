@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 
@@ -249,7 +249,11 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
         name,
         category: Category::Signal,
         description,
-        params: params(kind),
+        params: {
+            let mut p = params(kind);
+            hints(&mut p);
+            p
+        },
         presets: presets(kind),
         factory: match kind {
             Kind::YPbPr => |p| factory(p, Kind::YPbPr),
@@ -372,6 +376,35 @@ impl Module for ComponentModule {
         out.push(0, Signal::Analog(link.process(field, &ctx.seeder)?));
         Ok(())
     }
+}
+
+/// Each channel's bandwidth as it comes unless set; typical link errors; the cable only with a
+/// length.
+fn hints(p: &mut [ParamSpec]) {
+    for (bandwidth, delay, gain) in [
+        ("y_bandwidth", "y_delay", "y_gain"),
+        ("pb_bandwidth", "pb_delay", "pb_gain"),
+        ("pr_bandwidth", "pr_delay", "pr_gain"),
+        ("r_bandwidth", "r_delay", "r_gain"),
+        ("g_bandwidth", "g_delay", "g_gain"),
+        ("b_bandwidth", "b_delay", "b_gain"),
+    ] {
+        if !p.iter().any(|s| s.id == bandwidth) {
+            continue;
+        }
+        hint(p, &[bandwidth], |s| s.special(0.0, "as it comes"));
+        hint(p, &[delay], |s| s.typical(-50.0, 50.0));
+        hint(p, &[gain], |s| s.typical(90.0, 110.0));
+    }
+    hint(p, &["cable_length"], |s| {
+        s.special(0.0, "none").typical(1.0, 100.0)
+    });
+    hint(p, &["cable"], |s| {
+        s.only_when(When::Above("cable_length", 0.0))
+    });
+    hint(p, &["snr_db"], |s| {
+        s.special(0.0, "no noise").typical(40.0, 65.0)
+    });
 }
 
 #[cfg(test)]

@@ -498,7 +498,7 @@ mod tests {
         let ntsc = output_format(&pal, Target::Auto).unwrap();
         assert_eq!(
             ntsc.to_string(),
-            "720×480 Y'CbCr 4:2:2 8-bit limited BT.601-525 29.97i BFF PAR 10:11"
+            "720×480 Y'CbCr 4:2:2 8-bit limited BT.601-525 59.94i BFF PAR 10:11"
         );
         let back = output_format(&ntsc, Target::Auto).unwrap();
         assert_eq!(back, pal);

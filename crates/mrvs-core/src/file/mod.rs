@@ -381,6 +381,7 @@ struct FilePos {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::module::ParamHints;
     use crate::module::{EnumOption, Unit};
 
     fn spec(kind: ParamKind, default: ParamValue) -> ParamSpec {
@@ -392,6 +393,7 @@ mod tests {
             advanced: false,
             kind,
             default,
+            hints: ParamHints::default(),
         }
     }
 
