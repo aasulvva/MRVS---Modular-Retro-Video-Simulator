@@ -32,8 +32,10 @@ jobs:
         include:
           - { os: ubuntu-24.04, rust: stable }
           - { os: windows-latest, rust: stable }
-          # Minimum supported Rust version: keep in sync with `rust-version` in Cargo.toml.
+          # Minimum supported Rust version: keep in sync with `rust-version` in Cargo.toml. The
+          # GUI needs a newer one (its own `rust-version`, for eframe), checked on its own.
           - { os: ubuntu-24.04, rust: "1.85", msrv: true }
+          - { os: ubuntu-24.04, rust: "1.95", msrv: true, gui: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +77,11 @@ jobs:
           key: ${{ matrix.rust }}
 
       - name: Check (MSRV)
-        if: matrix.msrv
-        run: cargo +${{ matrix.rust }} check --workspace --all-targets --locked
+        if: matrix.msrv && !matrix.gui
+        run: cargo +${{ matrix.rust }} check --workspace --exclude mrvs-gui --all-targets --locked
+      - name: Check (GUI MSRV)
+        if: matrix.gui
+        run: cargo +${{ matrix.rust }} check -p mrvs-gui --all-targets --locked
       - if: ${{ !matrix.msrv }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !matrix.msrv }}

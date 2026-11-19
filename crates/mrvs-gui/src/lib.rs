@@ -1,0 +1,19 @@
+//! `mrvs-gui`: the MRVS graphical pipeline editor. It edits the same pipeline files `mrvs render`
+//! reads.
+//!
+//! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md`.
+//!
+//! - [`document`]: the pipeline being edited, its file and its undo [`history`]; no UI.
+//! - [`graph_view`]: the node editor (`egui-snarl`) over the document's graph.
+//! - [`palette`]: the module types by category, searchable.
+//! - [`params_panel`]: the selected node's parameters, generated from their metadata.
+//! - [`app`]: the window, menus, shortcuts and dialogs.
+//! - [`examples`]: the example pipelines, built in.
+
+pub mod app;
+pub mod document;
+pub mod examples;
+pub mod graph_view;
+pub mod history;
+pub mod palette;
+pub mod params_panel;

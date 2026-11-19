@@ -1,0 +1,412 @@
+//! The parameter panel, generated from each module type's parameter metadata: sliders with
+//! units, option lists, presets, an "Advanced" disclosure and reset to default.
+
+use egui::Ui;
+use mrvs_core::graph::NodeId;
+use mrvs_core::module::{ParamKind, ParamSpec, ParamValue, PathRole, Registry};
+
+use crate::document::Document;
+
+/// Text being edited in a field that only applies when it's valid (labels, seeds).
+#[derive(Default)]
+struct Draft {
+    /// What the draft is for, so it is dropped when the selection changes.
+    key: String,
+    text: String,
+    error: Option<String>,
+}
+
+impl Draft {
+    /// The draft for `key`, started from `current` if it was for something else.
+    fn for_key(&mut self, key: &str, current: &str) -> &mut Self {
+        if self.key != key {
+            *self = Draft {
+                key: key.to_string(),
+                text: current.to_string(),
+                error: None,
+            };
+        }
+        self
+    }
+}
+
+/// The panel's state.
+#[derive(Default)]
+pub struct ParamsPanel {
+    label: Draft,
+    seed: Draft,
+    seeds: Vec<Draft>,
+}
+
+impl ParamsPanel {
+    /// Shows the selected node's parameters, or the pipeline's settings when none is selected.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        doc: &mut Document,
+        registry: &Registry,
+        selected: Option<NodeId>,
+    ) {
+        egui::ScrollArea::vertical().show(ui, |ui| match selected {
+            Some(id) if doc.graph().node(id).is_some() => self.node(ui, doc, registry, id),
+            _ => self.pipeline(ui, doc),
+        });
+    }
+
+    fn pipeline(&mut self, ui: &mut Ui, doc: &mut Document) {
+        ui.heading("Pipeline");
+        ui.label(match doc.path() {
+            Some(path) => path.display().to_string(),
+            None => "Not saved yet".to_string(),
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Seed").on_hover_text(
+                "Every random process in the pipeline (noise, dropouts, jitter) derives from it: \
+                 the same file and seed render identically.",
+            );
+            let seed = doc.graph().seed();
+            if let Some(new) = seed_field(ui, self.seed.for_key("pipeline", &seed.to_string())) {
+                doc.set_seed(new);
+            }
+        });
+        ui.add_space(8.0);
+        ui.weak(
+            "Select a node to edit its parameters. Add modules from the palette, or right-click \
+             the graph.",
+        );
+    }
+
+    fn node(&mut self, ui: &mut Ui, doc: &mut Document, registry: &Registry, id: NodeId) {
+        let node = doc.graph().node(id).expect("checked by the caller").clone();
+        let Ok(descriptor) = registry.get(&node.type_id) else {
+            ui.label(format!("Unknown module type `{}`", node.type_id));
+            return;
+        };
+
+        // Name.
+        let key = format!("{}", id.0);
+        let draft = self.label.for_key(&key, &node.label);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut draft.text)
+                .font(egui::TextStyle::Heading)
+                .desired_width(f32::INFINITY),
+        );
+        if response.lost_focus() && draft.text != node.label {
+            match doc.rename(id, &draft.text) {
+                Ok(()) => draft.error = None,
+                Err(e) => {
+                    draft.error = Some(e);
+                    draft.text = node.label.clone();
+                }
+            }
+        }
+        if let Some(e) = &draft.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        ui.label(egui::RichText::new(descriptor.name).strong())
+            .on_hover_text(descriptor.type_id);
+        ui.label(descriptor.description);
+        ui.add_space(6.0);
+
+        // Presets.
+        ui.horizontal(|ui| {
+            if !descriptor.presets.is_empty() {
+                ui.label("Preset");
+                let current = doc.matching_preset(registry, id);
+                let shown = current
+                    .and_then(|p| descriptor.presets.iter().find(|q| q.id == p))
+                    .map_or("Custom", |p| p.name);
+                let mut choice = None;
+                egui::ComboBox::from_id_salt(("preset", id.0))
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for preset in &descriptor.presets {
+                            if ui
+                                .selectable_label(current == Some(preset.id), preset.name)
+                                .clicked()
+                            {
+                                choice = Some(preset.id);
+                            }
+                        }
+                    });
+                if let Some(preset) = choice
+                    && let Err(e) = doc.apply_preset(registry, id, preset)
+                {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+            }
+            let all_default = node
+                .params
+                .specs()
+                .iter()
+                .all(|s| node.params.get(s.id) == Some(&s.default));
+            if ui
+                .add_enabled(!all_default, egui::Button::new("Reset all"))
+                .on_hover_text("Set every parameter back to its default")
+                .clicked()
+            {
+                doc.reset_all(id);
+            }
+        });
+        ui.separator();
+
+        let specs = node.params.specs().to_vec();
+        self.seeds.resize_with(specs.len(), Draft::default);
+        let basic: Vec<usize> = (0..specs.len()).filter(|&i| !specs[i].advanced).collect();
+        let advanced: Vec<usize> = (0..specs.len()).filter(|&i| specs[i].advanced).collect();
+        self.groups(ui, doc, id, &specs, &basic);
+        if !advanced.is_empty() {
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new("Advanced")
+                .id_salt(("advanced", id.0))
+                .show(ui, |ui| self.groups(ui, doc, id, &specs, &advanced));
+        }
+    }
+
+    /// The parameters `which` (indices into `specs`), under their group headings in the order
+    /// the groups first appear.
+    fn groups(
+        &mut self,
+        ui: &mut Ui,
+        doc: &mut Document,
+        id: NodeId,
+        specs: &[ParamSpec],
+        which: &[usize],
+    ) {
+        let mut groups: Vec<&str> = Vec::new();
+        for &i in which {
+            if !groups.contains(&specs[i].group) {
+                groups.push(specs[i].group);
+            }
+        }
+        for group in groups {
+            if !group.is_empty() {
+                ui.add_space(4.0);
+                ui.strong(group);
+            }
+            egui::Grid::new(("params", id.0, group, which.first()))
+                .num_columns(3)
+                // The same name column in every group, so the editors line up.
+                .min_col_width(150.0)
+                .spacing([8.0, 4.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for &i in which.iter().filter(|&&i| specs[i].group == group) {
+                        self.row(ui, doc, id, &specs[i], i);
+                        ui.end_row();
+                    }
+                });
+        }
+    }
+
+    /// One parameter: name, editor, reset button.
+    fn row(&mut self, ui: &mut Ui, doc: &mut Document, id: NodeId, spec: &ParamSpec, index: usize) {
+        let Some(value) = doc
+            .graph()
+            .node(id)
+            .and_then(|n| n.params.get(spec.id))
+            .cloned()
+        else {
+            return;
+        };
+        let hover = if spec.description.is_empty() {
+            spec.id.to_string()
+        } else {
+            format!("{}\n\n{}", spec.description, spec.id)
+        };
+        ui.label(spec.name).on_hover_text(&hover);
+        let mut new = None;
+        ui.scope(|ui| {
+            ui.set_max_width(260.0);
+            new = editor(ui, spec, &value, &mut self.seeds[index], (id.0, spec.id));
+        });
+        if let Some(new) = new {
+            // The editors only produce valid values.
+            let _ = doc.set_param(id, spec.id, new);
+        }
+        let changed = value != spec.default;
+        if ui
+            .add_enabled(changed, egui::Button::new("⟲").small())
+            .on_hover_text(format!(
+                "Reset to the default ({})",
+                show(spec, &spec.default)
+            ))
+            .clicked()
+        {
+            doc.reset_param(id, spec.id);
+        }
+    }
+}
+
+/// The editing widget for one value; returns a new value when the user changed it.
+fn editor(
+    ui: &mut Ui,
+    spec: &ParamSpec,
+    value: &ParamValue,
+    draft: &mut Draft,
+    salt: (u32, &str),
+) -> Option<ParamValue> {
+    match (spec.kind, value) {
+        (ParamKind::Float { min, max, unit }, ParamValue::Float(v)) => {
+            let mut x = *v;
+            let slider = egui::Slider::new(&mut x, min..=max)
+                .suffix(suffix(unit.suffix()))
+                .logarithmic(min > 0.0 && max / min >= 100.0)
+                .clamping(egui::SliderClamping::Always);
+            (ui.add(slider).changed() && x != *v).then_some(ParamValue::Float(x))
+        }
+        (ParamKind::Int { min, max, unit }, ParamValue::Int(v)) => {
+            let mut x = *v;
+            let changed = if max.saturating_sub(min) <= 10_000 {
+                ui.add(egui::Slider::new(&mut x, min..=max).suffix(suffix(unit.suffix())))
+                    .changed()
+            } else {
+                ui.add(
+                    egui::DragValue::new(&mut x)
+                        .range(min..=max)
+                        .suffix(suffix(unit.suffix())),
+                )
+                .changed()
+            };
+            (changed && x != *v).then_some(ParamValue::Int(x.clamp(min, max)))
+        }
+        (ParamKind::Enum { options }, ParamValue::Enum(v)) => {
+            let shown = options
+                .iter()
+                .find(|o| o.id == v)
+                .map_or(v.as_str(), |o| o.label);
+            let mut choice = None;
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(shown)
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for o in options {
+                        if ui.selectable_label(o.id == v, o.label).clicked() && o.id != v {
+                            choice = Some(ParamValue::Enum(o.id.to_string()));
+                        }
+                    }
+                });
+            choice
+        }
+        (ParamKind::Bool, ParamValue::Bool(v)) => {
+            let mut x = *v;
+            ui.checkbox(&mut x, "")
+                .changed()
+                .then_some(ParamValue::Bool(x))
+        }
+        (ParamKind::Seed, ParamValue::Seed(v)) => {
+            let key = format!("{salt:?}");
+            seed_field(ui, draft.for_key(&key, &v.to_string())).map(ParamValue::Seed)
+        }
+        (ParamKind::Path { role, extensions }, ParamValue::Path(v)) => {
+            let mut text = v.clone();
+            let mut new = None;
+            ui.horizontal(|ui| {
+                let edit = egui::TextEdit::singleline(&mut text)
+                    .hint_text("not set")
+                    .desired_width(200.0);
+                if ui.add(edit).changed() {
+                    new = Some(ParamValue::Path(text.clone()));
+                }
+                if ui.button("…").on_hover_text("Choose a file").clicked()
+                    && let Some(path) = pick_file(role, extensions, v)
+                {
+                    new = Some(ParamValue::Path(path));
+                }
+            });
+            new
+        }
+        _ => {
+            ui.label(value.to_string());
+            None
+        }
+    }
+}
+
+/// A seed: a text field (a `u64` doesn't fit a slider) and a button for a new random one.
+/// Returns the new seed when it changed and is valid.
+fn seed_field(ui: &mut Ui, draft: &mut Draft) -> Option<u64> {
+    let mut new = None;
+    ui.horizontal(|ui| {
+        let response = ui.add(egui::TextEdit::singleline(&mut draft.text).desired_width(170.0));
+        if response.changed() {
+            match draft.text.trim().parse::<u64>() {
+                Ok(seed) => {
+                    draft.error = None;
+                    new = Some(seed);
+                }
+                Err(_) => draft.error = Some("a whole number from 0".into()),
+            }
+        }
+        if ui.button("🎲").on_hover_text("A new random seed").clicked() {
+            let seed = random_seed();
+            draft.text = seed.to_string();
+            draft.error = None;
+            new = Some(seed);
+        }
+        if let Some(e) = &draft.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+    });
+    new
+}
+
+/// A seed from the clock (the GUI has no other randomness).
+pub fn random_seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    // SplitMix64, so seeds picked close together differ in every bit.
+    let mut z = nanos.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Asks for a file: one to open for an input path, one to save for an output path.
+fn pick_file(role: PathRole, extensions: &[&str], current: &str) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new();
+    if !extensions.is_empty() {
+        let name = match role {
+            PathRole::Input => "Supported files",
+            PathRole::Output => "Supported formats",
+        };
+        dialog = dialog.add_filter(name, extensions);
+    }
+    let current = std::path::Path::new(current);
+    if let Some(dir) = current.parent().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = current.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy());
+    }
+    let path = match role {
+        PathRole::Input => dialog.pick_file(),
+        PathRole::Output => dialog.save_file(),
+    }?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+fn suffix(unit: &str) -> String {
+    if unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {unit}")
+    }
+}
+
+/// A value for display, with its unit.
+fn show(spec: &ParamSpec, value: &ParamValue) -> String {
+    match (spec.kind, value) {
+        (_, ParamValue::Path(p)) if p.is_empty() => "not set".to_string(),
+        (ParamKind::Enum { options }, ParamValue::Enum(v)) => options
+            .iter()
+            .find(|o| o.id == v)
+            .map_or_else(|| v.clone(), |o| o.label.to_string()),
+        (ParamKind::Float { unit, .. } | ParamKind::Int { unit, .. }, _) => {
+            format!("{value}{}", suffix(unit.suffix()))
+        }
+        _ => value.to_string(),
+    }
+}

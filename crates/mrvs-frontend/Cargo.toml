@@ -1,0 +1,19 @@
+[package]
+name = "mrvs-frontend"
+description = "MRVS: what the command line and the GUI share: the module types, file paths in pipelines, render ranges and rendering."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+mrvs-core.workspace = true
+mrvs-io.workspace = true
+mrvs-video.workspace = true
+mrvs-tape.workspace = true
+mrvs-digital.workspace = true
+
+[lints]
+workspace = true
