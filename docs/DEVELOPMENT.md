@@ -75,8 +75,12 @@ Vulkan, Metal, DX12 or OpenGL driver for wgpu, and on Linux a Wayland or X11 ses
 `WAYLAND_DISPLAY` is set; run it with `WAYLAND_DISPLAY=` to try X11) and `xdg-desktop-portal` for the file dialogs.
 
 `MRVS_GUI_SCREENSHOT=out.png cargo run -p mrvs-gui pipeline.json` opens the pipeline, saves the window as a PNG and
-quits; add `MRVS_GUI_SHOW=LABEL` to show that node's parameters. Use it for documentation screenshots and to check the
-GUI starts.
+quits; add `MRVS_GUI_SHOW=LABEL` to select that node first, which shows its parameters. Use it for documentation
+screenshots and to check the GUI starts.
+
+`crates/mrvs-gui/tests/app.rs` drives the real app without a window (`egui_kittest`): it clicks nodes, menus and
+widgets and checks the document. Cargo runs it in `crates/mrvs-gui`, not the repository root, which is also how it
+checks that a relative `examples/…` argument still opens.
 
 ## Pipeline file format
 

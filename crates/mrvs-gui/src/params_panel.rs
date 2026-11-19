@@ -120,6 +120,8 @@ impl ParamsPanel {
                 let mut choice = None;
                 egui::ComboBox::from_id_salt(("preset", id.0))
                     .selected_text(shown)
+                    .width(220.0)
+                    .truncate()
                     .show_ui(ui, |ui| {
                         for preset in &descriptor.presets {
                             if ui
@@ -215,11 +217,19 @@ impl ParamsPanel {
         } else {
             format!("{}\n\n{}", spec.description, spec.id)
         };
-        ui.label(spec.name).on_hover_text(&hover);
+        let name = ui.label(spec.name).on_hover_text(&hover).id;
         let mut new = None;
         ui.scope(|ui| {
-            ui.set_max_width(260.0);
-            new = editor(ui, spec, &value, &mut self.seeds[index], (id.0, spec.id));
+            // A fixed width, so the reset buttons line up across the groups' grids.
+            ui.set_width(EDITOR_WIDTH);
+            new = editor(
+                ui,
+                spec,
+                &value,
+                &mut self.seeds[index],
+                (id.0, spec.id),
+                name,
+            );
         });
         if let Some(new) = new {
             // The editors only produce valid values.
@@ -239,13 +249,18 @@ impl ParamsPanel {
     }
 }
 
-/// The editing widget for one value; returns a new value when the user changed it.
+/// The width of the parameter editors' column.
+const EDITOR_WIDTH: f32 = 260.0;
+
+/// The editing widget for one value; returns a new value when the user changed it. `name` is
+/// the parameter's name label, which names the widget for screen readers.
 fn editor(
     ui: &mut Ui,
     spec: &ParamSpec,
     value: &ParamValue,
     draft: &mut Draft,
     salt: (u32, &str),
+    name: egui::Id,
 ) -> Option<ParamValue> {
     match (spec.kind, value) {
         (ParamKind::Float { min, max, unit }, ParamValue::Float(v)) => {
@@ -254,12 +269,13 @@ fn editor(
                 .suffix(suffix(unit.suffix()))
                 .logarithmic(min > 0.0 && max / min >= 100.0)
                 .clamping(egui::SliderClamping::Always);
-            (ui.add(slider).changed() && x != *v).then_some(ParamValue::Float(x))
+            (ui.add(slider).labelled_by(name).changed() && x != *v).then_some(ParamValue::Float(x))
         }
         (ParamKind::Int { min, max, unit }, ParamValue::Int(v)) => {
             let mut x = *v;
             let changed = if max.saturating_sub(min) <= 10_000 {
                 ui.add(egui::Slider::new(&mut x, min..=max).suffix(suffix(unit.suffix())))
+                    .labelled_by(name)
                     .changed()
             } else {
                 ui.add(
@@ -267,6 +283,7 @@ fn editor(
                         .range(min..=max)
                         .suffix(suffix(unit.suffix())),
                 )
+                .labelled_by(name)
                 .changed()
             };
             (changed && x != *v).then_some(ParamValue::Int(x.clamp(min, max)))
@@ -277,16 +294,22 @@ fn editor(
                 .find(|o| o.id == v)
                 .map_or(v.as_str(), |o| o.label);
             let mut choice = None;
+            // Long labels are cut short (shown in full on hover and in the list), so the row
+            // keeps its width.
             egui::ComboBox::from_id_salt(salt)
                 .selected_text(shown)
-                .width(220.0)
+                .width(EDITOR_WIDTH)
+                .truncate()
                 .show_ui(ui, |ui| {
                     for o in options {
                         if ui.selectable_label(o.id == v, o.label).clicked() && o.id != v {
                             choice = Some(ParamValue::Enum(o.id.to_string()));
                         }
                     }
-                });
+                })
+                .response
+                .labelled_by(name)
+                .on_hover_text(shown);
             choice
         }
         (ParamKind::Bool, ParamValue::Bool(v)) => {
@@ -306,7 +329,7 @@ fn editor(
                 let edit = egui::TextEdit::singleline(&mut text)
                     .hint_text("not set")
                     .desired_width(200.0);
-                if ui.add(edit).changed() {
+                if ui.add(edit).labelled_by(name).changed() {
                     new = Some(ParamValue::Path(text.clone()));
                 }
                 if ui.button("…").on_hover_text("Choose a file").clicked()
