@@ -61,7 +61,10 @@ Its Details show what each module costs, and which one is the bottleneck.
 The preview under the graph shows the selected node's output (📌 keeps it on one node; an analog signal is shown
 through a default ADC). Scrub the timeline, or step with ← → (a frame) and Shift+← → (a field). It updates when you
 change anything the node depends on; Fast quality halves the analog sample rates for quicker updates. Its Cost menu
-shows where the preview's time goes.
+shows where the preview's time goes. Waveform and Vectorscope open a column of scopes beside the picture (click a
+line of the picture to look at that line only); its Full raster view shows an analog signal's every line, sync and
+burst included, with the tape's dropouts marked. A/B keeps the node as B so you can compare it with another, split
+by a line you drag or side by side.
 
 ## Command line
 

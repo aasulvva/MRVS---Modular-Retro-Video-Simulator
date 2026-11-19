@@ -91,35 +91,13 @@ impl Picture {
     pub fn of(frame: &Frame) -> Picture {
         let f = frame.format();
         let (w, h) = (f.width as usize, f.height as usize);
-        let matrix = Matrix::of(f.colorimetry);
-        let rgb = f.color_model == ColorModel::Rgb;
-        let (fx, fy) = f.subsampling.factors();
-        let (fx, fy) = (fx as usize, fy as usize);
-        let interlaced = matches!(f.scan, Scan::Interlaced(_));
-        let [p0, p1, p2] = frame.planes();
-        let chroma_rows = p1.height() as usize;
+        let pixels = Pixels::new(frame);
         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         let mut rgba = vec![255u8; w * h * 4];
         for y in 0..h {
-            let cy = if rgb {
-                y
-            } else if interlaced && fy == 2 {
-                // Each field has its own chroma rows.
-                (y / 4) * 2 + y % 2
-            } else {
-                y / fy
-            }
-            .min(chroma_rows.saturating_sub(1));
-            let (r0, r1, r2) = (p0.row(y), p1.row(cy), p2.row(cy));
             let out = &mut rgba[y * w * 4..(y + 1) * w * 4];
             for x in 0..w {
-                let cx = if rgb { x } else { (x / fx).min(r1.len() - 1) };
-                let (a, b, c) = (f64::from(r0[x]), f64::from(r1[cx]), f64::from(r2[cx]));
-                let [r, g, b] = if rgb {
-                    [a, b, c]
-                } else {
-                    matrix.to_rgb([a, b, c])
-                };
+                let [r, g, b] = pixels.rgb(x, y);
                 out[x * 4] = byte(r);
                 out[x * 4 + 1] = byte(g);
                 out[x * 4 + 2] = byte(b);
@@ -146,6 +124,73 @@ impl Picture {
             rgba,
             ..self.clone()
         }
+    }
+}
+
+/// A frame's pixels, with chroma repeated (nearest), field by field for interlaced 4:2:0: what
+/// the picture and the scopes read.
+pub(crate) struct Pixels<'a> {
+    frame: &'a Frame,
+    pub(crate) matrix: Matrix,
+    pub(crate) rgb: bool,
+    fx: usize,
+    fy: usize,
+    interlaced: bool,
+}
+
+impl<'a> Pixels<'a> {
+    pub(crate) fn new(frame: &'a Frame) -> Pixels<'a> {
+        let f = frame.format();
+        let (fx, fy) = f.subsampling.factors();
+        Pixels {
+            frame,
+            matrix: Matrix::of(f.colorimetry),
+            rgb: f.color_model == ColorModel::Rgb,
+            fx: fx as usize,
+            fy: fy as usize,
+            interlaced: matches!(f.scan, Scan::Interlaced(_)),
+        }
+    }
+
+    /// The chroma row that goes with picture row `y`.
+    pub(crate) fn chroma_row(&self, y: usize) -> usize {
+        let rows = self.frame.plane(1).height() as usize;
+        if self.rgb {
+            y
+        } else if self.interlaced && self.fy == 2 {
+            // Each field has its own chroma rows.
+            (y / 4) * 2 + y % 2
+        } else {
+            y / self.fy
+        }
+        .min(rows.saturating_sub(1))
+    }
+
+    /// The pixel's three values as stored: R'G'B', or Y'PbPr (Pb and Pr ±0.5).
+    pub(crate) fn raw(&self, x: usize, y: usize) -> [f64; 3] {
+        let [p0, p1, p2] = self.frame.planes();
+        let cy = self.chroma_row(y);
+        let (r1, r2) = (p1.row(cy), p2.row(cy));
+        let cx = if self.rgb {
+            x
+        } else {
+            (x / self.fx).min(r1.len() - 1)
+        };
+        [
+            f64::from(p0.row(y)[x]),
+            f64::from(r1[cx]),
+            f64::from(r2[cx]),
+        ]
+    }
+
+    pub(crate) fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
+        let v = self.raw(x, y);
+        if self.rgb { v } else { self.matrix.to_rgb(v) }
+    }
+
+    pub(crate) fn ypbpr(&self, x: usize, y: usize) -> [f64; 3] {
+        let v = self.raw(x, y);
+        if self.rgb { self.matrix.to_ypbpr(v) } else { v }
     }
 }
 

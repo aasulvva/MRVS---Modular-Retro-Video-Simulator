@@ -10,6 +10,7 @@ pub mod paths;
 pub mod preview;
 pub mod range;
 pub mod render;
+pub mod scope;
 
 use mrvs_core::module::Registry;
 

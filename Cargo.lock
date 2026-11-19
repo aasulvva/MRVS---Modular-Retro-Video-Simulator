@@ -2251,6 +2251,7 @@ dependencies = [
  "mrvs-io",
  "mrvs-tape",
  "mrvs-video",
+ "rayon",
 ]
 
 [[package]]

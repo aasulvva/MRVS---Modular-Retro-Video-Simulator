@@ -32,6 +32,9 @@ struct Settings {
     recent: Vec<PathBuf>,
     /// The preview panel is closed (View → Preview).
     hide_preview: bool,
+    /// The preview's waveform monitor and vectorscope are on.
+    waveform: bool,
+    vectorscope: bool,
 }
 
 impl Settings {
@@ -144,6 +147,8 @@ impl MrvsApp {
                 .map(|p| (PathBuf::from(p), 0, false)),
             show: std::env::var("MRVS_GUI_SHOW").ok(),
         };
+        app.preview.scopes.waveform = app.settings.waveform;
+        app.preview.scopes.vectors = app.settings.vectorscope;
         if let Some(file) = file {
             app.open_argument(&file);
         }
@@ -889,6 +894,7 @@ impl eframe::App for MrvsApp {
         if self.settings.hide_preview {
             self.preview.close(&graph);
             self.view.previewed = None;
+            self.view.compared = None;
         } else {
             let height = ui.available_height();
             egui::Panel::bottom("preview")
@@ -901,6 +907,9 @@ impl eframe::App for MrvsApp {
                         .show(ui, &graph, &self.registry, selected, |id| view.ports(id));
                 });
             self.view.previewed = self.preview.previewed();
+            self.view.compared = self.preview.compared();
+            self.settings.waveform = self.preview.scopes.waveform;
+            self.settings.vectorscope = self.preview.scopes.vectors;
         }
         egui::CentralPanel::default().show(ui, |ui| {
             let mut refusal = None;
