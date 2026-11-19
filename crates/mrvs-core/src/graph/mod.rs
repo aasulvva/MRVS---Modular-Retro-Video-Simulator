@@ -4,18 +4,24 @@
 
 pub mod exec;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::module::{
-    Module, ModuleError, Params, PathRole, Ports, Registry, RegistryError, Setup, TimeRange,
+    Context, Module, ModuleError, Outputs, Params, PathRole, PortSpec, Ports, Registry,
+    RegistryError, Setup, TimeRange,
 };
-use crate::signal::{SignalFormat, SignalKind};
+use crate::signal::{Signal, SignalFormat, SignalKind};
 
-pub use exec::{CancelToken, ExecMode, Progress, RunError, RunOptions, RunReport};
+pub use crate::module::Quality;
+pub use exec::{
+    CancelToken, ExecMode, NodeCost, Progress, RunError, RunOptions, RunReport, RunStats,
+    bottleneck,
+};
 
 /// Stable id of a node in a [`Graph`]. Ids are never reused within a graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -226,7 +232,7 @@ impl Graph {
     /// there is a source and a sink, and there are no cycles. Formats are not negotiated, so
     /// nothing opens media files.
     pub fn check(&self, registry: &Registry) -> Result<(), GraphError> {
-        self.analyse(registry).map(drop)
+        self.analyse(registry, true).map(drop)
     }
 
     /// [`Graph::build_with`] with default options.
@@ -241,6 +247,108 @@ impl Graph {
         registry: &Registry,
         options: &BuildOptions,
     ) -> Result<Pipeline, GraphError> {
+        self.build_inner(registry, options, true)
+    }
+
+    /// Builds what `taps` (node, output port) depend on, and nothing else, with each tapped
+    /// port's units handed to `tap` (with the tap's index in `taps`) as they are made. Nodes
+    /// downstream of the taps, the sinks among them, are left out, so nothing is written: this
+    /// is how a front end previews any node. Returns the pipeline and each tap's format.
+    ///
+    /// The taps are extra sink nodes in the pipeline, labelled "Preview", with an empty type id
+    /// in [`RunStats`](exec::RunStats).
+    pub fn build_tapped(
+        &self,
+        registry: &Registry,
+        options: &BuildOptions,
+        taps: &[(NodeId, usize)],
+        tap: TapFn,
+    ) -> Result<(Pipeline, Vec<SignalFormat>), GraphError> {
+        let mut keep = BTreeSet::new();
+        let mut stack = Vec::new();
+        for &(node, _) in taps {
+            if !self.nodes.contains_key(&node) {
+                return Err(GraphError::UnknownNode(node));
+            }
+            stack.push(node);
+        }
+        while let Some(id) = stack.pop() {
+            if keep.insert(id) {
+                stack.extend(self.edges.iter().filter(|e| e.to == id).map(|e| e.from));
+            }
+        }
+        let pruned = Graph {
+            nodes: self
+                .nodes
+                .iter()
+                .filter(|(id, _)| keep.contains(id))
+                .map(|(id, n)| (*id, n.clone()))
+                .collect(),
+            edges: self
+                .edges
+                .iter()
+                .filter(|e| keep.contains(&e.to))
+                .copied()
+                .collect(),
+            next_id: self.next_id,
+            seed: self.seed,
+            gui_extra: serde_json::Map::new(),
+        };
+        let mut pipeline = pruned.build_inner(registry, options, false)?;
+        let mut formats = Vec::with_capacity(taps.len());
+        for (index, &(node, port)) in taps.iter().enumerate() {
+            let from = pipeline
+                .nodes
+                .iter()
+                .position(|n| n.id == node)
+                .expect("the tapped nodes are kept");
+            let source = &pipeline.nodes[from];
+            let Some(format) = source.output_formats.get(port).cloned() else {
+                return Err(GraphError::NoSuchPort {
+                    label: source.label.clone(),
+                    direction: "output",
+                    port,
+                    count: source.output_formats.len(),
+                });
+            };
+            let kind = format.kind();
+            let e = pipeline.edges.len();
+            pipeline.edges.push(PipelineEdge {
+                from,
+                from_port: port,
+                to: pipeline.nodes.len(),
+                to_port: 0,
+                format: format.clone(),
+            });
+            pipeline.nodes[from].output_edges[port].push(e);
+            pipeline.nodes.push(PipelineNode {
+                id: NodeId(u32::MAX - index as u32),
+                label: "Preview".into(),
+                type_id: String::new(),
+                module: Box::new(Tap {
+                    index,
+                    kind,
+                    tap: Arc::clone(&tap),
+                }),
+                ports: Ports {
+                    inputs: vec![PortSpec::new("in", kind)],
+                    outputs: Vec::new(),
+                },
+                input_edges: vec![e],
+                output_edges: Vec::new(),
+                output_formats: Vec::new(),
+            });
+            formats.push(format);
+        }
+        Ok((pipeline, formats))
+    }
+
+    fn build_inner(
+        &self,
+        registry: &Registry,
+        options: &BuildOptions,
+        need_sink: bool,
+    ) -> Result<Pipeline, GraphError> {
         let Structure {
             ids,
             index_of,
@@ -248,12 +356,13 @@ impl Graph {
             ports,
             input_edge,
             order,
-        } = self.analyse(registry)?;
+        } = self.analyse(registry, need_sink)?;
         let n = ids.len();
         let label = |i: usize| self.nodes[&ids[i]].label.clone();
 
         let setup = Setup {
             range: options.range,
+            quality: options.quality,
             inputs: ids
                 .iter()
                 .zip(&ports)
@@ -291,6 +400,7 @@ impl Graph {
             nodes.push(PipelineNode {
                 id: ids[i],
                 label: label(i),
+                type_id: self.nodes[&ids[i]].type_id.clone(),
                 module,
                 input_edges: input_edge[i].clone(),
                 output_edges: vec![Vec::new(); ports[i].outputs.len()],
@@ -323,7 +433,7 @@ impl Graph {
     }
 
     /// The structural part of building: instantiation, edge checks and the run order.
-    fn analyse(&self, registry: &Registry) -> Result<Structure, GraphError> {
+    fn analyse(&self, registry: &Registry, need_sink: bool) -> Result<Structure, GraphError> {
         // Instantiate, in id order.
         let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         let index_of: BTreeMap<NodeId, usize> =
@@ -370,7 +480,7 @@ impl Graph {
         if !ports.iter().any(|p| p.inputs.is_empty()) {
             return Err(GraphError::NoSource);
         }
-        if !ports.iter().any(|p| p.outputs.is_empty()) {
+        if need_sink && !ports.iter().any(|p| p.outputs.is_empty()) {
             return Err(GraphError::NoSink);
         }
 
@@ -418,6 +528,43 @@ impl Graph {
 pub struct BuildOptions {
     /// Render only this part of the input (passed to every module in its [`Setup`]).
     pub range: Option<TimeRange>,
+    /// Passed to every module in its [`Setup`]; renders are always [`Quality::Full`].
+    pub quality: Quality,
+}
+
+/// Receives the units of a tapped port ([`Graph::build_tapped`]): the tap's index and the unit.
+/// Called from the thread that runs the tap, while the run goes on.
+pub type TapFn = Arc<dyn Fn(usize, Arc<Signal>) + Send + Sync>;
+
+/// The sink [`Graph::build_tapped`] attaches to each tapped port.
+struct Tap {
+    index: usize,
+    kind: SignalKind,
+    tap: TapFn,
+}
+
+impl Module for Tap {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", self.kind)],
+            outputs: Vec::new(),
+        }
+    }
+
+    fn configure(&mut self, _inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    fn process(
+        &mut self,
+        _port: usize,
+        input: Arc<Signal>,
+        _out: &mut Outputs,
+        _ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        (self.tap)(self.index, input);
+        Ok(())
+    }
 }
 
 /// A graph's checked structure: nodes in id order (indices below are into these vectors).
@@ -522,6 +669,7 @@ pub struct Pipeline {
 pub(crate) struct PipelineNode {
     pub(crate) id: NodeId,
     pub(crate) label: String,
+    pub(crate) type_id: String,
     pub(crate) module: Box<dyn Module>,
     pub(crate) ports: Ports,
     /// Edge index feeding each input port.
@@ -588,6 +736,20 @@ impl Pipeline {
                 })
             })
             .collect()
+    }
+
+    /// How long the sources' output lasts, in seconds from the start of the render range, if
+    /// every source knows how many units it will make ([`Module::expected_units`]): the longest.
+    pub fn source_seconds(&self) -> Option<f64> {
+        self.nodes
+            .iter()
+            .filter(|n| n.ports.inputs.is_empty())
+            .map(|n| {
+                let units = n.module.expected_units()?;
+                let rate = n.output_formats.first()?.unit_rate().to_f64();
+                (rate > 0.0).then(|| units as f64 / rate)
+            })
+            .try_fold(0.0_f64, |longest, s| Some(longest.max(s?)))
     }
 
     /// The negotiated format of every connection.

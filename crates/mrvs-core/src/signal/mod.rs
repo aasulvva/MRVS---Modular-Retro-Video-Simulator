@@ -6,6 +6,8 @@ pub mod raw;
 
 use std::fmt;
 
+use crate::Rational;
+
 pub use analog::{AnalogField, AnalogFormat, Dropout, SignalForm, SyncType};
 pub use digital::{
     ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame, FrameFormat,
@@ -98,6 +100,17 @@ impl fmt::Display for SignalFormat {
 }
 
 impl SignalFormat {
+    /// Units per second on a port of this format: frames for `[DIGITAL]`, fields for interlaced
+    /// `[ANALOG]` (frames on progressive standards), coded frames for `[RAW-DIGITAL]` (DVD film
+    /// is an approximation: its pulldown flags make some frames three fields).
+    pub fn unit_rate(&self) -> Rational {
+        match self {
+            SignalFormat::Digital(format) => format.frame_rate,
+            SignalFormat::Analog(format) => format.line_standard.field_rate(),
+            SignalFormat::RawDigital(info) => info.coded_format.frame_rate,
+        }
+    }
+
     /// A few words for a node or a connection in the GUI: `625 PAL composite`,
     /// `720×576 50i 4:2:2 10-bit`, `DV 720×576 50i` (interlaced rates are fields per second). [`fmt::Display`] has the detail.
     pub fn short(&self) -> String {

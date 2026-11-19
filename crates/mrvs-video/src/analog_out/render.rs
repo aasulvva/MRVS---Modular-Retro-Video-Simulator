@@ -377,6 +377,14 @@ impl AnalogRenderer {
         })
     }
 
+    /// Numbers the fields from the one at `seconds` into the source (the time of the first
+    /// frame pushed), so that a render of part of a file has the field indices, and so the
+    /// subcarrier phase and random streams, of that part of a whole render.
+    pub fn start_at(&mut self, seconds: f64) {
+        let frame = (seconds * self.format.line_standard.frame_rate().to_f64()).round();
+        self.next_field = frame.max(0.0) as u64 * self.fields_per_frame();
+    }
+
     /// The format of every field.
     pub fn format(&self) -> AnalogFormat {
         self.format

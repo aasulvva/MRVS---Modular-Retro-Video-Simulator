@@ -57,7 +57,7 @@ use playback::Playback;
 use record::Record;
 
 /// The RF's sample rate multiplier (× 13.5 MHz) unless the input's is higher.
-const RF_MULTIPLIER: u32 = 4;
+pub const RF_MULTIPLIER: u32 = 4;
 
 /// What isn't part of the format: the deck's playback settings and the tape's condition.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +80,10 @@ pub struct DeckSettings {
     /// How late the chroma comes out against the luma, s (consumer decks: about 0.1 µs, the
     /// colour bleeding to the right).
     pub chroma_delay_s: f64,
+    /// The RF's sample rate as a multiple of 13.5 MHz, unless the input's is higher:
+    /// [`RF_MULTIPLIER`], or 2 for a fast preview ([`mrvs_core::module::Quality::Fast`]); the
+    /// highest FM carrier (Hi8's 7.7 MHz white) still sits well below 13.5 MHz.
+    pub rf_multiplier: u32,
 }
 
 /// The line TBC's reference loop, lines (as `mrvs_video::tbc`'s).
@@ -95,6 +99,7 @@ impl Default for DeckSettings {
             tbc: TbcMode::None,
             cnr: false,
             chroma_delay_s: 0.0,
+            rf_multiplier: RF_MULTIPLIER,
         }
     }
 }
@@ -201,7 +206,10 @@ impl ColourUnder {
         let rf_format = AnalogFormat {
             sample_rate: SampleRate::for_standard(
                 input.line_standard,
-                input.sample_rate.multiplier.max(RF_MULTIPLIER),
+                input
+                    .sample_rate
+                    .multiplier
+                    .max(settings.rf_multiplier.max(1)),
             ),
             ..input
         };

@@ -290,7 +290,10 @@ fn setup_reaches_every_module_before_configure() {
         start: 1.5,
         end: Some(4.0),
     };
-    let options = BuildOptions { range: Some(range) };
+    let options = BuildOptions {
+        range: Some(range),
+        ..BuildOptions::default()
+    };
     let pipeline = g.build_with(&r, &options).unwrap();
     // Sinks say what they will write; others (and `test.sink`) write nothing.
     assert_eq!(
@@ -334,4 +337,119 @@ fn check_finds_structural_errors_without_configuring() {
     let err = g.check(&r).unwrap_err();
     assert_eq!(err, g.build(&r).unwrap_err());
     assert!(matches!(err, GraphError::Cycle { .. }));
+}
+
+/// Every node's cost is counted in both modes: units in and out, and busy time, with the
+/// module doing real work ahead of one that only passes units on.
+#[test]
+fn run_stats_count_every_node() {
+    use mrvs_core::graph::{RunOptions, RunStats, bottleneck};
+    let r = registry();
+    for mode in MODES {
+        let mut g = Graph::new();
+        let gen_ = node(&mut g, &r, "test.generator", "Generator", &[]);
+        let gain = node(&mut g, &r, "test.gain", "Gain", &[]);
+        let dbl = node(&mut g, &r, "test.doubler", "Doubler", &[]);
+        let pass = node(&mut g, &r, "test.passthrough", "Passthrough", &[]);
+        let sink = node(&mut g, &r, "test.sink", "Sink", &[("slot", new_slot())]);
+        g.connect(gen_, 0, gain, 0).unwrap();
+        g.connect(gain, 0, dbl, 0).unwrap();
+        g.connect(dbl, 0, pass, 0).unwrap();
+        g.connect(pass, 0, sink, 0).unwrap();
+        let stats = Arc::new(RunStats::new());
+        assert!(stats.snapshot().is_empty());
+        let options = RunOptions {
+            stats: Some(Arc::clone(&stats)),
+            ..options(mode, 2)
+        };
+        g.build(&r).unwrap().run(&options).unwrap();
+        let costs = stats.snapshot();
+        let counts: Vec<(&str, &str, u64, u64)> = costs
+            .iter()
+            .map(|c| {
+                (
+                    c.label.as_str(),
+                    c.type_id.as_str(),
+                    c.units_in,
+                    c.units_out,
+                )
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                ("Generator", "test.generator", 0, 12),
+                ("Gain", "test.gain", 12, 12),
+                ("Doubler", "test.doubler", 12, 24),
+                ("Passthrough", "test.passthrough", 24, 24),
+                ("Sink", "test.sink", 24, 0),
+            ],
+            "{mode:?}"
+        );
+        let cost = |label: &str| costs.iter().find(|c| c.label == label).unwrap();
+        assert!(cost("Gain").busy > cost("Passthrough").busy, "{mode:?}");
+        assert!(cost("Gain").per_unit().is_some());
+        let (top, share) = bottleneck(&costs).unwrap();
+        assert_ne!(top.label, "Passthrough");
+        assert!(share > 0.0 && share <= 1.0);
+    }
+}
+
+/// A tapped build runs only what the tapped ports depend on: the sink downstream is never
+/// configured or run, and each tap gets its port's units in order.
+#[test]
+fn taps_run_only_what_they_need() {
+    use mrvs_core::graph::TapFn;
+    use mrvs_core::signal::Signal;
+    use std::sync::Mutex;
+    let r = registry();
+    for mode in MODES {
+        let mut g = Graph::new();
+        let gen_ = node(&mut g, &r, "test.generator", "Generator", &[("frames", 3)]);
+        let dbl = node(&mut g, &r, "test.doubler", "Doubler", &[]);
+        let faulty = node(
+            &mut g,
+            &r,
+            "test.faulty",
+            "Faulty",
+            &[("at", 1), ("mode", 0)],
+        );
+        let sink = node(&mut g, &r, "test.sink", "Sink", &[("slot", new_slot())]);
+        g.connect(gen_, 0, dbl, 0).unwrap();
+        g.connect(dbl, 0, faulty, 0).unwrap();
+        g.connect(faulty, 0, sink, 0).unwrap();
+        let seen: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
+        let into = Arc::clone(&seen);
+        let tap: TapFn = Arc::new(move |tap: usize, unit: Arc<Signal>| {
+            let Signal::Digital(frame) = &*unit else {
+                panic!("a digital unit")
+            };
+            into.lock()
+                .unwrap()
+                .push((tap, frame.format().width as usize));
+        });
+        let (pipeline, formats) = g
+            .build_tapped(&r, &BuildOptions::default(), &[(dbl, 0), (gen_, 0)], tap)
+            .unwrap();
+        assert_eq!(formats.len(), 2);
+        assert!(matches!(formats[0], SignalFormat::Digital(_)));
+        let order = pipeline.order();
+        assert!(!order.contains(&faulty) && !order.contains(&sink));
+        assert_eq!(pipeline.source_seconds().map(|s| s > 0.0), Some(true));
+        pipeline.run(&options(mode, 1)).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().filter(|(t, _)| *t == 0).count(), 6, "{mode:?}");
+        assert_eq!(seen.iter().filter(|(t, _)| *t == 1).count(), 3, "{mode:?}");
+    }
+    let mut g = Graph::new();
+    let gen_ = node(&mut g, &r, "test.generator", "Generator", &[]);
+    let tap: TapFn = Arc::new(|_, _| {});
+    assert!(matches!(
+        g.build_tapped(&r, &BuildOptions::default(), &[(gen_, 1)], Arc::clone(&tap)),
+        Err(GraphError::NoSuchPort { .. })
+    ));
+    assert!(matches!(
+        g.build_tapped(&r, &BuildOptions::default(), &[(NodeId(99), 0)], tap),
+        Err(GraphError::UnknownNode(_))
+    ));
 }

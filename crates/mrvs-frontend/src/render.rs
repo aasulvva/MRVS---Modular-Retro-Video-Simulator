@@ -50,6 +50,7 @@ pub fn prepare(
             registry,
             &BuildOptions {
                 range: options.range,
+                ..BuildOptions::default()
             },
         )
         .map_err(|e| e.to_string())?;

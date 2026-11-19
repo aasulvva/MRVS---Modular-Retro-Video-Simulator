@@ -8,7 +8,7 @@
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamValue, Params, PortSpec, Ports, Preset, Setup, TimeRange,
+    ParamValue, Params, PortSpec, Ports, Preset, Quality, Setup, TimeRange,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::analog_out::{AnalogRenderer, AnalogSpec};
@@ -70,18 +70,19 @@ pub fn descriptor() -> ModuleDescriptor {
 }
 
 /// The analog spec `params` describe, without the file.
-fn spec_from(params: &Params) -> Result<AnalogSpec, ModuleError> {
+fn spec_from(params: &Params, quality: Quality) -> Result<AnalogSpec, ModuleError> {
     let raster = params.enum_id("raster");
     let standard = analog::standard(params)
         .ok_or_else(|| ModuleError::Other(format!("unknown raster `{raster}`")))?;
-    analog::spec(params, standard)
+    analog::spec(params, standard, quality)
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     let common = Common::from_params(params);
-    let spec = spec_from(params)?;
+    let spec = spec_from(params, Quality::Full)?;
     Ok(Box::new(AnalogVideoSource {
         common,
+        params: params.clone(),
         spec,
         range: None,
         reader: None,
@@ -92,6 +93,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 
 struct AnalogVideoSource {
     common: Common,
+    params: Params,
     spec: AnalogSpec,
     range: Option<TimeRange>,
     reader: Option<Reader>,
@@ -110,11 +112,21 @@ impl Module for AnalogVideoSource {
 
     fn setup(&mut self, setup: &Setup) {
         self.range = setup.range;
+        if setup.quality != Quality::Full {
+            // The factory checked these params at full quality; only the rate differs here.
+            if let Ok(spec) = spec_from(&self.params, setup.quality) {
+                self.spec = spec;
+            }
+        }
     }
 
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let reader = Reader::open(&self.common, self.range)?;
-        let renderer = AnalogRenderer::new(reader.format(), &self.spec)?;
+        let mut renderer = AnalogRenderer::new(reader.format(), &self.spec)?;
+        if let Some(range) = self.range {
+            let rate = reader.format().frame_rate;
+            renderer.start_at(range.first_unit(rate) as f64 / rate.to_f64());
+        }
         let format = renderer.format();
         self.reader = Some(reader);
         self.renderer = Some(renderer);
@@ -173,7 +185,7 @@ mod tests {
     fn every_raster_has_a_standard_and_a_format() {
         for r in RASTERS {
             let p = params(&[("raster", e(r.id))]);
-            let spec = spec_from(&p).unwrap();
+            let spec = spec_from(&p, Quality::Full).unwrap();
             spec.format.validate().unwrap();
             assert_eq!(
                 spec.format.sync == SyncType::TriLevel,
@@ -185,7 +197,7 @@ mod tests {
     #[test]
     fn dac_options() {
         let p = params(&[("mode", e("dac")), ("dot_clock", e("640"))]);
-        let spec = spec_from(&p).unwrap();
+        let spec = spec_from(&p, Quality::Full).unwrap();
         let Horizontal::Dac(dac) = spec.horizontal else {
             panic!()
         };
@@ -195,7 +207,7 @@ mod tests {
             ("mode", e("dac")),
             ("dot_clock", e("hd")),
         ]);
-        let spec = spec_from(&p).unwrap();
+        let spec = spec_from(&p, Quality::Full).unwrap();
         let Horizontal::Dac(dac) = spec.horizontal else {
             panic!()
         };
@@ -205,7 +217,9 @@ mod tests {
     #[test]
     fn black_and_white_options() {
         use mrvs_video::colour::Monochrome;
-        let mono = |set: &[(&str, ParamValue)]| spec_from(&params(set)).map(|s| s.monochrome);
+        let mono = |set: &[(&str, ParamValue)]| {
+            spec_from(&params(set), Quality::Full).map(|s| s.monochrome)
+        };
         assert_eq!(mono(&[]).unwrap(), None);
         assert_eq!(
             mono(&[("monochrome", e("luma"))]).unwrap(),
@@ -238,8 +252,8 @@ mod tests {
     #[test]
     fn refused_settings() {
         let p = params(&[("sync", e("sync_on_green"))]);
-        assert!(spec_from(&p).is_err());
+        assert!(spec_from(&p, Quality::Full).is_err());
         let p = params(&[("raster", e("240p")), ("lines", ParamValue::Int(280))]);
-        assert!(spec_from(&p).is_err());
+        assert!(spec_from(&p, Quality::Full).is_err());
     }
 }

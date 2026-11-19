@@ -175,9 +175,14 @@ impl Common {
     }
 }
 
+/// Seek rather than decode the frames before a range that starts at least this many frames in.
+const SEEK_AFTER: u64 = 48;
+
 /// Decodes the frames of a render range.
 pub(super) struct Reader {
     input: Input,
+    path: PathBuf,
+    overrides: InputOverrides,
     format: FrameFormat,
     /// Index of the first source frame to use.
     first: u64,
@@ -215,6 +220,8 @@ impl Reader {
         }
         Ok(Reader {
             input,
+            path: path.to_path_buf(),
+            overrides: common.overrides(),
             format,
             first,
             end,
@@ -236,6 +243,14 @@ impl Reader {
 
     /// The next source frame in the range, or `None` at its end.
     pub fn next(&mut self, ctx: &Context) -> Result<Option<Frame>, ModuleError> {
+        if self.next == 0 && self.first >= SEEK_AFTER {
+            if self.input.seek_to_frame(self.first)? {
+                self.next = self.first;
+            } else {
+                // Back to the start, to skip there frame by frame.
+                self.input = Input::open(&self.path, &self.overrides)?;
+            }
+        }
         while self.next < self.first {
             if ctx.cancel.is_cancelled() || !self.input.skip_frame()? {
                 return Ok(None);

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    ParamValue, Params, PortSpec, Ports, Preset, Setup, Unit, When, hint,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -15,7 +15,7 @@ use mrvs_video::modules::opt;
 use mrvs_video::modules::settings::{advanced, boolean, choice, float, integer};
 use mrvs_video::tbc::TbcMode;
 
-use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings};
+use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPLIER};
 use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
 use crate::formats::vhs::vhs;
 
@@ -554,6 +554,7 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
             tbc: deck.tbc,
             cnr: hq,
             chroma_delay_s: params.f64("chroma_delay") * 1e-9,
+            ..DeckSettings::default()
         },
         deck,
         dub: DubSpec {
@@ -674,6 +675,10 @@ impl Module for VhsModule {
             inputs: vec![PortSpec::new("in", SignalKind::Analog)],
             outputs: vec![PortSpec::new("out", SignalKind::Analog)],
         }
+    }
+
+    fn setup(&mut self, setup: &Setup) {
+        self.spec.settings.rf_multiplier = setup.quality.multiplier(RF_MULTIPLIER);
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
@@ -810,6 +815,7 @@ mod tests {
                     tbc: TbcMode::Line,
                     cnr: true,
                     chroma_delay_s: -50.0 * 1e-9,
+                    rf_multiplier: RF_MULTIPLIER,
                 },
                 deck: DeckSpec {
                     tbc: TbcMode::Line,

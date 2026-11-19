@@ -119,7 +119,8 @@ pub enum Parity {
 }
 
 impl Parity {
-    const fn offset(self) -> usize {
+    /// The field's first row in the frame: 0 for the top field, 1 for the bottom.
+    pub const fn offset(self) -> usize {
         match self {
             Parity::Top => 0,
             Parity::Bottom => 1,

@@ -46,10 +46,7 @@ pub(crate) fn frame_span(range: Option<TimeRange>, rate: Rational) -> (u64, Opti
     let Some(range) = range else {
         return (0, None);
     };
-    let fps = rate.to_f64();
-    // Tolerance for bounds given in rounded seconds, like 0.033 for frame 1 at 29.97.
-    let frame = |t: f64| (t * fps - 1e-6).ceil().max(0.0) as u64;
-    (frame(range.start), range.end.map(frame))
+    (range.first_unit(rate), range.end_unit(rate))
 }
 
 #[cfg(test)]
