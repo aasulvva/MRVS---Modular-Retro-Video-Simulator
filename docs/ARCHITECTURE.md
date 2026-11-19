@@ -1097,7 +1097,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   selection-coloured frame; snarl's own highlight is turned off. A new node from the palette is selected.
   Nodes use snarl's *sandwich* layout (inputs, body, outputs, stacked), so what they show makes them taller rather
   than wider. **What a node shows**: next to each port, the format the live check negotiated on it
-  (`SignalFormat::short`: `625 PAL composite`, `720×480 29.97i 4:4:4 10-bit`; in full on hover); in the body, its
+  (`SignalFormat::short`: `625 PAL composite`, `720×480 59.94i 4:4:4 10-bit`; in full on hover); in the body, its
   key modes' values (`SP (standard play) · Consumer …`), wrapped at 200 px; and on each analog connection, its
   signal form (composite, S-Video, YPbPr, RGB, RF) in a label at the middle of the wire. egui-snarl 0.12 never
   calls its wire-widget hook, so the labels are painted on the editor's layer after it, from the node rects and pin

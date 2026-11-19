@@ -99,7 +99,7 @@ impl fmt::Display for SignalFormat {
 
 impl SignalFormat {
     /// A few words for a node or a connection in the GUI: `625 PAL composite`,
-    /// `720×576 25i 4:2:2 10-bit`, `DV 720×576 25i`. [`fmt::Display`] has the detail.
+    /// `720×576 50i 4:2:2 10-bit`, `DV 720×576 50i` (interlaced rates are fields per second). [`fmt::Display`] has the detail.
     pub fn short(&self) -> String {
         match self {
             SignalFormat::Digital(format) => short_frame(format),
@@ -134,10 +134,9 @@ impl SignalFormat {
     }
 }
 
-/// `720×576 25i 4:2:2 10-bit`.
+/// `720×576 50i 4:2:2 10-bit`.
 fn short_frame(format: &FrameFormat) -> String {
-    let rate = format!("{:.3}", format.frame_rate.to_f64());
-    let rate = rate.trim_end_matches('0').trim_end_matches('.');
+    let rate = format.rate_text();
     let scan = match format.scan {
         digital::Scan::Progressive => "p",
         digital::Scan::Interlaced(_) => "i",
@@ -160,8 +159,8 @@ fn short_frame(format: &FrameFormat) -> String {
 /// `525`, `625`, `240p`, `720p50`, `1080i25`.
 fn short_lines(standard: crate::standards::LineStandard) -> String {
     use crate::standards::{HdScan, LineStandard};
-    let rate = |r: crate::Rational| {
-        let rate = format!("{:.2}", r.to_f64());
+    let rate = |r: f64| {
+        let rate = format!("{r:.2}");
         rate.trim_end_matches('0').trim_end_matches('.').to_string()
     };
     match standard {
@@ -169,10 +168,16 @@ fn short_lines(standard: crate::standards::LineStandard) -> String {
         LineStandard::Sd625 => "625".into(),
         LineStandard::P240 { .. } => "240p".into(),
         LineStandard::P288 { .. } => "288p".into(),
-        LineStandard::Hd720 { .. } => format!("720p{}", rate(standard.frame_rate())),
+        LineStandard::Hd720 { .. } => format!("720p{}", rate(standard.frame_rate().to_f64())),
         LineStandard::Hd1080 { scan, .. } => {
             let s = if scan == HdScan::Interlaced { "i" } else { "p" };
-            format!("1080{s}{}", rate(standard.frame_rate()))
+            // Interlaced HD is named by its field rate (1080i50), progressive by its frames.
+            let rate = if scan == HdScan::Interlaced {
+                rate(2.0 * standard.frame_rate().to_f64())
+            } else {
+                rate(standard.frame_rate().to_f64())
+            };
+            format!("1080{s}{rate}")
         }
     }
 }

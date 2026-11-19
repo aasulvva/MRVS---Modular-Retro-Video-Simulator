@@ -439,7 +439,7 @@ mod tests {
         let f = out[0].format();
         assert_eq!(
             f.to_string(),
-            "720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 29.97i BFF PAR 10:11"
+            "720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 59.94i BFF PAR 10:11"
         );
         // Letterboxed: 16:9 in a 4:3 picture leaves 60 black lines at top and bottom.
         let y = out[0].plane(0);

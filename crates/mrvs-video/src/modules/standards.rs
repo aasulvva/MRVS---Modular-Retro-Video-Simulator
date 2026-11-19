@@ -19,10 +19,10 @@ pub const TYPE_ID: &str = "utility.standards_converter";
 
 const TARGETS: &[EnumOption] = &[
     opt("auto", "Auto (the other one)"),
-    opt("625_50", "625 lines, 50 Hz (576 lines; 25i, 25p or 50p)"),
+    opt("625_50", "625 lines, 50 Hz (576 lines; 50i, 25p or 50p)"),
     opt(
         "525_59.94",
-        "525 lines, 59.94 Hz (480 lines; 29.97i, 29.97p or 59.94p)",
+        "525 lines, 59.94 Hz (480 lines; 59.94i, 29.97p or 59.94p)",
     ),
 ];
 

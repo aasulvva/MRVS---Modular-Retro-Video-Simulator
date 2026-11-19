@@ -157,7 +157,21 @@ pub struct FrameFormat {
 }
 
 /// A short human-readable description, for example
-/// `720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 29.97i BFF PAR 10:11`.
+/// `720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 59.94i BFF PAR 10:11`.
+impl FrameFormat {
+    /// The rate as video names it: frames per second when progressive (`25`, `23.976`), fields
+    /// per second when interlaced (`50`, `59.94`, as in 576i50 or 1080i59.94). Up to three
+    /// decimals, without trailing zeros.
+    pub fn rate_text(&self) -> String {
+        let rate = match self.scan {
+            Scan::Progressive => self.frame_rate.to_f64(),
+            Scan::Interlaced(_) => 2.0 * self.frame_rate.to_f64(),
+        };
+        let rate = format!("{rate:.3}");
+        rate.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
 impl fmt::Display for FrameFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}×{} ", self.width, self.height)?;
@@ -191,9 +205,7 @@ impl fmt::Display for FrameFormat {
             Colorimetry::Bt709 => "BT.709",
         };
         write!(f, " {}-bit {range} {colorimetry} ", self.bit_depth)?;
-        // Up to three decimals, without trailing zeros: 29.97, 23.976, 25.
-        let rate = format!("{:.3}", self.frame_rate.to_f64());
-        let rate = rate.trim_end_matches('0').trim_end_matches('.');
+        let rate = self.rate_text();
         match self.scan {
             Scan::Progressive => write!(f, "{rate}p")?,
             Scan::Interlaced(FieldOrder::Tff) => write!(f, "{rate}i TFF")?,
@@ -601,11 +613,36 @@ mod tests {
         }
     }
 
+    /// Interlaced material is named by its field rate (576i50, 480i59.94), progressive by its
+    /// frame rate.
+    #[test]
+    fn interlaced_rates_are_field_rates() {
+        let pal = FrameFormat {
+            width: 720,
+            height: 576,
+            frame_rate: Rational::new(25, 1),
+            scan: Scan::Interlaced(FieldOrder::Bff),
+            ..dv_ntsc()
+        };
+        assert_eq!(pal.rate_text(), "50");
+        assert_eq!(dv_ntsc().rate_text(), "59.94");
+        let film = FrameFormat {
+            scan: Scan::Progressive,
+            frame_rate: Rational::NTSC_FILM,
+            ..dv_ntsc()
+        };
+        assert_eq!(film.rate_text(), "23.976");
+        assert_eq!(
+            crate::signal::SignalFormat::Digital(pal).short(),
+            "720×576 50i 4:1:1 8-bit"
+        );
+    }
+
     #[test]
     fn display_is_short_and_complete() {
         assert_eq!(
             dv_ntsc().to_string(),
-            "720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 29.97i BFF PAR 10:11"
+            "720×480 Y'CbCr 4:1:1 8-bit limited BT.601-525 59.94i BFF PAR 10:11"
         );
         let hd = FrameFormat {
             width: 1920,
@@ -633,7 +670,7 @@ mod tests {
         };
         assert_eq!(
             crate::signal::SignalFormat::Digital(pal).to_string(),
-            "[DIGITAL] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 25i TFF \
+            "[DIGITAL] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 50i TFF \
              PAR 10:11"
         );
     }
