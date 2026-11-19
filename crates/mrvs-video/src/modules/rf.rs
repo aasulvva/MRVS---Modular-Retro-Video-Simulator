@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -311,7 +311,11 @@ pub fn descriptor() -> ModuleDescriptor {
                       strength in dBµV. On the way: ghosts, another station on the same or a \
                       neighbouring channel (a second input), impulse noise and a level change. \
                       An RF input gets those only. A2A and the ADC receive it.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -513,6 +517,51 @@ impl Module for RfModule {
         }
         Ok(())
     }
+}
+
+/// The sound carrier's settings with a sound carrier, each echo's with that many echoes, the
+/// other station's with interference, the impulses' with impulses; the system is the key mode.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["rf_system"], |s| s.key());
+    hint(p, &["strength_dbuv"], |s| s.typical(30.0, 80.0));
+    hint(p, &["sound_level_db", "sound_noise", "sound_buzz"], |s| {
+        s.only_when(When::Is("sound_carrier", &["true"]))
+    });
+    let echo = |n: f64| move |s: ParamSpec| s.only_when(When::Above("ghosts", n));
+    hint(
+        p,
+        &["ghost1_delay_us", "ghost1_db", "ghost1_phase_deg"],
+        echo(0.0),
+    );
+    hint(
+        p,
+        &["ghost2_delay_us", "ghost2_db", "ghost2_phase_deg"],
+        echo(1.0),
+    );
+    hint(
+        p,
+        &["ghost3_delay_us", "ghost3_db", "ghost3_phase_deg"],
+        echo(2.0),
+    );
+    hint(
+        p,
+        &["ghost4_delay_us", "ghost4_db", "ghost4_phase_deg"],
+        echo(3.0),
+    );
+    hint(
+        p,
+        &["ghost1_db", "ghost2_db", "ghost3_db", "ghost4_db"],
+        |s| s.typical(-30.0, -6.0),
+    );
+    hint(
+        p,
+        &["interferer_offset_khz", "interferer_timing_lines"],
+        |s| s.only_when(When::Not(&When::Is("interference", &["none"]))),
+    );
+    hint(p, &["impulse_dbuv", "impulse_us", "impulse_source"], |s| {
+        s.only_when(When::Above("impulse_rate_hz", 0.0))
+    });
+    hint(p, &["impulse_rate_hz"], |s| s.special(0.0, "none"));
 }
 
 #[cfg(test)]

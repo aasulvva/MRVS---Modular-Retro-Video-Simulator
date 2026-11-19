@@ -9,7 +9,7 @@ use mrvs_core::Rational;
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
     ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup,
-    TimeRange, Unit,
+    TimeRange, Unit, When, hint,
 };
 use mrvs_core::signal::{
     ChromaSiting, ColorModel, Colorimetry, FieldOrder, FrameFormat, Scan, Signal, SignalFormat,
@@ -234,7 +234,10 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Reads a video file (anything FFmpeg decodes) as [DIGITAL] frames: in the \
                       file's own format, or converted to an SD or HD raster with a chosen \
                       subsampling, colorimetry, aspect ratio, frame rate and field order.",
-        params,
+        params: {
+            hints(&mut params);
+            params
+        },
         presets,
         factory,
     }
@@ -455,6 +458,19 @@ impl Module for DigitalVideoSource {
         let frames = self.reader.as_ref()?.expected_frames()?;
         Some(self.converter.as_ref()?.output_count(frames))
     }
+}
+
+/// The custom raster's settings for a custom raster, the pan when the picture is cropped; the
+/// raster and format are the key modes.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["raster", "format"], |s| s.key());
+    hint(p, &["width", "height", "custom_rate", "custom_scan"], |s| {
+        s.only_when(When::Is("raster", &["custom"]))
+    });
+    hint(p, &["pan"], |s| {
+        s.only_when(When::Is("fit", &["crop", "14_9"]))
+    });
+    hint(p, &["anti_flicker"], |s| s.special(0.0, "off"));
 }
 
 #[cfg(test)]

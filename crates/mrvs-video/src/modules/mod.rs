@@ -43,7 +43,7 @@ use mrvs_core::Rational;
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
     ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError,
-    Setup, TimeRange, Unit,
+    Setup, TimeRange, Unit, When, hint,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 use mrvs_core::standards::{ColorSystem, Levels, LineStandard, SampleRate};
@@ -210,7 +210,7 @@ fn choice(
 /// The pattern and its parameters, shared by both sources. Every pattern's parameters are flat
 /// (a pipeline file sets only those it needs); those of other patterns are ignored.
 fn pattern_params() -> Vec<ParamSpec> {
-    vec![
+    let mut params = vec![
         choice(
             "pattern",
             "Pattern",
@@ -301,7 +301,36 @@ fn pattern_params() -> Vec<ParamSpec> {
             (-10.0, 10.0, Unit::Microseconds),
             0.5,
         ),
-    ]
+    ];
+    pattern_hints(&mut params);
+    params
+}
+
+/// Each pattern's settings apply only to it; the pattern is the key mode.
+fn pattern_hints(p: &mut [ParamSpec]) {
+    let only = |pattern: &'static [&'static str]| {
+        move |s: ParamSpec| s.only_when(When::Is("pattern", pattern))
+    };
+    hint(p, &["pattern"], |s| s.key());
+    hint(p, &["sweep_max_mhz"], only(&["sweep", "chroma_sweep"]));
+    hint(p, &["steps", "modulated"], only(&["staircase"]));
+    hint(
+        p,
+        &["zone_h_mhz", "zone_v_cph", "zone_speed"],
+        only(&["zone_plate"]),
+    );
+    hint(p, &["flat_y", "flat_pb", "flat_pr"], only(&["flat"]));
+    hint(p, &["edge_speed_us"], only(&["moving_edges"]));
+    hint(p, &["sweep_max_mhz"], |s| {
+        s.special(0.0, "auto (6 MHz SD, 30 MHz HD)")
+    });
+    hint(p, &["zone_h_mhz"], |s| {
+        s.special(0.0, "the video bandwidth")
+    });
+    hint(p, &["zone_v_cph"], |s| {
+        s.special(0.0, "half the active lines")
+    });
+    hint(p, &["zone_speed"], |s| s.special(0.0, "still"));
 }
 
 fn duration_param() -> ParamSpec {
@@ -458,7 +487,10 @@ pub fn digital_descriptor() -> ModuleDescriptor {
         description: "Generates test patterns (bars, multiburst, sweep, pulse and bar, \
                       staircase, zone plate, …) as [DIGITAL] frames, band-limited so nothing \
                       aliases.",
-        params,
+        params: {
+            hint(&mut params, &["raster", "model"], |s| s.key());
+            params
+        },
         presets: vec![],
         factory: digital_factory,
     }
@@ -583,10 +615,44 @@ pub fn analog_descriptor() -> ModuleDescriptor {
         description: "Generates test patterns as complete [ANALOG] signals (sync, blanking, \
                       burst and picture) from an ideal encoder: composite, S-Video, YPbPr, RGB \
                       or RF, 525/625 lines or 240p/288p.",
-        params,
+        params: {
+            analog_pattern_hints(&mut params);
+            params
+        },
         presets: vec![],
         factory: analog_factory,
     }
+}
+
+/// The analog pattern's format: the colour system for the encoded forms, with only the systems
+/// of the standard's lines; sync on green for RGB and separate sync for component.
+fn analog_pattern_hints(p: &mut [ParamSpec]) {
+    const LINES_525: When = When::Is("standard", &["525", "240p"]);
+    const LINES_625: When = When::Is("standard", &["625", "288p"]);
+    hint(p, &["standard", "form", "system"], |s| s.key());
+    hint(p, &["system"], |s| {
+        let mut s = s.only_when(When::Is("form", &["composite", "svideo", "rf"]));
+        for id in [
+            "ntsc_m", "ntsc_j", "pal_m", "pal_60", "ntsc_443", "mono_525",
+        ] {
+            s = s.option_only_when(id, LINES_525);
+        }
+        for id in ["pal", "pal_n", "ntsc_50", "secam", "mono_625"] {
+            s = s.option_only_when(id, LINES_625);
+        }
+        s
+    });
+    hint(p, &["modulated"], |s| {
+        s.only_when(When::All(&[
+            When::Is("pattern", &["staircase"]),
+            When::Is("form", &["composite", "svideo", "rf"]),
+        ]))
+    });
+    hint(p, &["sync"], |s| {
+        s.option_only_when("sync_on_green", When::Is("form", &["rgb"]))
+            .option_only_when("separate", When::Is("form", &["ypbpr", "rgb"]))
+            .option_only_when("separate_hv", When::Is("form", &["ypbpr", "rgb"]))
+    });
 }
 
 /// The analog format `params` describe.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mrvs_core::Rational;
 use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{CodecId, FieldOrder, FrameFormat, Scan, Signal, SignalFormat, SignalKind};
 use mrvs_video::digital::Fit;
@@ -415,7 +415,11 @@ pub fn dvd() -> ModuleDescriptor {
                       disc rot, the drive's error correction, and a player that decodes \
                       through damage or freezes. Outputs the player's picture and the MPEG-2 \
                       video stream (.vob or .m2v).",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -681,6 +685,23 @@ impl Module for DvdModule {
             None => Flow::Done,
         })
     }
+}
+
+/// The peak rate with VBR, the scratches' shape with scratches; the standard and rate control
+/// are the key modes.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["standard", "rate_control"], |s| s.key());
+    hint(p, &["max_bitrate"], |s| {
+        s.only_when(When::Is("rate_control", &["vbr"]))
+    });
+    hint(p, &["bitrate"], |s| s.typical(3.5, 9.0));
+    hint(p, &["gop"], |s| {
+        s.special(0.0, "auto (15 on 525, 12 on 625)")
+    });
+    hint(p, &["direction", "scratch_width"], |s| {
+        s.only_when(When::Above("scratches", 0.0))
+    });
+    hint(p, &["scratches"], |s| s.typical(0.0, 50.0));
 }
 
 #[cfg(test)]

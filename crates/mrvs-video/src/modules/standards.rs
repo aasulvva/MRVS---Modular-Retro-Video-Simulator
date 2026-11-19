@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 
@@ -67,7 +67,7 @@ fn params() -> Vec<ParamSpec> {
 /// `convert.standards_converter`; [`standards_spec`] reads them).
 pub(crate) fn method_params(group: &'static str, methods: &'static [EnumOption]) -> Vec<ParamSpec> {
     let d = StandardsSpec::default();
-    vec![
+    let mut p = vec![
         choice(
             "method",
             "Method",
@@ -94,7 +94,12 @@ pub(crate) fn method_params(group: &'static str, methods: &'static [EnumOption])
             (4, 96, Unit::Samples),
             i64::from(d.search_range),
         )),
-    ]
+    ];
+    hint(&mut p, &["search_range"], |s| {
+        s.only_when(When::Is("method", &["motion_compensated"]))
+    });
+    hint(&mut p, &["method"], |s| s.key());
+    p
 }
 
 fn presets() -> Vec<Preset> {
@@ -135,7 +140,11 @@ pub fn descriptor() -> ModuleDescriptor {
                       field, as period converters did: drop/repeat judders, field blending \
                       leaves a double image on motion, and motion compensation keeps moving \
                       objects whole. The running time is kept.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -232,6 +241,11 @@ impl Module for StandardsModule {
         self.converter.as_mut().expect("configured").finish();
         self.drain(out)
     }
+}
+
+/// The target is a key mode (the method's hints come with [`method_params`]).
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["target"], |s| s.key());
 }
 
 #[cfg(test)]

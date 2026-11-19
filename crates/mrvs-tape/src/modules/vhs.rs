@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -374,7 +374,11 @@ pub fn descriptor() -> ModuleDescriptor {
                       crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
                       SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), \
                       the HQ option, up to 10 generations.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -710,6 +714,30 @@ impl Module for VhsModule {
         }
         Ok(())
     }
+}
+
+/// The speed and the deck's class are the key modes; the dubbing settings apply to copies; the
+/// typical ranges of real tapes and decks.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["speed", "tier"], |s| s.key());
+    hint(p, &["dub_link", "dub_tbc"], |s| {
+        s.only_when(When::Above("generations", 1.0))
+    });
+    hint(p, &["dropouts"], |s| s.typical(0.1, 20.0));
+    hint(p, &["dropout_length"], |s| s.typical(3.0, 60.0));
+    hint(p, &["edge_damage"], |s| s.typical(0.0, 3.0));
+    hint(p, &["noise"], |s| s.special(0.0, "none").typical(0.5, 2.0));
+    hint(p, &["crosstalk"], |s| {
+        s.special(0.0, "none").typical(0.5, 1.5)
+    });
+    hint(p, &["tracking"], |s| s.typical(-0.3, 0.3));
+    hint(p, &["jitter"], |s| s.typical(5.0, 100.0));
+    hint(p, &["wow"], |s| s.typical(0.2, 5.0));
+    hint(p, &["switch_skew"], |s| s.typical(-5.0, 5.0));
+    hint(p, &["tension"], |s| s.typical(-3.0, 3.0));
+    hint(p, &["head_wear"], |s| s.typical(0.0, 0.5));
+    hint(p, &["clog"], |s| s.typical(0.0, 0.1));
+    hint(p, &["chroma_delay"], |s| s.typical(0.0, 200.0));
 }
 
 #[cfg(test)]

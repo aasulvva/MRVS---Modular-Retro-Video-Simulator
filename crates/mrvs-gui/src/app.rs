@@ -1,6 +1,5 @@
 //! The application window: menus, shortcuts, the three panels and the dialogs around them.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -473,6 +472,13 @@ impl MrvsApp {
                 {
                     self.view.fit();
                 }
+                ui.separator();
+                ui.checkbox(&mut self.view.show_formats, "Port formats")
+                    .on_hover_text("The format negotiated on each port, next to its name");
+                ui.checkbox(&mut self.view.show_forms, "Connection signal forms")
+                    .on_hover_text(
+                        "Label analog connections with their form: composite, S-Video, YPbPr…",
+                    );
             });
         });
     }
@@ -839,6 +845,7 @@ impl eframe::App for MrvsApp {
             [id] => Some(*id),
             _ => None,
         };
+        let none = Checked::default();
         // Capped so that a wide parameter (a long option or path) can't squeeze out the editor.
         let room = ui.available_width();
         egui::Panel::right("params")
@@ -846,16 +853,17 @@ impl eframe::App for MrvsApp {
             .default_size(380.0)
             .size_range(280.0..=(room * 0.5).max(300.0))
             .show(ui, |ui| {
+                let checked = self.checked.as_ref().map_or(&none, |(c, _)| c);
+                let selected = selected.map(|id| (id, self.view.ports(id)));
                 self.params
-                    .show(ui, &mut self.doc, &self.registry, selected);
+                    .show(ui, &mut self.doc, &self.registry, selected, checked);
             });
         egui::CentralPanel::default().show(ui, |ui| {
             let mut refusal = None;
-            let none = BTreeMap::new();
-            let notices = self.checked.as_ref().map_or(&none, |(c, _)| &c.notices);
+            let checked = self.checked.as_ref().map_or(&none, |(c, _)| c);
             let actions = self
                 .view
-                .show(ui, &mut self.doc, &self.registry, notices, &mut refusal);
+                .show(ui, &mut self.doc, &self.registry, checked, &mut refusal);
             if let Some(reason) = refusal {
                 self.error(reason);
             }
@@ -866,6 +874,10 @@ impl eframe::App for MrvsApp {
         let blocked = self.blocked();
         self.render
             .show(&ctx, &mut self.doc, &self.registry, blocked.as_deref());
+
+        if let Some(note) = self.doc.take_note() {
+            self.info(note);
+        }
 
         // One undo step per gesture: commit once nothing is being dragged or typed.
         let busy = ctx.dragged_id().is_some()

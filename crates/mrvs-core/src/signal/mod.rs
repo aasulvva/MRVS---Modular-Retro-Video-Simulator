@@ -98,11 +98,97 @@ impl fmt::Display for SignalFormat {
 }
 
 impl SignalFormat {
+    /// A few words for a node or a connection in the GUI: `625 PAL composite`,
+    /// `720×576 25i 4:2:2 10-bit`, `DV 720×576 25i`. [`fmt::Display`] has the detail.
+    pub fn short(&self) -> String {
+        match self {
+            SignalFormat::Digital(format) => short_frame(format),
+            SignalFormat::Analog(format) => {
+                let mut text = short_lines(format.line_standard);
+                if let Some(system) = format.color_system {
+                    text.push(' ');
+                    text.push_str(system_name(system));
+                }
+                text.push(' ');
+                text.push_str(format.form.name());
+                text
+            }
+            SignalFormat::RawDigital(info) => {
+                let codec = match info.codec {
+                    CodecId::DvVideo => "DV",
+                    CodecId::Mpeg1Video => "MPEG-1",
+                    CodecId::Mpeg2Video => "MPEG-2",
+                    CodecId::MrvsIntraDct => "intra-DCT",
+                };
+                format!("{codec} {}", short_frame(&info.coded_format))
+            }
+        }
+    }
+
     pub fn kind(&self) -> SignalKind {
         match self {
             SignalFormat::Digital(_) => SignalKind::Digital,
             SignalFormat::Analog(_) => SignalKind::Analog,
             SignalFormat::RawDigital(_) => SignalKind::RawDigital,
         }
+    }
+}
+
+/// `720×576 25i 4:2:2 10-bit`.
+fn short_frame(format: &FrameFormat) -> String {
+    let rate = format!("{:.3}", format.frame_rate.to_f64());
+    let rate = rate.trim_end_matches('0').trim_end_matches('.');
+    let scan = match format.scan {
+        digital::Scan::Progressive => "p",
+        digital::Scan::Interlaced(_) => "i",
+    };
+    let colour = match (format.color_model, format.subsampling) {
+        (digital::ColorModel::Rgb, _) => "RGB",
+        (_, digital::Subsampling::S444) => "4:4:4",
+        (_, digital::Subsampling::S422) => "4:2:2",
+        (_, digital::Subsampling::S420) => "4:2:0",
+        (_, digital::Subsampling::S411) => "4:1:1",
+        (_, digital::Subsampling::S410) => "4:1:0",
+        (_, digital::Subsampling::S311) => "3:1:1",
+    };
+    format!(
+        "{}×{} {rate}{scan} {colour} {}-bit",
+        format.width, format.height, format.bit_depth
+    )
+}
+
+/// `525`, `625`, `240p`, `720p50`, `1080i25`.
+fn short_lines(standard: crate::standards::LineStandard) -> String {
+    use crate::standards::{HdScan, LineStandard};
+    let rate = |r: crate::Rational| {
+        let rate = format!("{:.2}", r.to_f64());
+        rate.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    match standard {
+        LineStandard::Sd525 => "525".into(),
+        LineStandard::Sd625 => "625".into(),
+        LineStandard::P240 { .. } => "240p".into(),
+        LineStandard::P288 { .. } => "288p".into(),
+        LineStandard::Hd720 { .. } => format!("720p{}", rate(standard.frame_rate())),
+        LineStandard::Hd1080 { scan, .. } => {
+            let s = if scan == HdScan::Interlaced { "i" } else { "p" };
+            format!("1080{s}{}", rate(standard.frame_rate()))
+        }
+    }
+}
+
+fn system_name(system: crate::standards::ColorSystem) -> &'static str {
+    use crate::standards::ColorSystem::*;
+    match system {
+        NtscM => "NTSC-M",
+        NtscJ => "NTSC-J",
+        Pal => "PAL",
+        PalM => "PAL-M",
+        PalN => "PAL-N",
+        Secam => "SECAM",
+        Pal60 => "PAL-60",
+        Ntsc443 => "NTSC-4.43",
+        Ntsc50 => "NTSC-50",
+        Mono525 | Mono625 => "mono",
     }
 }

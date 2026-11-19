@@ -1,9 +1,12 @@
 //! The parameter panel, generated from each module type's parameter metadata: sliders with
 //! units, option lists, presets, an "Advanced" disclosure and reset to default.
 
+use crate::live_check::Checked;
 use egui::Ui;
 use mrvs_core::graph::NodeId;
-use mrvs_core::module::{ParamKind, ParamSpec, ParamValue, PathRole, Registry};
+use mrvs_core::module::{
+    ParamKind, ParamSpec, ParamValue, Params, PathRole, Ports, Preset, Registry,
+};
 use mrvs_frontend::option_unavailable;
 
 use crate::document::Document;
@@ -48,10 +51,16 @@ impl ParamsPanel {
         ui: &mut Ui,
         doc: &mut Document,
         registry: &Registry,
-        selected: Option<NodeId>,
+        selected: Option<(NodeId, Option<&Ports>)>,
+        checked: &Checked,
     ) {
         egui::ScrollArea::vertical().show(ui, |ui| match selected {
-            Some(id) if doc.graph().node(id).is_some() => self.node(ui, doc, registry, id),
+            Some((id, ports)) if doc.graph().node(id).is_some() => {
+                self.node(ui, doc, registry, id);
+                if let Some(ports) = ports {
+                    signals(ui, id, ports, checked);
+                }
+            }
             _ => self.pipeline(ui, doc),
         });
     }
@@ -162,14 +171,24 @@ impl ParamsPanel {
 
         let specs = node.params.specs().to_vec();
         self.seeds.resize_with(specs.len(), Draft::default);
-        let basic: Vec<usize> = (0..specs.len()).filter(|&i| !specs[i].advanced).collect();
-        let advanced: Vec<usize> = (0..specs.len()).filter(|&i| specs[i].advanced).collect();
-        self.groups(ui, doc, id, &specs, &basic);
+        // Parameters that don't apply with the others' values (the DAC's in pure analog mode,
+        // ProRes's with x264) aren't shown; their values stay.
+        let applies: Vec<bool> = specs.iter().map(|s| node.params.applies(s.id)).collect();
+        let basic: Vec<usize> = (0..specs.len())
+            .filter(|&i| applies[i] && !specs[i].advanced)
+            .collect();
+        let advanced: Vec<usize> = (0..specs.len())
+            .filter(|&i| applies[i] && specs[i].advanced)
+            .collect();
+        let presets = &descriptor.presets;
+        self.groups(ui, doc, id, &specs, &basic, presets);
         if !advanced.is_empty() {
             ui.add_space(6.0);
             egui::CollapsingHeader::new("Advanced")
                 .id_salt(("advanced", id.0))
-                .show(ui, |ui| self.groups(ui, doc, id, &specs, &advanced));
+                .show(ui, |ui| {
+                    self.groups(ui, doc, id, &specs, &advanced, presets)
+                });
         }
     }
 
@@ -182,6 +201,7 @@ impl ParamsPanel {
         id: NodeId,
         specs: &[ParamSpec],
         which: &[usize],
+        presets: &[Preset],
     ) {
         let mut groups: Vec<&str> = Vec::new();
         for &i in which {
@@ -202,27 +222,34 @@ impl ParamsPanel {
                 .striped(true)
                 .show(ui, |ui| {
                     for &i in which.iter().filter(|&&i| specs[i].group == group) {
-                        self.row(ui, doc, id, &specs[i], i);
+                        self.row(ui, doc, id, &specs[i], i, presets);
                         ui.end_row();
                     }
                 });
         }
     }
 
-    /// One parameter: name, editor, reset button.
-    fn row(&mut self, ui: &mut Ui, doc: &mut Document, id: NodeId, spec: &ParamSpec, index: usize) {
-        let Some((type_id, value)) = doc
+    /// One parameter: name, editor (with its typical range under it), reset button.
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        doc: &mut Document,
+        id: NodeId,
+        spec: &ParamSpec,
+        index: usize,
+        presets: &[Preset],
+    ) {
+        let Some((type_id, params)) = doc
             .graph()
             .node(id)
-            .and_then(|n| Some((n.type_id.clone(), n.params.get(spec.id)?.clone())))
+            .map(|n| (n.type_id.clone(), n.params.clone()))
         else {
             return;
         };
-        let hover = if spec.description.is_empty() {
-            spec.id.to_string()
-        } else {
-            format!("{}\n\n{}", spec.description, spec.id)
+        let Some(value) = params.get(spec.id).cloned() else {
+            return;
         };
+        let hover = hover_text(spec, presets);
         let name = ui.label(spec.name).on_hover_text(&hover).id;
         let mut new = None;
         ui.scope(|ui| {
@@ -231,12 +258,22 @@ impl ParamsPanel {
             new = editor(
                 ui,
                 &type_id,
+                &params,
                 spec,
                 &value,
                 &mut self.seeds[index],
                 (id.0, spec.id),
                 name,
             );
+            if let Some(line) = range_line(spec) {
+                let text = egui::RichText::new(line).small();
+                if spec.atypical(&value) {
+                    ui.label(text.color(ui.visuals().warn_fg_color))
+                        .on_hover_text("Outside the typical range (allowed, to exaggerate)");
+                } else {
+                    ui.label(text.weak());
+                }
+            }
         });
         if let Some(new) = new {
             // The editors only produce valid values.
@@ -247,7 +284,7 @@ impl ParamsPanel {
             .add_enabled(changed, egui::Button::new("⟲").small())
             .on_hover_text(format!(
                 "Reset to the default ({})",
-                show(spec, &spec.default)
+                value_text(spec, &spec.default)
             ))
             .clicked()
         {
@@ -261,9 +298,11 @@ const EDITOR_WIDTH: f32 = 260.0;
 
 /// The editing widget for one value of a `type_id` node; returns a new value when the user
 /// changed it. `name` is the parameter's name label, which names the widget for screen readers.
+#[allow(clippy::too_many_arguments)]
 fn editor(
     ui: &mut Ui,
     type_id: &str,
+    params: &Params,
     spec: &ParamSpec,
     value: &ParamValue,
     draft: &mut Draft,
@@ -273,23 +312,31 @@ fn editor(
     match (spec.kind, value) {
         (ParamKind::Float { min, max, unit }, ParamValue::Float(v)) => {
             let mut x = *v;
+            let (format, parse) = number_text(spec, unit.suffix());
             let slider = egui::Slider::new(&mut x, min..=max)
-                .suffix(suffix(unit.suffix()))
+                .custom_formatter(format)
+                .custom_parser(parse)
                 .logarithmic(min > 0.0 && max / min >= 100.0)
                 .clamping(egui::SliderClamping::Always);
             (ui.add(slider).labelled_by(name).changed() && x != *v).then_some(ParamValue::Float(x))
         }
         (ParamKind::Int { min, max, unit }, ParamValue::Int(v)) => {
             let mut x = *v;
+            let (format, parse) = number_text(spec, unit.suffix());
             let changed = if max.saturating_sub(min) <= 10_000 {
-                ui.add(egui::Slider::new(&mut x, min..=max).suffix(suffix(unit.suffix())))
-                    .labelled_by(name)
-                    .changed()
+                ui.add(
+                    egui::Slider::new(&mut x, min..=max)
+                        .custom_formatter(format)
+                        .custom_parser(parse),
+                )
+                .labelled_by(name)
+                .changed()
             } else {
                 ui.add(
                     egui::DragValue::new(&mut x)
                         .range(min..=max)
-                        .suffix(suffix(unit.suffix())),
+                        .custom_formatter(format)
+                        .custom_parser(parse),
                 )
                 .labelled_by(name)
                 .changed()
@@ -305,7 +352,18 @@ fn editor(
             // Options this build can't use (a codec FFmpeg lacks) are greyed out with the
             // reason; a current value that is one of them is marked.
             let unavailable = |option: &str| option_unavailable(type_id, spec.id, option);
-            let (selected, hover) = match unavailable(v) {
+            // Options that don't apply with the other values (a ProRes profile with x264) aren't
+            // listed; the current one always is, marked if it doesn't apply (a file from
+            // elsewhere: editing resets such values).
+            let inapplicable = |option: &str| {
+                (!params.option_applies(spec.id, option)).then(|| {
+                    let when = spec.hints.options.iter().find(|(o, _)| *o == option);
+                    when.map_or_else(String::new, |(_, w)| {
+                        format!("Only with {}", w.describe(params.specs()))
+                    })
+                })
+            };
+            let (selected, hover) = match unavailable(v).or_else(|| inapplicable(v)) {
                 Some(why) => (
                     egui::RichText::new(format!("⚠ {shown}")).color(ui.visuals().warn_fg_color),
                     format!("{shown}\n\n{why}"),
@@ -320,6 +378,9 @@ fn editor(
                 .truncate()
                 .show_ui(ui, |ui| {
                     for o in options {
+                        if o.id != v && inapplicable(o.id).is_some() {
+                            continue;
+                        }
                         let why = unavailable(o.id);
                         let response = ui
                             .add_enabled(
@@ -445,7 +506,12 @@ fn suffix(unit: &str) -> String {
 }
 
 /// A value for display, with its unit.
-fn show(spec: &ParamSpec, value: &ParamValue) -> String {
+/// A value as the panel shows it: the option's label, the number with its unit, the special
+/// value's meaning.
+pub fn value_text(spec: &ParamSpec, value: &ParamValue) -> String {
+    if let Some(label) = spec.special_label(value) {
+        return label.to_string();
+    }
     match (spec.kind, value) {
         (_, ParamValue::Path(p)) if p.is_empty() => "not set".to_string(),
         (ParamKind::Enum { options }, ParamValue::Enum(v)) => options
@@ -457,4 +523,116 @@ fn show(spec: &ParamSpec, value: &ParamValue) -> String {
         }
         _ => value.to_string(),
     }
+}
+
+/// A number's text in its editor: the special value's label ("as it comes") instead of the
+/// number, else the number and its unit; and the parser back (either form).
+#[allow(clippy::type_complexity)]
+fn number_text(
+    spec: &ParamSpec,
+    unit: &'static str,
+) -> (
+    impl 'static + Fn(f64, std::ops::RangeInclusive<usize>) -> String,
+    impl 'static + Fn(&str) -> Option<f64>,
+) {
+    let special = spec.hints.special;
+    let format = move |v: f64, decimals: std::ops::RangeInclusive<usize>| match special {
+        Some(s) if v == s.value => s.label.to_string(),
+        _ => format!(
+            "{}{}",
+            egui::emath::format_with_decimals_in_range(v, decimals),
+            suffix(unit)
+        ),
+    };
+    let parse = move |text: &str| {
+        let text = text.trim();
+        if let Some(s) = special
+            && text.eq_ignore_ascii_case(s.label)
+        {
+            return Some(s.value);
+        }
+        text.strip_suffix(unit)
+            .unwrap_or(text)
+            .trim()
+            .parse::<f64>()
+            .ok()
+    };
+    (format, parse)
+}
+
+/// `typical 3–5.5 MHz · 0: as it comes`, under a numeric editor (`None` without either).
+fn range_line(spec: &ParamSpec) -> Option<String> {
+    let unit = match spec.kind {
+        ParamKind::Float { unit, .. } | ParamKind::Int { unit, .. } => unit.suffix(),
+        _ => return None,
+    };
+    let mut parts = Vec::new();
+    if let Some((low, high)) = spec.hints.typical {
+        parts.push(format!("typical {low}–{high}{}", suffix(unit)));
+    }
+    if let Some(special) = spec.hints.special {
+        parts.push(format!("{}: {}", special.value, special.label));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The tooltip of a parameter's name: its description, what the presets set it to, its id.
+fn hover_text(spec: &ParamSpec, presets: &[Preset]) -> String {
+    let mut text = spec.description.to_string();
+    let set: Vec<String> = presets
+        .iter()
+        .filter_map(|p| {
+            let (_, value) = p.values.iter().find(|(id, _)| *id == spec.id)?;
+            Some(format!("{}: {}", p.name, value_text(spec, value)))
+        })
+        .collect();
+    if !set.is_empty() {
+        text.push_str("\n\nPresets:\n");
+        text.push_str(&set.join("\n"));
+    }
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(spec.id);
+    text
+}
+
+/// The formats the live check negotiated on the node's ports.
+fn signals(ui: &mut Ui, id: NodeId, ports: &Ports, checked: &Checked) {
+    if ports.inputs.is_empty() && ports.outputs.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    egui::CollapsingHeader::new("Signals")
+        .id_salt(("signals", id.0))
+        .default_open(true)
+        .show(ui, |ui| {
+            let rows = ports
+                .inputs
+                .iter()
+                .enumerate()
+                .map(|(i, p)| ("In", p, checked.input(id, i)))
+                .chain(
+                    ports
+                        .outputs
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| ("Out", p, checked.output(id, i))),
+                );
+            egui::Grid::new(("signals", id.0))
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (what, port, format) in rows {
+                        ui.label(format!("{what}: {}", port.name));
+                        match format {
+                            Some(f) => ui.label(f.short()).on_hover_text(f.to_string()),
+                            None => {
+                                ui.weak(format!("{} (not connected or not checked)", port.kind))
+                            }
+                        };
+                        ui.end_row();
+                    }
+                });
+        });
 }

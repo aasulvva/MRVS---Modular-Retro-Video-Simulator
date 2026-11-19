@@ -23,6 +23,9 @@ pub struct Document {
     /// The graph as last saved or opened, to tell whether there are unsaved changes.
     saved: Graph,
     history: History,
+    /// What an edit changed besides what was asked (an option reset because it stopped
+    /// applying), for the status bar.
+    note: Option<String>,
 }
 
 impl Document {
@@ -37,6 +40,7 @@ impl Document {
     pub fn from_graph(graph: Graph, path: Option<PathBuf>) -> Self {
         Document {
             history: History::new(&graph),
+            note: None,
             saved: graph.clone(),
             graph,
             path,
@@ -271,9 +275,60 @@ impl Document {
         value: ParamValue,
     ) -> Result<(), ParamError> {
         match self.graph.node_mut(id) {
-            Some(node) => node.params.set(param, value),
+            Some(node) => {
+                node.params.set(param, value)?;
+                self.fix_options(id);
+                Ok(())
+            }
             None => Ok(()),
         }
+    }
+
+    /// Puts the node's options that stopped applying (a ProRes profile after switching the
+    /// codec to x264) back to ones that do, and notes what changed.
+    fn fix_options(&mut self, id: NodeId) {
+        let Some(node) = self.graph.node_mut(id) else {
+            return;
+        };
+        let resets = node.params.fix_options();
+        let params = &node.params;
+        let notes: Vec<String> = resets
+            .iter()
+            .filter_map(|(param, old, new)| {
+                let spec = params.specs().iter().find(|s| s.id == *param)?;
+                let mrvs_core::module::ParamKind::Enum { options } = spec.kind else {
+                    return None;
+                };
+                let label = |id: &str| {
+                    options
+                        .iter()
+                        .find(|o| o.id == id)
+                        .map_or(id.to_string(), |o| o.label.to_string())
+                };
+                let why = spec
+                    .hints
+                    .options
+                    .iter()
+                    .find(|(o, _)| o == old)
+                    .map(|(_, when)| {
+                        format!(
+                            ": \"{}\" needs {}",
+                            label(old),
+                            when.describe(params.specs())
+                        )
+                    })
+                    .unwrap_or_default();
+                Some(format!("{} reset to \"{}\"{why}", spec.name, label(new)))
+            })
+            .collect();
+        if !notes.is_empty() {
+            self.note = Some(notes.join("; "));
+        }
+    }
+
+    /// What the last edit changed besides what was asked, once.
+    pub fn take_note(&mut self) -> Option<String> {
+        self.note.take()
     }
 
     /// Sets a parameter back to its default.
@@ -289,6 +344,7 @@ impl Document {
             .map(|s| s.default.clone())
         {
             node.params.set(param, default).expect("defaults are valid");
+            self.fix_options(id);
             self.commit();
         }
     }
@@ -318,6 +374,7 @@ impl Document {
         node.params
             .apply_preset(preset)
             .map_err(|e| e.to_string())?;
+        self.fix_options(id);
         self.commit();
         Ok(())
     }

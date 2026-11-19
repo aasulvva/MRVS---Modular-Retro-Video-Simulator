@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 
@@ -174,7 +174,11 @@ pub fn descriptor() -> ModuleDescriptor {
                       without velocity compensation the colour bands. With dropout \
                       compensation, a frame store for sync loss, regenerated sync and 8- or \
                       10-bit quantisation.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -259,6 +263,24 @@ impl Module for TbcModule {
         out.push(0, Signal::Analog(tbc.process(field)));
         Ok(())
     }
+}
+
+/// What applies to each mode; the mode is the key.
+fn hints(p: &mut [ParamSpec]) {
+    const CORRECTS: When = When::Not(&When::Is("mode", &["none"]));
+    const FULL: When = When::Is("mode", &["full"]);
+    hint(p, &["mode"], |s| s.key());
+    hint(p, &["velocity_compensation", "window_lines"], |s| {
+        s.only_when(CORRECTS)
+    });
+    hint(p, &["window_lines"], |s| s.special(0.0, "the mode's own"));
+    hint(p, &["reference_lines"], |s| {
+        s.only_when(When::Is("mode", &["line"]))
+    });
+    hint(p, &["frame_store"], |s| s.only_when(FULL));
+    hint(p, &["on_sync_loss"], |s| {
+        s.only_when(When::All(&[FULL, When::Is("frame_store", &["true"])]))
+    });
 }
 
 #[cfg(test)]

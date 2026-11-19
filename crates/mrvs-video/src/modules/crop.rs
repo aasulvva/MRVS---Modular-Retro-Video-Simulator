@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{FrameFormat, Signal, SignalFormat, SignalKind};
 
@@ -188,7 +188,11 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Pixel-exact cropping and padding: samples are copied, never rescaled, and \
                       padding is black. The pixel aspect ratio is kept; an odd shift of an \
                       interlaced picture swaps its field order.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(),
         factory,
     }
@@ -265,6 +269,28 @@ impl Module for CropPadModule {
         out.push(0, Signal::Digital(c.apply(frame, *output)?));
         Ok(())
     }
+}
+
+/// The custom amounts for a custom shape, the pan for a centre cut.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["shape"], |s| s.key());
+    hint(
+        p,
+        &[
+            "crop_left",
+            "crop_right",
+            "crop_top",
+            "crop_bottom",
+            "pad_left",
+            "pad_right",
+            "pad_top",
+            "pad_bottom",
+        ],
+        |s| s.only_when(When::Is("shape", &["custom"])),
+    );
+    hint(p, &["pan"], |s| {
+        s.only_when(When::Is("shape", &["centre_cut"]))
+    });
 }
 
 #[cfg(test)]

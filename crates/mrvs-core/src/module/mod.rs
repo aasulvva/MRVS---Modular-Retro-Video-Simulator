@@ -33,7 +33,7 @@ use thiserror::Error;
 use crate::graph::NodeId;
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
-pub use hints::{ParamHints, Special, When};
+pub use hints::{ParamHints, Special, When, hint};
 pub use history::History;
 pub use params::{
     EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, PathRole, Preset, Unit,

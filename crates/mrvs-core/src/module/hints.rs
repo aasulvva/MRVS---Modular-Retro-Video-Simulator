@@ -11,11 +11,13 @@ use std::fmt;
 use super::params::{ParamKind, ParamSpec, ParamValue, Params, Preset};
 
 /// When a parameter, or one option of an enum parameter, applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum When {
     /// An enum parameter has one of these options, or a bool parameter is one of `"true"`,
     /// `"false"`.
     Is(&'static str, &'static [&'static str]),
+    /// A numeric parameter is more than this (`ghosts` > 1, `generations` > 1).
+    Above(&'static str, f64),
     /// Every one of these holds.
     All(&'static [When]),
     /// At least one of these holds.
@@ -34,6 +36,11 @@ impl When {
                 Some(ParamValue::Bool(b)) => values.contains(&if *b { "true" } else { "false" }),
                 _ => false,
             },
+            When::Above(id, x) => match params.get(id) {
+                Some(ParamValue::Float(v)) => v > x,
+                Some(ParamValue::Int(v)) => (*v as f64) > *x,
+                _ => false,
+            },
             When::All(all) => all.iter().all(|w| w.holds(params)),
             When::Any(any) => any.iter().any(|w| w.holds(params)),
             When::Not(w) => !w.holds(params),
@@ -43,18 +50,60 @@ impl When {
     /// The parameters it names.
     pub fn params(&self) -> Vec<&'static str> {
         match self {
-            When::Is(id, _) => vec![id],
+            When::Is(id, _) | When::Above(id, _) => vec![id],
             When::All(ws) | When::Any(ws) => ws.iter().flat_map(When::params).collect(),
             When::Not(w) => w.params(),
         }
     }
 
-    /// Each `(parameter, value)` it compares with.
-    fn comparisons(&self) -> Vec<(&'static str, &'static str)> {
+    /// Each `(parameter, value)` it compares with; `None` for a numeric comparison.
+    fn comparisons(&self) -> Vec<(&'static str, Option<&'static str>)> {
         match self {
-            When::Is(id, values) => values.iter().map(|v| (*id, *v)).collect(),
+            When::Is(id, values) => values.iter().map(|v| (*id, Some(*v))).collect(),
+            When::Above(id, _) => vec![(*id, None)],
             When::All(ws) | When::Any(ws) => ws.iter().flat_map(When::comparisons).collect(),
             When::Not(w) => w.comparisons(),
+        }
+    }
+
+    /// The condition in the parameters' names and the options' labels, for people:
+    /// `Codec is Apple ProRes`, `Horizontal is DAC and DAC pixels is Custom`, `Codec isn't
+    /// Apple ProRes`. [`fmt::Display`] gives the ids, for the command line.
+    pub fn describe(&self, specs: &[ParamSpec]) -> String {
+        let is = |id: &str, values: &[&str], negated: bool| {
+            let spec = specs.iter().find(|s| s.id == id);
+            let name = spec.map_or(id, |s| s.name);
+            let label = |v: &str| match spec.map(|s| s.kind) {
+                Some(ParamKind::Enum { options }) => options
+                    .iter()
+                    .find(|o| o.id == v)
+                    .map_or(v.to_string(), |o| o.label.to_string()),
+                Some(ParamKind::Bool) => if v == "true" { "on" } else { "off" }.to_string(),
+                _ => v.to_string(),
+            };
+            let values: Vec<String> = values.iter().map(|v| label(v)).collect();
+            let verb = if negated { "isn't" } else { "is" };
+            format!("{name} {verb} {}", values.join(" or "))
+        };
+        let join = |ws: &[When], word: &str| {
+            ws.iter()
+                .map(|w| match w {
+                    When::All(_) | When::Any(_) => format!("({})", w.describe(specs)),
+                    _ => w.describe(specs),
+                })
+                .collect::<Vec<_>>()
+                .join(word)
+        };
+        match self {
+            When::Is(id, values) => is(id, values, false),
+            When::Not(When::Is(id, values)) => is(id, values, true),
+            When::Above(id, x) => {
+                let name = specs.iter().find(|s| s.id == *id).map_or(*id, |s| s.name);
+                format!("{name} is more than {x}")
+            }
+            When::All(ws) => join(ws, " and "),
+            When::Any(ws) => join(ws, " or "),
+            When::Not(w) => format!("not ({})", w.describe(specs)),
         }
     }
 }
@@ -76,6 +125,7 @@ impl fmt::Display for When {
         };
         match self {
             When::Is(id, values) => write!(f, "{id} = {}", values.join(" or ")),
+            When::Above(id, x) => write!(f, "{id} > {x}"),
             When::All(ws) => join(f, ws, "and"),
             When::Any(ws) => join(f, ws, "or"),
             When::Not(When::Is(id, values)) => write!(f, "{id} ≠ {}", values.join(" or ")),
@@ -104,6 +154,9 @@ pub struct ParamHints {
     /// The range real equipment (or normal use) covers, inside the parameter's limits: values
     /// outside it are allowed, for exaggeration.
     pub typical: Option<(f64, f64)>,
+    /// One of the module's key modes (VHS's tape speed, the analog source's mode), shown on the
+    /// node in the GUI.
+    pub key: bool,
 }
 
 /// Builders for the hints, used where modules declare their parameters.
@@ -123,6 +176,12 @@ impl ParamSpec {
     /// `value` means `label` ("0: as it comes").
     pub fn special(mut self, value: f64, label: &'static str) -> Self {
         self.hints.special = Some(Special { value, label });
+        self
+    }
+
+    /// One of the module's key modes.
+    pub fn key(mut self) -> Self {
+        self.hints.key = true;
         self
     }
 
@@ -154,6 +213,32 @@ impl ParamSpec {
             _ => return false,
         };
         self.special_label(value).is_none() && !(low..=high).contains(&v)
+    }
+}
+
+/// Applies `f` to each of the parameters `ids` of `specs`: how modules add hints to parameters
+/// declared elsewhere (shared sets of them, or long lists). Panics if one is missing, a mistake
+/// in the module that its registration test catches.
+pub fn hint(specs: &mut [ParamSpec], ids: &[&str], f: impl Fn(ParamSpec) -> ParamSpec) {
+    for id in ids {
+        let spec = specs
+            .iter_mut()
+            .find(|s| s.id == *id)
+            .unwrap_or_else(|| panic!("no parameter `{id}` to hint"));
+        *spec = f(std::mem::replace(spec, placeholder()));
+    }
+}
+
+fn placeholder() -> ParamSpec {
+    ParamSpec {
+        id: "",
+        name: "",
+        description: "",
+        group: "",
+        advanced: false,
+        kind: ParamKind::Bool,
+        default: ParamValue::Bool(false),
+        hints: ParamHints::default(),
     }
 }
 
@@ -237,9 +322,15 @@ pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String
             if id == owner {
                 return Err(format!("`{owner}`'s condition names itself"));
             }
-            let ok = match target.kind {
-                ParamKind::Enum { options } => options.iter().any(|o| o.id == value),
-                ParamKind::Bool => value == "true" || value == "false",
+            let ok = match (target.kind, value) {
+                (ParamKind::Enum { options }, Some(value)) => options.iter().any(|o| o.id == value),
+                (ParamKind::Bool, Some(value)) => value == "true" || value == "false",
+                (ParamKind::Float { .. } | ParamKind::Int { .. }, None) => true,
+                (_, None) => {
+                    return Err(format!(
+                        "`{owner}`'s condition compares `{id}`, which isn't numeric, with a number"
+                    ));
+                }
                 _ => {
                     return Err(format!(
                         "`{owner}`'s condition names `{id}`, which isn't an enum or bool"
@@ -248,7 +339,8 @@ pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String
             };
             if !ok {
                 return Err(format!(
-                    "`{owner}`'s condition: `{id}` has no value `{value}`"
+                    "`{owner}`'s condition: `{id}` has no value `{}`",
+                    value.unwrap_or_default()
                 ));
             }
         }
@@ -425,6 +517,10 @@ mod tests {
         assert!(!p.option_applies("profile", "hq"));
         p.set("fast", ParamValue::Bool(true)).unwrap();
         assert!(!p.applies("bw"));
+        assert!(!When::Above("qscale", 0.0).holds(&p));
+        p.set("qscale", ParamValue::Int(3)).unwrap();
+        assert!(When::Above("qscale", 0.0).holds(&p));
+        assert_eq!(When::Above("qscale", 1.0).to_string(), "qscale > 1");
         p.set("codec", ParamValue::Enum("prores".into())).unwrap();
         assert!(p.applies("qscale"));
         assert_eq!(
@@ -432,6 +528,12 @@ mod tests {
             "codec = x264 and fast ≠ true"
         );
         assert_eq!(PRORES.to_string(), "codec = prores");
+        let specs = specs();
+        assert_eq!(PRORES.describe(&specs), "codec is ProRes");
+        assert_eq!(
+            When::All(&[X264, When::Not(&When::Is("fast", &["true"]))]).describe(&specs),
+            "codec is x264 and fast isn't on"
+        );
     }
 
     #[test]
@@ -473,6 +575,8 @@ mod tests {
         assert!(with(|s| s[2].hints.when = Some(When::Is("codec", &["x265"]))).is_err());
         assert!(with(|s| s[2].hints.when = Some(When::Is("bw", &["1"]))).is_err());
         assert!(with(|s| s[2].hints.when = Some(When::Is("qscale", &["1"]))).is_err());
+        assert!(with(|s| s[4].hints.when = Some(When::Above("qscale", 0.0))).is_ok());
+        assert!(with(|s| s[4].hints.when = Some(When::Above("codec", 0.0))).is_err());
         assert!(with(|s| s[1].hints.options.push(("nope", X264))).is_err());
         assert!(with(|s| s[2].hints.typical = Some((0.0, 40.0))).is_err());
         assert!(

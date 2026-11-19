@@ -19,7 +19,7 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Seeder,
+    Params, PortSpec, Ports, Seeder, hint,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -87,6 +87,12 @@ fn params() -> Vec<ParamSpec> {
         SYNCS,
         "as_input",
     ));
+    super::settings::encoded_only(&mut params);
+    super::settings::component_output_hints(&mut params);
+    hint(&mut params, &["system"], |s| {
+        s.only_when(super::settings::ENCODED)
+    });
+    hint(&mut params, &["form"], |s| s.key());
     params
 }
 

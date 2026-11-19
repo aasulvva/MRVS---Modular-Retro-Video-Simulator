@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::modules::opt;
@@ -222,7 +222,11 @@ pub fn minidv() -> ModuleDescriptor {
                       along its tracks and to clogged heads; the deck corrects short bursts and \
                       conceals the rest with the previous frame's macroblocks, scattered by DV's \
                       shuffling.",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(false),
         factory: |p| factory(p, "miniDV"),
     }
@@ -238,7 +242,11 @@ pub fn digital8() -> ModuleDescriptor {
                       Hi8/Video8 tape, at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the \
                       same tape errors, head clogs, error correction and concealment. Outputs \
                       the decoded picture and the DIF stream (.dv).",
-        params: params(),
+        params: {
+            let mut p = params();
+            hints(&mut p);
+            p
+        },
         presets: presets(true),
         factory: |p| factory(p, "Digital8"),
     }
@@ -349,6 +357,14 @@ impl Module for DvModule {
         emit(engine.finish(&ctx.seeder)?, out);
         Ok(())
     }
+}
+
+/// Both heads' clogs only with clogs; the standard is the key mode.
+fn hints(p: &mut [ParamSpec]) {
+    hint(p, &["standard"], |s| s.key());
+    hint(p, &["clog_both"], |s| s.only_when(When::Above("clog", 0.0)));
+    hint(p, &["errors"], |s| s.typical(0.0, 20.0));
+    hint(p, &["clog"], |s| s.typical(0.0, 0.05));
 }
 
 #[cfg(test)]
