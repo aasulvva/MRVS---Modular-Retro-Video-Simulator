@@ -252,9 +252,11 @@ impl ParamsPanel {
         let hover = hover_text(spec, presets);
         let name = ui.label(spec.name).on_hover_text(&hover).id;
         let mut new = None;
-        ui.scope(|ui| {
+        // The typical range goes under the editor, so the column keeps its width.
+        ui.vertical(|ui| {
             // A fixed width, so the reset buttons line up across the groups' grids.
             ui.set_width(EDITOR_WIDTH);
+            ui.spacing_mut().item_spacing.y = 0.0;
             new = editor(
                 ui,
                 &type_id,
@@ -265,7 +267,7 @@ impl ParamsPanel {
                 (id.0, spec.id),
                 name,
             );
-            if let Some(line) = range_line(spec) {
+            if let Some(line) = range_line(spec, &value) {
                 let text = egui::RichText::new(line).small();
                 if spec.atypical(&value) {
                     ui.label(text.color(ui.visuals().warn_fg_color))
@@ -560,8 +562,9 @@ fn number_text(
     (format, parse)
 }
 
-/// `typical 3–5.5 MHz · 0: as it comes`, under a numeric editor (`None` without either).
-fn range_line(spec: &ParamSpec) -> Option<String> {
+/// `typical 3–5.5 MHz · 0: as it comes`, under a numeric editor (`None` without either). The
+/// special value's meaning is left out while the editor shows it.
+fn range_line(spec: &ParamSpec, value: &ParamValue) -> Option<String> {
     let unit = match spec.kind {
         ParamKind::Float { unit, .. } | ParamKind::Int { unit, .. } => unit.suffix(),
         _ => return None,
@@ -570,7 +573,11 @@ fn range_line(spec: &ParamSpec) -> Option<String> {
     if let Some((low, high)) = spec.hints.typical {
         parts.push(format!("typical {low}–{high}{}", suffix(unit)));
     }
-    if let Some(special) = spec.hints.special {
+    if let Some(special) = spec
+        .hints
+        .special
+        .filter(|_| spec.special_label(value).is_none())
+    {
         parts.push(format!("{}: {}", special.value, special.label));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))

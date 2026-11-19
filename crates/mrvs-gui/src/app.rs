@@ -192,6 +192,12 @@ impl MrvsApp {
             .map(|(c, _)| c)
     }
 
+    /// The status bar's message, if one shows (for tests).
+    #[doc(hidden)]
+    pub fn status_message(&self) -> Option<&str> {
+        self.message.as_ref().map(|m| m.text.as_str())
+    }
+
     fn info(&mut self, text: impl Into<String>) {
         self.message = Some(Message {
             text: text.into(),

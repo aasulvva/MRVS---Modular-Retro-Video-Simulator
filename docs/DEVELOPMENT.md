@@ -79,7 +79,18 @@ quits; add `MRVS_GUI_SHOW=LABEL` to select that node first, which shows its para
 screenshots and to check the GUI starts.
 
 `crates/mrvs-gui/tests/app.rs` drives the real app without a window (`egui_kittest`): it clicks nodes, menus and
-widgets, renders from the render window and waits for the live check, and checks the document.
+widgets, renders from the render window and waits for the live check, and checks the document. Accesskit gives a
+label's text as its `value`, and reports the node editor's widgets in graph coordinates (the tests map them through
+the editor layer's transform).
+
+## Parameter hints
+
+A new parameter gets its hints where it is declared (see ARCHITECTURE, "Parameter hints"): `only_when` if it only
+matters with some value of another parameter, `option_only_when` for options that need one, `special` if a value
+means something of its own (most `0: …` in descriptions), `typical` for the range real equipment covers, and `key`
+for the few that say what the node is doing. Registering checks them, and
+`cargo test -p mrvs-frontend --test hints` checks that every example only uses values that apply; `mrvs modules`
+lists them.
 `crates/mrvs-gui/tests/render.rs` is the acceptance test: a pipeline built in the GUI renders the same as
 `mrvs render` renders its file. Cargo runs it in `crates/mrvs-gui`, not the repository root, which is also how it
 checks that a relative `examples/…` argument still opens.

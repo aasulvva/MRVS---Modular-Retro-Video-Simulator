@@ -30,6 +30,13 @@ use crate::document::Document;
 use crate::live_check::Checked;
 use crate::params_panel::value_text;
 
+/// The automatic layout's column and row spacing.
+const COLUMN: f32 = 360.0;
+const ROW: f32 = 200.0;
+
+/// How wide a node's key modes may run before they wrap.
+const BODY_WIDTH: f32 = 200.0;
+
 /// The id of the snarl widget (for its selection).
 const SNARL_ID: &str = "mrvs-pipeline";
 
@@ -134,6 +141,9 @@ impl GraphView {
             .collect();
         let style = SnarlStyle {
             pin_placement: Some(PinPlacement::Edge),
+            // Inputs, the key modes, then outputs, stacked: the key modes and the port formats
+            // make a node taller rather than wider.
+            node_layout: Some(egui_snarl::ui::NodeLayout::sandwich()),
             collapsible: Some(true),
             // Snarl's selection isn't the one shown (see the module docs); `node_frame` draws ours.
             select_style: Some(SelectionStyle {
@@ -194,7 +204,7 @@ impl GraphView {
             .nodes()
             .filter_map(|(_, n)| n.position)
             .max_by(|a, b| a[0].total_cmp(&b[0]))
-            .map_or([40.0, 80.0], |[x, y]| [x + 280.0, y])
+            .map_or([40.0, 80.0], |[x, y]| [x + COLUMN, y])
     }
 
     /// Shows the editor. Problems (a refused connection) go to `message`; menu choices come
@@ -388,7 +398,7 @@ fn bounds(graph: &Graph) -> Option<egui::Rect> {
             n.position
                 .map_or_else(|| auto[&id], |[x, y]| Pos2::new(x, y))
         })
-        .map(|p| egui::Rect::from_min_size(p, egui::vec2(260.0, 110.0)))
+        .map(|p| egui::Rect::from_min_size(p, egui::vec2(300.0, 150.0)))
         .reduce(|a, b| a.union(b))
 }
 
@@ -416,7 +426,7 @@ fn auto_layout(graph: &Graph) -> BTreeMap<NodeId, Pos2> {
         .into_iter()
         .map(|(id, d)| {
             let row = rows.entry(d).or_default();
-            let pos = Pos2::new(40.0 + 280.0 * d as f32, 80.0 + 160.0 * *row as f32);
+            let pos = Pos2::new(40.0 + COLUMN * d as f32, 80.0 + ROW * *row as f32);
             *row += 1;
             (id, pos)
         })
@@ -712,7 +722,8 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
         snarl: &mut Snarl<NodeId>,
     ) {
         let modes = self.key_modes(snarl[node]);
-        ui.add(egui::Label::new(egui::RichText::new(modes.join(" · ")).small()).extend())
+        ui.set_max_width(BODY_WIDTH);
+        ui.add(egui::Label::new(egui::RichText::new(modes.join(" · ")).small()).wrap())
             .on_hover_text("The node's key modes (its parameters are in the panel)");
     }
 

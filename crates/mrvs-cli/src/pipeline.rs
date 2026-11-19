@@ -23,6 +23,11 @@ pub fn prepare(args: &PipelineArgs, registry: &Registry) -> Result<Graph, String
     for assignment in &args.set {
         apply(&mut graph, assignment)?;
     }
+    for assignment in &args.set {
+        if let Some(warning) = inapplicable(&graph, assignment) {
+            eprintln!("warning: {warning}");
+        }
+    }
     if let Some(input) = &args.input {
         bind(&mut graph, registry, PathRole::Input, input)?;
     }
@@ -105,6 +110,30 @@ fn apply(graph: &mut Graph, a: &Assignment) -> Result<(), String> {
     node.params
         .set(spec.id, value)
         .map_err(|e| format!("--set \"{label}\": {e}"))
+}
+
+/// Why a `--set` (applied) is to a parameter, or picks an option, that doesn't apply with the
+/// node's other values, if it does.
+fn inapplicable(graph: &Graph, a: &Assignment) -> Option<String> {
+    let node = graph.node(find_node(graph, &a.node).ok()?)?;
+    let params = &node.params;
+    let spec = params.specs().iter().find(|s| s.id == a.param)?;
+    if let Some(when) = spec.hints.when.filter(|_| !params.applies(spec.id)) {
+        return Some(format!(
+            "--set {}.{}: `{}` only applies when {when}",
+            a.node, a.param, a.param
+        ));
+    }
+    let value = params.get(spec.id)?.to_string();
+    let (_, when) = spec
+        .hints
+        .options
+        .iter()
+        .find(|(o, w)| *o == value && !w.holds(params))?;
+    Some(format!(
+        "--set {}.{}: `{value}` only applies when {when}",
+        a.node, a.param
+    ))
 }
 
 fn bind(graph: &mut Graph, registry: &Registry, role: PathRole, path: &Path) -> Result<(), String> {

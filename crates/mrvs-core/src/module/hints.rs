@@ -410,9 +410,12 @@ pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String
     }
     for preset in presets {
         let mut params = defaults.clone();
-        if params.apply_preset(preset).is_ok()
-            && let Some(what) = stuck(&params)
-        {
+        // A preset that doesn't apply at all is the registry's other check.
+        let stuck_at = params
+            .apply_preset(preset)
+            .ok()
+            .and_then(|()| stuck(&params));
+        if let Some(what) = stuck_at {
             return Err(format!(
                 "preset `{}` sets {what}, which doesn't apply",
                 preset.id

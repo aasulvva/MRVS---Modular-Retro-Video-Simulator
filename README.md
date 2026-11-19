@@ -45,7 +45,11 @@ cargo run -p mrvs-gui [pipeline.json]
 Build a pipeline by adding modules from the palette (or right-clicking the graph) and dragging connections between
 their ports. Ports are coloured and shaped by signal type (`[DIGITAL]`, `[ANALOG]`, `[RAW-DIGITAL]`), and a
 connection between different types is refused with the reason. Selecting a node shows its parameters, presets and
-resets. File → Examples opens the example pipelines. The GUI saves the same pipeline files `mrvs render` reads.
+resets: only the ones that apply with the node's other settings (no DAC settings in pure analog mode, no ProRes
+settings with x264), with what a special value means (`0`: as it comes, auto, none), the typical range, and what each
+preset sets. Each node shows its key modes (VHS's tape speed, the source's mode) and, once the pipeline has been
+checked, the format on each port; analog connections are labelled with their signal form (View menu). File →
+Examples opens the example pipelines. The GUI saves the same pipeline files `mrvs render` reads.
 
 While you edit, the pipeline is checked in the background: a node whose settings imply a conversion (4:4:4 into a
 4:2:0 profile, say) gets a ⚠ with the reason, and the status bar says what still stops it rendering (an input or
@@ -66,13 +70,15 @@ mrvs render pipeline.json -i input.mov -o output.mkv \
 - `--range` renders part of the input (video and audio): `START..END` in seconds or `[hh:]mm:ss`, either side
   optional (`90..`, `..2:00`, `10:20.5`).
 - `--preset` applies one of a node's presets (`mrvs modules` lists them), and `--set` then changes a parameter; the
-  node is its label or id. `--seed` sets the pipeline seed.
+  node is its label or id. A `--set` of a parameter (or option) that doesn't apply with the node's other values is
+  done, with a warning saying when it would. `--seed` sets the pipeline seed.
 - Conversions a module makes that its settings didn't spell out (chroma resampled for a codec profile, say) are
   printed as warnings.
 - An existing output is only overwritten with `-y`. Errors exit with code 1.
 
 Other commands: `mrvs inspect pipeline.json [-i input]` (nodes, parameters and negotiated formats),
-`mrvs validate pipeline.json` (checks a file), `mrvs modules [--json]` (module types and their parameters) and
+`mrvs validate pipeline.json` (checks a file), `mrvs modules [--json]` (module types and their parameters, with when each applies, its typical range and
+special values) and
 `mrvs info` (FFmpeg and encoders).
 
 ## Licence
