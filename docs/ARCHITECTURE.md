@@ -297,7 +297,10 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
     Jim Easterbrook's pyctools-pal), with the credit in the file header:
     - each line's active picture, plus a tile's width either side, is resampled to exactly 4fsc on a line-locked
       grid, so the subcarrier advances a quarter cycle per sample. A line late by τ is read τ earlier, so the tiles
-      see lines where they really are, as a decoder without a TBC would;
+      see lines where they really are, as a decoder without a TBC would. The held span has room for the picture to
+      move by up to `MAX_SHIFT_US` (8 µs) either way, the tiles cover where the layer's pictures are, and each line
+      gets chroma over its own active picture (at `start + τ`), so a VCR's wow doesn't cut the colour off at the
+      sides (#144);
     - the samples are cut into raised-cosine tiles overlapping by half (2D: 32 samples × 16 field lines; 3D:
       16 samples × 32 frame rows × 8 fields, each field on its own rows and the others blank, as ld-decode does)
       and transformed (`mrvs_dsp::fft::TileFft`);

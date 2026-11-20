@@ -1377,4 +1377,56 @@ fn transform_checksum() {
     );
 }
 
-const TRANSFORM_CHECKSUM: u64 = 0xac35_cc62_ba58_a00a;
+const TRANSFORM_CHECKSUM: u64 = 0xf755_adc0_2308_810c;
+
+/// #144: lines whose timing is off (a VCR's wow, with no TBC) keep their chroma to the edges of
+/// their picture: Transform PAL's window follows the lines, as a comb (which works on the
+/// line-locked samples) does.
+#[test]
+fn transform_pal_keeps_the_edges_of_late_and_early_lines() {
+    let system = ColorSystem::Pal;
+    let flat = Pattern::Flat {
+        y: 0.4,
+        pb: -0.15,
+        pr: 0.3,
+    };
+    let input = source(&flat, system, 8);
+    let fs = Raster::new(*input[0].format()).unwrap().fs_mhz();
+    let w = width(&input[0]);
+    let lines = picture_lines(&input[0], 20);
+    let chroma = |d: &AnalogField, from: f64, to: f64| {
+        let zero = AnalogField::new(*d.format(), 0).unwrap();
+        let sum: f64 = lines
+            .iter()
+            .map(|&n| {
+                libm::hypot(
+                    rms_diff(d, &zero, 1, n, from, to),
+                    rms_diff(d, &zero, 2, n, from, to),
+                )
+            })
+            .sum();
+        sum / lines.len() as f64
+    };
+    for late_us in [3.0, -3.0] {
+        // The encoder puts the subcarrier where the lines really are, as a VCR's colour-under
+        // playback does.
+        let mut shifted = input.clone();
+        for f in &mut shifted {
+            f.timing_offsets_mut().fill((late_us * fs) as f32);
+        }
+        let composite = encode(&shifted, system, SignalForm::Composite);
+        let comb = decode(&composite, &spec(Separation::Comb3Line));
+        let f = 4;
+        for sep in [Separation::TransformPal2D, Separation::TransformPal3D] {
+            let decoded = decode(&composite, &spec(sep));
+            for (from, to) in [(0.5, 2.0), (w - 2.0, w - 0.5)] {
+                let (c, t) = (chroma(&comb[f], from, to), chroma(&decoded[f], from, to));
+                assert!(
+                    t > 0.9 * c && c > 0.25,
+                    "{sep:?}, lines {late_us} µs late, {from:.1}–{to:.1} µs: chroma {t:.3} V, \
+                     the comb's {c:.3} V"
+                );
+            }
+        }
+    }
+}
