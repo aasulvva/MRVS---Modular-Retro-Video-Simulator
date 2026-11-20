@@ -5,7 +5,10 @@
 //! its part in phase with the PLL's reference (the burst, unbiased by noise while locked) and
 //! the part in quadrature (noise, once locked). It kills colour when the in-phase level falls
 //! below its threshold, or when their ratio (the burst's SNR) does: weak RF keeps its burst
-//! level through the receiver's AGC, but drowns it in noise.
+//! level through the receiver's AGC, but drowns it in noise. The noise is the quadrature part's
+//! change from two lines before (half its mean square; two, so PAL's alternate lines compare
+//! like with like): noise is new on every line, while a phase error the PLL is still taking out
+//! (after a VCR's head switch) changes smoothly and isn't noise.
 //!
 //! The samples' bursts sit at their exact phase; a line's real burst arrives late by its timing
 //! offset τ, so its phase is behind by fsc·τ. The PLL follows that with its loop bandwidth, and
@@ -71,8 +74,12 @@ pub(super) struct BurstLock {
     amplitude: Option<f64>,
     /// The killer detector: the burst's in-phase part against the PLL's reference, smoothed.
     coherent: Option<f64>,
-    /// The mean square of the burst's quadrature part (its noise, once locked), smoothed.
+    /// The burst's noise power: half the mean square of its quadrature part's change from two
+    /// lines before, smoothed.
     quadrature: Option<f64>,
+    /// The last two burst lines' quadrature parts, the older first (`None` after a line without
+    /// burst).
+    last_quadrature: [Option<f64>; 2],
     killer: f64,
     /// The noise killer's threshold: the burst's SNR, dB (0: off).
     noise_db: f64,
@@ -105,6 +112,7 @@ impl BurstLock {
             amplitude: None,
             coherent: None,
             quadrature: None,
+            last_quadrature: [None; 2],
             killer: killer.fraction,
             noise_db: killer.noise_db,
             hysteresis: killer.hysteresis,
@@ -163,12 +171,15 @@ impl BurstLock {
                         Some(c) => c + (in_phase - c) / KILLER_LINES,
                         None => in_phase,
                     });
-                    let q2 =
-                        libm::pow(amplitude * libm::sin(std::f64::consts::TAU * residual), 2.0);
-                    self.quadrature = Some(match self.quadrature {
-                        Some(c) => c + (q2 - c) / KILLER_LINES,
-                        None => q2,
-                    });
+                    let q = amplitude * libm::sin(std::f64::consts::TAU * residual);
+                    if let Some(before) = self.last_quadrature[0] {
+                        let q2 = 0.5 * (q - before) * (q - before);
+                        self.quadrature = Some(match self.quadrature {
+                            Some(c) => c + (q2 - c) / KILLER_LINES,
+                            None => q2,
+                        });
+                    }
+                    self.last_quadrature = [self.last_quadrature[1], locked.then_some(q)];
                     self.smooth(amplitude);
                     if locked {
                         self.pll.update(error)
@@ -200,16 +211,17 @@ impl BurstLock {
     /// Turns the killer on below either threshold, and off again only when the detector is
     /// above both by the hysteresis.
     fn update_killer(&mut self, nominal: f64) {
-        let (Some(level), Some(q2)) = (self.coherent, self.quadrature) else {
+        let Some(level) = self.coherent else {
             return;
         };
         let level_on = self.killer > 0.0;
         let noise_on = self.noise_db > 0.0;
-        // The burst's SNR: the in-phase level against the quadrature noise.
-        let snr_db = if level <= 0.0 {
-            f64::NEG_INFINITY
-        } else {
-            10.0 * libm::log10(level * level / q2.max(f64::MIN_POSITIVE))
+        // The burst's SNR: the in-phase level against the quadrature noise (none measured yet
+        // until two burst lines in a row).
+        let snr_db = match self.quadrature {
+            _ if level <= 0.0 => f64::NEG_INFINITY,
+            Some(q2) => 10.0 * libm::log10(level * level / q2.max(f64::MIN_POSITIVE)),
+            None => f64::INFINITY,
         };
         let below =
             (level_on && level < self.killer * nominal) || (noise_on && snr_db < self.noise_db);

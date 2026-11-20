@@ -333,7 +333,10 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4).
 - **Colour killer:** a synchronous detector. Each line's burst is split against the PLL's reference (its estimate
   before the line's update) into an in-phase part, amplitude·cos(residual), unbiased by noise while locked, and a
-  quadrature part, whose square is the noise. Both are smoothed over 100 lines. Chroma goes off when the in-phase
+  quadrature part. The noise is half the square of the quadrature part's change from two burst lines before (two,
+  so PAL's alternate lines compare like with like): noise is new on every line, while a phase error the PLL is
+  still taking out (a VCR's head switch steps the burst's phase) changes smoothly and isn't noise (#145; counting it
+  as noise killed the colour for ~55 lines after some head switches). Both are smoothed over 100 lines. Chroma goes off when the in-phase
   level falls below the threshold (% of nominal) or when in-phase² / quadrature² (the burst SNR) falls below the
   noise threshold (dB). It comes back only when both are above by the hysteresis (a ratio, applied in dB to the SNR).
   ACC keeps the plain magnitude. The burst SNR runs about 4.5 dB below the video SNR, so the 10 dB default kills

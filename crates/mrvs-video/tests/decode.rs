@@ -1430,3 +1430,50 @@ fn transform_pal_keeps_the_edges_of_late_and_early_lines() {
         }
     }
 }
+
+/// #145: a burst whose phase steps at each field's start (a VCR's head switch, its chroma on a
+/// crystal while the heads' timing differs) is a phase error the PLL takes out over some lines,
+/// not noise: the noise killer leaves the colour on. (It used to count the error as noise and
+/// kill the colour for ~55 lines.)
+#[test]
+fn a_phase_step_at_the_head_switch_keeps_the_colour() {
+    let system = ColorSystem::Pal;
+    let fields = 8;
+    let input = source(&flat(30.0), system, fields);
+    // Noisy enough that the burst's SNR is a few dB above the noise killer's 10 dB (without
+    // the step the colour stays on; at 20 dB the killer rightly takes it).
+    let clean = encode_with(
+        &input,
+        &EncoderSpec {
+            system: Some(system),
+            errors: Errors {
+                snr_db: Some(23.0),
+                ..Errors::default()
+            },
+            ..EncoderSpec::new(SignalForm::SVideo)
+        },
+    );
+    let want = mean_uv(&decode(&clean, &DecoderSpec::default())[0], 150).amplitude();
+    // Every other field's C a quarter cycle late.
+    let interp = mrvs_dsp::resample::Interpolator::new();
+    let mut stepped = clean.clone();
+    for field in stepped.iter_mut().skip(1).step_by(2) {
+        let fs = Raster::new(*field.format()).unwrap().fs_mhz();
+        let delay = 0.25 * fs / 4.433_618_75;
+        let c = field.channel(1).to_vec();
+        interp.fractional_delay(&c, delay, field.channel_mut(1));
+    }
+    let decoded = decode(&stepped, &DecoderSpec::default());
+    for f in &decoded[2..] {
+        let lines = picture_lines(f, 1);
+        let min = lines
+            .iter()
+            .map(|&n| mean_uv(f, n).amplitude() / want)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            min > 0.5,
+            "field {}: the colour stays on every line ({min:.2})",
+            f.field_index()
+        );
+    }
+}
