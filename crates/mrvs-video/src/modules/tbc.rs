@@ -11,7 +11,7 @@ use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 
 use super::opt;
 use super::settings::{advanced, boolean, choice, float};
-use crate::tbc::{SyncLoss, Tbc, TbcMode, TbcSpec};
+use crate::tbc::{BurstUse, SyncLoss, Tbc, TbcMode, TbcSpec};
 
 pub const TYPE_ID: &str = "utility.tbc";
 
@@ -24,6 +24,21 @@ const MODES: &[EnumOption] = &[
     opt(
         "full",
         "Full TBC / frame sync: H and V against a fixed reference, sync and burst",
+    ),
+];
+
+const BURST: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto: from the burst when it arrives with the lines, else sync only",
+    ),
+    opt(
+        "direct",
+        "Direct: from the burst (broadcast, camera, direct-colour VTR)",
+    ),
+    opt(
+        "heterodyne",
+        "Heterodyne: sync only (VHS, Video8, U-matic, Betamax playback)",
     ),
 ];
 
@@ -80,6 +95,20 @@ fn params() -> Vec<ParamSpec> {
             (1.0, 2000.0, Unit::Lines),
             d.reference_lines,
         )),
+        choice(
+            "burst",
+            "Burst timing",
+            "What the input is. A direct signal's burst moves with its line, so a full TBC times \
+             the lines from it (to a fraction of a subcarrier cycle). A colour-under deck plays \
+             its colour back on a steady crystal: the TBC times its lines from sync and its \
+             colour corrector keeps the hue steady. Timing a deck's lines from its burst snaps \
+             them to whole subcarrier cycles (a jagged picture); treating a direct signal as \
+             heterodyne loses the burst's precision. Real TBCs had a heterodyne / direct switch \
+             for it; Auto tells them apart.",
+            TBC,
+            BURST,
+            "auto",
+        ),
         boolean(
             "frame_store",
             "Frame store",
@@ -196,6 +225,11 @@ pub fn tbc_spec(params: &Params) -> TbcSpec {
         velocity_compensation: params.bool("velocity_compensation"),
         window_lines: (window > 0.0).then_some(window),
         reference_lines: params.f64("reference_lines"),
+        burst: match params.enum_id("burst") {
+            "direct" => BurstUse::Direct,
+            "heterodyne" => BurstUse::Heterodyne,
+            _ => BurstUse::Auto,
+        },
         frame_store: params.bool("frame_store"),
         on_sync_loss: if params.enum_id("on_sync_loss") == "black" {
             SyncLoss::Black
@@ -278,6 +312,7 @@ fn hints(p: &mut [ParamSpec]) {
         s.only_when(When::Is("mode", &["line"]))
     });
     hint(p, &["frame_store"], |s| s.only_when(FULL));
+    hint(p, &["burst"], |s| s.only_when(CORRECTS));
     hint(p, &["on_sync_loss"], |s| {
         s.only_when(When::All(&[FULL, When::Is("frame_store", &["true"])]))
     });
@@ -305,6 +340,7 @@ mod tests {
                     ("velocity_compensation", ParamValue::Bool(false)),
                     ("window_lines", ParamValue::Float(0.5)),
                     ("reference_lines", ParamValue::Float(300.0)),
+                    ("burst", e("heterodyne")),
                     ("frame_store", ParamValue::Bool(true)),
                     ("on_sync_loss", e("black")),
                     ("doc", ParamValue::Bool(false)),
@@ -320,6 +356,7 @@ mod tests {
                 velocity_compensation: false,
                 window_lines: Some(0.5),
                 reference_lines: 300.0,
+                burst: BurstUse::Heterodyne,
                 frame_store: true,
                 on_sync_loss: SyncLoss::Black,
                 doc: false,

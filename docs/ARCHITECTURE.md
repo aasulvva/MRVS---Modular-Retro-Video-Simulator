@@ -526,6 +526,14 @@ gives one field out.
   (`decode::burst::fit_burst`): the real burst lags by fsc·τ less what the samples show, which gives the timing modulo
   a subcarrier cycle; the sync reading picks the cycle. Lines without a reading take their neighbours' (linear between
   readings).
+- **Direct or heterodyne** (`TbcSpec::burst`, #146): the burst only gives the timing when it arrives with its line. A
+  colour-under deck re-modulates its chroma onto a crystal-stable subcarrier, so its burst's deviation from nominal
+  on the line's samples is fsc·τ, and timing from it would snap each line to the nearest whole cycle (a jagged
+  picture with the colour intact). *Auto* takes a field as direct when its lines' burst deviations are under 0.06
+  turn r.m.s., heterodyne over 0.12, else as the field before. On a heterodyne field the lines are timed from sync
+  alone (both modes) and the **colour corrector** turns each moved line's chroma by −fsc·c (composite: the chroma
+  band-passed out, ±1.5 MHz, and turned with its Hilbert transform; S-Video: the C channel), so it stays steady on
+  the corrected timing as it was on the deck's crystal, as a heterodyne TBC's colour processor does.
 - **Correction** c: a line TBC's is the reading less a `TrackingLoop` over the readings (time constant 100 lines), a
   full TBC's the reading itself, both clamped to the window. The output offset is τ − c.
 - **Velocity compensation off:** the change of correction to the next line, Δ, is left in the samples as a ramp
