@@ -1477,3 +1477,97 @@ fn a_phase_step_at_the_head_switch_keeps_the_colour() {
         );
     }
 }
+
+/// #149: a colour-under deck leaves line-to-line jitter on the chroma as hue error, a wobble of
+/// the burst's phase from line to line. That isn't noise: on a clean signal the noise killer
+/// leaves the colour on (it used to read 23° r.m.s. as a burst SNR of about 8 dB and kill it),
+/// while the same wobble on a snowy signal is still killed.
+#[test]
+fn hue_jitter_keeps_the_colour() {
+    // Gaussian phases, seeded (Box–Muller over a small LCG): the same every run.
+    let mut state: u64 = 0x149;
+    let mut uniform = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+    };
+    let mut gaussian = move || {
+        let (a, b) = (uniform(), uniform());
+        libm::sqrt(-2.0 * libm::log(a)) * libm::cos(std::f64::consts::TAU * b)
+    };
+    let interp = mrvs_dsp::resample::Interpolator::new();
+    let fields = 6;
+    for system in [ColorSystem::Pal, ColorSystem::NtscM] {
+        let input = source(&flat(30.0), system, fields);
+        let fsc = system.fsc().unwrap().to_f64() / 1e6;
+        let encode = |snr_db: Option<f64>| {
+            encode_with(
+                &input,
+                &EncoderSpec {
+                    system: Some(system),
+                    errors: Errors {
+                        snr_db,
+                        ..Errors::default()
+                    },
+                    ..EncoderSpec::new(SignalForm::SVideo)
+                },
+            )
+        };
+        let clean = encode(None);
+        let want = mean_uv(&decode(&clean, &DecoderSpec::default())[0], 150).amplitude();
+        // Each line's C (its burst with it) turned by its own phase.
+        let mut jitter = |fields: &[AnalogField], sigma_deg: f64| -> Vec<AnalogField> {
+            let mut out = fields.to_vec();
+            for field in &mut out {
+                let fs = Raster::new(*field.format()).unwrap().fs_mhz();
+                for n in 0..field.line_count() {
+                    let delay = sigma_deg * gaussian() / 360.0 * fs / fsc;
+                    let c = field.line(1, n).to_vec();
+                    interp.fractional_delay(&c, delay, field.line_mut(1, n));
+                }
+            }
+            out
+        };
+        // 23° and 68° r.m.s.: PAL VHS at 100 and 300 ns of jitter. Every line decodes as it
+        // does with the killers off: the colour isn't killed. (At 68° the in-phase level
+        // averages about half the nominal, so after the start the level killer takes a field
+        // or so to let the colour on; it then stays.)
+        let off = DecoderSpec {
+            killer_percent: 0.0,
+            killer_noise_db: 0.0,
+            ..DecoderSpec::default()
+        };
+        for (sigma, from) in [(23.0, 1), (68.0, 3)] {
+            let jittered = jitter(&clean, sigma);
+            let on = decode(&jittered, &DecoderSpec::default());
+            let off = decode(&jittered, &off);
+            for (f, g) in on[from..].iter().zip(&off[from..]) {
+                for n in picture_lines(f, 1) {
+                    let (a, b) = (mean_uv(f, n).amplitude(), mean_uv(g, n).amplitude());
+                    assert!(
+                        (a - b).abs() < 1e-6 * want,
+                        "{system:?} {sigma}°: line {n} of field {}: {:.2} against {:.2} with \
+                         the killers off",
+                        f.field_index(),
+                        a / want,
+                        b / want
+                    );
+                }
+            }
+        }
+        // Snowy (a burst SNR under the 10 dB threshold) and wobbling: still killed.
+        let decoded = decode(&jitter(&encode(Some(14.0)), 23.0), &DecoderSpec::default());
+        for f in &decoded[2..] {
+            for n in picture_lines(f, 1) {
+                let a = mean_uv(f, n).amplitude();
+                assert!(
+                    a < 0.05 * want,
+                    "{system:?}, snowy: colour on line {n} of field {} ({:.2})",
+                    f.field_index(),
+                    a / want
+                );
+            }
+        }
+    }
+}

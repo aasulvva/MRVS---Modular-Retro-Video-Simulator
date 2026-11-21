@@ -412,3 +412,68 @@ fn deterministic_checksum() {
 }
 
 const CHECKSUM: u64 = 0xd482_c9d9_7576_aa49;
+
+/// #149: a deck's jitter leaves hue error on its chroma (the colour-under carrier's share), but
+/// a clean playback keeps its colour on a TV: on NTSC and PAL the noise killer doesn't take the
+/// hue's wobble for noise (it used to turn the picture black and white from about 80 ns), and
+/// SECAM, whose FM chroma has no hue to wobble, was never hit. Every picture line decodes as it
+/// does with the killers off, once the decoder has settled.
+#[test]
+fn a_jittery_deck_keeps_its_colour() {
+    use mrvs_video::decode::{Decoder, DecoderSpec};
+    let r = registry();
+    let decode = |fields: &[AnalogField], spec: &DecoderSpec| -> Vec<AnalogField> {
+        let mut d = Decoder::new(*fields[0].format(), spec).unwrap();
+        let mut out: Vec<AnalogField> = fields.iter().flat_map(|f| d.push(f.clone())).collect();
+        out.extend(d.finish());
+        out
+    };
+    let off = DecoderSpec {
+        killer_percent: 0.0,
+        killer_noise_db: 0.0,
+        ..DecoderSpec::default()
+    };
+    // The colour of a picture line: the mean |Pb| + |Pr| over its middle.
+    let colour = |f: &AnalogField, n: u32| -> f64 {
+        let (pb, pr) = (f.line(1, n), f.line(2, n));
+        let (from, to) = (pb.len() / 4, pb.len() * 3 / 4);
+        (from..to)
+            .map(|i| f64::from(pb[i].abs() + pr[i].abs()))
+            .sum::<f64>()
+            / (to - from) as f64
+    };
+    for source in [NTSC_Y_C, PAL_Y_C, ("625", "svideo", "secam")] {
+        for jitter in [100.0, 300.0] {
+            let played = chain(
+                &r,
+                source,
+                &[("pattern", e("smpte_bars"))],
+                8,
+                &[(VHS, &deck(&[f("jitter", jitter)]))],
+            );
+            let (on, off) = (
+                decode(&played, &DecoderSpec::default()),
+                decode(&played, &off),
+            );
+            let raster = Raster::new(*on[0].format()).unwrap();
+            let mut coloured = 0;
+            for (a, b) in on[4..].iter().zip(&off[4..]) {
+                let fim = a.field_in_frame();
+                for n in (0..a.line_count())
+                    .filter(|&n| raster.active(raster.frame_line(fim, n)).is_some())
+                {
+                    let (x, y) = (colour(a, n), colour(b, n));
+                    assert!(
+                        (x - y).abs() < 1e-6,
+                        "{} {jitter} ns: line {n} of field {}: colour {x:.4} V, {y:.4} V with \
+                         the killers off",
+                        source.2,
+                        a.field_index()
+                    );
+                    coloured += usize::from(x > 0.02);
+                }
+            }
+            assert!(coloured > 0, "{} {jitter} ns: no colour at all", source.2);
+        }
+    }
+}

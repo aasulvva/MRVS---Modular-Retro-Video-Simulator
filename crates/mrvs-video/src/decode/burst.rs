@@ -1,14 +1,14 @@
 //! Burst lock: the burst measured on each line, the subcarrier PLL, PAL ident, ACC and the
 //! colour killer.
 //!
-//! The killer's detector is synchronous, as in real decoders: each line's burst is split into
-//! its part in phase with the PLL's reference (the burst, unbiased by noise while locked) and
-//! the part in quadrature (noise, once locked). It kills colour when the in-phase level falls
-//! below its threshold, or when their ratio (the burst's SNR) does: weak RF keeps its burst
-//! level through the receiver's AGC, but drowns it in noise. The noise is the quadrature part's
-//! change from two lines before (half its mean square; two, so PAL's alternate lines compare
-//! like with like): noise is new on every line, while a phase error the PLL is still taking out
-//! (after a VCR's head switch) changes smoothly and isn't noise.
+//! The killer's detector is synchronous, as in real decoders: the level is each line's burst in
+//! phase with the PLL's reference (unbiased by noise while locked). It kills colour when that
+//! level falls below its threshold, or when the burst's SNR does: weak RF keeps its burst level
+//! through the receiver's AGC, but drowns it in noise. The noise is the burst amplitude's change
+//! from two lines before (half its mean square; two, so PAL's alternate lines compare like with
+//! like). Snow moves the amplitude and the phase alike, new on every line; a phase error alone,
+//! a VCR's head switch stepping it (#145) or a colour-under deck's hue jitter wobbling it from
+//! line to line (#149), leaves the amplitude as it is and isn't noise.
 //!
 //! The samples' bursts sit at their exact phase; a line's real burst arrives late by its timing
 //! offset τ, so its phase is behind by fsc·τ. The PLL follows that with its loop bandwidth, and
@@ -74,12 +74,12 @@ pub(super) struct BurstLock {
     amplitude: Option<f64>,
     /// The killer detector: the burst's in-phase part against the PLL's reference, smoothed.
     coherent: Option<f64>,
-    /// The burst's noise power: half the mean square of its quadrature part's change from two
-    /// lines before, smoothed.
-    quadrature: Option<f64>,
-    /// The last two burst lines' quadrature parts, the older first (`None` after a line without
+    /// The burst's noise power: half the mean square of its amplitude's change from two lines
+    /// before, smoothed.
+    noise: Option<f64>,
+    /// The last two burst lines' amplitudes, the older first (`None` after a line without
     /// burst).
-    last_quadrature: [Option<f64>; 2],
+    last_amplitude: [Option<f64>; 2],
     killer: f64,
     /// The noise killer's threshold: the burst's SNR, dB (0: off).
     noise_db: f64,
@@ -111,8 +111,8 @@ impl BurstLock {
             acc,
             amplitude: None,
             coherent: None,
-            quadrature: None,
-            last_quadrature: [None; 2],
+            noise: None,
+            last_amplitude: [None; 2],
             killer: killer.fraction,
             noise_db: killer.noise_db,
             hysteresis: killer.hysteresis,
@@ -171,15 +171,14 @@ impl BurstLock {
                         Some(c) => c + (in_phase - c) / KILLER_LINES,
                         None => in_phase,
                     });
-                    let q = amplitude * libm::sin(std::f64::consts::TAU * residual);
-                    if let Some(before) = self.last_quadrature[0] {
-                        let q2 = 0.5 * (q - before) * (q - before);
-                        self.quadrature = Some(match self.quadrature {
-                            Some(c) => c + (q2 - c) / KILLER_LINES,
-                            None => q2,
+                    if let Some(before) = self.last_amplitude[0] {
+                        let n2 = 0.5 * (amplitude - before) * (amplitude - before);
+                        self.noise = Some(match self.noise {
+                            Some(c) => c + (n2 - c) / KILLER_LINES,
+                            None => n2,
                         });
                     }
-                    self.last_quadrature = [self.last_quadrature[1], locked.then_some(q)];
+                    self.last_amplitude = [self.last_amplitude[1], locked.then_some(amplitude)];
                     self.smooth(amplitude);
                     if locked {
                         self.pll.update(error)
@@ -216,11 +215,11 @@ impl BurstLock {
         };
         let level_on = self.killer > 0.0;
         let noise_on = self.noise_db > 0.0;
-        // The burst's SNR: the in-phase level against the quadrature noise (none measured yet
+        // The burst's SNR: the in-phase level against the amplitude's noise (none measured
         // until two burst lines in a row).
-        let snr_db = match self.quadrature {
+        let snr_db = match self.noise {
             _ if level <= 0.0 => f64::NEG_INFINITY,
-            Some(q2) => 10.0 * libm::log10(level * level / q2.max(f64::MIN_POSITIVE)),
+            Some(n2) => 10.0 * libm::log10(level * level / n2.max(f64::MIN_POSITIVE)),
             None => f64::INFINITY,
         };
         let below =
