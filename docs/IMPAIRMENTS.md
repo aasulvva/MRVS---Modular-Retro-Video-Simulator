@@ -1,6 +1,6 @@
 # Impairment guide
 
-What each damage and impairment setting looks like, what causes it in real equipment, and what some of its values look like, module by module, with each module's presets. The same help is in the GUI's tooltips (and the ticks under the sliders) and in `mrvs modules TYPE`.
+What each damage and impairment setting looks like, what causes it in real equipment, and what some of its values look like, module by module, with each module's presets. The same help is in the GUI's tooltips (and the ticks under the sliders) and in `mrvs modules TYPE`. Where a module has Simple mode, its scales (0 pristine to 7 ruined) are listed too, each level in the same words.
 
 The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot set side by side, 576i PAL) through the module (and, for an analog signal, an ADC), the other settings at their defaults unless the caption says otherwise, made by `scripts/impairment_stills.py`. A still shows one moment: for effects that come and go (dropouts, clogs, impulses) it is the frame where the effect shows most. Settings with nothing to see in one frame (a slow sway, a frozen picture) have none.
 
@@ -20,6 +20,8 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [ADC](#convert-adc) (`convert.adc`)
 - [A2A](#convert-a2a) (`convert.a2a`)
 - [Analog Standards Converter](#convert-standards_converter) (`convert.standards_converter`)
+- [Analog Video Source](#input-analog_video) (`input.analog_video`)
+- [DAC](#convert-dac) (`convert.dac`)
 
 <a id="format-vhs"></a>
 
@@ -297,6 +299,49 @@ The share of the time one head is clogged. A clog lasts about half a second, and
 ![Head clog at 0.7](impairments/format-vhs-clog.jpg)
 *Head clog at 0.7.*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 50 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 60 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Verticals that may lose the colour, a clear bend at the top, the bottom torn. | Jitter 80 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals without colour, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -428,6 +473,36 @@ The deck's outer (C2) error correction, which fills short bursts.
 
 *default true*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 3 |
+| 1 Fresh | A burst of stale squares now and then, most of them corrected. | Tape errors 0.3, Burst length 4 |
+| 2 Used | A used tape: a burst of stale squares every few seconds. | Tape errors 1, Burst length 6 |
+| 3 Well used | Stale squares about once a second. | Tape errors 5, Burst length 8 |
+| 4 Worn | A worn tape: squares every few frames. | Tape errors 20, Burst length 10 |
+| 5 Poor | Squares in most frames. | Tape errors 60, Burst length 14 |
+| 6 Bad | Squares in every frame, some in large patches. | Tape errors 150, Burst length 25 |
+| 7 Ruined | A mosaic of stale squares, the picture lagging behind itself. | Tape errors 500, Burst length 40 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short clog every few minutes: half the picture's bands go stale. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A clog about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A clog every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A clog about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A clog every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -446,6 +521,36 @@ The deck's outer (C2) error correction, which fills short bursts.
 A Digital8 deck: the DV25 bitstream of miniDV (IEC 61834) recorded on Hi8/Video8 tape, at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the same tape errors, head clogs, error correction and concealment. Outputs the decoded picture and the DIF stream (.dv).
 
 Tape errors, Burst length, Head clog, Both heads, Concealment, Total loss, Error correction: as on [miniDV](#format-minidv).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 3 |
+| 1 Fresh | A burst of stale squares now and then, most of them corrected. | Tape errors 0.3, Burst length 4 |
+| 2 Used | A used tape: a burst of stale squares every few seconds. | Tape errors 1, Burst length 6 |
+| 3 Well used | Stale squares about once a second. | Tape errors 5, Burst length 8 |
+| 4 Worn | A worn tape: squares every few frames. | Tape errors 20, Burst length 10 |
+| 5 Poor | Squares in most frames. | Tape errors 60, Burst length 14 |
+| 6 Bad | Squares in every frame, some in large patches. | Tape errors 150, Burst length 25 |
+| 7 Ruined | A mosaic of stale squares, the picture lagging behind itself. | Tape errors 500, Burst length 40 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short clog every few minutes: half the picture's bands go stale. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A clog about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A clog every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A clog about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A clog every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
 
 ### Presets
 
@@ -564,6 +669,36 @@ What the player does with pictures it couldn't read whole.
 **Cause:** Players differ: most decode through, some hold the last good picture.
 
 *default skip · options: Skip: decode what was read; blocks smear until the next I-picture; Freeze: hold the last good picture until a clean I-picture*
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Disc condition** (`disc`): The disc's wear: its scratches, how wide they are, and rot.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Mint | No scratches. | Scratches 0, Scratch width 0.2 mm, Disc rot 0 |
+| 1 Handled | A handled disc: nothing visible. | Scratches 3, Scratch width 0.2 mm, Disc rot 0 |
+| 2 Used | Light scratches, all corrected: still nothing visible. | Scratches 10, Scratch width 0.2 mm, Disc rot 0 |
+| 3 Scratched | The odd breakup. | Scratches 25, Scratch width 0.3 mm, Disc rot 0.05 |
+| 4 Rental | A rental disc: breakups now and then, the odd one near the rim. | Scratches 50, Scratch width 0.4 mm, Disc rot 0.1 |
+| 5 Worn | Frequent breakups, more towards the end. | Scratches 80, Scratch width 0.5 mm, Disc rot 0.2 |
+| 6 Damaged | A disc that skips and breaks up often. | Scratches 120, Scratch width 0.7 mm, Disc rot 0.4 |
+| 7 Ruined | Breaking up all the time, much of the outer disc unreadable. | Scratches 180, Scratch width 1 mm, Disc rot 0.7 |
+
+**Compression** (`compression`): The video bit rate, from a recorder's best mode down to a starved disc. Levels 0, 1, 3 and 6 are the XP recorder's, a film disc's, the SP and the LP recorder's rates.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 XP | Close to the source: grain and fine detail kept. | Bit rate 9 Mbit/s |
+| 1 Film disc | Practically clean: grain kept, the odd soft dark scene. | Bit rate 7 Mbit/s |
+| 2 Standard | Clean on calm scenes; grain a little thinned. | Bit rate 6 Mbit/s |
+| 3 SP | Grain thinned; fast action blocks a little. | Bit rate 5 Mbit/s |
+| 4 Long play | Grain smoothed away, fine detail softer. | Bit rate 4 Mbit/s |
+| 5 Starved | Grain gone, flat areas smooth; moving edges ragged. | Bit rate 3 Mbit/s |
+| 6 LP | Blocks around moving edges, detail smeared in motion. | Bit rate 2.5 Mbit/s |
+| 7 Ruined | Blocky in motion, edges smeared and ringing; still scenes soft. | Bit rate 1.5 Mbit/s |
 
 ### Presets
 
@@ -919,6 +1054,62 @@ Ghost 2 level, Ghost 3 level, Ghost 4 level: as Ghost 1 level.
 
 Ghost 2 phase, Ghost 3 phase, Ghost 4 phase: as Ghost 1 phase.
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Reception** (`reception`): The signal's strength at the set: from a local transmitter to a fringe area.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Local | A strong local signal: clean. | Signal strength 80 dBµV |
+| 1 Roof aerial | Clean but for faint grain: a good roof aerial. | Signal strength 70 dBµV |
+| 2 Good | Light grain. | Signal strength 63 dBµV |
+| 3 Fair | Grain you notice. | Signal strength 57 dBµV |
+| 4 Weak | Snow you notice. | Signal strength 50 dBµV |
+| 5 Poor | Heavy snow, the colour still on. | Signal strength 45 dBµV |
+| 6 Fringe | Heavy snow, the colour about to go. | Signal strength 38 dBµV |
+| 7 Lost | Deep in snow, no colour: a fringe area on rabbit ears. | Signal strength 30 dBµV |
+
+**Ghosting** (`ghosting`): Reflections arriving after the direct signal: how many, and how strong.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 None | No ghosts. | Ghosts 0 |
+| 1 Faint | A faint ghost on sharp edges. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -30 dB |
+| 2 Slight | A faint ghost about 30 pixels right. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -25 dB |
+| 3 Visible | A visible ghost about 30 pixels right. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -20 dB |
+| 4 Clear | A clear ghost, and a fainter one further right. | Ghosts 2, Ghost 1 delay 2 µs, Ghost 1 level -15 dB, Ghost 2 delay 5 µs, Ghost 2 level -24 dB |
+| 5 Strong | A clear second picture, and another ghost. | Ghosts 2, Ghost 1 delay 2 µs, Ghost 1 level -10 dB, Ghost 2 delay 5 µs, Ghost 2 level -18 dB |
+| 6 City street | Three ghosts: a city street. | Ghosts 3, Ghost 1 delay 2 µs, Ghost 1 level -8 dB, Ghost 2 delay 5 µs, Ghost 2 level -14 dB, Ghost 3 delay 12 µs, Ghost 3 level -20 dB |
+| 7 Ruined | Four ghosts, the outlines smeared over a wide area, the colour unstable. | Ghosts 4, Ghost 1 delay 2 µs, Ghost 1 level -5 dB, Ghost 2 delay 5 µs, Ghost 2 level -10 dB, Ghost 3 delay 12 µs, Ghost 3 level -14 dB, Ghost 4 delay 25 µs, Ghost 4 level -18 dB |
+
+**Electrical noise** (`electrical_noise`): Impulse noise from cars and appliances near the aerial: how often, and how strong.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 None | No impulse noise. | Impulse noise none |
+| 1 Rare | A faint speck now and then. | Impulse noise 10 Hz, Impulse level 60 dBµV |
+| 2 Occasional | Faint specks every second or so. | Impulse noise 30 Hz, Impulse level 60 dBµV |
+| 3 Passing car | A couple of specks a field: a passing car. | Impulse noise 100 Hz, Impulse level 65 dBµV |
+| 4 Busy | A sprinkle of dots in every field. | Impulse noise 300 Hz, Impulse level 70 dBµV |
+| 5 Noisy | Dots and dashes in every field. | Impulse noise 600 Hz, Impulse level 72 dBµV |
+| 6 Very noisy | Dozens of dots and dashes a field. | Impulse noise 1200 Hz, Impulse level 76 dBµV |
+| 7 Ruined | A hail of dots and dashes: a busy road next to the aerial. | Impulse noise 2000 Hz, Impulse level 80 dBµV |
+
+**Modulator** (`modulator`): The modulator's quality: over-modulation, the colour's delay and level, and buzz on the sound. Levels 2 and 4 are the VCR's and the console's.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | A transmitter's: right. | Video gain 0 dB, Chroma delay 0 ns, Chroma level 0 dB, Sound buzz 0 % |
+| 1 Good | Practically right; the faintest buzz. | Video gain 0 dB, Chroma delay 20 ns, Chroma level -0.5 dB, Sound buzz 2 % |
+| 2 VCR | A VCR's RF output: the colour barely late, a faint buzz. | Video gain 0 dB, Chroma delay 50 ns, Chroma level -1 dB, Sound buzz 5 % |
+| 3 Cheap | Light colours a little washed out, the colour a pixel late. | Video gain 1 dB, Chroma delay 80 ns, Chroma level -1.5 dB, Sound buzz 10 % |
+| 4 Console | A console's RF box: light colours washing out, the colour a couple of pixels right and pale; obvious buzz. | Video gain 2 dB, Chroma delay 150 ns, Chroma level -2 dB, Sound buzz 30 % |
+| 5 Poor | Whites flattening, the colour late and pale; loud buzz. | Video gain 3 dB, Chroma delay 200 ns, Chroma level -3 dB, Sound buzz 45 % |
+| 6 Bad | Light colours flattened, colour fringes right of everything. | Video gain 4 dB, Chroma delay 250 ns, Chroma level -4 dB, Sound buzz 60 % |
+| 7 Ruined | Light colours flattened to white, the colour washed out and well right; a loud buzz. | Video gain 5 dB, Chroma delay 300 ns, Chroma level -6 dB, Sound buzz 80 % |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1112,6 +1303,36 @@ Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on
 ![Noise (SNR) at 30 dB](impairments/signal-composite-snr_db.jpg)
 *Noise (SNR) at 30 dB.*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Signal quality** (`quality`): The link's noise and colour timing, from a studio feed to a tired VCR's output.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A clean signal. | Noise (SNR) no noise, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas. | Noise (SNR) 50 dB, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain over the picture. | Noise (SNR) 46 dB, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output. | Noise (SNR) 42 dB, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy, the colour a couple of pixels right. | Noise (SNR) 35 dB, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy, the colour well off the outlines. | Noise (SNR) 30 dB, Chroma/luma delay 250 ns |
+
+**Bandwidth** (`bandwidth`): How much detail luma and the colour keep, from a broadcast encoder's to a toy's. The colour's applies when the node encodes; on a composite input the luma bandwidth limits the whole signal, the colour's subcarrier too.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | Luma as it comes, the colour at 1.3 MHz: most encoders. | Luma bandwidth as it comes, Chroma bandwidth 1.3 MHz |
+| 1 Broadcast | A PAL broadcast's luma: fine detail just softened. | Luma bandwidth 5 MHz, Chroma bandwidth 1.3 MHz |
+| 2 NTSC broadcast | An NTSC broadcast's luma; slightly soft. | Luma bandwidth 4.2 MHz, Chroma bandwidth 1.3 MHz |
+| 3 Consumer | Slightly soft, the colour a little smeared. | Luma bandwidth 3.8 MHz, Chroma bandwidth 1 MHz |
+| 4 Soft | Soft outlines, smeared colour. | Luma bandwidth 3.2 MHz, Chroma bandwidth 0.8 MHz |
+| 5 VCR-like | A VCR's playback: soft, the colour smeared well past the outlines. | Luma bandwidth 3 MHz, Chroma bandwidth 0.5 MHz |
+| 6 Blurry | Blurry, the colour in broad smears. | Luma bandwidth 2.2 MHz, Chroma bandwidth 0.4 MHz |
+| 7 Very blurry | Very soft, the colour only in large areas. | Luma bandwidth 1.5 MHz, Chroma bandwidth 0.3 MHz |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1129,6 +1350,36 @@ Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on
 S-Video (Y/C): encodes a YPbPr or RGB signal as NTSC or PAL with luma and chroma kept apart, or applies level, chroma, bandwidth and noise errors to an S-Video signal.
 
 Luma bandwidth, Video level, Black level, Chroma level, Chroma phase, Chroma/luma delay, Burst level, Sync level, Noise (SNR): as on [Composite](#signal-composite).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Signal quality** (`quality`): The link's noise and colour timing, from a studio feed to a tired VCR's output.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A clean signal. | Noise (SNR) no noise, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas. | Noise (SNR) 50 dB, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain over the picture. | Noise (SNR) 46 dB, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output. | Noise (SNR) 42 dB, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy, the colour a couple of pixels right. | Noise (SNR) 35 dB, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy, the colour well off the outlines. | Noise (SNR) 30 dB, Chroma/luma delay 250 ns |
+
+**Bandwidth** (`bandwidth`): How much detail luma and the colour keep, from a broadcast encoder's to a toy's. The colour's applies when the node encodes; on a composite input the luma bandwidth limits the whole signal, the colour's subcarrier too.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | Luma as it comes, the colour at 1.3 MHz: most encoders. | Luma bandwidth as it comes, Chroma bandwidth 1.3 MHz |
+| 1 Broadcast | A PAL broadcast's luma: fine detail just softened. | Luma bandwidth 5 MHz, Chroma bandwidth 1.3 MHz |
+| 2 NTSC broadcast | An NTSC broadcast's luma; slightly soft. | Luma bandwidth 4.2 MHz, Chroma bandwidth 1.3 MHz |
+| 3 Consumer | Slightly soft, the colour a little smeared. | Luma bandwidth 3.8 MHz, Chroma bandwidth 1 MHz |
+| 4 Soft | Soft outlines, smeared colour. | Luma bandwidth 3.2 MHz, Chroma bandwidth 0.8 MHz |
+| 5 VCR-like | A VCR's playback: soft, the colour smeared well past the outlines. | Luma bandwidth 3 MHz, Chroma bandwidth 0.5 MHz |
+| 6 Blurry | Blurry, the colour in broad smears. | Luma bandwidth 2.2 MHz, Chroma bandwidth 0.4 MHz |
+| 7 Very blurry | Very soft, the colour only in large areas. | Luma bandwidth 1.5 MHz, Chroma bandwidth 0.3 MHz |
 
 ### Presets
 
@@ -1205,6 +1456,26 @@ Gain of the whole channel, its sync too.
 ![Y gain at 200 %](impairments/signal-ypbpr-y_gain.jpg)
 *Y gain at 200 %.*
 
+### Link bandwidth (`link_bandwidth`)
+
+Every channel's bandwidth as a share of the standard's (5.5 MHz for Y on SD, 30 MHz on HD, half that for Pb and Pr), so it means the same on any raster; 100 %: as it comes. A channel's own bandwidth, where narrower, applies instead.
+
+**Looks like:** The whole picture goes soft, its colour edges first: Pb and Pr (or the colour in R, G and B) carry less detail than Y to begin with.
+
+**Cause:** A narrow link: a cheap switcher or distribution amplifier, a consumer player's component output, a format's playback.
+
+*default 100 % · 100 %: as it comes*
+
+| Value | What you see |
+|---|---|
+| 20 % | very soft: only large shapes stay sharp |
+| 40 % | like a VCR's playback |
+| 60 % | soft: small text blurred |
+| 85 % | fine detail just softened |
+
+![Link bandwidth at 20 %](impairments/signal-ypbpr-link_bandwidth.jpg)
+*Link bandwidth at 20 %.*
+
 ### Cable (`cable`)
 
 The coax the signal runs through: its loss grows as √f, so long runs soften edges and leave a slow tail after them.
@@ -1260,6 +1531,36 @@ Pb delay, Pr delay: as Y delay.
 
 Pb gain, Pr gain: as Y gain.
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Link quality** (`quality`): The cable's length and the link's noise, from a patch lead to a long, noisy run.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | No cable loss, no noise. | Cable length none, Noise (SNR) no noise |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) no noise |
+| 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
+| 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
+| 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
+| 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
+| 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
+| 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the link keeps, on every channel: the standard's full band down to a fifth of it, on SD and HD alike.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | As it comes. | Link bandwidth as it comes |
+| 1 Fine | Fine detail just softened. | Link bandwidth 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Link bandwidth 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Link bandwidth 60 % |
+| 4 Softer | Soft outlines; colour edges a little smeared. | Link bandwidth 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail, smeared colour. | Link bandwidth 40 % |
+| 6 Blurry | Blurry outlines, the colour bleeding past them. | Link bandwidth 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Link bandwidth 20 % |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1280,7 +1581,37 @@ R delay, G delay, B delay: as [YPbPr](#signal-ypbpr)'s Y delay.
 
 R gain, G gain, B gain: as [YPbPr](#signal-ypbpr)'s Y gain.
 
-Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
+Link bandwidth, Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Link quality** (`quality`): The cable's length and the link's noise, from a patch lead to a long, noisy run.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | No cable loss, no noise. | Cable length none, Noise (SNR) no noise |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) no noise |
+| 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
+| 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
+| 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
+| 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
+| 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
+| 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the link keeps, on every channel: the standard's full band down to a fifth of it, on SD and HD alike.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | As it comes. | Link bandwidth as it comes |
+| 1 Fine | Fine detail just softened. | Link bandwidth 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Link bandwidth 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Link bandwidth 60 % |
+| 4 Softer | Soft outlines; colour edges a little smeared. | Link bandwidth 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail, smeared colour. | Link bandwidth 40 % |
+| 6 Blurry | Blurry outlines, the colour bleeding past them. | Link bandwidth 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Link bandwidth 20 % |
 
 ### Presets
 
@@ -1351,6 +1682,23 @@ RF input: the tuner's noise figure, which with the signal strength sets the snow
 ![Noise figure at 12 dB](impairments/convert-adc-noise_figure_db.jpg)
 *Noise figure at 12 dB.*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tuner** (`tuner`): The receiver's tuner, for an RF input: its own noise (more snow on a weak signal) and how far it has drifted off tune, letting the sound carrier in as a fine pattern.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Good | A good tuner, spot on: the least snow on a weak signal. | Noise figure 3 dB, Fine tuning 0 kHz |
+| 1 Ordinary | An ordinary set, tuned right. | Noise figure 6 dB, Fine tuning 0 kHz |
+| 2 Slightly off | A little off tune: no visible change. | Noise figure 7 dB, Fine tuning 250 kHz |
+| 3 Off tune | Off tune: a faint fine pattern over the picture; a weak signal a little snowier. | Noise figure 8 dB, Fine tuning 350 kHz |
+| 4 Drifting | A faint fine pattern you notice on flat areas. | Noise figure 9 dB, Fine tuning 400 kHz |
+| 5 Drifted | A fine pattern over the whole picture. | Noise figure 10 dB, Fine tuning 450 kHz |
+| 6 Badly drifted | A strong pattern from the sound carrier; a weak signal visibly snowier. | Noise figure 12 dB, Fine tuning 500 kHz |
+| 7 Ruined | A heavy pattern across everything, the colour beating; weak signals very snowy. | Noise figure 15 dB, Fine tuning 550 kHz |
+
 
 <a id="convert-a2a"></a>
 
@@ -1360,6 +1708,23 @@ Analog to analog: converts any signal form to any other, as a box would. Compone
 
 Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tuner** (`tuner`): The receiver's tuner, for an RF input: its own noise (more snow on a weak signal) and how far it has drifted off tune, letting the sound carrier in as a fine pattern.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Good | A good tuner, spot on: the least snow on a weak signal. | Noise figure 3 dB, Fine tuning 0 kHz |
+| 1 Ordinary | An ordinary set, tuned right. | Noise figure 6 dB, Fine tuning 0 kHz |
+| 2 Slightly off | A little off tune: no visible change. | Noise figure 7 dB, Fine tuning 250 kHz |
+| 3 Off tune | Off tune: a faint fine pattern over the picture; a weak signal a little snowier. | Noise figure 8 dB, Fine tuning 350 kHz |
+| 4 Drifting | A faint fine pattern you notice on flat areas. | Noise figure 9 dB, Fine tuning 400 kHz |
+| 5 Drifted | A fine pattern over the whole picture. | Noise figure 10 dB, Fine tuning 450 kHz |
+| 6 Badly drifted | A strong pattern from the sound carrier; a weak signal visibly snowier. | Noise figure 12 dB, Fine tuning 500 kHz |
+| 7 Ruined | A heavy pattern across everything, the colour beating; weak signals very snowy. | Noise figure 15 dB, Fine tuning 550 kHz |
+
 
 <a id="convert-standards_converter"></a>
 
@@ -1367,7 +1732,105 @@ Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
 
 Converts an analog signal between NTSC, PAL and SECAM. On the same lines it transcodes the colour (decode, then encode again) and keeps every field; between 525/59.94 and 625/50 it decodes, converts the fields in a digital field store (drop/repeat, field blend or motion-compensated, or optically: a camera filming a monitor) and encodes on the other standard, with new sync. Composite, S-Video or component out; RF is received first.
 
+### Monitor phosphor decay (`phosphor_ms`)
+
+Optical method: the monitor phosphor's decay time constant. The camera stores the light of each line over its own field, so how much it gets depends on when the monitor last refreshed that line; that drifts at the difference of the rates (about 10 Hz) and rolls a dark band through the picture. A longer decay evens it out.
+
+**Looks like:** A dark band rolling slowly through the picture, about ten times a second.
+
+**Cause:** A camera filming a monitor on the other standard: early converters worked this way before field stores.
+
+*default 10 ms*
+
+### Flicker (`flicker`)
+
+Optical method: how much of that beat shows (100%: as the phosphor gives it).
+
+**Looks like:** A dark band rolling slowly through the picture, about ten times a second.
+
+**Cause:** A camera filming a monitor on the other standard: early converters worked this way before field stores.
+
+*default 100 %*
+
+### Tube lag (`lag`)
+
+Optical method: how much of the last field the camera tube keeps, so moving things smear.
+
+**Looks like:** Moving things leave a smear behind them.
+
+**Cause:** A camera filming a monitor on the other standard: early converters worked this way before field stores.
+
+*default 30 %*
+
+| Value | What you see |
+|---|---|
+| 10 % | a short smear |
+| 30 % | moving things trailing |
+| 85 % | heavy trails behind all motion |
+
+### Optical bandwidth (`optical_bandwidth`)
+
+Optical method: the softness of the monitor's spot and the lens, as a −3 dB bandwidth across the picture (the same spot size down).
+
+**Looks like:** The whole picture soft, as through a lens slightly out of focus.
+
+**Cause:** A camera filming a monitor on the other standard: early converters worked this way before field stores.
+
+*default 2.5 MHz*
+
+| Value | What you see |
+|---|---|
+| 1 MHz | blurred |
+| 2.5 MHz | soft |
+| 4 MHz | sharp for the method |
+
+### Geometry (`geometry`)
+
+Optical method: barrel distortion of the monitor and the lens, how far the corners move in (negative: pincushion). The camera is framed on the monitor's width, so the corners go dark.
+
+**Looks like:** Straight lines bowed: barrel distortion, worst at the edges.
+
+**Cause:** A camera filming a monitor on the other standard: early converters worked this way before field stores.
+
+*default 3 %*
+
+| Value | What you see |
+|---|---|
+| 0 % | straight |
+| 3 % | the edges slightly bowed |
+| 10 % | the picture strongly bowed |
+
 Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Optical converter** (`optical`): With the optical method, the camera and monitor's condition: the rolling flicker band, the tube's smear, the spot's softness and the bowed geometry.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Well kept | A faint rolling band, little smear, sharp for the method. | Monitor phosphor decay 20 ms, Flicker 20 %, Tube lag 10 %, Optical bandwidth 4 MHz, Geometry 0 % |
+| 1 Good | A light rolling band, a short smear behind motion. | Monitor phosphor decay 15 ms, Flicker 50 %, Tube lag 20 %, Optical bandwidth 3.2 MHz, Geometry 1.5 % |
+| 2 Typical | A rolling dark band, soft, moving things trailing. | Monitor phosphor decay 10 ms, Flicker 100 %, Tube lag 30 %, Optical bandwidth 2.5 MHz, Geometry 3 % |
+| 3 Tired | A clear band, softer, longer trails; the edges bowed. | Monitor phosphor decay 8 ms, Flicker 100 %, Tube lag 40 %, Optical bandwidth 2.2 MHz, Geometry 4 % |
+| 4 Worn | A strong band, soft, trails behind all motion. | Monitor phosphor decay 6 ms, Flicker 100 %, Tube lag 50 %, Optical bandwidth 2 MHz, Geometry 5 % |
+| 5 Poor | A deep band, blurry, smeared motion, bowed edges. | Monitor phosphor decay 5 ms, Flicker 100 %, Tube lag 60 %, Optical bandwidth 1.7 MHz, Geometry 6 % |
+| 6 Bad | A deep band, very soft, heavy trails, the picture bowed. | Monitor phosphor decay 4 ms, Flicker 100 %, Tube lag 70 %, Optical bandwidth 1.4 MHz, Geometry 8 % |
+| 7 Ruined | A dark band rolling through a blurred, smeared, bowed picture. | Monitor phosphor decay 3 ms, Flicker 100 %, Tube lag 85 %, Optical bandwidth 1 MHz, Geometry 10 % |
+
+**Tuner** (`tuner`): The receiver's tuner, for an RF input: its own noise (more snow on a weak signal) and how far it has drifted off tune, letting the sound carrier in as a fine pattern.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Good | A good tuner, spot on: the least snow on a weak signal. | Noise figure 3 dB, Fine tuning 0 kHz |
+| 1 Ordinary | An ordinary set, tuned right. | Noise figure 6 dB, Fine tuning 0 kHz |
+| 2 Slightly off | A little off tune: no visible change. | Noise figure 7 dB, Fine tuning 250 kHz |
+| 3 Off tune | Off tune: a faint fine pattern over the picture; a weak signal a little snowier. | Noise figure 8 dB, Fine tuning 350 kHz |
+| 4 Drifting | A faint fine pattern you notice on flat areas. | Noise figure 9 dB, Fine tuning 400 kHz |
+| 5 Drifted | A fine pattern over the whole picture. | Noise figure 10 dB, Fine tuning 450 kHz |
+| 6 Badly drifted | A strong pattern from the sound carrier; a weak signal visibly snowier. | Noise figure 12 dB, Fine tuning 500 kHz |
+| 7 Ruined | A heavy pattern across everything, the colour beating; weak signals very snowy. | Noise figure 15 dB, Fine tuning 550 kHz |
 
 ### Presets
 
@@ -1377,4 +1840,159 @@ Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
 | Early field drop/repeat converter (`drop_repeat`) | The first digital converters: fields dropped or repeated, so motion judders. |
 | 1970s electronic field-store converter (`field_store_1970s`) | A 1970s field-store converter: neighbouring fields blended, so motion is smooth but doubled. |
 | Late-1990s motion-compensated converter (`motion_compensated_1990s`) | A late-1990s converter that follows motion: smooth and sharp, with the odd artefact on fast action. |
+
+
+<a id="input-analog_video"></a>
+
+## Analog Video Source (`input.analog_video`)
+
+Reads a video file (anything FFmpeg decodes) as a complete component [ANALOG] signal: YPbPr or RGB with blanking and sync, on 525/625 lines, 240p/288p or HD. Horizontal detail comes from a bandwidth (pure analog) or from a DAC's pixels and dot clock.
+
+### Bandwidth share (`bandwidth_share`)
+
+Every channel's bandwidth as a share of the standard's (the auto figures), so it means the same on SD and HD; 100 %: the standard's. A channel's own bandwidth, where narrower, applies instead.
+
+**Looks like:** The whole picture goes soft: outlines, then everything but large shapes.
+
+**Cause:** A source with little detail to give: a VCR's playback, a cheap camera or converter, a long or poor link.
+
+*default 100 % · 100 %: the standard's*
+
+| Value | What you see |
+|---|---|
+| 20 % | very soft: only large shapes stay sharp |
+| 40 % | like a VCR's playback |
+| 60 % | soft: small text blurred |
+| 85 % | fine detail just softened |
+
+### Bit depth (`dac_bits`)
+
+Quantises each channel to this many bits (0: ideal).
+
+**Looks like:** Smooth gradients break into flat steps (banding).
+
+**Cause:** The converter in a console, home computer or graphics card: early ones had few bits and no deglitching.
+
+*default 0 · typical 4–10 · 0: ideal*
+
+| Value | What you see |
+|---|---|
+| 3 | a few flat steps for every gradient |
+| 5 | banding in gradients |
+| 7 | smooth |
+
+### Level error (`level_error_pct`)
+
+The DAC's output level error: white comes out this much too high (or low).
+
+**Looks like:** The whole picture too bright (whites hot) or too dim.
+
+**Cause:** The converter in a console, home computer or graphics card: early ones had few bits and no deglitching.
+
+*default 0 % · typical -5–5 %*
+
+### Glitch energy (pV·s) (`glitch_pvs`)
+
+The impulse at a code transition where every bit toggles; others scale with the bits that change.
+
+**Looks like:** Fine ticks along gradients, where many bits change at once.
+
+**Cause:** The converter in a console, home computer or graphics card: early ones had few bits and no deglitching.
+
+*default 0*
+
+| Value | What you see |
+|---|---|
+| 1000 | nothing to see |
+| 3000 | faint ticks along gradients |
+| 10000 | gradients striped with glitches |
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the signal keeps: the standard's full band, down to a fifth of it (on SD, 5.5 MHz down to 1.1 MHz).
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | The standard's full band: as sharp as it gets. | Bandwidth share the standard's |
+| 1 Fine | Fine detail just softened. | Bandwidth share 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Bandwidth share 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Bandwidth share 60 % |
+| 4 Softer | Soft outlines. | Bandwidth share 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail. | Bandwidth share 40 % |
+| 6 Blurry | Blurry outlines. | Bandwidth share 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Bandwidth share 20 % |
+
+**DAC quality** (`dac`): With the DAC horizontal mode, the converter's own faults: too few bits (banding), a level error (whites too bright) and glitches where codes change (ticks along gradients), from an ideal one to an early home computer's.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Ideal | No faults. | Bit depth 0, Level error 0 %, Glitch energy (pV·s) 0 |
+| 1 Studio | 10 bits: no visible banding. | Bit depth 10, Level error 0 %, Glitch energy (pV·s) 0 |
+| 2 Good | 8 bits: smooth. | Bit depth 8, Level error 1 %, Glitch energy (pV·s) 0 |
+| 3 Consumer | Smooth; whites a little bright. | Bit depth 7, Level error 2 %, Glitch energy (pV·s) 300 |
+| 4 Cheap | Faint banding in the smoothest gradients. | Bit depth 6, Level error 3 %, Glitch energy (pV·s) 1000 |
+| 5 Early | Banding in gradients, faint ticks along them; whites too bright. | Bit depth 5, Level error 5 %, Glitch energy (pV·s) 2500 |
+| 6 Crude | Clear steps in every gradient, ticks along them. | Bit depth 4, Level error 7 %, Glitch energy (pV·s) 5000 |
+| 7 Ruined | A few flat steps for every gradient, striped with glitches; black tinted. | Bit depth 3, Level error 10 %, Glitch energy (pV·s) 10000 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 525 lines, 59.94i (480i) (`480i`) | The source on this line standard. |
+| 625 lines, 50i (576i) (`576i`) | The source on this line standard. |
+| 240p (262 lines, 60.05 Hz) (`240p`) | The source on this line standard. |
+| 288p (312 lines, 50.08 Hz) (`288p`) | The source on this line standard. |
+| 720p 50 (`720p50`) | The source on this line standard. |
+| 720p 59.94 (`720p59.94`) | The source on this line standard. |
+| 1080i 50 (`1080i50`) | The source on this line standard. |
+| 1080i 59.94 (`1080i59.94`) | The source on this line standard. |
+| 1080p 23.976 (`1080p23.976`) | The source on this line standard. |
+| 1080p 25 (`1080p25`) | The source on this line standard. |
+| 1080p 29.97 (`1080p29.97`) | The source on this line standard. |
+| 1080p 50 (`1080p50`) | The source on this line standard. |
+| 1080p 59.94 (`1080p59.94`) | The source on this line standard. |
+| Console 240p: RGB, 320 px DAC (`console_240p`) | A 1980s–90s games console on a 60 Hz TV: 240 progressive lines from a 320-pixel video chip, its RGB output. |
+| Console 288p: RGB, 320 px DAC (`console_288p`) | A 1980s–90s games console on a 50 Hz TV: 288 progressive lines from a 320-pixel video chip, its RGB output. |
+
+
+<a id="convert-dac"></a>
+
+## DAC (`convert.dac`)
+
+Digital to analog: renders [DIGITAL] frames as a complete [ANALOG] signal with blanking and sync, with the Analog Video Source's options (pure analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, composite or S-Video.
+
+Bandwidth share, Bit depth, Level error, Glitch energy (pV·s): as on [Analog Video Source](#input-analog_video).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the signal keeps: the standard's full band, down to a fifth of it (on SD, 5.5 MHz down to 1.1 MHz).
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | The standard's full band: as sharp as it gets. | Bandwidth share the standard's |
+| 1 Fine | Fine detail just softened. | Bandwidth share 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Bandwidth share 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Bandwidth share 60 % |
+| 4 Softer | Soft outlines. | Bandwidth share 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail. | Bandwidth share 40 % |
+| 6 Blurry | Blurry outlines. | Bandwidth share 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Bandwidth share 20 % |
+
+**DAC quality** (`dac`): With the DAC horizontal mode, the converter's own faults: too few bits (banding), a level error (whites too bright) and glitches where codes change (ticks along gradients), from an ideal one to an early home computer's.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Ideal | No faults. | Bit depth 0, Level error 0 %, Glitch energy (pV·s) 0 |
+| 1 Studio | 10 bits: no visible banding. | Bit depth 10, Level error 0 %, Glitch energy (pV·s) 0 |
+| 2 Good | 8 bits: smooth. | Bit depth 8, Level error 1 %, Glitch energy (pV·s) 0 |
+| 3 Consumer | Smooth; whites a little bright. | Bit depth 7, Level error 2 %, Glitch energy (pV·s) 300 |
+| 4 Cheap | Faint banding in the smoothest gradients. | Bit depth 6, Level error 3 %, Glitch energy (pV·s) 1000 |
+| 5 Early | Banding in gradients, faint ticks along them; whites too bright. | Bit depth 5, Level error 5 %, Glitch energy (pV·s) 2500 |
+| 6 Crude | Clear steps in every gradient, ticks along them. | Bit depth 4, Level error 7 %, Glitch energy (pV·s) 5000 |
+| 7 Ruined | A few flat steps for every gradient, striped with glitches; black tinted. | Bit depth 3, Level error 10 %, Glitch energy (pV·s) 10000 |
 

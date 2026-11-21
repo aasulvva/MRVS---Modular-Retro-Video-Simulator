@@ -852,3 +852,58 @@ fn modules_show_the_guide() {
             .ends_with('.')
     );
 }
+
+/// #142 part 2: `--set NODE.MACRO=LEVEL` sets a macro's parameters, by number or name, in
+/// order with the other `--set`s; `mrvs modules` lists the macros.
+#[test]
+fn set_applies_a_macro_level() {
+    let vhs = example("vhs-sp-x264");
+    let params = |extra: &[&str]| {
+        let mut args = vec!["inspect", s(&vhs)];
+        args.extend_from_slice(extra);
+        let text = ok(&args);
+        let start = text.find("\"VHS\": VHS").expect("the VHS node");
+        let block = &text[start..];
+        let end = block[1..].find("  #").map_or(block.len(), |e| e + 1);
+        block[..end].to_string()
+    };
+    let level = params(&["--set", "VHS.tape=5"]);
+    assert!(level.contains("dropouts = 25  *\n"), "{level}");
+    assert!(level.contains("noise = 3  *\n"), "{level}");
+    assert_eq!(params(&["--set", "VHS.tape=shedding"]), level, "by name");
+    let by_hand = params(&[
+        "--set",
+        "VHS.dropouts=25",
+        "--set",
+        "VHS.dropout_length=35",
+        "--set",
+        "VHS.edge_damage=4",
+        "--set",
+        "VHS.noise=3",
+    ]);
+    assert_eq!(by_hand, level, "the same as setting its parameters");
+    // A later --set wins.
+    let after = params(&["--set", "VHS.tape=5", "--set", "VHS.noise=1"]);
+    assert!(
+        after.contains("noise = 1\n") && after.contains("dropouts = 25  *\n"),
+        "{after}"
+    );
+
+    let e = fails(&["inspect", s(&vhs), "--set", "VHS.tape=8"]);
+    assert!(e.contains("no level 8"), "{e}");
+    let e = fails(&["inspect", s(&vhs), "--set", "VHS.tape=dusty"]);
+    assert!(e.contains("takes a level 0 … 7 or its name"), "{e}");
+    let e = fails(&["inspect", s(&vhs), "--set", "VHS.tapes=1"]);
+    assert!(e.contains("macros: tape, transport, heads"), "{e}");
+
+    let listing = ok(&["modules", "format.vhs"]);
+    assert!(
+        listing.contains("macros (Simple mode; --set NODE.MACRO=LEVEL):"),
+        "{listing}"
+    );
+    assert!(
+        listing.contains("          tape  Tape condition: "),
+        "{listing}"
+    );
+    assert!(listing.contains("              5 Shedding: "), "{listing}");
+}

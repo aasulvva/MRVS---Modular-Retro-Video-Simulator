@@ -429,6 +429,7 @@ pub fn descriptor() -> ModuleDescriptor {
             },
         ]),
         presets: presets(),
+        macros: Vec::new(),
         factory,
     }
 }

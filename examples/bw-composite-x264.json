@@ -12,6 +12,7 @@
         "bandwidth_1": 0.0,
         "bandwidth_2": 0.0,
         "bandwidth_3": 0.0,
+        "bandwidth_share": 100.0,
         "dac_bits": 0,
         "dac_height": 0,
         "dac_width": 320,

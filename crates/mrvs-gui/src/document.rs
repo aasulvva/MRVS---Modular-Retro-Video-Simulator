@@ -379,6 +379,29 @@ impl Document {
         Ok(())
     }
 
+    /// Sets `level` of the node's macro `id` (#142, Simple mode): one edit, like a preset.
+    pub fn apply_macro(
+        &mut self,
+        registry: &Registry,
+        id: NodeId,
+        macro_id: &str,
+        level: usize,
+    ) -> Result<(), String> {
+        let node = self.graph.node_mut(id).ok_or("no such node")?;
+        let descriptor = registry.get(&node.type_id).map_err(|e| e.to_string())?;
+        let m = descriptor
+            .macros
+            .iter()
+            .find(|m| m.id == macro_id)
+            .ok_or_else(|| format!("no macro `{macro_id}`"))?;
+        node.params
+            .apply_macro(m, level)
+            .map_err(|e| e.to_string())?;
+        self.fix_options(id);
+        self.commit();
+        Ok(())
+    }
+
     /// The preset whose values the node has (the first, if several match).
     pub fn matching_preset(&self, registry: &Registry, id: NodeId) -> Option<&'static str> {
         let node = self.graph.node(id)?;

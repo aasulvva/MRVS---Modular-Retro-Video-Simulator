@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use mrvs_core::module::{ModuleDescriptor, ParamKind, ParamSpec, ParamValue};
+use mrvs_core::module::{ModuleDescriptor, ParamKind, ParamSpec, ParamValue, Params};
 use serde_json::Value;
 
 use crate::inspect::show;
@@ -102,6 +102,9 @@ const ORDER: &[&str] = &[
     "signal.rgb",
     "convert.adc",
     "convert.a2a",
+    "convert.standards_converter",
+    "input.analog_video",
+    "convert.dac",
 ];
 
 /// `#vhs-formatvhs`-style anchors are fragile; headings carry their own plain anchors instead.
@@ -138,7 +141,8 @@ pub fn markdown(stills_dir: Option<&Path>) -> Result<String, String> {
         "What each damage and impairment setting looks like, what causes it in real equipment, \
          and what some of its values look like, module by module, with each module's presets. \
          The same help is in the GUI's tooltips (and the ticks under the sliders) and in \
-         `mrvs modules TYPE`.\n"
+         `mrvs modules TYPE`. Where a module has Simple mode, its scales (0 pristine to 7 \
+         ruined) are listed too, each level in the same words.\n"
     );
     let _ = writeln!(
         w,
@@ -226,6 +230,9 @@ pub fn markdown(stills_dir: Option<&Path>) -> Result<String, String> {
                 anchor(m.type_id)
             );
         }
+        if !d.macros.is_empty() {
+            simple_mode(w, d);
+        }
         if !d.presets.is_empty() {
             let _ = writeln!(w, "### Presets\n");
             let _ = writeln!(w, "| Preset | What it recreates |");
@@ -237,6 +244,45 @@ pub fn markdown(stills_dir: Option<&Path>) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+/// The module's Simple-mode scales (#142): each level's label, what you see and its values at
+/// the defaults.
+fn simple_mode(w: &mut String, d: &ModuleDescriptor) {
+    let defaults = Params::defaults(&d.params);
+    let _ = writeln!(
+        w,
+        "### Simple mode\n\nEach scale sets a group of the settings above, from 0 (pristine) \
+         to 7; `--set NODE.SCALE=LEVEL` on the command line.\n"
+    );
+    for m in &d.macros {
+        let _ = writeln!(w, "**{}** (`{}`): {}\n", m.name, m.id, m.description);
+        let _ = writeln!(w, "| Level | What you see | Settings |");
+        let _ = writeln!(w, "|---|---|---|");
+        for (level, l) in m.levels.iter().enumerate() {
+            let settings: Vec<String> = m
+                .values_at(&defaults, level)
+                .iter()
+                .map(|(id, v)| match d.params.iter().find(|s| s.id == *id) {
+                    Some(spec) => match (spec.hints.special, v) {
+                        (Some(special), ParamValue::Float(x)) if special.value == *x => {
+                            format!("{} {}", spec.name, special.label)
+                        }
+                        _ => format!("{} {}", spec.name, show(&spec.kind, v)),
+                    },
+                    None => format!("{id} {v}"),
+                })
+                .collect();
+            let _ = writeln!(
+                w,
+                "| {level} {} | {} | {} |",
+                l.label,
+                l.text,
+                settings.join(", ")
+            );
+        }
+        let _ = writeln!(w);
+    }
 }
 
 fn parameter(

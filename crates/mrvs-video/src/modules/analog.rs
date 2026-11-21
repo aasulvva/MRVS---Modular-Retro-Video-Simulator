@@ -7,8 +7,8 @@
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Quality, Unit,
-    When, hint,
+    EnumOption, LEVELS, Macro, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params,
+    Quality, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{HdRate, HdScan, LineStandard, SampleRate};
@@ -430,6 +430,17 @@ pub fn params(variant: &Variant) -> Vec<ParamSpec> {
         bandwidth("bandwidth_1", "Bandwidth Y / R"),
         bandwidth("bandwidth_2", "Bandwidth Pb / G"),
         bandwidth("bandwidth_3", "Bandwidth Pr / B"),
+        number(
+            "bandwidth_share",
+            "Bandwidth share",
+            "Every channel's bandwidth as a share of the standard's (the auto figures), so it \
+             means the same on SD and HD; 100 %: the standard's. A channel's own bandwidth, \
+             where narrower, applies instead.",
+            "Horizontal",
+            false,
+            (10.0, 100.0, Unit::Percent),
+            100.0,
+        ),
         choice(
             "filter",
             "Filter shape",
@@ -583,13 +594,50 @@ fn hints(p: &mut [ParamSpec]) {
     hint(p, &["bandwidth_1", "bandwidth_2", "bandwidth_3"], |s| {
         s.special(0.0, "auto")
     });
+    hint(p, &["bandwidth_share"], |s| {
+        s.special(100.0, "the standard's")
+            .looks_like("The whole picture goes soft: outlines, then everything but large shapes.")
+            .cause(
+                "A source with little detail to give: a VCR's playback, a cheap camera or \
+                 converter, a long or poor link.",
+            )
+            .guide(&[
+                (20.0, "very soft: only large shapes stay sharp"),
+                (40.0, "like a VCR's playback"),
+                (60.0, "soft: small text blurred"),
+                (85.0, "fine detail just softened"),
+            ])
+    });
     hint(p, &["dac_height"], |s| {
         s.special(0.0, "all the active lines")
     });
+    const DAC_CAUSE: &str = "The converter in a console, home computer or graphics card: early \
+                             ones had few bits and no deglitching.";
     hint(p, &["dac_bits"], |s| {
-        s.special(0.0, "ideal").typical(4.0, 10.0)
+        s.special(0.0, "ideal")
+            .typical(4.0, 10.0)
+            .looks_like("Smooth gradients break into flat steps (banding).")
+            .cause(DAC_CAUSE)
+            .guide(&[
+                (3.0, "a few flat steps for every gradient"),
+                (5.0, "banding in gradients"),
+                (7.0, "smooth"),
+            ])
     });
-    hint(p, &["level_error_pct"], |s| s.typical(-5.0, 5.0));
+    hint(p, &["level_error_pct"], |s| {
+        s.typical(-5.0, 5.0)
+            .looks_like("The whole picture too bright (whites hot) or too dim.")
+            .cause(DAC_CAUSE)
+    });
+    hint(p, &["glitch_pvs"], |s| {
+        s.looks_like("Fine ticks along gradients, where many bits change at once.")
+            .cause(DAC_CAUSE)
+            .guide(&[
+                (1000.0, "nothing to see"),
+                (3000.0, "faint ticks along gradients"),
+                (10000.0, "gradients striped with glitches"),
+            ])
+    });
     hint(p, &["pan"], |s| {
         s.only_when(When::Is("fit", &["crop", "14_9"]))
     });
@@ -601,6 +649,87 @@ fn hints(p: &mut [ParamSpec]) {
             .option_only_when("separate_hv", When::Is("form", &["ypbpr", "rgb"]))
     });
 }
+
+/// Simple mode's scales (#142): the bandwidth and the DAC's quality.
+pub fn macros() -> Vec<Macro> {
+    vec![bandwidth_macro(), dac_macro()]
+}
+
+/// The bandwidth as a share of the standard's, so a level means the same on SD and HD (and on
+/// the DAC's `auto` raster, unknown until the input arrives).
+fn bandwidth_macro() -> Macro {
+    Macro {
+        id: "bandwidth",
+        name: "Bandwidth",
+        description: "How much horizontal detail the signal keeps: the standard's full band, \
+                      down to a fifth of it (on SD, 5.5 MHz down to 1.1 MHz).",
+        levels: levels([
+            ("Full", "The standard's full band: as sharp as it gets."),
+            ("Fine", "Fine detail just softened."),
+            ("Slightly soft", "Slightly soft fine detail."),
+            ("Soft", "Soft: small text and fine detail blurred."),
+            ("Softer", "Soft outlines."),
+            (
+                "VCR-like",
+                "Like a VCR's playback: soft outlines, little fine detail.",
+            ),
+            ("Blurry", "Blurry outlines."),
+            ("Very blurry", "Very soft: only large shapes stay sharp."),
+        ]),
+        params: &["bandwidth_share"],
+        values: |params, level| {
+            // 100 %: the standard's (or the channels' own).
+            const SHARE: [f64; LEVELS] = [100.0, 85.0, 70.0, 60.0, 50.0, 40.0, 30.0, 20.0];
+            row(params, &["bandwidth_share"], &[SHARE[level]])
+        },
+    }
+}
+
+/// The DAC's own faults, with the DAC horizontal mode: too few bits, a level error and
+/// glitches at code transitions. Level 0 is the default (ideal).
+fn dac_macro() -> Macro {
+    Macro {
+        id: "dac",
+        name: "DAC quality",
+        description: "With the DAC horizontal mode, the converter's own faults: too few bits \
+                      (banding), a level error (whites too bright) and glitches where codes \
+                      change (ticks along gradients), from an ideal one to an early home \
+                      computer's.",
+        levels: levels([
+            ("Ideal", "No faults."),
+            ("Studio", "10 bits: no visible banding."),
+            ("Good", "8 bits: smooth."),
+            ("Consumer", "Smooth; whites a little bright."),
+            ("Cheap", "Faint banding in the smoothest gradients."),
+            (
+                "Early",
+                "Banding in gradients, faint ticks along them; whites too bright.",
+            ),
+            ("Crude", "Clear steps in every gradient, ticks along them."),
+            (
+                "Ruined",
+                "A few flat steps for every gradient, striped with glitches; black tinted.",
+            ),
+        ]),
+        params: DAC_MACRO,
+        values: |p, level| {
+            // Bits 0: ideal. Glitches show from about 3000 pV·s, along gradients.
+            const ROWS: [[f64; 3]; LEVELS] = [
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [8.0, 1.0, 0.0],
+                [7.0, 2.0, 300.0],
+                [6.0, 3.0, 1000.0],
+                [5.0, 5.0, 2500.0],
+                [4.0, 7.0, 5000.0],
+                [3.0, 10.0, 10000.0],
+            ];
+            row(p, DAC_MACRO, &ROWS[level])
+        },
+    }
+}
+
+const DAC_MACRO: &[&str] = &["dac_bits", "level_error_pct", "glitch_pvs"];
 
 /// The line standard the `raster` and `lines` params name; `None` for a raster id that isn't
 /// one of [`RASTERS`] (such as the DAC's `auto`).
@@ -672,6 +801,13 @@ pub fn spec(
         let v = params.f64(id);
         if v > 0.0 {
             bandwidth_mhz[k] = v;
+        }
+    }
+    // Below 100 % only, so a channel set wider than the standard keeps its figure.
+    let share = params.f64("bandwidth_share") / 100.0;
+    if share < 1.0 {
+        for (b, d) in bandwidth_mhz.iter_mut().zip(defaults) {
+            *b = b.min(d * share);
         }
     }
     let horizontal = match e("mode") {

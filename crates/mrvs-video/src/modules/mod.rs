@@ -495,6 +495,7 @@ pub fn digital_descriptor() -> ModuleDescriptor {
             params
         },
         presets: vec![],
+        macros: Vec::new(),
         factory: digital_factory,
     }
 }
@@ -623,6 +624,7 @@ pub fn analog_descriptor() -> ModuleDescriptor {
             params
         },
         presets: vec![],
+        macros: Vec::new(),
         factory: analog_factory,
     }
 }

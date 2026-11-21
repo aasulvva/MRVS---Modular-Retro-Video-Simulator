@@ -77,8 +77,35 @@ pub fn modules(only: Option<&str>, as_json: bool) -> Result<(), String> {
                 println!("          {}  {}: {}", p.id, p.name, p.description);
             }
         }
+        if !d.macros.is_empty() {
+            println!("      macros (Simple mode; --set NODE.MACRO=LEVEL):");
+            let defaults = Params::defaults(&d.params);
+            for m in &d.macros {
+                println!("          {}  {}: {}", m.id, m.name, m.description);
+                for (level, l) in m.levels.iter().enumerate() {
+                    println!(
+                        "              {level} {}: {} [{}]",
+                        l.label,
+                        l.text,
+                        settings(d, &m.values_at(&defaults, level))
+                    );
+                }
+            }
+        }
     }
     Ok(())
+}
+
+/// A level's values as they read (`dropouts 2, dropout_length 15 µs`), at the defaults.
+fn settings(d: &ModuleDescriptor, values: &[(&str, ParamValue)]) -> String {
+    values
+        .iter()
+        .map(|(id, v)| match d.params.iter().find(|s| s.id == *id) {
+            Some(spec) => format!("{id} {}", show(&spec.kind, v)),
+            None => format!("{id} {v}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What a parameter's hints say, a line each: `only when codec = prores`, `typical 14–28`,
@@ -273,5 +300,24 @@ fn describe(d: &ModuleDescriptor, ports: &Ports) -> Value {
                 .map(|(k, v)| ((*k).to_string(), value(v)))
                 .collect::<serde_json::Map<_, _>>(),
         })).collect::<Vec<_>>(),
+        "macros": d.macros.iter().map(|m| {
+            let defaults = Params::defaults(&d.params);
+            json!({
+                "id": m.id,
+                "name": m.name,
+                "description": m.description,
+                "params": m.params,
+                // Each level's values at the defaults (a level can depend on the node's
+                // other settings: the source's bandwidth on its raster).
+                "levels": m.levels.iter().enumerate().map(|(level, l)| json!({
+                    "label": l.label,
+                    "text": l.text,
+                    "values": m.values_at(&defaults, level)
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), value(v)))
+                        .collect::<serde_json::Map<_, _>>(),
+                })).collect::<Vec<_>>(),
+            })
+        }).collect::<Vec<_>>(),
     })
 }

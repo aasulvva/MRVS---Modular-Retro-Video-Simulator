@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -267,6 +267,180 @@ fn params() -> Vec<ParamSpec> {
     p
 }
 
+/// Simple mode's scales (#142): the reception, ghosting and electrical noise, 0 pristine to 7
+/// ruined, in the value guides' words. Level 1, 0 and 0 are the defaults.
+const MODULATOR_MACRO: &[&str] = &[
+    "video_gain_db",
+    "chroma_delay_ns",
+    "chroma_level_db",
+    "sound_buzz",
+];
+
+fn macros() -> Vec<Macro> {
+    const N: f64 = f64::NAN;
+    vec![
+        Macro {
+            id: "reception",
+            name: "Reception",
+            description: "The signal's strength at the set: from a local transmitter to a fringe \
+                          area.",
+            levels: levels([
+                ("Local", "A strong local signal: clean."),
+                (
+                    "Roof aerial",
+                    "Clean but for faint grain: a good roof aerial.",
+                ),
+                ("Good", "Light grain."),
+                ("Fair", "Grain you notice."),
+                ("Weak", "Snow you notice."),
+                ("Poor", "Heavy snow, the colour still on."),
+                ("Fringe", "Heavy snow, the colour about to go."),
+                (
+                    "Lost",
+                    "Deep in snow, no colour: a fringe area on rabbit ears.",
+                ),
+            ]),
+            params: RECEPTION_MACRO,
+            values: |p, level| {
+                const ROWS: [f64; 8] = [80.0, 70.0, 63.0, 57.0, 50.0, 45.0, 38.0, 30.0];
+                row(p, RECEPTION_MACRO, &ROWS[level..=level])
+            },
+        },
+        Macro {
+            id: "ghosting",
+            name: "Ghosting",
+            description: "Reflections arriving after the direct signal: how many, and how \
+                          strong.",
+            levels: levels([
+                ("None", "No ghosts."),
+                ("Faint", "A faint ghost on sharp edges."),
+                ("Slight", "A faint ghost about 30 pixels right."),
+                ("Visible", "A visible ghost about 30 pixels right."),
+                ("Clear", "A clear ghost, and a fainter one further right."),
+                ("Strong", "A clear second picture, and another ghost."),
+                ("City street", "Three ghosts: a city street."),
+                (
+                    "Ruined",
+                    "Four ghosts, the outlines smeared over a wide area, the colour unstable.",
+                ),
+            ]),
+            params: GHOSTING_MACRO,
+            values: |p, level| {
+                // Ghosts, then each one's delay and level (only those there are).
+                const ROWS: [[f64; 9]; 8] = [
+                    [0.0, N, N, N, N, N, N, N, N],
+                    [1.0, 2.0, -30.0, N, N, N, N, N, N],
+                    [1.0, 2.0, -25.0, N, N, N, N, N, N],
+                    [1.0, 2.0, -20.0, N, N, N, N, N, N],
+                    [2.0, 2.0, -15.0, 5.0, -24.0, N, N, N, N],
+                    [2.0, 2.0, -10.0, 5.0, -18.0, N, N, N, N],
+                    [3.0, 2.0, -8.0, 5.0, -14.0, 12.0, -20.0, N, N],
+                    [4.0, 2.0, -5.0, 5.0, -10.0, 12.0, -14.0, 25.0, -18.0],
+                ];
+                row(p, GHOSTING_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "electrical_noise",
+            name: "Electrical noise",
+            description: "Impulse noise from cars and appliances near the aerial: how often, and \
+                          how strong.",
+            levels: levels([
+                ("None", "No impulse noise."),
+                ("Rare", "A faint speck now and then."),
+                ("Occasional", "Faint specks every second or so."),
+                ("Passing car", "A couple of specks a field: a passing car."),
+                ("Busy", "A sprinkle of dots in every field."),
+                ("Noisy", "Dots and dashes in every field."),
+                ("Very noisy", "Dozens of dots and dashes a field."),
+                (
+                    "Ruined",
+                    "A hail of dots and dashes: a busy road next to the aerial.",
+                ),
+            ]),
+            params: NOISE_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 2]; 8] = [
+                    [0.0, N],
+                    [10.0, 60.0],
+                    [30.0, 60.0],
+                    [100.0, 65.0],
+                    [300.0, 70.0],
+                    [600.0, 72.0],
+                    [1200.0, 76.0],
+                    [2000.0, 80.0],
+                ];
+                row(p, NOISE_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "modulator",
+            name: "Modulator",
+            description: "The modulator's quality: over-modulation, the colour's delay and \
+                          level, and buzz on the sound. Levels 2 and 4 are the VCR's and the \
+                          console's.",
+            levels: levels([
+                ("Clean", "A transmitter's: right."),
+                ("Good", "Practically right; the faintest buzz."),
+                (
+                    "VCR",
+                    "A VCR's RF output: the colour barely late, a faint buzz.",
+                ),
+                (
+                    "Cheap",
+                    "Light colours a little washed out, the colour a pixel late.",
+                ),
+                (
+                    "Console",
+                    "A console's RF box: light colours washing out, the colour a couple of \
+                     pixels right and pale; obvious buzz.",
+                ),
+                (
+                    "Poor",
+                    "Whites flattening, the colour late and pale; loud buzz.",
+                ),
+                (
+                    "Bad",
+                    "Light colours flattened, colour fringes right of everything.",
+                ),
+                (
+                    "Ruined",
+                    "Light colours flattened to white, the colour washed out and well right; a \
+                     loud buzz.",
+                ),
+            ]),
+            params: MODULATOR_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 4]; 8] = [
+                    [0.0, 0.0, 0.0, 0.0],
+                    [0.0, 20.0, -0.5, 2.0],
+                    [0.0, 50.0, -1.0, 5.0],
+                    [1.0, 80.0, -1.5, 10.0],
+                    [2.0, 150.0, -2.0, 30.0],
+                    [3.0, 200.0, -3.0, 45.0],
+                    [4.0, 250.0, -4.0, 60.0],
+                    [5.0, 300.0, -6.0, 80.0],
+                ];
+                row(p, MODULATOR_MACRO, &ROWS[level])
+            },
+        },
+    ]
+}
+
+const RECEPTION_MACRO: &[&str] = &["strength_dbuv"];
+const GHOSTING_MACRO: &[&str] = &[
+    "ghosts",
+    "ghost1_delay_us",
+    "ghost1_db",
+    "ghost2_delay_us",
+    "ghost2_db",
+    "ghost3_delay_us",
+    "ghost3_db",
+    "ghost4_delay_us",
+    "ghost4_db",
+];
+const NOISE_MACRO: &[&str] = &["impulse_rate_hz", "impulse_dbuv"];
+
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let preset = |id, name, description, values: [f64; 6]| {
@@ -372,6 +546,7 @@ pub fn descriptor() -> ModuleDescriptor {
             p
         },
         presets: presets(),
+        macros: macros(),
         factory,
     }
 }

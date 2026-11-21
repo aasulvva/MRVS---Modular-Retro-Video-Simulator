@@ -20,6 +20,7 @@
 
 pub mod hints;
 pub mod history;
+pub mod macros;
 pub mod params;
 pub mod registry;
 pub mod seed;
@@ -35,6 +36,7 @@ use crate::signal::{Signal, SignalFormat, SignalKind};
 
 pub use hints::{ParamHints, Special, When, hint};
 pub use history::History;
+pub use macros::{LEVELS, Level, Macro, levels, row};
 pub use params::{
     EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, PathRole, Preset, Unit,
 };

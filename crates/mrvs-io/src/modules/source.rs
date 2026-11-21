@@ -240,6 +240,7 @@ pub fn descriptor() -> ModuleDescriptor {
             params
         },
         presets,
+        macros: Vec::new(),
         factory,
     }
 }

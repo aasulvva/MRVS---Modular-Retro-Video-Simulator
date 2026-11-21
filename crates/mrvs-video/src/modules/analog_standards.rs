@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -144,6 +144,39 @@ fn optical_params() -> Vec<ParamSpec> {
         ],
         |s| s.only_when(When::Is("method", &["optical"])),
     );
+    const CAMERA: &str = "A camera filming a monitor on the other standard: early converters \
+                          worked this way before field stores.";
+    hint(&mut p, &["phosphor_ms", "flicker"], |s| {
+        s.looks_like("A dark band rolling slowly through the picture, about ten times a second.")
+            .cause(CAMERA)
+    });
+    hint(&mut p, &["lag"], |s| {
+        s.looks_like("Moving things leave a smear behind them.")
+            .cause(CAMERA)
+            .guide(&[
+                (10.0, "a short smear"),
+                (30.0, "moving things trailing"),
+                (85.0, "heavy trails behind all motion"),
+            ])
+    });
+    hint(&mut p, &["optical_bandwidth"], |s| {
+        s.looks_like("The whole picture soft, as through a lens slightly out of focus.")
+            .cause(CAMERA)
+            .guide(&[
+                (1.0, "blurred"),
+                (2.5, "soft"),
+                (4.0, "sharp for the method"),
+            ])
+    });
+    hint(&mut p, &["geometry"], |s| {
+        s.looks_like("Straight lines bowed: barrel distortion, worst at the edges.")
+            .cause(CAMERA)
+            .guide(&[
+                (0.0, "straight"),
+                (3.0, "the edges slightly bowed"),
+                (10.0, "the picture strongly bowed"),
+            ])
+    });
     p
 }
 
@@ -202,6 +235,65 @@ fn params() -> Vec<ParamSpec> {
     hint(&mut params, &["system", "form", "method"], |s| s.key());
     params
 }
+
+/// Simple mode's scale for the optical method (#142): a camera filming a monitor, from a
+/// well-kept one to a worn one. Level 2 is the default.
+fn optical_macro() -> Macro {
+    Macro {
+        id: "optical",
+        name: "Optical converter",
+        description: "With the optical method, the camera and monitor's condition: the rolling \
+                      flicker band, the tube's smear, the spot's softness and the bowed \
+                      geometry.",
+        levels: levels([
+            (
+                "Well kept",
+                "A faint rolling band, little smear, sharp for the method.",
+            ),
+            ("Good", "A light rolling band, a short smear behind motion."),
+            (
+                "Typical",
+                "A rolling dark band, soft, moving things trailing.",
+            ),
+            (
+                "Tired",
+                "A clear band, softer, longer trails; the edges bowed.",
+            ),
+            ("Worn", "A strong band, soft, trails behind all motion."),
+            ("Poor", "A deep band, blurry, smeared motion, bowed edges."),
+            (
+                "Bad",
+                "A deep band, very soft, heavy trails, the picture bowed.",
+            ),
+            (
+                "Ruined",
+                "A dark band rolling through a blurred, smeared, bowed picture.",
+            ),
+        ]),
+        params: OPTICAL_MACRO,
+        values: |p, level| {
+            const ROWS: [[f64; 5]; 8] = [
+                [20.0, 20.0, 10.0, 4.0, 0.0],
+                [15.0, 50.0, 20.0, 3.2, 1.5],
+                [10.0, 100.0, 30.0, 2.5, 3.0],
+                [8.0, 100.0, 40.0, 2.2, 4.0],
+                [6.0, 100.0, 50.0, 2.0, 5.0],
+                [5.0, 100.0, 60.0, 1.7, 6.0],
+                [4.0, 100.0, 70.0, 1.4, 8.0],
+                [3.0, 100.0, 85.0, 1.0, 10.0],
+            ];
+            row(p, OPTICAL_MACRO, &ROWS[level])
+        },
+    }
+}
+
+const OPTICAL_MACRO: &[&str] = &[
+    "phosphor_ms",
+    "flicker",
+    "lag",
+    "optical_bandwidth",
+    "geometry",
+];
 
 fn presets() -> Vec<Preset> {
     let e = |s: &str| ParamValue::Enum(s.into());
@@ -265,6 +357,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       component out; RF is received first.",
         params: params(),
         presets: presets(),
+        macros: vec![optical_macro(), super::settings::tuner_macro()],
         factory,
     }
 }

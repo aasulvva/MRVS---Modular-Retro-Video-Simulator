@@ -506,6 +506,7 @@ pub fn registry() -> Registry {
             description: "",
             params,
             presets: vec![],
+            macros: Vec::new(),
             factory,
         })
         .unwrap();

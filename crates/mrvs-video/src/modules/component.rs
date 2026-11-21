@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 
@@ -177,6 +177,16 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
         SHAPES,
         "gaussian",
     )));
+    params.push(float(
+        "link_bandwidth",
+        "Link bandwidth",
+        "Every channel's bandwidth as a share of the standard's (5.5 MHz for Y on SD, 30 MHz \
+         on HD, half that for Pb and Pr), so it means the same on any raster; 100 %: as it \
+         comes. A channel's own bandwidth, where narrower, applies instead.",
+        ERR,
+        (10.0, 100.0, Unit::Percent),
+        100.0,
+    ));
     params.push(choice(
         "cable",
         "Cable",
@@ -205,6 +215,81 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
     ));
     params
 }
+
+/// Simple mode's scale (#142): the cable and the link's noise, 0 studio to 7 ruined, in the
+/// value guides' words. Level 0 is the default.
+fn macros() -> Vec<Macro> {
+    vec![quality_macro(), bandwidth_macro()]
+}
+
+/// The link's bandwidth as a share of the standard's, so a level looks the same on SD and HD.
+fn bandwidth_macro() -> Macro {
+    Macro {
+        id: "bandwidth",
+        name: "Bandwidth",
+        description: "How much horizontal detail the link keeps, on every channel: the \
+                      standard's full band down to a fifth of it, on SD and HD alike.",
+        levels: levels([
+            ("Full", "As it comes."),
+            ("Fine", "Fine detail just softened."),
+            ("Slightly soft", "Slightly soft fine detail."),
+            ("Soft", "Soft: small text and fine detail blurred."),
+            ("Softer", "Soft outlines; colour edges a little smeared."),
+            (
+                "VCR-like",
+                "Like a VCR's playback: soft outlines, little fine detail, smeared colour.",
+            ),
+            ("Blurry", "Blurry outlines, the colour bleeding past them."),
+            ("Very blurry", "Very soft: only large shapes stay sharp."),
+        ]),
+        params: &["link_bandwidth"],
+        values: |p, level| {
+            // 100 %: as it comes.
+            const SHARE: [f64; 8] = [100.0, 85.0, 70.0, 60.0, 50.0, 40.0, 30.0, 20.0];
+            row(p, &["link_bandwidth"], &[SHARE[level]])
+        },
+    }
+}
+
+/// The cable and the link's noise.
+fn quality_macro() -> Macro {
+    Macro {
+        id: "quality",
+        name: "Link quality",
+        description: "The cable's length and the link's noise, from a patch lead to a long, \
+                      noisy run.",
+        levels: levels([
+            ("Studio", "No cable loss, no noise."),
+            ("Short run", "Ten metres of cable: unnoticeable."),
+            ("Patched", "Practically clean."),
+            ("Long run", "Hardly noticeable on SD."),
+            (
+                "Very long",
+                "A little softer: a long studio run; faint grain.",
+            ),
+            ("Poor", "Softer, fine grain in flat areas."),
+            ("Bad", "Soft with tails, grainy."),
+            ("Ruined", "Smeared, with tails; grainy."),
+        ]),
+        params: QUALITY_MACRO,
+        values: |p, level| {
+            // Noise 0: none.
+            const ROWS: [[f64; 2]; 8] = [
+                [0.0, 0.0],
+                [10.0, 0.0],
+                [25.0, 60.0],
+                [50.0, 55.0],
+                [100.0, 50.0],
+                [150.0, 45.0],
+                [220.0, 40.0],
+                [300.0, 35.0],
+            ];
+            row(p, QUALITY_MACRO, &ROWS[level])
+        },
+    }
+}
+
+const QUALITY_MACRO: &[&str] = &["cable_length", "snr_db"];
 
 fn presets(kind: Kind) -> Vec<Preset> {
     let f = ParamValue::Float;
@@ -257,6 +342,7 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
             p
         },
         presets: presets(kind),
+        macros: macros(),
         factory: match kind {
             Kind::YPbPr => |p| factory(p, Kind::YPbPr),
             Kind::Rgb => |p| factory(p, Kind::Rgb),
@@ -304,6 +390,7 @@ pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, Modu
     });
     let length_m = params.f64("cable_length");
     let snr = params.f64("snr_db");
+    let share = params.f64("link_bandwidth") / 100.0;
     Ok(ComponentSpec {
         form: kind.form(),
         levels,
@@ -322,6 +409,7 @@ pub fn component_spec(params: &Params, kind: Kind) -> Result<ComponentSpec, Modu
             },
             length_m,
         }),
+        bandwidth_share: (share < 1.0).then_some(share),
         snr_db: (snr > 0.0).then_some(snr),
     })
 }
@@ -412,6 +500,23 @@ fn hints(p: &mut [ParamSpec]) {
 
 /// The link's guide: what each error looks like, its cause, and what some values look like.
 fn guide(p: &mut [ParamSpec]) {
+    hint(p, &["link_bandwidth"], |s| {
+        s.special(100.0, "as it comes")
+            .looks_like(
+                "The whole picture goes soft, its colour edges first: Pb and Pr (or the colour \
+                 in R, G and B) carry less detail than Y to begin with.",
+            )
+            .cause(
+                "A narrow link: a cheap switcher or distribution amplifier, a consumer player's \
+                 component output, a format's playback.",
+            )
+            .guide(&[
+                (20.0, "very soft: only large shapes stay sharp"),
+                (40.0, "like a VCR's playback"),
+                (60.0, "soft: small text blurred"),
+                (85.0, "fine detail just softened"),
+            ])
+    });
     let channels = [
         ("y_bandwidth", "y_delay", "y_gain"),
         ("pb_bandwidth", "pb_delay", "pb_gain"),

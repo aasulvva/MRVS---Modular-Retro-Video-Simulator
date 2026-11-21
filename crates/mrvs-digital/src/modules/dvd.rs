@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Flow, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{CodecId, FieldOrder, FrameFormat, Scan, Signal, SignalFormat, SignalKind};
 use mrvs_video::digital::Fit;
@@ -273,6 +273,87 @@ fn params() -> Vec<ParamSpec> {
     ]
 }
 
+/// Simple mode's scale (#142): the disc's wear, 0 mint to 7 ruined, in the value guides'
+/// words. Level 1 is the default.
+fn macros() -> Vec<Macro> {
+    vec![
+        Macro {
+            id: "disc",
+            name: "Disc condition",
+            description: "The disc's wear: its scratches, how wide they are, and rot.",
+            levels: levels([
+                ("Mint", "No scratches."),
+                ("Handled", "A handled disc: nothing visible."),
+                (
+                    "Used",
+                    "Light scratches, all corrected: still nothing visible.",
+                ),
+                ("Scratched", "The odd breakup."),
+                (
+                    "Rental",
+                    "A rental disc: breakups now and then, the odd one near the rim.",
+                ),
+                ("Worn", "Frequent breakups, more towards the end."),
+                ("Damaged", "A disc that skips and breaks up often."),
+                (
+                    "Ruined",
+                    "Breaking up all the time, much of the outer disc unreadable.",
+                ),
+            ]),
+            params: DISC_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 3]; 8] = [
+                    [0.0, 0.2, 0.0],
+                    [3.0, 0.2, 0.0],
+                    [10.0, 0.2, 0.0],
+                    [25.0, 0.3, 0.05],
+                    [50.0, 0.4, 0.1],
+                    [80.0, 0.5, 0.2],
+                    [120.0, 0.7, 0.4],
+                    [180.0, 1.0, 0.7],
+                ];
+                row(p, DISC_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "compression",
+            name: "Compression",
+            description: "The video bit rate, from a recorder's best mode down to a starved \
+                          disc. Levels 0, 1, 3 and 6 are the XP recorder's, a film disc's, the SP \
+                          and the LP recorder's rates.",
+            levels: levels([
+                ("XP", "Close to the source: grain and fine detail kept."),
+                (
+                    "Film disc",
+                    "Practically clean: grain kept, the odd soft dark scene.",
+                ),
+                ("Standard", "Clean on calm scenes; grain a little thinned."),
+                ("SP", "Grain thinned; fast action blocks a little."),
+                ("Long play", "Grain smoothed away, fine detail softer."),
+                (
+                    "Starved",
+                    "Grain gone, flat areas smooth; moving edges ragged.",
+                ),
+                (
+                    "LP",
+                    "Blocks around moving edges, detail smeared in motion.",
+                ),
+                (
+                    "Ruined",
+                    "Blocky in motion, edges smeared and ringing; still scenes soft.",
+                ),
+            ]),
+            params: &["bitrate"],
+            values: |p, level| {
+                const RATES: [f64; 8] = [9.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.5, 1.5];
+                row(p, &["bitrate"], &[RATES[level]])
+            },
+        },
+    ]
+}
+
+const DISC_MACRO: &[&str] = &["scratches", "scratch_width", "rot"];
+
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
@@ -458,6 +539,7 @@ pub fn dvd() -> ModuleDescriptor {
             p
         },
         presets: presets(),
+        macros: macros(),
         factory,
     }
 }

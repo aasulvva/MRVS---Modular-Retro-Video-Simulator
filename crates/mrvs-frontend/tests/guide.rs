@@ -136,6 +136,7 @@ const DAMAGE: &[(&str, &[&str])] = &[
             "cable",
             "cable_length",
             "snr_db",
+            "link_bandwidth",
         ],
     ),
     (
@@ -153,6 +154,7 @@ const DAMAGE: &[(&str, &[&str])] = &[
             "cable",
             "cable_length",
             "snr_db",
+            "link_bandwidth",
         ],
     ),
     (

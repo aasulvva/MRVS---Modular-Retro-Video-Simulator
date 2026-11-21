@@ -99,6 +99,7 @@ fn capture_descriptor() -> ModuleDescriptor {
             },
         ],
         presets: vec![],
+        macros: Vec::new(),
         factory: |params: &Params| {
             Ok(Box::new(CaptureSink {
                 kind: match params.enum_id("kind") {

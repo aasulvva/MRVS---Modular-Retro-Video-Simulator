@@ -81,6 +81,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       composite or S-Video.",
         params: params(),
         presets: Vec::new(),
+        macros: analog::macros(),
         factory,
     }
 }

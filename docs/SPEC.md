@@ -45,6 +45,28 @@ the impairment guide, [IMPAIRMENTS.md](IMPAIRMENTS.md), with a still of each (#1
 damage settings of VHS, miniDV and Digital8, DVD, RF, the composite, S-Video and component links and the
 receivers.
 
+**Simple mode** (#142): a module can have a few *scales* with eight levels, 0 (pristine) to 7 (ruined), each
+setting a group of its detailed parameters at once, its levels described in the value guides' words:
+
+| Module | Scales |
+|---|---|
+| VHS | Tape condition (dropouts, their length, edge damage, tape noise); Transport (jitter, wow and flutter, head-switch skew, tension, tracking and its slant); Heads (wear, clog, crosstalk) |
+| miniDV, Digital8 | Tape condition (errors, burst length); Heads (clog, both heads) |
+| DVD | Disc condition (scratches, their width, rot); Compression (bit rate, 9 down to 1.5 Mbit/s; the XP, film-disc, SP and LP presets are levels 0, 1, 3 and 6) |
+| RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level); Modulator (over-modulation, the colour's delay and level, buzz; the VCR and console presets are levels 2 and 4) |
+| Analog Video Source, DAC | Bandwidth (the bandwidth share: the standard's own, then down to a fifth of it, so SD, HD and the DAC's auto raster alike); DAC quality (with the DAC horizontal mode: bits, level error, glitches) |
+| ADC, A2A (receiving RF), Analog Standards Converter | Tuner (noise figure, and drifting off tune up into the sound carrier) |
+| Analog Standards Converter | Optical converter (with the optical method: phosphor decay, flicker, tube lag, spot softness, geometry) |
+| Composite, S-Video | Signal quality (noise, chroma delay); Bandwidth (luma, and the colour's and on I/Q axes Q's when the node encodes; levels 1 and 2 are the PAL and NTSC broadcast encoders) |
+| YPbPr, RGB | Link quality (cable length, noise); Bandwidth (the link bandwidth, a share of the standard's, so a level means the same on SD and HD) |
+
+A new node sits on a level (the defaults are one); a node shows the level its values match, or *Custom*. The GUI
+has a Simple/Detailed switch on each node with scales (the default under View → Simple Mode): Simple shows the
+node's key modes (tape speed, deck, generations; a converter's method) and each scale as eight buttons, a level's description on hover; choosing one
+is one undo step. On the command line `--set NODE.SCALE=LEVEL` (a number or the level's name) sets it, in order
+with the other `--set`s; `mrvs modules` and the impairment guide list the scales. Pipeline files keep only the
+detailed parameters: they, renders and their reproducibility are unchanged.
+
 ### 2.1 Input
 
 Any video file FFmpeg can decode is a valid input.
@@ -81,7 +103,9 @@ Any video file FFmpeg can decode is a valid input.
 - There is no fixed horizontal pixel count. Horizontal detail is set in one of two ways:
   - **Pure analog:** set the bandwidth in MHz per channel (Y/Pb/Pr or R/G/B), as if the source had never been
     digital. The defaults are 5.5 MHz luma and 2.75 MHz colour difference on SD; 30 and 15 MHz on HD (60 and 30 for
-    1080p50/60). R, G and B each get the luma figure.
+    1080p50/60). R, G and B each get the luma figure. The *bandwidth share* (100 %: the standard's) narrows every
+    channel to that share of the standard's figure, so one setting softens SD and HD alike; a channel set narrower
+    keeps its own.
   - **DAC:** set a digital width and a dot clock in MHz, as a game console or computer would output it. Each pixel is
     held for one dot period and then filtered at the analog bandwidth, so with enough bandwidth the individual pixels
     stay visible. The dot-clock presets are 256 px at 5.37 MHz, 320 at 6.71, 384 at 8.0, 512 at 10.74, 640 at 12.27
@@ -195,6 +219,9 @@ Any video file FFmpeg can decode is a valid input.
 - **Per channel** (Y/Pb/Pr or R/G/B): a −3 dB bandwidth (Gaussian or sharp), a delay (the difference between channels
   is skew: colour fringes on one side of edges) and a gain. They act on the whole channel, its sync too, as an
   amplifier would.
+- **Link bandwidth:** every channel's bandwidth as a share of the standard's (Y 5.5 MHz on SD, 30 MHz on HD, 60 MHz
+  on 1080p50/60; Pb and Pr half that), so the same setting softens SD and HD alike; 100 % leaves it as it comes. A
+  channel's own bandwidth, where narrower, applies instead.
 - **Cable:** RG-6, RG-59 or a thin consumer RCA lead, with a length. Coax skin-effect loss grows as √f (about 0.65,
   0.95 and 2 dB per 100 m at 1 MHz), with its matching phase: edges soften and leave a slow tail. The step's 50% point
   stays where it was. It acts on every channel, the sync channels too.

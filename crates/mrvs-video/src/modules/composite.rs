@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, ParamValue,
-    Params, PortSpec, Ports, Preset, Unit, hint,
+    Category, Context, Macro, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -122,6 +122,107 @@ pub fn separation(params: &Params) -> Separation {
     settings::separation(params)
 }
 
+/// Simple mode's scales (#142): the link's quality and its bandwidth, 0 studio to 7 ruined, in
+/// the value guides' words. Level 0 is the default.
+fn macros() -> Vec<Macro> {
+    vec![quality_macro(), bandwidth_macro()]
+}
+
+fn quality_macro() -> Macro {
+    Macro {
+        id: "quality",
+        name: "Signal quality",
+        description: "The link's noise and colour timing, from a studio feed to a tired VCR's \
+                      output.",
+        levels: levels([
+            ("Studio", "A clean signal."),
+            ("Good", "Practically clean."),
+            ("Broadcast", "Faint grain in flat areas."),
+            ("Consumer", "Faint grain over the picture."),
+            ("VCR", "Grain you notice: an old VCR's output."),
+            (
+                "Old VCR",
+                "Grain you notice, the colour a pixel off the outlines.",
+            ),
+            ("Poor", "Grainy, the colour a couple of pixels right."),
+            ("Ruined", "Very grainy, the colour well off the outlines."),
+        ]),
+        params: QUALITY_MACRO,
+        values: |p, level| {
+            // Noise 0: none.
+            const ROWS: [[f64; 2]; 8] = [
+                [0.0, 0.0],
+                [55.0, 0.0],
+                [50.0, 20.0],
+                [46.0, 50.0],
+                [42.0, 80.0],
+                [40.0, 120.0],
+                [35.0, 150.0],
+                [30.0, 250.0],
+            ];
+            row(p, QUALITY_MACRO, &ROWS[level])
+        },
+    }
+}
+
+const QUALITY_MACRO: &[&str] = &["snr_db", "chroma_delay"];
+
+/// Luma's and the colour's bandwidth. The colour's applies when the node encodes; on an encoded
+/// input luma's limits the whole signal, the colour with it.
+fn bandwidth_macro() -> Macro {
+    Macro {
+        id: "bandwidth",
+        name: "Bandwidth",
+        description: "How much detail luma and the colour keep, from a broadcast encoder's to a \
+                      toy's. The colour's applies when the node encodes; on a composite input \
+                      the luma bandwidth limits the whole signal, the colour's subcarrier \
+                      too.",
+        levels: levels([
+            (
+                "Full",
+                "Luma as it comes, the colour at 1.3 MHz: most encoders.",
+            ),
+            (
+                "Broadcast",
+                "A PAL broadcast's luma: fine detail just softened.",
+            ),
+            ("NTSC broadcast", "An NTSC broadcast's luma; slightly soft."),
+            ("Consumer", "Slightly soft, the colour a little smeared."),
+            ("Soft", "Soft outlines, smeared colour."),
+            (
+                "VCR-like",
+                "A VCR's playback: soft, the colour smeared well past the outlines.",
+            ),
+            ("Blurry", "Blurry, the colour in broad smears."),
+            ("Very blurry", "Very soft, the colour only in large areas."),
+        ]),
+        params: BANDWIDTH_MACRO,
+        values: |p, level| {
+            // Luma 0: as it comes. Levels 1 and 2 are the PAL and NTSC broadcast presets. Q,
+            // on the I/Q axes, keeps to its usual share of I.
+            const ROWS: [[f64; 2]; 8] = [
+                [0.0, 1.3],
+                [5.0, 1.3],
+                [4.2, 1.3],
+                [3.8, 1.0],
+                [3.2, 0.8],
+                [3.0, 0.5],
+                [2.2, 0.4],
+                [1.5, 0.3],
+            ];
+            let [luma, chroma] = ROWS[level];
+            let mut values = row(p, &BANDWIDTH_MACRO[..2], &[luma, chroma]);
+            if p.enum_id("chroma_axes") == "iq" {
+                let q = ((chroma * 0.4 * 20.0).round() / 20.0).max(0.1);
+                values.extend(row(p, &BANDWIDTH_MACRO[2..], &[q]));
+            }
+            values
+        },
+    }
+}
+
+const BANDWIDTH_MACRO: &[&str] = &["luma_bandwidth", "chroma_bandwidth", "q_bandwidth"];
+
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
@@ -202,6 +303,7 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
             p
         },
         presets: presets(),
+        macros: macros(),
         factory: match kind {
             Kind::Composite => |p| factory(p, Kind::Composite),
             Kind::SVideo => |p| factory(p, Kind::SVideo),

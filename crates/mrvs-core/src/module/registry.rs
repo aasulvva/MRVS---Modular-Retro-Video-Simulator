@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 use super::hints::check_hints;
+use super::macros::{Macro, check_macros};
 use super::params::{ParamError, ParamValue, Params, Preset};
 use super::{Category, Module, ModuleError, ParamSpec};
 
@@ -21,6 +22,8 @@ pub struct ModuleDescriptor {
     pub description: &'static str,
     pub params: Vec<ParamSpec>,
     pub presets: Vec<Preset>,
+    /// Simple mode's controls (#142): each sets a group of parameters at one of eight levels.
+    pub macros: Vec<Macro>,
     pub factory: Factory,
 }
 
@@ -62,7 +65,8 @@ impl Registry {
     }
 
     /// Adds a module type. Rejects duplicate ids, duplicate parameter ids, defaults that fail
-    /// their own spec, presets that don't apply, and bad hints ([`check_hints`]).
+    /// their own spec, presets that don't apply, bad hints ([`check_hints`]) and bad macros
+    /// ([`check_macros`]).
     pub fn register(&mut self, descriptor: ModuleDescriptor) -> Result<(), RegistryError> {
         let type_id = descriptor.type_id;
         if self.types.contains_key(type_id) {
@@ -88,6 +92,7 @@ impl Registry {
                 .map_err(|e| invalid(format!("preset `{}`: {e}", preset.id)))?;
         }
         check_hints(&descriptor.params, &descriptor.presets).map_err(invalid)?;
+        check_macros(&defaults, &descriptor.presets, &descriptor.macros).map_err(invalid)?;
         self.types.insert(type_id, descriptor);
         Ok(())
     }
@@ -190,6 +195,7 @@ mod tests {
                 description: "Half the gain.",
                 values: vec![("gain", ParamValue::Float(0.5))],
             }],
+            macros: Vec::new(),
             factory: |_| Ok(Box::new(Nothing)),
         }
     }

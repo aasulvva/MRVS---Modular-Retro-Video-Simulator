@@ -100,7 +100,8 @@ struct PipelineArgs {
     /// node's label or id. Repeatable.
     #[arg(long = "preset", value_name = "NODE=PRESET", value_parser = parse_preset)]
     preset: Vec<(String, String)>,
-    /// Set a parameter; NODE is a node's label or id. Repeatable.
+    /// Set a parameter, or a macro's level (0 … 7 or its name, as `vhs.tape=5`; `mrvs modules`
+    /// lists them); NODE is a node's label or id. Applied in order. Repeatable.
     #[arg(long = "set", value_name = "NODE.PARAM=VALUE", value_parser = parse_assignment)]
     set: Vec<Assignment>,
     /// The pipeline's random seed (every random process derives from it).

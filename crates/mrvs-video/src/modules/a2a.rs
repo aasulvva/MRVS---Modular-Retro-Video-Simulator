@@ -109,6 +109,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       receiver's settings).",
         params: params(),
         presets: Vec::new(),
+        macros: vec![super::settings::tuner_macro()],
         factory,
     }
 }
