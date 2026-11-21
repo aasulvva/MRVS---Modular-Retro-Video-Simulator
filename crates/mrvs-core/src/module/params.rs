@@ -288,6 +288,8 @@ pub enum ParamError {
     },
     #[error("unknown preset `{0}`")]
     UnknownPreset(String),
+    #[error("macro `{id}` has no level {level} (levels: 0 … 7)")]
+    UnknownLevel { id: String, level: String },
     #[error("parameter `{id}` expects a {expected} value, got `{text}`")]
     Unparsable {
         id: String,

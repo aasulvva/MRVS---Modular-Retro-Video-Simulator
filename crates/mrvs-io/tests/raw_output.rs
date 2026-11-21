@@ -39,6 +39,7 @@ fn encode_descriptor() -> ModuleDescriptor {
         description: "Encodes frames as MPEG-2 packets.",
         params: vec![],
         presets: vec![],
+        macros: Vec::new(),
         factory: |_: &Params| -> Result<Box<dyn Module>, ModuleError> {
             Ok(Box::new(Mpeg2Encode { encoder: None }))
         },

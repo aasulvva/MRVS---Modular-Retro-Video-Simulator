@@ -139,6 +139,7 @@ fn registry() -> Registry {
                 float("fs_mhz", 13.5),
             ],
             presets: vec![],
+            macros: Vec::new(),
             factory: |p: &Params| {
                 Ok(Box::new(Lowpass {
                     kind: if p.enum_id("kind") == "analog" {

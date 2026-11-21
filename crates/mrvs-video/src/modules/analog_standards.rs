@@ -265,6 +265,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       component out; RF is received first.",
         params: params(),
         presets: presets(),
+        macros: Vec::new(),
         factory,
     }
 }

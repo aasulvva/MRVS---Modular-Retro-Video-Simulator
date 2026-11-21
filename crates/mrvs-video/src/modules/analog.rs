@@ -7,8 +7,8 @@
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Quality, Unit,
-    When, hint,
+    EnumOption, LEVELS, Macro, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params,
+    Quality, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{HdRate, HdScan, LineStandard, SampleRate};
@@ -600,6 +600,46 @@ fn hints(p: &mut [ParamSpec]) {
             .option_only_when("separate", When::Is("form", &["ypbpr", "rgb"]))
             .option_only_when("separate_hv", When::Is("form", &["ypbpr", "rgb"]))
     });
+}
+
+/// Simple mode's scale for a source's bandwidth (#142): 0 the standard's own (auto), then
+/// fractions of it down to a fifth, so SD and HD each get their own figures.
+pub fn bandwidth_macro() -> Macro {
+    Macro {
+        id: "bandwidth",
+        name: "Bandwidth",
+        description: "How much horizontal detail the source keeps: the standard's full band, \
+                      down to a fifth of it (on SD, 5.5 MHz down to 1.1 MHz).",
+        levels: levels([
+            ("Full", "The standard's full band: as sharp as it gets."),
+            ("Fine", "Fine detail just softened."),
+            ("Slightly soft", "Slightly soft fine detail."),
+            ("Soft", "Soft: small text and fine detail blurred."),
+            ("Softer", "Soft outlines."),
+            (
+                "VCR-like",
+                "Like a VCR's playback: soft outlines, little fine detail.",
+            ),
+            ("Blurry", "Blurry outlines."),
+            ("Very blurry", "Very soft: only large shapes stay sharp."),
+        ]),
+        params: &["bandwidth_1", "bandwidth_2", "bandwidth_3"],
+        values: |params, level| {
+            const SHARE: [f64; LEVELS] = [0.0, 0.85, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2];
+            let form = match params.enum_id("form") {
+                "rgb" => SignalForm::Rgb,
+                _ => SignalForm::YPbPr,
+            };
+            let full = default_bandwidths(standard(params).unwrap_or(LineStandard::Sd625), form);
+            let ids = ["bandwidth_1", "bandwidth_2", "bandwidth_3"];
+            // To 0.05 MHz, as people would type them.
+            let mhz: Vec<f64> = full
+                .iter()
+                .map(|f| (f * SHARE[level] * 20.0).round() / 20.0)
+                .collect();
+            row(params, &ids, &mhz)
+        },
+    }
 }
 
 /// The line standard the `raster` and `lines` params name; `None` for a raster id that isn't

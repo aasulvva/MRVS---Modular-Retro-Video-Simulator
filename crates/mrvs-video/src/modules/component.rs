@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 
@@ -206,6 +206,47 @@ fn params(kind: Kind) -> Vec<ParamSpec> {
     params
 }
 
+/// Simple mode's scale (#142): the cable and the link's noise, 0 studio to 7 ruined, in the
+/// value guides' words. Level 0 is the default.
+fn macros() -> Vec<Macro> {
+    vec![Macro {
+        id: "quality",
+        name: "Link quality",
+        description: "The cable's length and the link's noise, from a patch lead to a long, \
+                      noisy run.",
+        levels: levels([
+            ("Studio", "No cable loss, no noise."),
+            ("Short run", "Ten metres of cable: unnoticeable."),
+            ("Patched", "Practically clean."),
+            ("Long run", "Hardly noticeable on SD."),
+            (
+                "Very long",
+                "A little softer: a long studio run; faint grain.",
+            ),
+            ("Poor", "Softer, fine grain in flat areas."),
+            ("Bad", "Soft with tails, grainy."),
+            ("Ruined", "Smeared, with tails; grainy."),
+        ]),
+        params: QUALITY_MACRO,
+        values: |p, level| {
+            // Noise 0: none.
+            const ROWS: [[f64; 2]; 8] = [
+                [0.0, 0.0],
+                [10.0, 0.0],
+                [25.0, 60.0],
+                [50.0, 55.0],
+                [100.0, 50.0],
+                [150.0, 45.0],
+                [220.0, 40.0],
+                [300.0, 35.0],
+            ];
+            row(p, QUALITY_MACRO, &ROWS[level])
+        },
+    }]
+}
+
+const QUALITY_MACRO: &[&str] = &["cable_length", "snr_db"];
+
 fn presets(kind: Kind) -> Vec<Preset> {
     let f = ParamValue::Float;
     let [(y, _, _), (pb, _, _), (pr, _, _)] = ids(kind);
@@ -257,6 +298,7 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
             p
         },
         presets: presets(kind),
+        macros: macros(),
         factory: match kind {
             Kind::YPbPr => |p| factory(p, Kind::YPbPr),
             Kind::Rgb => |p| factory(p, Kind::Rgb),

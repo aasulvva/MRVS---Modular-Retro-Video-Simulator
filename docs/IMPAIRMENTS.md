@@ -1,6 +1,6 @@
 # Impairment guide
 
-What each damage and impairment setting looks like, what causes it in real equipment, and what some of its values look like, module by module, with each module's presets. The same help is in the GUI's tooltips (and the ticks under the sliders) and in `mrvs modules TYPE`.
+What each damage and impairment setting looks like, what causes it in real equipment, and what some of its values look like, module by module, with each module's presets. The same help is in the GUI's tooltips (and the ticks under the sliders) and in `mrvs modules TYPE`. Where a module has Simple mode, its scales (0 pristine to 7 ruined) are listed too, each level in the same words.
 
 The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot set side by side, 576i PAL) through the module (and, for an analog signal, an ADC), the other settings at their defaults unless the caption says otherwise, made by `scripts/impairment_stills.py`. A still shows one moment: for effects that come and go (dropouts, clogs, impulses) it is the frame where the effect shows most. Settings with nothing to see in one frame (a slow sway, a frozen picture) have none.
 
@@ -297,6 +297,49 @@ The share of the time one head is clogged. A clog lasts about half a second, and
 ![Head clog at 0.7](impairments/format-vhs-clog.jpg)
 *Head clog at 0.7.*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 50 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 60 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Verticals that may lose the colour, a clear bend at the top, the bottom torn. | Jitter 80 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals without colour, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -428,6 +471,36 @@ The deck's outer (C2) error correction, which fills short bursts.
 
 *default true*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 3 |
+| 1 Fresh | A burst of stale squares now and then, most of them corrected. | Tape errors 0.3, Burst length 4 |
+| 2 Used | A used tape: a burst of stale squares every few seconds. | Tape errors 1, Burst length 6 |
+| 3 Well used | Stale squares about once a second. | Tape errors 5, Burst length 8 |
+| 4 Worn | A worn tape: squares every few frames. | Tape errors 20, Burst length 10 |
+| 5 Poor | Squares in most frames. | Tape errors 60, Burst length 14 |
+| 6 Bad | Squares in every frame, some in large patches. | Tape errors 150, Burst length 25 |
+| 7 Ruined | A mosaic of stale squares, the picture lagging behind itself. | Tape errors 500, Burst length 40 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short clog every few minutes: half the picture's bands go stale. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A clog about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A clog every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A clog about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A clog every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -446,6 +519,36 @@ The deck's outer (C2) error correction, which fills short bursts.
 A Digital8 deck: the DV25 bitstream of miniDV (IEC 61834) recorded on Hi8/Video8 tape, at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the same tape errors, head clogs, error correction and concealment. Outputs the decoded picture and the DIF stream (.dv).
 
 Tape errors, Burst length, Head clog, Both heads, Concealment, Total loss, Error correction: as on [miniDV](#format-minidv).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 3 |
+| 1 Fresh | A burst of stale squares now and then, most of them corrected. | Tape errors 0.3, Burst length 4 |
+| 2 Used | A used tape: a burst of stale squares every few seconds. | Tape errors 1, Burst length 6 |
+| 3 Well used | Stale squares about once a second. | Tape errors 5, Burst length 8 |
+| 4 Worn | A worn tape: squares every few frames. | Tape errors 20, Burst length 10 |
+| 5 Poor | Squares in most frames. | Tape errors 60, Burst length 14 |
+| 6 Bad | Squares in every frame, some in large patches. | Tape errors 150, Burst length 25 |
+| 7 Ruined | A mosaic of stale squares, the picture lagging behind itself. | Tape errors 500, Burst length 40 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short clog every few minutes: half the picture's bands go stale. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A clog about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A clog every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A clog about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A clog every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
 
 ### Presets
 
@@ -564,6 +667,23 @@ What the player does with pictures it couldn't read whole.
 **Cause:** Players differ: most decode through, some hold the last good picture.
 
 *default skip · options: Skip: decode what was read; blocks smear until the next I-picture; Freeze: hold the last good picture until a clean I-picture*
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Disc condition** (`disc`): The disc's wear: its scratches, how wide they are, and rot.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Mint | No scratches. | Scratches 0, Scratch width 0.2 mm, Disc rot 0 |
+| 1 Handled | A handled disc: nothing visible. | Scratches 3, Scratch width 0.2 mm, Disc rot 0 |
+| 2 Used | Light scratches, all corrected: still nothing visible. | Scratches 10, Scratch width 0.2 mm, Disc rot 0 |
+| 3 Scratched | The odd breakup. | Scratches 25, Scratch width 0.3 mm, Disc rot 0.05 |
+| 4 Rental | A rental disc: breakups now and then, the odd one near the rim. | Scratches 50, Scratch width 0.4 mm, Disc rot 0.1 |
+| 5 Worn | Frequent breakups, more towards the end. | Scratches 80, Scratch width 0.5 mm, Disc rot 0.2 |
+| 6 Damaged | A disc that skips and breaks up often. | Scratches 120, Scratch width 0.7 mm, Disc rot 0.4 |
+| 7 Ruined | Breaking up all the time, much of the outer disc unreadable. | Scratches 180, Scratch width 1 mm, Disc rot 0.7 |
 
 ### Presets
 
@@ -919,6 +1039,49 @@ Ghost 2 level, Ghost 3 level, Ghost 4 level: as Ghost 1 level.
 
 Ghost 2 phase, Ghost 3 phase, Ghost 4 phase: as Ghost 1 phase.
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Reception** (`reception`): The signal's strength at the set: from a local transmitter to a fringe area.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Local | A strong local signal: clean. | Signal strength 80 dBµV |
+| 1 Roof aerial | Clean but for faint grain: a good roof aerial. | Signal strength 70 dBµV |
+| 2 Good | Light grain. | Signal strength 63 dBµV |
+| 3 Fair | Grain you notice. | Signal strength 57 dBµV |
+| 4 Weak | Snow you notice. | Signal strength 50 dBµV |
+| 5 Poor | Heavy snow, the colour still on. | Signal strength 45 dBµV |
+| 6 Fringe | Heavy snow, the colour about to go. | Signal strength 38 dBµV |
+| 7 Lost | Deep in snow, no colour: a fringe area on rabbit ears. | Signal strength 30 dBµV |
+
+**Ghosting** (`ghosting`): Reflections arriving after the direct signal: how many, and how strong.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 None | No ghosts. | Ghosts 0 |
+| 1 Faint | A faint ghost on sharp edges. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -30 dB |
+| 2 Slight | A faint ghost about 30 pixels right. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -25 dB |
+| 3 Visible | A visible ghost about 30 pixels right. | Ghosts 1, Ghost 1 delay 2 µs, Ghost 1 level -20 dB |
+| 4 Clear | A clear ghost, and a fainter one further right. | Ghosts 2, Ghost 1 delay 2 µs, Ghost 1 level -15 dB, Ghost 2 delay 5 µs, Ghost 2 level -24 dB |
+| 5 Strong | A clear second picture, and another ghost. | Ghosts 2, Ghost 1 delay 2 µs, Ghost 1 level -10 dB, Ghost 2 delay 5 µs, Ghost 2 level -18 dB |
+| 6 City street | Three ghosts: a city street. | Ghosts 3, Ghost 1 delay 2 µs, Ghost 1 level -8 dB, Ghost 2 delay 5 µs, Ghost 2 level -14 dB, Ghost 3 delay 12 µs, Ghost 3 level -20 dB |
+| 7 Ruined | Four ghosts, the outlines smeared over a wide area, the colour unstable. | Ghosts 4, Ghost 1 delay 2 µs, Ghost 1 level -5 dB, Ghost 2 delay 5 µs, Ghost 2 level -10 dB, Ghost 3 delay 12 µs, Ghost 3 level -14 dB, Ghost 4 delay 25 µs, Ghost 4 level -18 dB |
+
+**Electrical noise** (`electrical_noise`): Impulse noise from cars and appliances near the aerial: how often, and how strong.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 None | No impulse noise. | Impulse noise 0 Hz |
+| 1 Rare | A faint speck now and then. | Impulse noise 10 Hz, Impulse level 60 dBµV |
+| 2 Occasional | Faint specks every second or so. | Impulse noise 30 Hz, Impulse level 60 dBµV |
+| 3 Passing car | A couple of specks a field: a passing car. | Impulse noise 100 Hz, Impulse level 65 dBµV |
+| 4 Busy | A sprinkle of dots in every field. | Impulse noise 300 Hz, Impulse level 70 dBµV |
+| 5 Noisy | Dots and dashes in every field. | Impulse noise 600 Hz, Impulse level 72 dBµV |
+| 6 Very noisy | Dozens of dots and dashes a field. | Impulse noise 1200 Hz, Impulse level 76 dBµV |
+| 7 Ruined | A hail of dots and dashes: a busy road next to the aerial. | Impulse noise 2000 Hz, Impulse level 80 dBµV |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1112,6 +1275,23 @@ Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on
 ![Noise (SNR) at 30 dB](impairments/signal-composite-snr_db.jpg)
 *Noise (SNR) at 30 dB.*
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Signal quality** (`quality`): The link's noise, bandwidth and colour timing, from a studio feed to a tired VCR's output.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A clean, full-band signal. | Noise (SNR) 0 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas, a broadcast's bandwidth. | Noise (SNR) 50 dB, Luma bandwidth 5.5 MHz, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain, slightly softer. | Noise (SNR) 46 dB, Luma bandwidth 5 MHz, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output; soft. | Noise (SNR) 42 dB, Luma bandwidth 4.2 MHz, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, soft, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Luma bandwidth 3.5 MHz, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy and soft, the colour a couple of pixels right. | Noise (SNR) 35 dB, Luma bandwidth 3 MHz, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy and very soft, the colour well off the outlines. | Noise (SNR) 30 dB, Luma bandwidth 2 MHz, Chroma/luma delay 250 ns |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1129,6 +1309,23 @@ Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on
 S-Video (Y/C): encodes a YPbPr or RGB signal as NTSC or PAL with luma and chroma kept apart, or applies level, chroma, bandwidth and noise errors to an S-Video signal.
 
 Luma bandwidth, Video level, Black level, Chroma level, Chroma phase, Chroma/luma delay, Burst level, Sync level, Noise (SNR): as on [Composite](#signal-composite).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Signal quality** (`quality`): The link's noise, bandwidth and colour timing, from a studio feed to a tired VCR's output.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A clean, full-band signal. | Noise (SNR) 0 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas, a broadcast's bandwidth. | Noise (SNR) 50 dB, Luma bandwidth 5.5 MHz, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain, slightly softer. | Noise (SNR) 46 dB, Luma bandwidth 5 MHz, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output; soft. | Noise (SNR) 42 dB, Luma bandwidth 4.2 MHz, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, soft, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Luma bandwidth 3.5 MHz, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy and soft, the colour a couple of pixels right. | Noise (SNR) 35 dB, Luma bandwidth 3 MHz, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy and very soft, the colour well off the outlines. | Noise (SNR) 30 dB, Luma bandwidth 2 MHz, Chroma/luma delay 250 ns |
 
 ### Presets
 
@@ -1260,6 +1457,23 @@ Pb delay, Pr delay: as Y delay.
 
 Pb gain, Pr gain: as Y gain.
 
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Link quality** (`quality`): The cable's length and the link's noise, from a patch lead to a long, noisy run.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | No cable loss, no noise. | Cable length 0 m, Noise (SNR) 0 dB |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) 0 dB |
+| 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
+| 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
+| 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
+| 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
+| 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
+| 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
+
 ### Presets
 
 | Preset | What it recreates |
@@ -1281,6 +1495,23 @@ R delay, G delay, B delay: as [YPbPr](#signal-ypbpr)'s Y delay.
 R gain, G gain, B gain: as [YPbPr](#signal-ypbpr)'s Y gain.
 
 Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Link quality** (`quality`): The cable's length and the link's noise, from a patch lead to a long, noisy run.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | No cable loss, no noise. | Cable length 0 m, Noise (SNR) 0 dB |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) 0 dB |
+| 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
+| 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
+| 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
+| 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
+| 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
+| 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
 
 ### Presets
 

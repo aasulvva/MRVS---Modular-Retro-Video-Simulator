@@ -35,6 +35,8 @@ struct Settings {
     /// The preview's waveform monitor and vectorscope are on.
     waveform: bool,
     vectorscope: bool,
+    /// Nodes with macros open in Simple mode (View → Simple Mode, #142).
+    simple: bool,
 }
 
 impl Settings {
@@ -503,6 +505,11 @@ impl MrvsApp {
                     .on_hover_text(
                         "Label analog connections with their form: composite, S-Video, YPbPr…",
                     );
+                ui.checkbox(&mut self.settings.simple, "Simple Mode")
+                    .on_hover_text(
+                        "Open nodes in Simple mode: a few scales from 0 (pristine) to 7 \
+                         (ruined) instead of every parameter. Each node can switch.",
+                    );
                 ui.separator();
                 let mut preview = !self.settings.hide_preview;
                 if ui
@@ -888,6 +895,7 @@ impl eframe::App for MrvsApp {
             .show(ui, |ui| {
                 let checked = self.checked.as_ref().map_or(&none, |(c, _)| c);
                 let selected = selected.map(|id| (id, self.view.ports(id)));
+                self.params.simple_by_default = self.settings.simple;
                 self.params
                     .show(ui, &mut self.doc, &self.registry, selected, checked);
             });

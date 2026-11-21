@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, ParamValue,
-    Params, PortSpec, Ports, Preset, Unit, hint,
+    Category, Context, Macro, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortSpec, Ports, Preset, Unit, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -122,6 +122,56 @@ pub fn separation(params: &Params) -> Separation {
     settings::separation(params)
 }
 
+/// Simple mode's scale (#142): the link's quality, 0 studio to 7 ruined, in the value guides'
+/// words. Level 0 is the default.
+fn macros() -> Vec<Macro> {
+    vec![Macro {
+        id: "quality",
+        name: "Signal quality",
+        description: "The link's noise, bandwidth and colour timing, from a studio feed to a \
+                      tired VCR's output.",
+        levels: levels([
+            ("Studio", "A clean, full-band signal."),
+            ("Good", "Practically clean."),
+            (
+                "Broadcast",
+                "Faint grain in flat areas, a broadcast's bandwidth.",
+            ),
+            ("Consumer", "Faint grain, slightly softer."),
+            ("VCR", "Grain you notice: an old VCR's output; soft."),
+            (
+                "Old VCR",
+                "Grain you notice, soft, the colour a pixel off the outlines.",
+            ),
+            (
+                "Poor",
+                "Grainy and soft, the colour a couple of pixels right.",
+            ),
+            (
+                "Ruined",
+                "Very grainy and very soft, the colour well off the outlines.",
+            ),
+        ]),
+        params: QUALITY_MACRO,
+        values: |p, level| {
+            // Noise and bandwidth 0: none, as it comes.
+            const ROWS: [[f64; 3]; 8] = [
+                [0.0, 0.0, 0.0],
+                [55.0, 0.0, 0.0],
+                [50.0, 5.5, 20.0],
+                [46.0, 5.0, 50.0],
+                [42.0, 4.2, 80.0],
+                [40.0, 3.5, 120.0],
+                [35.0, 3.0, 150.0],
+                [30.0, 2.0, 250.0],
+            ];
+            row(p, QUALITY_MACRO, &ROWS[level])
+        },
+    }]
+}
+
+const QUALITY_MACRO: &[&str] = &["snr_db", "luma_bandwidth", "chroma_delay"];
+
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
@@ -202,6 +252,7 @@ pub fn descriptor(kind: Kind) -> ModuleDescriptor {
             p
         },
         presets: presets(),
+        macros: macros(),
         factory: match kind {
             Kind::Composite => |p| factory(p, Kind::Composite),
             Kind::SVideo => |p| factory(p, Kind::SVideo),

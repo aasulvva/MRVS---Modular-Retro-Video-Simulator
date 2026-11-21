@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Setup, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, LineStandard};
@@ -381,9 +381,174 @@ pub fn descriptor() -> ModuleDescriptor {
             p
         },
         presets: presets(),
+        macros: macros(),
         factory,
     }
 }
+
+/// Simple mode's scales (#142): the tape, the transport and the heads, 0 pristine to 7
+/// ruined, in the value guides' words. Level 2, 2 and 0 are the defaults.
+fn macros() -> Vec<Macro> {
+    vec![
+        Macro {
+            id: "tape",
+            name: "Tape condition",
+            description: "The tape's wear: dropouts, their length, damage at its edges and its noise.",
+            levels: levels([
+                (
+                    "Pristine",
+                    "A fresh premium tape: no dropouts, cleaner than usual.",
+                ),
+                (
+                    "Fresh",
+                    "A new tape: a dropout streak every couple of seconds.",
+                ),
+                (
+                    "Used",
+                    "A used tape: a few dropouts a second, the format's own grain.",
+                ),
+                (
+                    "Well used",
+                    "A few streaks a second, some at the top and bottom; a little grainier.",
+                ),
+                (
+                    "Worn",
+                    "A worn tape: a streak every few frames, the edges flickering, grainier.",
+                ),
+                (
+                    "Shedding",
+                    "A streak in most frames, the edges chewed; visibly grainy.",
+                ),
+                (
+                    "Badly shedding",
+                    "Two streaks in most frames, some across the picture; blotchy colour.",
+                ),
+                (
+                    "Ruined",
+                    "Several streaks in every frame, the edges a band of them; heavy grain.",
+                ),
+            ]),
+            params: TAPE_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 4]; 8] = [
+                    [0.0, 5.0, 0.0, 0.5],
+                    [0.5, 10.0, 0.0, 0.75],
+                    [2.0, 15.0, 0.0, 1.0],
+                    [5.0, 20.0, 1.0, 1.5],
+                    [10.0, 25.0, 2.0, 2.0],
+                    [25.0, 35.0, 4.0, 3.0],
+                    [50.0, 50.0, 8.0, 4.0],
+                    [150.0, 80.0, 15.0, 7.0],
+                ];
+                row(p, TAPE_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "transport",
+            name: "Transport",
+            description: "The deck's mechanics: jitter, wow and flutter, head-switch skew, tape \
+                          tension and tracking.",
+            levels: levels([
+                (
+                    "Studio",
+                    "A broadcast transport: straight verticals, a steady picture.",
+                ),
+                (
+                    "Good deck",
+                    "A good deck: straight verticals, no visible sway.",
+                ),
+                (
+                    "Ordinary",
+                    "An ordinary deck: a faint shimmer on verticals, the last line ragged.",
+                ),
+                (
+                    "Tired",
+                    "Verticals shimmer, a slight lean; the tracking a little off, not yet visible.",
+                ),
+                (
+                    "Worn",
+                    "Ragged verticals, a slow sway, the top of the picture bending a little.",
+                ),
+                (
+                    "Poor",
+                    "Ragged verticals, a sway, a bend at the top and a band of noise at the bottom.",
+                ),
+                (
+                    "Bad",
+                    "Verticals that may lose the colour, a clear bend at the top, the bottom torn.",
+                ),
+                (
+                    "Ruined",
+                    "Frayed verticals without colour, bent hard at the top, the bottom third torn.",
+                ),
+            ]),
+            params: TRANSPORT_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 6]; 8] = [
+                    [5.0, 0.2, 0.3, 0.0, 0.0, 0.0],
+                    [10.0, 0.5, 0.5, 0.0, 0.0, 0.0],
+                    [25.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                    [40.0, 2.0, 2.0, 1.0, 0.3, 0.1],
+                    [50.0, 4.0, 3.0, 2.0, 0.5, 0.2],
+                    // From 80 ns a TV's colour killer drops the colour (#149).
+                    [60.0, 7.0, 5.0, 4.0, 0.7, 0.3],
+                    [80.0, 12.0, 8.0, 8.0, 0.75, 0.35],
+                    [200.0, 20.0, 12.0, 15.0, 0.8, 0.4],
+                ];
+                row(p, TRANSPORT_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "heads",
+            name: "Heads",
+            description: "The video heads: their wear, clogging and the crosstalk they pick up.",
+            levels: levels([
+                ("New", "New heads: nothing to see."),
+                ("Run in", "Run-in heads: no visible change."),
+                ("Well used", "A well-used deck: hardly visible."),
+                (
+                    "Dirty",
+                    "A snowy burst about once a minute as a head clogs and clears.",
+                ),
+                (
+                    "Worn",
+                    "Slightly grainier and softer; a snowy burst about every 10 s.",
+                ),
+                ("Clogging", "A snowy, colourless burst about every 5 s."),
+                (
+                    "Badly clogged",
+                    "Snowy a third of the time, in bursts every couple of seconds.",
+                ),
+                ("Ruined", "Grainy and soft, snowy more often than not."),
+            ]),
+            params: HEADS_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 3]; 8] = [
+                    [0.0, 0.0, 1.0],
+                    [0.1, 0.0, 1.0],
+                    [0.3, 0.0, 1.0],
+                    [0.4, 0.01, 1.2],
+                    [0.6, 0.05, 1.5],
+                    [0.7, 0.1, 2.0],
+                    [0.85, 0.3, 3.0],
+                    [1.0, 0.6, 4.0],
+                ];
+                row(p, HEADS_MACRO, &ROWS[level])
+            },
+        },
+    ]
+}
+
+const TAPE_MACRO: &[&str] = &["dropouts", "dropout_length", "edge_damage", "noise"];
+const TRANSPORT_MACRO: &[&str] = &[
+    "jitter",
+    "wow",
+    "switch_skew",
+    "tension",
+    "tracking",
+    "tracking_slant",
+];
+const HEADS_MACRO: &[&str] = &["head_wear", "clog", "crosstalk"];
 
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;

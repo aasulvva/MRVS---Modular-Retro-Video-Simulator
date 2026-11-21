@@ -5,7 +5,7 @@ use crate::live_check::Checked;
 use egui::Ui;
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::{
-    ParamKind, ParamSpec, ParamValue, Params, PathRole, Ports, Preset, Registry,
+    Macro, ParamKind, ParamSpec, ParamValue, Params, PathRole, Ports, Preset, Registry,
 };
 use mrvs_frontend::option_unavailable;
 
@@ -42,6 +42,11 @@ pub struct ParamsPanel {
     label: Draft,
     seed: Draft,
     seeds: Vec<Draft>,
+    /// Nodes with macros open in Simple mode unless switched (View → Simple Mode).
+    pub simple_by_default: bool,
+    /// Nodes switched away from the default, Simple or Detailed: the panel's state only, never
+    /// the file's.
+    switched: std::collections::HashSet<NodeId>,
 }
 
 impl ParamsPanel {
@@ -168,6 +173,32 @@ impl ParamsPanel {
                 doc.reset_all(id);
             }
         });
+        // Simple or Detailed, where the module has macros.
+        let simple = !descriptor.macros.is_empty()
+            && (self.simple_by_default != self.switched.contains(&id));
+        if !descriptor.macros.is_empty() {
+            ui.horizontal(|ui| {
+                let mut choose = |ui: &mut Ui, to_simple: bool, text: &str, hover: &str| {
+                    if ui
+                        .selectable_label(simple == to_simple, text)
+                        .on_hover_text(hover)
+                        .clicked()
+                        && simple != to_simple
+                        && !self.switched.remove(&id)
+                    {
+                        self.switched.insert(id);
+                    }
+                };
+                choose(
+                    ui,
+                    true,
+                    "Simple",
+                    "A few scales from 0 (pristine) to 7 (ruined), each setting a group of the \
+                     detailed parameters",
+                );
+                choose(ui, false, "Detailed", "Every parameter");
+            });
+        }
         ui.separator();
 
         let specs = node.params.specs().to_vec();
@@ -182,6 +213,23 @@ impl ParamsPanel {
             .filter(|&i| applies[i] && specs[i].advanced)
             .collect();
         let presets = &descriptor.presets;
+        if simple {
+            // The key modes (tape speed, deck), then the macros.
+            let keys: Vec<usize> = basic
+                .iter()
+                .copied()
+                .filter(|&i| specs[i].hints.key)
+                .collect();
+            if !keys.is_empty() {
+                self.groups(ui, doc, id, &specs, &keys, presets);
+                ui.add_space(6.0);
+            }
+            for m in &descriptor.macros {
+                macro_row(ui, doc, registry, id, &node.params, m);
+                ui.add_space(6.0);
+            }
+            return;
+        }
         self.groups(ui, doc, id, &specs, &basic, presets);
         if !advanced.is_empty() {
             ui.add_space(6.0);
@@ -666,6 +714,50 @@ fn numeric_value(spec: &ParamSpec, v: f64) -> ParamValue {
 
 /// The tooltip of a parameter's name: its description, what it looks like, its cause, its
 /// value guide, what the presets set it to, its id.
+/// A macro (#142): its name, the level the node is at (or Custom), eight level buttons with
+/// what each looks like on hover, and the current level's description.
+fn macro_row(
+    ui: &mut Ui,
+    doc: &mut Document,
+    registry: &Registry,
+    id: NodeId,
+    params: &Params,
+    m: &Macro,
+) {
+    let current = m.level(params);
+    ui.horizontal(|ui| {
+        ui.strong(m.name).on_hover_text(m.description);
+        match current {
+            Some(level) => ui.label(format!("{level}: {}", m.levels[level].label)),
+            None => ui
+                .weak("Custom")
+                .on_hover_text("The detailed settings were changed: pick a level to reset them"),
+        };
+    });
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        for (level, l) in m.levels.iter().enumerate() {
+            let button = egui::Button::selectable(current == Some(level), level.to_string())
+                .min_size(egui::vec2(28.0, 0.0));
+            if ui
+                .add(button)
+                .on_hover_text(format!("{level}: {}\n\n{}", l.label, l.text))
+                .clicked()
+            {
+                chosen = Some(level);
+            }
+        }
+    });
+    if let Some(level) = current {
+        ui.weak(m.levels[level].text);
+    }
+    if let Some(level) = chosen
+        && let Err(e) = doc.apply_macro(registry, id, m.id, level)
+    {
+        ui.colored_label(ui.visuals().error_fg_color, e);
+    }
+}
+
 fn hover_text(spec: &ParamSpec, presets: &[Preset]) -> String {
     let mut text = spec.description.to_string();
     let h = &spec.hints;

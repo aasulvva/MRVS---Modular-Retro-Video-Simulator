@@ -79,8 +79,9 @@ mrvs render pipeline.json -i input.mov -o output.mkv \
 - `-i` and `-o` set the pipeline's file input and output. Relative paths stored in the file are relative to it.
 - `--range` renders part of the input (video and audio): `START..END` in seconds or `[hh:]mm:ss`, either side
   optional (`90..`, `..2:00`, `10:20.5`).
-- `--preset` applies one of a node's presets (`mrvs modules` lists them), and `--set` then changes a parameter; the
-  node is its label or id. A `--set` of a parameter (or option) that doesn't apply with the node's other values is
+- `--preset` applies one of a node's presets (`mrvs modules` lists them), and `--set` then changes a parameter, or
+  sets one of Simple mode's scales to a level from 0 (pristine) to 7 (`--set VHS.tape=5`); the node is its label or
+  id. A `--set` of a parameter (or option) that doesn't apply with the node's other values is
   done, with a warning saying when it would. `--seed` sets the pipeline seed.
 - Conversions a module makes that its settings didn't spell out (chroma resampled for a codec profile, say) are
   printed as warnings.

@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::modules::opt;
@@ -140,6 +140,90 @@ fn params() -> Vec<ParamSpec> {
     ]
 }
 
+/// Simple mode's scales (#142): the tape's errors and the heads' clogging, 0 pristine to 7
+/// ruined, in the value guides' words. Level 2 and 0 are the defaults.
+fn macros() -> Vec<Macro> {
+    vec![
+        Macro {
+            id: "tape",
+            name: "Tape condition",
+            description: "The tape's errors: how many, and how long their bursts are.",
+            levels: levels([
+                ("Pristine", "No errors."),
+                (
+                    "Fresh",
+                    "A burst of stale squares now and then, most of them corrected.",
+                ),
+                (
+                    "Used",
+                    "A used tape: a burst of stale squares every few seconds.",
+                ),
+                ("Well used", "Stale squares about once a second."),
+                ("Worn", "A worn tape: squares every few frames."),
+                ("Poor", "Squares in most frames."),
+                ("Bad", "Squares in every frame, some in large patches."),
+                (
+                    "Ruined",
+                    "A mosaic of stale squares, the picture lagging behind itself.",
+                ),
+            ]),
+            params: TAPE_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 2]; 8] = [
+                    [0.0, 3.0],
+                    [0.3, 4.0],
+                    [1.0, 6.0],
+                    [5.0, 8.0],
+                    [20.0, 10.0],
+                    [60.0, 14.0],
+                    [150.0, 25.0],
+                    [500.0, 40.0],
+                ];
+                row(p, TAPE_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "heads",
+            name: "Heads",
+            description: "Clogging heads: how often, and how often both heads clog at once.",
+            levels: levels([
+                ("Clean", "Clean heads: no clogs."),
+                (
+                    "Dusty",
+                    "A short clog every few minutes: half the picture's bands go stale.",
+                ),
+                ("Dirty", "A clog about once a minute."),
+                ("Clogging", "A clog every half minute or so."),
+                (
+                    "Clogged",
+                    "A clog about every 10 s, now and then freezing the picture.",
+                ),
+                ("Badly clogged", "A clog every few seconds."),
+                ("Bad", "Broken up much of the time, often frozen."),
+                ("Ruined", "Broken up most of the time, frozen half of it."),
+            ]),
+            params: HEADS_MACRO,
+            values: |p, level| {
+                // Both heads only when there are clogs.
+                const ROWS: [[f64; 2]; 8] = [
+                    [0.0, f64::NAN],
+                    [0.005, 0.1],
+                    [0.01, 0.1],
+                    [0.03, 0.15],
+                    [0.05, 0.2],
+                    [0.15, 0.3],
+                    [0.3, 0.4],
+                    [0.6, 0.6],
+                ];
+                row(p, HEADS_MACRO, &ROWS[level])
+            },
+        },
+    ]
+}
+
+const TAPE_MACRO: &[&str] = &["errors", "burst_length"];
+const HEADS_MACRO: &[&str] = &["clog", "clog_both"];
+
 fn presets(digital8: bool) -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
@@ -234,6 +318,7 @@ pub fn minidv() -> ModuleDescriptor {
             p
         },
         presets: presets(false),
+        macros: macros(),
         factory: |p| factory(p, "miniDV"),
     }
 }
@@ -254,6 +339,7 @@ pub fn digital8() -> ModuleDescriptor {
             p
         },
         presets: presets(true),
+        macros: macros(),
         factory: |p| factory(p, "Digital8"),
     }
 }

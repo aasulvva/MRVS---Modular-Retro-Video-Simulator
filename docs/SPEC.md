@@ -45,6 +45,26 @@ the impairment guide, [IMPAIRMENTS.md](IMPAIRMENTS.md), with a still of each (#1
 damage settings of VHS, miniDV and Digital8, DVD, RF, the composite, S-Video and component links and the
 receivers.
 
+**Simple mode** (#142): a module can have a few *scales* with eight levels, 0 (pristine) to 7 (ruined), each
+setting a group of its detailed parameters at once, its levels described in the value guides' words:
+
+| Module | Scales |
+|---|---|
+| VHS | Tape condition (dropouts, their length, edge damage, tape noise); Transport (jitter, wow and flutter, head-switch skew, tension, tracking and its slant); Heads (wear, clog, crosstalk) |
+| miniDV, Digital8 | Tape condition (errors, burst length); Heads (clog, both heads) |
+| DVD | Disc condition (scratches, their width, rot) |
+| RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level) |
+| Analog Video Source | Bandwidth: the standard's own (auto), then down to a fifth of it, so SD and HD each get their figures |
+| Composite, S-Video | Signal quality (noise, luma bandwidth, chroma delay) |
+| YPbPr, RGB | Link quality (cable length, noise) |
+
+A new node sits on a level (the defaults are one); a node shows the level its values match, or *Custom*. The GUI
+has a Simple/Detailed switch on each node with scales (the default under View → Simple Mode): Simple shows the
+node's key modes (tape speed, deck) and each scale as eight buttons, a level's description on hover; choosing one
+is one undo step. On the command line `--set NODE.SCALE=LEVEL` (a number or the level's name) sets it, in order
+with the other `--set`s; `mrvs modules` and the impairment guide list the scales. Pipeline files keep only the
+detailed parameters: they, renders and their reproducibility are unchanged.
+
 ### 2.1 Input
 
 Any video file FFmpeg can decode is a valid input.

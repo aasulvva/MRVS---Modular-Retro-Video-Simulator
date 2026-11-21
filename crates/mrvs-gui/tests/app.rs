@@ -654,3 +654,76 @@ fn the_guide_shows_under_the_slider_and_in_the_tooltip() {
         .f64("clog");
     assert_eq!(clog, 0.3, "clicking a tick sets its value");
 }
+
+/// #142 part 2: Simple mode. A node with macros switches to Simple, where a level is one click
+/// (one undo step) and the detailed parameters follow; switching back and forth changes nothing
+/// in the document.
+#[test]
+fn simple_mode_sets_a_level() {
+    let examples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/vhs-sp-x264.json"
+    );
+    let mut harness = app(Some(examples));
+    click_node(&mut harness, "VHS");
+    let vhs = node_id(&harness, "VHS");
+    assert_eq!(harness.state().selection(), vec![vhs]);
+    harness.set_size(egui::vec2(1600.0, 1400.0));
+    harness.run_steps(3);
+    let saved = harness.state().document().graph().clone();
+    let params = |h: &Harness<'_, MrvsApp>| {
+        h.state()
+            .document()
+            .graph()
+            .node(vhs)
+            .unwrap()
+            .params
+            .clone()
+    };
+
+    harness.get_by_label("Simple").click();
+    harness.run_steps(3);
+    assert!(
+        harness.query_by_label("Dropouts").is_none(),
+        "Simple hides the detailed sliders"
+    );
+    harness.get_by_label("Tape speed");
+    assert_eq!(
+        harness.state().document().graph(),
+        &saved,
+        "switching changes nothing"
+    );
+    assert!(!harness.state().document().is_dirty());
+
+    // Tape condition's buttons: the first "5" under its name.
+    let name = harness.get_by_label("Tape condition").rect();
+    let five = harness
+        .get_all_by_label("5")
+        .map(|n| n.rect())
+        .filter(|r| r.top() > name.bottom())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("Tape condition's level 5");
+    click_at(&mut harness, five.center());
+    let p = params(&harness);
+    assert_eq!(
+        (p.f64("dropouts"), p.f64("noise")),
+        (25.0, 3.0),
+        "level 5 sets the tape"
+    );
+    harness.get_by_label("5: Shedding");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(
+        params(&harness),
+        saved.node(vhs).unwrap().params,
+        "one undo step"
+    );
+
+    harness.get_by_label("Detailed").click();
+    harness.run_steps(3);
+    assert!(
+        harness.query_all_by_label("Dropouts").next().is_some(),
+        "Detailed shows the sliders again"
+    );
+    assert_eq!(harness.state().document().graph(), &saved);
+}

@@ -21,7 +21,7 @@ pub fn prepare(args: &PipelineArgs, registry: &Registry) -> Result<Graph, String
         apply_preset(&mut graph, registry, node, preset)?;
     }
     for assignment in &args.set {
-        apply(&mut graph, assignment)?;
+        apply(&mut graph, registry, assignment)?;
     }
     for assignment in &args.set {
         if let Some(warning) = inapplicable(&graph, assignment) {
@@ -84,11 +84,38 @@ fn apply_preset(
         .map_err(|e| format!("--preset \"{}\": {e}", node.label))
 }
 
-/// Applies one `--set`.
-fn apply(graph: &mut Graph, a: &Assignment) -> Result<(), String> {
+/// Applies one `--set`: a parameter's value, or a macro's level (`vhs.tape=5`, #142), which
+/// sets its parameters.
+fn apply(graph: &mut Graph, registry: &Registry, a: &Assignment) -> Result<(), String> {
     let id = find_node(graph, &a.node).map_err(|e| format!("--set {}.{}: {e}", a.node, a.param))?;
     let node = graph.node_mut(id).expect("found above");
     let label = node.label.clone();
+    let macros = registry
+        .get(&node.type_id)
+        .map(|d| d.macros.as_slice())
+        .unwrap_or_default();
+    if let Some(m) = macros.iter().find(|m| m.id == a.param) {
+        let level = a
+            .value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .or_else(|| {
+                m.levels
+                    .iter()
+                    .position(|l| l.label.eq_ignore_ascii_case(a.value.trim()))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "--set \"{label}\": macro `{}` takes a level 0 … 7 or its name, not `{}`",
+                    m.id, a.value
+                )
+            })?;
+        return node
+            .params
+            .apply_macro(m, level)
+            .map_err(|e| format!("--set \"{label}\": {e}"));
+    }
     let spec = node
         .params
         .specs()
@@ -96,12 +123,17 @@ fn apply(graph: &mut Graph, a: &Assignment) -> Result<(), String> {
         .find(|s| s.id == a.param)
         .ok_or_else(|| {
             let ids: Vec<&str> = node.params.specs().iter().map(|s| s.id).collect();
-            format!(
-                "--set: \"{label}\" ({}) has no parameter `{}` (parameters: {})",
+            let mut text = format!(
+                "--set: \"{label}\" ({}) has no parameter `{}` (parameters: {}",
                 node.type_id,
                 a.param,
                 ids.join(", ")
-            )
+            );
+            if !macros.is_empty() {
+                let ids: Vec<&str> = macros.iter().map(|m| m.id).collect();
+                text += &format!("; macros: {}", ids.join(", "));
+            }
+            text + ")"
         })?
         .clone();
     let value = spec
