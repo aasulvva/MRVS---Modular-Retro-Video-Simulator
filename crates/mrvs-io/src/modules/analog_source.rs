@@ -79,7 +79,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       or from a DAC's pixels and dot clock.",
         params,
         presets,
-        macros: vec![analog::bandwidth_macro()],
+        macros: analog::macros(),
         factory,
     }
 }

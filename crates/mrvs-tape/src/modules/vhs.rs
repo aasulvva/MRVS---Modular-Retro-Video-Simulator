@@ -969,7 +969,7 @@ impl Module for VhsModule {
 /// The speed and the deck's class are the key modes; the dubbing settings apply to copies; the
 /// typical ranges of real tapes and decks.
 fn hints(p: &mut [ParamSpec]) {
-    hint(p, &["speed", "tier"], |s| s.key());
+    hint(p, &["speed", "tier", "generations"], |s| s.key());
     hint(p, &["dub_link", "dub_tbc"], |s| {
         s.only_when(When::Above("generations", 1.0))
     });

@@ -269,6 +269,13 @@ fn params() -> Vec<ParamSpec> {
 
 /// Simple mode's scales (#142): the reception, ghosting and electrical noise, 0 pristine to 7
 /// ruined, in the value guides' words. Level 1, 0 and 0 are the defaults.
+const MODULATOR_MACRO: &[&str] = &[
+    "video_gain_db",
+    "chroma_delay_ns",
+    "chroma_level_db",
+    "sound_buzz",
+];
+
 fn macros() -> Vec<Macro> {
     const N: f64 = f64::NAN;
     vec![
@@ -364,6 +371,57 @@ fn macros() -> Vec<Macro> {
                     [2000.0, 80.0],
                 ];
                 row(p, NOISE_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "modulator",
+            name: "Modulator",
+            description: "The modulator's quality: over-modulation, the colour's delay and \
+                          level, and buzz on the sound. Levels 2 and 4 are the VCR's and the \
+                          console's.",
+            levels: levels([
+                ("Clean", "A transmitter's: right."),
+                ("Good", "Practically right; the faintest buzz."),
+                (
+                    "VCR",
+                    "A VCR's RF output: the colour barely late, a faint buzz.",
+                ),
+                (
+                    "Cheap",
+                    "Light colours a little washed out, the colour a pixel late.",
+                ),
+                (
+                    "Console",
+                    "A console's RF box: light colours washing out, the colour a couple of \
+                     pixels right and pale; obvious buzz.",
+                ),
+                (
+                    "Poor",
+                    "Whites flattening, the colour late and pale; loud buzz.",
+                ),
+                (
+                    "Bad",
+                    "Light colours flattened, colour fringes right of everything.",
+                ),
+                (
+                    "Ruined",
+                    "Light colours flattened to white, the colour washed out and well right; a \
+                     loud buzz.",
+                ),
+            ]),
+            params: MODULATOR_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 4]; 8] = [
+                    [0.0, 0.0, 0.0, 0.0],
+                    [0.0, 20.0, -0.5, 2.0],
+                    [0.0, 50.0, -1.0, 5.0],
+                    [1.0, 80.0, -1.5, 10.0],
+                    [2.0, 150.0, -2.0, 30.0],
+                    [3.0, 200.0, -3.0, 45.0],
+                    [4.0, 250.0, -4.0, 60.0],
+                    [5.0, 300.0, -6.0, 80.0],
+                ];
+                row(p, MODULATOR_MACRO, &ROWS[level])
             },
         },
     ]

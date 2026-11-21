@@ -102,6 +102,9 @@ const ORDER: &[&str] = &[
     "signal.rgb",
     "convert.adc",
     "convert.a2a",
+    "convert.standards_converter",
+    "input.analog_video",
+    "convert.dac",
 ];
 
 /// `#vhs-formatvhs`-style anchors are fragile; headings carry their own plain anchors instead.

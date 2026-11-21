@@ -4,7 +4,8 @@
 //! build parameter specs (public, so the other crates' modules build theirs the same way).
 
 use mrvs_core::module::{
-    EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit, When, hint,
+    EnumOption, Macro, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit,
+    When, hint, levels, row,
 };
 use mrvs_core::signal::SignalForm;
 
@@ -773,6 +774,57 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
 }
 
 /// What [`receiver_params`] describe.
+/// Simple mode's scale for the receiver (#142): the tuner's noise and how far it is off tune,
+/// from a good tuner spot on to a cheap one drifted up into the sound carrier. Level 1 is the
+/// default.
+pub(crate) fn tuner_macro() -> Macro {
+    Macro {
+        id: "tuner",
+        name: "Tuner",
+        description: "The receiver's tuner, for an RF input: its own noise (more snow on a weak \
+                      signal) and how far it has drifted off tune, letting the sound carrier \
+                      in as a fine pattern.",
+        levels: levels([
+            (
+                "Good",
+                "A good tuner, spot on: the least snow on a weak signal.",
+            ),
+            ("Ordinary", "An ordinary set, tuned right."),
+            ("Slightly off", "A little off tune: no visible change."),
+            (
+                "Off tune",
+                "Off tune: a faint fine pattern over the picture; a weak signal a little snowier.",
+            ),
+            ("Drifting", "A faint fine pattern you notice on flat areas."),
+            ("Drifted", "A fine pattern over the whole picture."),
+            (
+                "Badly drifted",
+                "A strong pattern from the sound carrier; a weak signal visibly snowier.",
+            ),
+            (
+                "Ruined",
+                "A heavy pattern across everything, the colour beating; weak signals very snowy.",
+            ),
+        ]),
+        params: TUNER_MACRO,
+        values: |p, level| {
+            const ROWS: [[f64; 2]; 8] = [
+                [3.0, 0.0],
+                [6.0, 0.0],
+                [7.0, 250.0],
+                [8.0, 350.0],
+                [9.0, 400.0],
+                [10.0, 450.0],
+                [12.0, 500.0],
+                [15.0, 550.0],
+            ];
+            row(p, TUNER_MACRO, &ROWS[level])
+        },
+    }
+}
+
+const TUNER_MACRO: &[&str] = &["noise_figure_db", "fine_tuning_khz"];
+
 pub(crate) fn receiver_spec(params: &Params) -> ReceiverSpec {
     ReceiverSpec {
         system: rf_system(params),
