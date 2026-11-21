@@ -442,21 +442,25 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "lossless",
             name: "Lossless (x264 QP 0)",
+            description: "Bit-exact H.264, for further processing or comparison.",
             values: vec![("codec", e("x264")), ("rate_control", e("lossless"))],
         },
         Preset {
             id: "archive",
             name: "Archive (ProRes 422 HQ)",
+            description: "Near-lossless 10-bit ProRes, as an archive or an editor's intermediate.",
             values: vec![("codec", e("prores")), ("profile", e("prores_hq"))],
         },
         Preset {
             id: "high_quality",
             name: "High quality (x264 CRF 16)",
+            description: "Visually transparent H.264 at a reasonable size.",
             values: vec![("codec", e("x264")), ("crf", f(16.0))],
         },
         Preset {
             id: "web",
             name: "Web (x264 CRF 20, High, 4:2:0 8-bit)",
+            description: "H.264 that plays everywhere: browsers, phones, video sites.",
             values: vec![
                 ("codec", e("x264")),
                 ("profile", e("h264_high")),
@@ -466,6 +470,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "small",
             name: "Small (x265 CRF 24, Main 10)",
+            description: "Compact HEVC for sharing, with some loss of fine noise and grain.",
             values: vec![
                 ("codec", e("x265")),
                 ("bit_depth", e("10")),

@@ -36,6 +36,15 @@ no subcarrier and no burst. A format that only recorded B/W (CV-2000 #73, EIAJ-1
 
 ## 2. Modules
 
+Every damage and impairment setting says, besides its one-line description, what it **looks like**, what **causes**
+it in real equipment, and a **value guide**: what a few of its values look like, from mild to ruined (VHS *Head
+clog* 0.01 "a snowy burst about once a minute", 0.05 "about every 10 s"). Every preset says what scenario it
+recreates. The GUI shows them in the parameter's tooltip, with the guide's values as ticks under the slider (hover
+for the text, click to set it); `mrvs modules [TYPE]` lists them (and `--json`); and `mrvs guide` writes them as
+the impairment guide, [IMPAIRMENTS.md](IMPAIRMENTS.md), with a still of each (#142). A test requires them for the
+damage settings of VHS, miniDV and Digital8, DVD, RF, the composite, S-Video and component links and the
+receivers.
+
 ### 2.1 Input
 
 Any video file FFmpeg can decode is a valid input.
@@ -126,7 +135,8 @@ Any video file FFmpeg can decode is a valid input.
     leaking into a cheap modulator's sound (each line's level deviates the carrier). The sound itself is #102's.
   - **Modulator quality:** video gain (above 0 dB the whites over-modulate and run out of carrier: crushed whites),
     chroma delay (±300 ns) and chroma level. **Presets:** broadcast transmitter, VCR RF out, console or computer RF
-    modulator (approximate values).
+    modulator (approximate values); rabbit ears in town (46 dBµV, two ghosts), fringe area (33 dBµV), busy road
+    (ignition impulses), hair dryer next door (appliance impulses).
 - **On the way** (also for an RF input):
   - **Ghosting:** up to four echoes (multipath), each with a delay (−5 µs, a pre-ghost, to 40 µs), a level and a
     carrier phase (0° a positive ghost, 180° a negative one, ±90° an edge-like one).
@@ -272,7 +282,8 @@ MESECAM) or B/W, and plays back composite.
   (edit, soft, normal, sharp); output (composite, or S-Video as a hypothetical); and, advanced, the playback comb.
 - *Dubbing:* 1 to 10 generations, over composite (or S-Video, hypothetical), through an optional TBC.
 
-Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, worn EP copy, fifth generation. Other
+Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, worn EP copy, fifth generation;
+clogging head, bad tracking, stretched tape, played to death, camcorder tape. Other
 colour systems need *hypothetical*; component, RF and HD are refused.
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the

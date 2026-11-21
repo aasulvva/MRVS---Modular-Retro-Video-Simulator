@@ -200,21 +200,25 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "sd_576",
             name: "720×576",
+            description: "Standard definition, 625 lines (PAL, SECAM) without its blanking.",
             values: size(720, 576),
         },
         Preset {
             id: "sd_480",
             name: "720×480",
+            description: "Standard definition, 525 lines (NTSC) without its blanking.",
             values: size(720, 480),
         },
         Preset {
             id: "hd_720",
             name: "1280×720",
+            description: "720-line HD, as a 720p broadcast or video file.",
             values: size(1280, 720),
         },
         Preset {
             id: "hd_1080",
             name: "1920×1080",
+            description: "1080-line full HD, as Blu-ray or a 1080i broadcast.",
             values: size(1920, 1080),
         },
     ]

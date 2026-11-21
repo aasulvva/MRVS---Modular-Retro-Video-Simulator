@@ -2,6 +2,7 @@
 //! them; see `mrvs help`.
 
 mod args;
+mod guide;
 mod inspect;
 mod modules;
 mod pipeline;
@@ -56,9 +57,22 @@ enum Command {
     },
     /// List the module types with their ports, parameters and presets.
     Modules {
+        /// Only this module type (`format.vhs`).
+        #[arg(value_name = "TYPE")]
+        type_id: Option<String>,
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
+    },
+    /// Print the impairment guide (Markdown): every damage setting's look, cause and value
+    /// guide, and the presets.
+    ///
+    /// Example: mrvs guide --stills docs/impairments > docs/IMPAIRMENTS.md
+    Guide {
+        /// The stills' directory (with its stills.json, from scripts/impairment_stills.py),
+        /// linked relative to its parent.
+        #[arg(long, value_name = "DIR")]
+        stills: Option<PathBuf>,
     },
     /// Check a pipeline file. With -i (and -o), also open the input and negotiate formats.
     Validate {
@@ -113,7 +127,8 @@ fn main() -> ExitCode {
             },
         ),
         Command::Inspect { pipeline } => inspect::inspect(&pipeline),
-        Command::Modules { json } => modules::modules(json),
+        Command::Modules { type_id, json } => modules::modules(type_id.as_deref(), json),
+        Command::Guide { stills } => guide::guide(stills.as_deref()),
         Command::Validate { pipeline } => inspect::validate(&pipeline),
         Command::Info => return info(),
     };

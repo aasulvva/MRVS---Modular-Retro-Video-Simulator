@@ -257,6 +257,8 @@ pub(crate) fn kind_name(kind: &ParamKind) -> &'static str {
 pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
+    /// The scenario it recreates, a sentence.
+    pub description: &'static str,
     pub values: Vec<(&'static str, ParamValue)>,
 }
 
@@ -573,6 +575,7 @@ mod tests {
         let ep = Preset {
             id: "ep-worn",
             name: "EP, worn",
+            description: "A worn EP copy.",
             values: vec![
                 ("speed", ParamValue::Enum("ep".into())),
                 ("generations", ParamValue::Int(3)),
@@ -584,6 +587,7 @@ mod tests {
         let bad = Preset {
             id: "bad",
             name: "Bad",
+            description: "Out of range.",
             values: vec![
                 ("speed", ParamValue::Enum("lp".into())),
                 ("generations", ParamValue::Int(99)),

@@ -142,6 +142,7 @@ impl ParamsPanel {
                         for preset in &descriptor.presets {
                             if ui
                                 .selectable_label(current == Some(preset.id), preset.name)
+                                .on_hover_text(preset.description)
                                 .clicked()
                             {
                                 choice = Some(preset.id);
@@ -267,6 +268,9 @@ impl ParamsPanel {
                 (id.0, spec.id),
                 name,
             );
+            if new.is_none() {
+                new = guide_ticks(ui, spec, &value, name);
+            }
             if let Some(line) = range_line(spec, &value) {
                 let text = egui::RichText::new(line).small();
                 if spec.atypical(&value) {
@@ -583,9 +587,100 @@ fn range_line(spec: &ParamSpec, value: &ParamValue) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The tooltip of a parameter's name: its description, what the presets set it to, its id.
+/// The value guide's anchors as ticks under a numeric slider, where the slider puts their
+/// values: hovering shows the nearest one's text, clicking sets it. The tick of the anchor
+/// that describes the current value is drawn strong. `None` without a guide, or unless one was
+/// clicked.
+fn guide_ticks(
+    ui: &mut Ui,
+    spec: &ParamSpec,
+    value: &ParamValue,
+    name: egui::Id,
+) -> Option<ParamValue> {
+    let guide = spec.hints.guide;
+    let (min, max, log) = match spec.kind {
+        ParamKind::Float { min, max, .. } => (min, max, min > 0.0 && max / min >= 100.0),
+        ParamKind::Int { min, max, .. } if max.saturating_sub(min) <= 10_000 => {
+            (min as f64, max as f64, false)
+        }
+        _ => return None,
+    };
+    if guide.is_empty() || max <= min {
+        return None;
+    }
+    // The slider's rail: its handle's centre runs over the rail less the handle's radius.
+    let width = ui.spacing().slider_width;
+    let radius = ui.spacing().interact_size.y / 2.5;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 7.0), egui::Sense::click());
+    let response = response.labelled_by(name);
+    let t = |v: f64| {
+        if log {
+            ((v / min).ln() / (max / min).ln()).clamp(0.0, 1.0)
+        } else {
+            ((v - min) / (max - min)).clamp(0.0, 1.0)
+        }
+    };
+    let x = |v: f64| rect.left() + radius + (width - 2.0 * radius) * t(v) as f32;
+    let current = spec.guide_anchor(value).map(|(v, _)| v);
+    let visuals = ui.visuals();
+    for (v, _) in guide {
+        let strong = current == Some(*v);
+        let colour = if strong {
+            visuals.strong_text_color()
+        } else {
+            visuals.weak_text_color()
+        };
+        let top = if strong { rect.top() } else { rect.top() + 2.0 };
+        ui.painter().line_segment(
+            [egui::pos2(x(*v), top), egui::pos2(x(*v), rect.bottom())],
+            egui::Stroke::new(if strong { 2.0 } else { 1.0 }, colour),
+        );
+    }
+    let nearest = |pointer: egui::Pos2| {
+        guide.iter().min_by(|a, b| {
+            (x(a.0) - pointer.x)
+                .abs()
+                .total_cmp(&(x(b.0) - pointer.x).abs())
+        })
+    };
+    let pointed = response.hover_pos().and_then(nearest).copied();
+    let clicked = response.clicked();
+    if let Some((v, text)) = pointed {
+        let shown = value_text(spec, &numeric_value(spec, v));
+        response.on_hover_text(format!("{shown}: {text}\n\nClick to set it"));
+    }
+    clicked
+        .then_some(pointed)
+        .flatten()
+        .map(|(v, _)| numeric_value(spec, v))
+        .filter(|v| v != value)
+}
+
+/// `v` as a value of numeric parameter `spec`.
+fn numeric_value(spec: &ParamSpec, v: f64) -> ParamValue {
+    match spec.kind {
+        ParamKind::Int { .. } => ParamValue::Int(v.round() as i64),
+        _ => ParamValue::Float(v),
+    }
+}
+
+/// The tooltip of a parameter's name: its description, what it looks like, its cause, its
+/// value guide, what the presets set it to, its id.
 fn hover_text(spec: &ParamSpec, presets: &[Preset]) -> String {
     let mut text = spec.description.to_string();
+    let h = &spec.hints;
+    for (label, part) in [("Looks like", h.looks_like), ("Cause", h.cause)] {
+        if let Some(part) = part {
+            text.push_str(&format!("\n\n{label}: {part}"));
+        }
+    }
+    if !h.guide.is_empty() {
+        text.push_str("\n\nWhat values do:");
+        for (v, what) in h.guide {
+            let shown = value_text(spec, &numeric_value(spec, *v));
+            text.push_str(&format!("\n{shown}: {what}"));
+        }
+    }
     let set: Vec<String> = presets
         .iter()
         .filter_map(|p| {

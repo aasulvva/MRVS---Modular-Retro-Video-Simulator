@@ -8,10 +8,16 @@ use serde_json::{Value, json};
 use crate::inspect::show;
 use mrvs_frontend::registry;
 
-pub fn modules(as_json: bool) -> Result<(), String> {
+pub fn modules(only: Option<&str>, as_json: bool) -> Result<(), String> {
     let registry = registry();
+    if let Some(id) = only
+        && registry.get(id).is_err()
+    {
+        return Err(format!("no module type `{id}` (`mrvs modules` lists them)"));
+    }
     let all: Vec<(&ModuleDescriptor, Ports)> = registry
         .iter()
+        .filter(|d| only.is_none_or(|id| d.type_id == id))
         .map(|d| {
             let ports = (d.factory)(&Params::defaults(&d.params))
                 .map(|m| m.ports())
@@ -52,25 +58,32 @@ pub fn modules(as_json: bool) -> Result<(), String> {
         }
         for spec in &d.params {
             println!(
-                "      {} ({}) = {}",
+                "      {} ({}) = {}  {}",
                 spec.id,
                 kind_summary(&spec.kind),
-                show(&spec.kind, &spec.default)
+                show(&spec.kind, &spec.default),
+                spec.name
             );
+            if !spec.description.is_empty() {
+                println!("          {}", spec.description);
+            }
             for line in hint_lines(spec) {
                 println!("          {line}");
             }
         }
         if !d.presets.is_empty() {
-            let ids: Vec<&str> = d.presets.iter().map(|p| p.id).collect();
-            println!("      presets: {}", ids.join(", "));
+            println!("      presets:");
+            for p in &d.presets {
+                println!("          {}  {}: {}", p.id, p.name, p.description);
+            }
         }
     }
     Ok(())
 }
 
 /// What a parameter's hints say, a line each: `only when codec = prores`, `typical 14–28`,
-/// `0: none`, `option h264_high only when codec = x264`.
+/// `0: none`, `option h264_high only when codec = x264`, `looks like: …`, `cause: …`, and the
+/// value guide, an anchor a line (`0.05: a snowy burst about every 10 s`).
 fn hint_lines(spec: &ParamSpec) -> Vec<String> {
     let h = &spec.hints;
     let mut lines = Vec::new();
@@ -103,6 +116,18 @@ fn hint_lines(spec: &ParamSpec) -> Vec<String> {
     }
     if !numbers.is_empty() {
         lines.push(numbers.join("; "));
+    }
+    if let Some(text) = h.looks_like {
+        lines.push(format!("looks like: {text}"));
+    }
+    if let Some(text) = h.cause {
+        lines.push(format!("cause: {text}"));
+    }
+    if !h.guide.is_empty() {
+        lines.push("guide:".to_string());
+        for (v, text) in h.guide {
+            lines.push(format!("  {v}: {text}"));
+        }
     }
     lines
 }
@@ -212,6 +237,15 @@ fn param(spec: &ParamSpec) -> Value {
     if h.key {
         map.insert("key".into(), json!(true));
     }
+    if let Some(text) = h.looks_like {
+        map.insert("looks_like".into(), json!(text));
+    }
+    if let Some(text) = h.cause {
+        map.insert("cause".into(), json!(text));
+    }
+    if !h.guide.is_empty() {
+        map.insert("guide".into(), json!(h.guide));
+    }
     p
 }
 
@@ -233,6 +267,7 @@ fn describe(d: &ModuleDescriptor, ports: &Ports) -> Value {
         "presets": d.presets.iter().map(|p| json!({
             "id": p.id,
             "name": p.name,
+            "description": p.description,
             "values": p.values
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), value(v)))

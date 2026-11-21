@@ -187,6 +187,7 @@ mod tests {
             presets: vec![Preset {
                 id: "half",
                 name: "Half",
+                description: "Half the gain.",
                 values: vec![("gain", ParamValue::Float(0.5))],
             }],
             factory: |_| Ok(Box::new(Nothing)),

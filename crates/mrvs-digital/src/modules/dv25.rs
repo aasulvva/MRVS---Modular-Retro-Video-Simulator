@@ -100,8 +100,8 @@ fn params() -> Vec<ParamSpec> {
         float(
             "clog",
             "Head clog",
-            "The share of the time a head is clogged: every other track is lost, a mosaic of \
-             old blocks over half the picture.",
+            "The share of the time a head is clogged: every other track is lost: every \
+             other band across the picture stale.",
             HEADS,
             (0.0, 1.0, Unit::None),
             t.clog,
@@ -147,6 +147,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         Preset {
             id: "fresh",
             name: "Fresh tape, clean heads",
+            description: "A new tape on a clean deck: an error now and then, all hidden by the error correction.",
             values: vec![
                 ("errors", f(0.1)),
                 ("burst_length", f(3.0)),
@@ -156,6 +157,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         Preset {
             id: "used",
             name: "Used tape",
+            description: "A tape that has been recorded and played a few times: the odd concealed block.",
             values: vec![
                 ("errors", f(1.0)),
                 ("burst_length", f(6.0)),
@@ -165,6 +167,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         Preset {
             id: "worn",
             name: "Worn tape: frequent blocks",
+            description: "A tape recorded over and over: frequent blocks, some of them visibly concealed from the last frame.",
             values: vec![
                 ("errors", f(12.0)),
                 ("burst_length", f(14.0)),
@@ -174,6 +177,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         Preset {
             id: "clogged_head",
             name: "Clogging head",
+            description: "Oxide building up on a head: now and then the picture breaks into blocks for a moment, sometimes freezing.",
             values: vec![
                 ("errors", f(2.0)),
                 ("burst_length", f(8.0)),
@@ -184,6 +188,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         Preset {
             id: "dying",
             name: "Dying tape on a dirty deck, errors shown grey",
+            description: "A shedding tape on a dirty deck, with the errors shown as grey blocks and lost frames as blue, as a deck's error display does.",
             values: vec![
                 ("errors", f(60.0)),
                 ("burst_length", f(30.0)),
@@ -198,6 +203,7 @@ fn presets(digital8: bool) -> Vec<Preset> {
         presets.push(Preset {
             id: "old_video8",
             name: "Recorded on an old Video8 tape",
+            description: "Digital8 recorded on a Video8 tape (as the format allowed): its thicker tracks and older oxide give more errors.",
             values: vec![
                 ("errors", f(6.0)),
                 ("burst_length", f(10.0)),
@@ -365,6 +371,107 @@ fn hints(p: &mut [ParamSpec]) {
     hint(p, &["clog_both"], |s| s.only_when(When::Above("clog", 0.0)));
     hint(p, &["errors"], |s| s.typical(0.0, 20.0));
     hint(p, &["clog"], |s| s.typical(0.0, 0.05));
+    guide(p);
+}
+
+/// The damage parameters' guide: what each looks like, its cause, and what some values look
+/// like.
+fn guide(p: &mut [ParamSpec]) {
+    hint(p, &["errors"], |s| {
+        s.looks_like(
+            "Nothing, until a burst is longer than the deck can correct: then a dozen or more \
+             macroblocks, scattered over the picture by DV's shuffling, are concealed with the \
+             previous frame's, which shows as small stale squares where things move.",
+        )
+        .cause(
+            "Dropouts, scratches and dirt along the tape's tracks, as on any tape; DV's narrow \
+             10 µm tracks make it touchy.",
+        )
+        .guide(&[
+            (
+                1.0,
+                "a burst of stale squares every few seconds: a used tape",
+            ),
+            (5.0, "about one a second"),
+            (20.0, "every few frames: a worn tape"),
+            (100.0, "in every frame"),
+            (
+                500.0,
+                "a mosaic of stale squares, the picture lagging behind itself",
+            ),
+        ])
+    });
+    hint(p, &["burst_length"], |s| {
+        s.typical(3.0, 30.0)
+            .looks_like(
+                "How many errors get through: the deck corrects up to 11 lost sync blocks a \
+                 track, so short bursts vanish and long ones lose a block of the picture for \
+                 every sync block.",
+            )
+            .cause("The size of the flaw on the tape: a speck, a scratch, a crease.")
+            .guide(&[
+                (3.0, "almost every burst corrected"),
+                (6.0, "a quarter of the bursts get through: a used tape"),
+                (14.0, "most get through"),
+                (
+                    40.0,
+                    "every one gets through, with a large patch of squares",
+                ),
+            ])
+    });
+    hint(p, &["clog"], |s| {
+        s.looks_like(
+            "Bursts of about half a second in which one head reads nothing: every other track \
+             is lost, and a track holds a band across the picture: every other band is \
+             concealed (stale on motion, or grey); when both heads clog, the picture freezes \
+             whole.",
+        )
+        .cause(
+            "Oxide and dirt building up on a head; DV's tiny heads clog easily, from a dirty \
+             deck or tape brands with different lubricants. A cleaning tape clears it.",
+        )
+        .guide(&[
+            (0.01, "a burst about once a minute"),
+            (0.05, "about every 10 s"),
+            (0.15, "every few seconds"),
+            (0.5, "broken up half the time"),
+        ])
+    });
+    hint(p, &["clog_both"], |s| {
+        s.typical(0.1, 0.4)
+            .looks_like(
+                "Of the clogs, the share that take both heads: the whole picture freezes (or \
+                 goes blue or black, per Total loss) instead of breaking into a half mosaic.",
+            )
+            .cause("A heavier build-up, or a deck dirty enough that both heads clog at once.")
+            .guide(&[
+                (0.1, "now and then a clog freezes the picture"),
+                (0.5, "half the clogs freeze it"),
+                (1.0, "every clog freezes it"),
+            ])
+    });
+    hint(p, &["concealment"], |s| {
+        s.looks_like(
+            "What lost blocks look like: the previous frame's (invisible on a still picture, \
+             stale squares on motion), grey squares, or garbage decoded as it is (squares of \
+             coloured noise).",
+        )
+        .cause(
+            "Decks always conceal from the previous frame; capture software and some decks' \
+             error displays show the errors instead.",
+        )
+    });
+    hint(p, &["total_loss"], |s| {
+        s.looks_like("What a frame with nothing readable shows: the last picture frozen, blue or black.")
+            .cause("Decks freeze the last picture; some camcorders and capture programs show blue or black.")
+    });
+    hint(p, &["ecc"], |s| {
+        s.looks_like("Off, every error burst shows, however short.")
+            .cause(
+                "The deck's outer Reed-Solomon code (C2), which fills up to 11 lost sync blocks a \
+                 track; turning it off shows how much it hides.",
+            )
+    });
 }
 
 #[cfg(test)]

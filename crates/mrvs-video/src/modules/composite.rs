@@ -129,6 +129,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "consumer",
             name: "Consumer encoder (equiband 1.3 MHz)",
+            description: "The encoder chip in a VCR, camcorder, console or computer: equiband colour, no luma filtering.",
             values: vec![
                 ("chroma_axes", e("uv")),
                 ("chroma_bandwidth", f(1.3)),
@@ -139,6 +140,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "broadcast_ntsc",
             name: "NTSC broadcast encoder (I/Q 1.3/0.5 MHz, 4.2 MHz luma, notch)",
+            description: "An NTSC studio encoder by the book: wide I and narrow Q, luma cut at 4.2 MHz and notched under the colour.",
             values: vec![
                 ("chroma_axes", e("iq")),
                 ("chroma_bandwidth", f(1.3)),
@@ -150,6 +152,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "broadcast_pal",
             name: "PAL broadcast encoder (1.3 MHz, 5.0 MHz luma, notch)",
+            description: "A PAL studio encoder: luma cut at 5 MHz and notched under the colour, against cross-colour.",
             values: vec![
                 ("chroma_axes", e("uv")),
                 ("chroma_bandwidth", f(1.3)),
@@ -160,6 +163,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "budget",
             name: "Budget encoder (0.6 MHz chroma, 3 MHz luma)",
+            description: "A cheap encoder (an early home computer, a toy camera): soft luma and smeared colour.",
             values: vec![
                 ("chroma_axes", e("uv")),
                 ("chroma_bandwidth", f(0.6)),
@@ -348,6 +352,121 @@ fn hints(p: &mut [ParamSpec]) {
     hint(p, &["chroma_delay"], |s| s.typical(-150.0, 150.0));
     hint(p, &["snr_db"], |s| {
         s.special(0.0, "no noise").typical(35.0, 60.0)
+    });
+    guide(p);
+}
+
+/// The errors' guide: what each looks like, its cause, and what some values look like.
+fn guide(p: &mut [ParamSpec]) {
+    let level = "An encoder or a link's amplifier set wrong or drifted, or a cable's loss.";
+    hint(p, &["video_level"], |s| {
+        s.looks_like("Contrast: too low, a dim, flat picture; too high, whites clip and glare.")
+            .cause(level)
+            .guide(&[
+                (70.0, "dim and flat"),
+                (90.0, "a little dull"),
+                (100.0, "right"),
+                (120.0, "glaring whites, clipping"),
+            ])
+    });
+    hint(p, &["black_level"], |s| {
+        s.looks_like(
+            "Brightness: raised, blacks go grey and washed out; lowered, shadows crush to black.",
+        )
+        .cause("A wrong setup or pedestal, or a clamp that drifted.")
+        .guide(&[
+            (-10.0, "shadows crushed"),
+            (-3.0, "slightly dark"),
+            (3.0, "slightly milky blacks"),
+            (10.0, "grey, washed-out blacks"),
+        ])
+    });
+    hint(p, &["chroma_level"], |s| {
+        s.looks_like("Saturation: pale colour, or strong colour that smears and bleeds.")
+            .cause("The encoder's colour gain, or a link's response falling (or peaking) at the subcarrier.")
+            .guide(&[
+                (50.0, "washed out"),
+                (80.0, "slightly pale"),
+                (100.0, "right"),
+                (130.0, "oversaturated, reds bleeding"),
+            ])
+    });
+    hint(p, &["hue"], |s| {
+        s.looks_like(
+            "On NTSC, every colour turned: skin goes green or purple. On PAL the decoder \
+             cancels it to a loss of saturation (or Hanover bars on a simple decoder).",
+        )
+        .cause(
+            "Differential delays and phase shifts in the path: the reason NTSC sets had a \
+             tint control.",
+        )
+        .guide(&[
+            (-20.0, "NTSC: faces purple; PAL: 6% paler"),
+            (-5.0, "NTSC: a slight tint; PAL: nothing"),
+            (5.0, "NTSC: a slight tint the other way"),
+            (20.0, "NTSC: faces green; PAL: 6% paler"),
+        ])
+    });
+    hint(p, &["chroma_delay"], |s| {
+        s.looks_like(
+            "The colour shifted sideways against the outlines: a fringe on one side of edges.",
+        )
+        .cause("Unequal delays of the encoder's or the link's luma and chroma filters.")
+        .guide(&[
+            (-150.0, "colour leading the outlines"),
+            (50.0, "hardly visible"),
+            (150.0, "colour a couple of pixels right"),
+            (500.0, "colour well off the outlines"),
+        ])
+    });
+    hint(p, &["burst_level"], |s| {
+        s.looks_like(
+            "Nothing on a decoder with ACC, which scales the colour by the burst: a weak burst \
+             gives strong colour and a strong one weak; too weak and the colour killer turns \
+             the colour off.",
+        )
+        .cause("An encoder's burst level set wrong, or the colour band's level changed after it.")
+        .guide(&[
+            (15.0, "the colour killed"),
+            (60.0, "oversaturated colour"),
+            (100.0, "right"),
+            (150.0, "pale colour"),
+        ])
+    });
+    hint(p, &["sync_level"], |s| {
+        s.looks_like(
+            "Usually nothing: decoders lock on little sync. With noise or a VCR's timing \
+             errors as well, a weak sync makes the picture tear or lose lock.",
+        )
+        .cause("A distribution amplifier or processing amp that clipped or boosted the sync.")
+        .guide(&[
+            (30.0, "a clean signal still locks; a noisy one tears"),
+            (70.0, "low, no visible change"),
+            (100.0, "right"),
+            (130.0, "high, no visible change"),
+        ])
+    });
+    hint(p, &["snr_db"], |s| {
+        s.looks_like(
+            "Fine moving grain over the whole picture, and coloured blotches in flat areas.",
+        )
+        .cause("Every amplifier, cable and stage on the way adds a little noise.")
+        .guide(&[
+            (30.0, "very grainy"),
+            (40.0, "grain you notice: an old VCR's output"),
+            (50.0, "faint grain in flat areas"),
+            (60.0, "clean: a studio"),
+        ])
+    });
+    hint(p, &["luma_bandwidth"], |s| {
+        s.looks_like("Softer outlines and less fine detail as it falls.")
+            .cause("A narrow link or a long cable, a cheap encoder's filter.")
+            .guide(&[
+                (2.0, "very soft"),
+                (3.0, "soft: a VCR's"),
+                (4.2, "an NTSC broadcast's"),
+                (5.5, "a PAL broadcast's"),
+            ])
     });
 }
 

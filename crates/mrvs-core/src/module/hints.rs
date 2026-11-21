@@ -1,6 +1,7 @@
 //! What a parameter's metadata says beyond its type and default, for the front ends: when it
-//! applies (and when each of its options does), what its special value means, and its typical
-//! range. None of it changes what a module does with its values: a parameter that doesn't apply
+//! applies (and when each of its options does), what its special value means, its typical
+//! range, and its guide (what it looks like, what causes it in real equipment, and what a few
+//! values look like). None of it changes what a module does with its values: a parameter that doesn't apply
 //! is still stored and checked, the GUI just doesn't show it.
 //!
 //! Conditions are written in terms of the module's own enum and bool parameters, and the registry
@@ -157,6 +158,13 @@ pub struct ParamHints {
     /// One of the module's key modes (VHS's tape speed, the analog source's mode), shown on the
     /// node in the GUI.
     pub key: bool,
+    /// What the effect looks like on the picture.
+    pub looks_like: Option<&'static str>,
+    /// What causes it in real equipment.
+    pub cause: Option<&'static str>,
+    /// What some values look like, `(value, what you see)` in ascending order: a numeric
+    /// parameter's scale from mild to ruined.
+    pub guide: &'static [(f64, &'static str)],
 }
 
 /// Builders for the hints, used where modules declare their parameters.
@@ -189,6 +197,40 @@ impl ParamSpec {
     pub fn typical(mut self, low: f64, high: f64) -> Self {
         self.hints.typical = Some((low, high));
         self
+    }
+
+    /// What the effect looks like.
+    pub fn looks_like(mut self, text: &'static str) -> Self {
+        self.hints.looks_like = Some(text);
+        self
+    }
+
+    /// What causes it in real equipment.
+    pub fn cause(mut self, text: &'static str) -> Self {
+        self.hints.cause = Some(text);
+        self
+    }
+
+    /// What some values look like, ascending.
+    pub fn guide(mut self, anchors: &'static [(f64, &'static str)]) -> Self {
+        self.hints.guide = anchors;
+        self
+    }
+
+    /// The guide's anchor that describes `value`: the highest one at or below it (`None` below
+    /// the first, or without a guide).
+    pub fn guide_anchor(&self, value: &ParamValue) -> Option<(f64, &'static str)> {
+        let v = match value {
+            ParamValue::Float(v) => *v,
+            ParamValue::Int(v) => *v as f64,
+            _ => return None,
+        };
+        self.hints
+            .guide
+            .iter()
+            .rev()
+            .find(|(a, _)| *a <= v)
+            .copied()
     }
 
     /// The special value's label, if `value` is it.
@@ -310,8 +352,10 @@ impl Params {
 
 /// Checks a module type's hints: conditions name the type's own enum and bool parameters and
 /// their real options; option conditions name real options; special values and typical ranges
-/// are legal values of numeric parameters; and the defaults, and each preset applied over them,
-/// leave every enum parameter on an option that applies.
+/// are legal values of numeric parameters; a guide's anchors are too, in ascending order, and
+/// every text (the guide's, looks like, cause, a preset's description) says something; and the
+/// defaults, and each preset applied over them, leave every enum parameter on an option that
+/// applies.
 pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String> {
     let find = |id: &str| specs.iter().find(|s| s.id == id);
     let check_when = |owner: &str, when: &When| -> Result<(), String> {
@@ -379,6 +423,30 @@ pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String
                 return Err(format!("`{}`'s special value is out of range", spec.id));
             }
         }
+        for text in [hints.looks_like, hints.cause].into_iter().flatten() {
+            if text.trim().is_empty() {
+                return Err(format!("`{}` has an empty guide text", spec.id));
+            }
+        }
+        if !hints.guide.is_empty() {
+            let Some((min, max)) = numeric(spec) else {
+                return Err(format!("`{}` has a value guide but isn't numeric", spec.id));
+            };
+            for (i, (value, text)) in hints.guide.iter().enumerate() {
+                if !(min..=max).contains(value) {
+                    return Err(format!(
+                        "`{}`'s guide value {value} isn't inside {min}..{max}",
+                        spec.id
+                    ));
+                }
+                if i > 0 && hints.guide[i - 1].0 >= *value {
+                    return Err(format!("`{}`'s guide isn't in ascending order", spec.id));
+                }
+                if text.trim().is_empty() {
+                    return Err(format!("`{}`'s guide value {value} has no text", spec.id));
+                }
+            }
+        }
         if let Some((low, high)) = hints.typical {
             let Some((min, max)) = numeric(spec) else {
                 return Err(format!(
@@ -409,6 +477,9 @@ pub fn check_hints(specs: &[ParamSpec], presets: &[Preset]) -> Result<(), String
         ));
     }
     for preset in presets {
+        if preset.description.trim().is_empty() {
+            return Err(format!("preset `{}` has no description", preset.id));
+        }
         let mut params = defaults.clone();
         // A preset that doesn't apply at all is the registry's other check.
         let stuck_at = params
@@ -567,6 +638,26 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_anchor_is_the_highest_at_or_below() {
+        let s = spec(
+            "bw",
+            ParamKind::Float {
+                min: 0.0,
+                max: 10.0,
+                unit: Unit::MHz,
+            },
+            ParamValue::Float(0.0),
+        )
+        .guide(&[(1.0, "soft"), (5.0, "blurred")]);
+        let at = |v| s.guide_anchor(&ParamValue::Float(v)).map(|(_, t)| t);
+        assert_eq!(at(0.5), None);
+        assert_eq!(at(1.0), Some("soft"));
+        assert_eq!(at(4.9), Some("soft"));
+        assert_eq!(at(9.0), Some("blurred"));
+        assert_eq!(s.guide_anchor(&ParamValue::Bool(true)), None);
+    }
+
+    #[test]
     fn bad_hints_are_refused() {
         assert_eq!(check_hints(&specs(), &[]), Ok(()));
         let with = |f: fn(&mut Vec<ParamSpec>)| {
@@ -596,13 +687,30 @@ mod tests {
             }))
             .is_err()
         );
+        // Guides: numeric, in range, ascending, with text.
+        assert!(with(|s| s[4].hints.guide = &[(1.0, "soft"), (5.0, "blurred")]).is_ok());
+        assert!(with(|s| s[4].hints.guide = &[(5.0, "blurred"), (1.0, "soft")]).is_err());
+        assert!(with(|s| s[4].hints.guide = &[(11.0, "gone")]).is_err());
+        assert!(with(|s| s[4].hints.guide = &[(1.0, "")]).is_err());
+        assert!(with(|s| s[3].hints.guide = &[(1.0, "on")]).is_err());
+        assert!(with(|s| s[3].hints.looks_like = Some("")).is_err());
+        assert!(with(|s| s[3].hints.cause = Some("A worn switch.")).is_ok());
         // A default that doesn't apply with the other defaults.
         assert!(with(|s| s[1].default = ParamValue::Enum("hq".into())).is_err());
         // A preset that leaves an option that doesn't apply.
         let preset = Preset {
             id: "bad",
             name: "Bad",
+            description: "Leaves the profile on one that doesn't apply.",
             values: vec![("profile", ParamValue::Enum("hq".into()))],
+        };
+        assert!(check_hints(&specs(), &[preset]).is_err());
+        // A preset without a description.
+        let preset = Preset {
+            id: "quiet",
+            name: "Quiet",
+            description: " ",
+            values: vec![],
         };
         assert!(check_hints(&specs(), &[preset]).is_err());
     }

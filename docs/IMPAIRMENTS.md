@@ -1,0 +1,1380 @@
+# Impairment guide
+
+What each damage and impairment setting looks like, what causes it in real equipment, and what some of its values look like, module by module, with each module's presets. The same help is in the GUI's tooltips (and the ticks under the sliders) and in `mrvs modules TYPE`.
+
+The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot set side by side, 576i PAL) through the module (and, for an analog signal, an ADC), the other settings at their defaults unless the caption says otherwise, made by `scripts/impairment_stills.py`. A still shows one moment: for effects that come and go (dropouts, clogs, impulses) it is the frame where the effect shows most. Settings with nothing to see in one frame (a slow sway, a frozen picture) have none.
+
+*This file is generated: run `mrvs guide --stills docs/impairments > docs/IMPAIRMENTS.md` after changing a module's help.*
+
+## Modules
+
+- [VHS](#format-vhs) (`format.vhs`)
+- [miniDV](#format-minidv) (`format.minidv`)
+- [Digital8](#format-digital8) (`format.digital8`)
+- [DVD-Video](#format-dvd) (`format.dvd`)
+- [RF](#signal-rf) (`signal.rf`)
+- [Composite](#signal-composite) (`signal.composite`)
+- [S-Video](#signal-svideo) (`signal.svideo`)
+- [YPbPr](#signal-ypbpr) (`signal.ypbpr`)
+- [RGB](#signal-rgb) (`signal.rgb`)
+- [ADC](#convert-adc) (`convert.adc`)
+- [A2A](#convert-a2a) (`convert.a2a`)
+- [Analog Standards Converter](#convert-standards_converter) (`convert.standards_converter`)
+
+<a id="format-vhs"></a>
+
+## VHS (`format.vhs`)
+
+A VHS deck (IEC 60774) recording its input and playing it back: luma FM-modulated with level-dependent emphasis, chroma heterodyned down to the colour-under carrier with the 90°-per-line phase shift, the tape's head losses, track crosstalk, noise and dropouts, the transport's timing errors, tracking, head wear and clogging, and playback through the crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), the HQ option, up to 10 generations.
+
+### Dropouts (`dropouts`)
+
+Dropouts per second: specks of oxide missing from the tape, white and black streaks where the RF is lost.
+
+**Looks like:** Short horizontal streaks, white or black, flashing up for one field at a random place. The deck's dropout compensator fills those it detects with the line above, so many show as a short step in the picture instead.
+
+**Cause:** Specks of oxide missing from the tape (shed, scratched off or never coated) and dirt between tape and head: the head loses contact and the FM signal drops out.
+
+*default 2 · typical 0.1–20*
+
+| Value | What you see |
+|---|---|
+| 0.5 | a streak every couple of seconds: a good tape |
+| 2 | a few a second: a used tape |
+| 10 | one every few frames: a worn tape |
+| 50 | two in most frames: a badly shedding tape |
+| 200 | several streaks in every frame |
+
+![Dropouts at 200, with Dropout compensator Off](impairments/format-vhs-dropouts.jpg)
+*Dropouts at 200, with Dropout compensator Off.*
+
+### Dropout length (`dropout_length`)
+
+The median dropout's length (they vary about tenfold either way).
+
+**Looks like:** How long the dropouts' streaks are, from specks to bands across several lines.
+
+**Cause:** The size of the flaw: a speck of dust, a scratch, a patch of shed oxide.
+
+*default 15 µs · typical 3–60 µs*
+
+| Value | What you see |
+|---|---|
+| 3 µs | specks |
+| 15 µs | dashes, a quarter of the picture's width |
+| 50 µs | streaks the width of the picture |
+| 200 µs | bands over several lines |
+
+![Dropout length at 200 µs, with Dropout compensator Off, Dropouts 30](impairments/format-vhs-dropout_length.jpg)
+*Dropout length at 200 µs, with Dropout compensator Off, Dropouts 30.*
+
+### Edge damage (`edge_damage`)
+
+Extra dropouts at the tape's edges (the top and bottom of the picture), as a multiple of the dropout rate.
+
+**Looks like:** Dropouts crowding into the top and bottom few lines of the picture, mostly in the overscan a TV hides.
+
+**Cause:** The tape's edges wear first: creased, stretched or chewed by a deck's transport, and rubbed by its guides.
+
+*default 0 × · typical 0–3 ×*
+
+| Value | What you see |
+|---|---|
+| 0.5 × | a few more at the edges |
+| 2 × | the top and bottom lines flicker with streaks |
+| 5 × | a chewed edge: streaks in every field there |
+| 15 × | the edges a band of streaks |
+
+![Edge damage at 15 ×, with Dropout compensator Off, Dropouts 10](impairments/format-vhs-edge_damage.jpg)
+*Edge damage at 15 ×, with Dropout compensator Off, Dropouts 10.*
+
+### Tape noise (`noise`)
+
+Scales the RF noise off the tape (0: none, 1: the format's).
+
+**Looks like:** Grain over the whole picture, moving from field to field, with coloured blotches in flat areas.
+
+**Cause:** The tape's own noise (its oxide's grain) and the playback head and amplifier's: cheap or old tape is noisier, premium grades quieter.
+
+*default 1 · typical 0.5–2 · 0: none*
+
+| Value | What you see |
+|---|---|
+| 0.5 | a premium tape: cleaner than usual |
+| 1 | the format's own grain (more on LP and EP) |
+| 2 | a little grainier |
+| 4 | visibly grainy, colour blotches in flat areas |
+| 8 | heavy grain, blotchy colour, noisy blacks |
+
+![Tape noise at 8](impairments/format-vhs-noise.jpg)
+*Tape noise at 8.*
+
+### Track crosstalk (`crosstalk`)
+
+Scales what the head picks up from the neighbouring tracks (0: none).
+
+**Looks like:** A faint mix of the neighbouring track's picture into this one. The neighbour holds the next lines, so on a still or slow picture it hardly shows; it shows on motion and fine detail, and as colour from the other field where the deck's comb can't cancel it.
+
+**Cause:** The head also reads the neighbouring tracks, which LP and EP record narrower than the head; the heads' azimuth rejects it well at high frequencies, less at low ones.
+
+*default 1 · typical 0.5–1.5 · 0: none*
+
+| Value | What you see |
+|---|---|
+| 0.5 | less than the format's |
+| 1 | the format's own: invisible on a still picture |
+| 2 | still hard to see: faint, on motion |
+| 4 | a faint mix of lines on moving detail |
+
+### Tracking error (`tracking`)
+
+How far the heads run off their tracks, in track widths: noise grows, and near 1 a band of noise crosses the picture.
+
+**Looks like:** The picture gets noisier as the heads run off their tracks; past halfway, streaks of noise and then a band of snow appear where they read the neighbouring track instead.
+
+**Cause:** A tape recorded on another deck, whose tracks lie a little differently, or the tracking control set wrong; the deck's auto-tracking finds the best spot, not a perfect one.
+
+*default 0 · typical -0.3–0.3*
+
+| Value | What you see |
+|---|---|
+| 0.3 | no visible change: FM holds the picture until most of the signal is gone |
+| 0.7 | a little noisier |
+| 0.85 | grainy, streaks in the dark areas |
+| 0.9 | snow and torn lines, the colour gone |
+
+![Tracking error at 0.9](impairments/format-vhs-tracking.jpg)
+*Tracking error at 0.9.*
+
+### Tracking slant (`tracking_slant`)
+
+How much the tracking error changes from the middle to the top and bottom of the picture (a tape recorded on another deck): one end gets the noise band first.
+
+**Looks like:** The tracking error is worse at the top or the bottom of the picture: that edge gets noisy, or grows a band of noise, before the rest.
+
+**Cause:** A tape recorded on a deck whose head drum or tape guides are set a little differently: its tracks are slanted against the playing deck's path.
+
+*default 0 · typical 0–0.3*
+
+| Value | What you see |
+|---|---|
+| 0.3 | no visible change on its own |
+| 0.6 | on its own, still none: it adds to the tracking error, most at the bottom |
+| 0.9 | the colour fading at the bottom |
+| 1 | the bottom of the picture washed out and torn |
+
+![Tracking slant at 1](impairments/format-vhs-tracking_slant.jpg)
+*Tracking slant at 1.*
+
+### Jitter (`jitter`)
+
+Line-to-line timing jitter of the drum, r.m.s.: wavy verticals without a TBC.
+
+**Looks like:** Vertical edges go ragged: each line sits a little left or right of the next, so verticals shimmer. A TBC takes it out.
+
+**Cause:** The head drum's speed wobbling from line to line (its motor and bearings), and the tape's slip-stick over the drum.
+
+*default 25 ns · typical 5–100 ns*
+
+| Value | What you see |
+|---|---|
+| 10 ns | straight verticals: a good deck |
+| 25 ns | a faint shimmer on verticals: an ordinary deck |
+| 100 ns | ragged verticals, hue noise: a TV may switch the colour off |
+| 300 ns | verticals frayed by several pixels, the colour off |
+
+![Jitter at 300 ns](impairments/format-vhs-jitter.jpg)
+*Jitter at 300 ns.*
+
+### Wow and flutter (`wow`)
+
+The tape speed's wander as a timing error, peak: slow sideways drift.
+
+**Looks like:** The picture's timing wanders slowly (a few times a second): on a TV the lines follow it, so it mostly shows as a gentle sway or bend; a TBC takes it out.
+
+**Cause:** The tape's speed varying: the capstan and its servo hunting, a worn pinch roller, a stretched or sticky tape.
+
+*default 1 µs · typical 0.2–5 µs*
+
+| Value | What you see |
+|---|---|
+| 0.5 µs | invisible: a good transport |
+| 1 µs | an ordinary deck: hardly visible |
+| 5 µs | a slow sway of the picture's edges |
+| 20 µs | the picture swaying and bending sideways |
+
+### Head-switch skew (`switch_skew`)
+
+The timing jump at the head switch, at the bottom of the picture.
+
+**Looks like:** At the bottom of the picture, where the heads change, the lines jump sideways and the TV pulls them back over the next lines: a hook or tear at the bottom edge (usually in the overscan).
+
+**Cause:** The two heads' timing differs a little (their positions on the drum, the tape's tension): every field's last lines come from the other head than the rest.
+
+*default 1 µs · typical -5–5 µs*
+
+| Value | What you see |
+|---|---|
+| -5 µs | the last few lines pulled left |
+| 1 µs | an ordinary deck: the last line or two ragged |
+| 3 µs | the last few lines pulled right |
+| 10 µs | the last few lines torn to the right |
+
+### Head-switch transient (`switch_transient`)
+
+How long the RF is lost while the heads change.
+
+**Looks like:** A short burst of noise on the line where the heads change, near the bottom.
+
+**Cause:** The playback switching from one head to the other: for a moment neither reads the tape cleanly.
+
+*default 0.3 µs · typical 0.1–1 µs*
+
+| Value | What you see |
+|---|---|
+| 0.3 µs | a speck in the overscan: an ordinary deck |
+| 2 µs | a noisy dash at the bottom |
+| 5 µs | a noisy line at the bottom |
+
+### Tape tension error (`tension`)
+
+The timing error that builds along each field from a tension mismatch (skew): the top of the picture bends on a TV.
+
+**Looks like:** The timing drifts along each field and jumps back at its start: verticals lean, and bend sharply at the top of the picture (flagging) where a TV catches up.
+
+**Cause:** The tape's tension differing from the recording's (a worn tension band, a stretched tape, another deck): the tracks are read longer or shorter than written.
+
+*default 0 µs · typical -3–3 µs*
+
+| Value | What you see |
+|---|---|
+| 1 µs | a slight lean |
+| 3 µs | the top of the picture bends a little |
+| 8 µs | a clear bend at the top |
+| 20 µs | the top quarter bent hard sideways |
+
+![Tape tension error at 20 µs](impairments/format-vhs-tension.jpg)
+*Tape tension error at 20 µs.*
+
+### Head wear (`head_wear`)
+
+0 new, 1 worn out: the heads lose the high frequencies the equaliser expects (softer, noisier).
+
+**Looks like:** The picture gets softer and noisier: the heads lose the high frequencies, the fine detail and the FM carrier's top.
+
+**Cause:** Thousands of hours of tape running over the heads wear their tips down, widening the gap and the spacing to the tape.
+
+*default 0 · typical 0–0.5*
+
+| Value | What you see |
+|---|---|
+| 0.1 | no visible change |
+| 0.3 | hardly visible: a well-used deck |
+| 0.6 | slightly grainier and softer |
+| 1 | grainy and soft |
+
+![Head wear at 1](impairments/format-vhs-head_wear.jpg)
+*Head wear at 1.*
+
+### Head clog (`clog`)
+
+The share of the time one head is clogged. A clog lasts about half a second, and meanwhile every other field turns to snow.
+
+**Looks like:** Bursts of about half a second in which one head reads almost nothing: every other field is snow and the colour drops out, so the picture flickers in black and white behind a veil of noisy streaks, then clears.
+
+**Cause:** Oxide shed from the tape building up on a head (old or cheap tapes, a dirty deck); it comes and goes, and a head-cleaning tape clears it.
+
+*default 0 · typical 0–0.1*
+
+| Value | What you see |
+|---|---|
+| 0.01 | a snowy burst about once a minute |
+| 0.05 | about every 10 s |
+| 0.1 | about every 5 s |
+| 0.3 | every couple of seconds: snowy a third of the time |
+| 0.7 | mostly snowy, with clear moments |
+
+![Head clog at 0.7](impairments/format-vhs-clog.jpg)
+*Head clog at 0.7.*
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Fresh SP tape on a professional deck (`studio_sp`) | A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets. |
+| Home recording, SP (`home_sp`) | An off-air recording at SP on an ordinary home deck: soft, a little noisy, the odd dropout. |
+| Home recording, EP (NTSC) (`home_ep`) | A six-hour EP recording on a home deck: noisier and softer, with more crosstalk and dropouts. |
+| VHS HQ deck, SP (`hq_sp`) | An SP recording on a better HQ deck: crisper edges and less noise than a plain deck. |
+| Rental tape (a duplicate, played many times) (`rental`) | A high-street rental: a duplicated copy, played many times on many decks: dropouts, damaged edges, worn heads and a slightly off tracking. |
+| Worn EP copy (NTSC) (`worn_ep`) | A copy of an EP recording, worn from use: dropouts everywhere, wobbly verticals, bent top and noisy tracking. |
+| Fifth-generation copy (`nth_generation`) | A copy of a copy of a copy, each over composite on a home deck: smeared colour, soft and noisy. |
+| Clogging head (`clogged_head`) | A deck with a dirty head: every ten seconds or so, for half a second, every other field turns to snow. |
+| Bad tracking (`bad_tracking`) | A tape recorded on another deck, the tracking off: the colour fading down the picture and a band of noise across the bottom. |
+| Stretched tape (`stretched_tape`) | A tape stretched by a jam or heat: the picture sways and wobbles, its top bends and the head switch tears at the bottom. |
+| Played to death (`played_to_death`) | A tape played hundreds of times on tired decks: shedding oxide, chewed edges, worn heads, crosstalk, noise and off tracking. |
+| Camcorder tape (`camcorder`) | A home camcorder's recording (VHS or VHS-C) played on a home deck: the camcorder's small transport leaves more wobble and a bigger head-switch skew. |
+
+
+<a id="format-minidv"></a>
+
+## miniDV (`format.minidv`)
+
+A miniDV deck (IEC 61834, DV25) recording its input and playing it back: FFmpeg's dvvideo encoder (intra-frame DCT with adaptive 2-4-8 field coding, segment-based fixed-rate quantisation) at 720×480 4:1:1 or 720×576 4:2:0 with DV's line-sequential chroma, 4:3 or 16:9. Outputs the decoded picture and the DIF stream (.dv). The tape loses blocks in bursts along its tracks and to clogged heads; the deck corrects short bursts and conceals the rest with the previous frame's macroblocks, scattered by DV's shuffling.
+
+### Tape errors (`errors`)
+
+Error bursts per second: dropouts, scratches and dirt along the tracks. Short bursts are corrected; longer ones lose blocks, which the deck conceals.
+
+**Looks like:** Nothing, until a burst is longer than the deck can correct: then a dozen or more macroblocks, scattered over the picture by DV's shuffling, are concealed with the previous frame's, which shows as small stale squares where things move.
+
+**Cause:** Dropouts, scratches and dirt along the tape's tracks, as on any tape; DV's narrow 10 µm tracks make it touchy.
+
+*default 1 · typical 0–20*
+
+| Value | What you see |
+|---|---|
+| 1 | a burst of stale squares every few seconds: a used tape |
+| 5 | about one a second |
+| 20 | every few frames: a worn tape |
+| 100 | in every frame |
+| 500 | a mosaic of stale squares, the picture lagging behind itself |
+
+![Tape errors at 500, with Concealment None: errors flagged, shown as grey blocks](impairments/format-minidv-errors.jpg)
+*Tape errors at 500, with Concealment None: errors flagged, shown as grey blocks.*
+
+### Burst length (`burst_length`)
+
+The median burst, in sync blocks along a track (they vary about tenfold either way). The deck corrects up to 11 lost sync blocks per track.
+
+**Looks like:** How many errors get through: the deck corrects up to 11 lost sync blocks a track, so short bursts vanish and long ones lose a block of the picture for every sync block.
+
+**Cause:** The size of the flaw on the tape: a speck, a scratch, a crease.
+
+*default 6 · typical 3–30*
+
+| Value | What you see |
+|---|---|
+| 3 | almost every burst corrected |
+| 6 | a quarter of the bursts get through: a used tape |
+| 14 | most get through |
+| 40 | every one gets through, with a large patch of squares |
+
+![Burst length at 40, with Concealment None: errors flagged, shown as grey blocks, Tape errors 20](impairments/format-minidv-burst_length.jpg)
+*Burst length at 40, with Concealment None: errors flagged, shown as grey blocks, Tape errors 20.*
+
+### Head clog (`clog`)
+
+The share of the time a head is clogged: every other track is lost: every other band across the picture stale.
+
+**Looks like:** Bursts of about half a second in which one head reads nothing: every other track is lost, and a track holds a band across the picture: every other band is concealed (stale on motion, or grey); when both heads clog, the picture freezes whole.
+
+**Cause:** Oxide and dirt building up on a head; DV's tiny heads clog easily, from a dirty deck or tape brands with different lubricants. A cleaning tape clears it.
+
+*default 0 · typical 0–0.05*
+
+| Value | What you see |
+|---|---|
+| 0.01 | a burst about once a minute |
+| 0.05 | about every 10 s |
+| 0.15 | every few seconds |
+| 0.5 | broken up half the time |
+
+![Head clog at 0.5, with Concealment None: errors flagged, shown as grey blocks](impairments/format-minidv-clog.jpg)
+*Head clog at 0.5, with Concealment None: errors flagged, shown as grey blocks.*
+
+### Both heads (`clog_both`)
+
+The share of clogs that take both heads: the whole frame is lost.
+
+**Looks like:** Of the clogs, the share that take both heads: the whole picture freezes (or goes blue or black, per Total loss) instead of breaking into a half mosaic.
+
+**Cause:** A heavier build-up, or a deck dirty enough that both heads clog at once.
+
+*default 0.2 · typical 0.1–0.4*
+
+| Value | What you see |
+|---|---|
+| 0.1 | now and then a clog freezes the picture |
+| 0.5 | half the clogs freeze it |
+| 1 | every clog freezes it |
+
+### Concealment (`concealment`)
+
+What the deck does with blocks it can't read.
+
+**Looks like:** What lost blocks look like: the previous frame's (invisible on a still picture, stale squares on motion), grey squares, or garbage decoded as it is (squares of coloured noise).
+
+**Cause:** Decks always conceal from the previous frame; capture software and some decks' error displays show the errors instead.
+
+*default previous · options: Previous frame (as decks do); None: errors flagged, shown as grey blocks; None: errors flagged, decoded as they are*
+
+### Total loss (`total_loss`)
+
+What the deck shows when a whole frame is lost.
+
+**Looks like:** What a frame with nothing readable shows: the last picture frozen, blue or black.
+
+**Cause:** Decks freeze the last picture; some camcorders and capture programs show blue or black.
+
+*default freeze · options: Freeze the last picture; Blue screen; Black screen*
+
+### Error correction (`ecc`)
+
+The deck's outer (C2) error correction, which fills short bursts.
+
+**Looks like:** Off, every error burst shows, however short.
+
+**Cause:** The deck's outer Reed-Solomon code (C2), which fills up to 11 lost sync blocks a track; turning it off shows how much it hides.
+
+*default true*
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Fresh tape, clean heads (`fresh`) | A new tape on a clean deck: an error now and then, all hidden by the error correction. |
+| Used tape (`used`) | A tape that has been recorded and played a few times: the odd concealed block. |
+| Worn tape: frequent blocks (`worn`) | A tape recorded over and over: frequent blocks, some of them visibly concealed from the last frame. |
+| Clogging head (`clogged_head`) | Oxide building up on a head: now and then the picture breaks into blocks for a moment, sometimes freezing. |
+| Dying tape on a dirty deck, errors shown grey (`dying`) | A shedding tape on a dirty deck, with the errors shown as grey blocks and lost frames as blue, as a deck's error display does. |
+
+
+<a id="format-digital8"></a>
+
+## Digital8 (`format.digital8`)
+
+A Digital8 deck: the DV25 bitstream of miniDV (IEC 61834) recorded on Hi8/Video8 tape, at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the same tape errors, head clogs, error correction and concealment. Outputs the decoded picture and the DIF stream (.dv).
+
+Tape errors, Burst length, Head clog, Both heads, Concealment, Total loss, Error correction: as on [miniDV](#format-minidv).
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Fresh tape, clean heads (`fresh`) | A new tape on a clean deck: an error now and then, all hidden by the error correction. |
+| Used tape (`used`) | A tape that has been recorded and played a few times: the odd concealed block. |
+| Worn tape: frequent blocks (`worn`) | A tape recorded over and over: frequent blocks, some of them visibly concealed from the last frame. |
+| Clogging head (`clogged_head`) | Oxide building up on a head: now and then the picture breaks into blocks for a moment, sometimes freezing. |
+| Dying tape on a dirty deck, errors shown grey (`dying`) | A shedding tape on a dirty deck, with the errors shown as grey blocks and lost frames as blue, as a deck's error display does. |
+| Recorded on an old Video8 tape (`old_video8`) | Digital8 recorded on a Video8 tape (as the format allowed): its thicker tracks and older oxide give more errors. |
+
+
+<a id="format-dvd"></a>
+
+## DVD-Video (`format.dvd`)
+
+A DVD-Video disc and its player: FFmpeg's mpeg2video encoder under the DVD-Video Book's rules (MPEG-2 MP@ML 4:2:0 at 720, 704 or 352 × 480/576 or SIF, up to 9.8 Mbit/s through a 1.8 Mbit VBV buffer, GOPs of up to 18 or 15 pictures), 4:3 or 16:9, VBR or CBR, one or two passes, with film flagged for the player's 2:3 pulldown. Presets from a Hollywood disc to a recorder's 8-hour mode. The disc: scratches across or along the track, disc rot, the drive's error correction, and a player that decodes through damage or freezes. Outputs the player's picture and the MPEG-2 video stream (.vob or .m2v).
+
+### Scratches (`scratches`)
+
+Scratches on the read side deep enough to disturb the laser, over the whole disc. The drive's error correction hides each one where it crosses the track at a steep angle; one along the track loses whole blocks of sectors every turn.
+
+**Looks like:** Nothing while the drive's error correction keeps up; past it, a moment of blocks: part of a picture lost, then smeared or stuck (or the picture freezing) until the next I-picture, about half a second later.
+
+**Cause:** Handling: fingers, cases, tables and wiping. Scratches across the track (radial) cost a fraction of a millimetre per turn, which the correction fills; ones along it (from wiping round the disc) lose whole blocks.
+
+*default 3 · typical 0–50*
+
+| Value | What you see |
+|---|---|
+| 3 | a handled disc: nothing visible |
+| 15 | across the track, still nothing; along it, the odd breakup |
+| 50 | breakups now and then, more along the track |
+| 150 | a disc that skips and breaks up often |
+
+![Scratches at 150](impairments/format-dvd-scratches.jpg)
+*Scratches at 150.*
+
+### Scratch direction (`direction`)
+
+Which way the scratches run across the track.
+
+**Looks like:** Across the track (radial), scratches are rarely seen; along it, the same scratches break the picture up often.
+
+**Cause:** How the disc was wiped or handled: from the centre out (as the makers advise), any way, or round and round.
+
+*default radial · options: Radial (wiped from the centre out); Any way (handling marks); Along the track (wiped round the disc)*
+
+### Scratch width (`scratch_width`)
+
+The median scratch's width.
+
+**Looks like:** Wider scratches lose more track each turn: hairlines are corrected, gouges break the picture up.
+
+**Cause:** What made them: a fingernail, grit under the disc, a key.
+
+*default 0.2 mm · typical 0.05–0.5 mm*
+
+| Value | What you see |
+|---|---|
+| 0.05 mm | hairlines: always corrected |
+| 0.2 mm | ordinary scratches |
+| 1 mm | deep scratches |
+| 2.5 mm | gouges |
+
+### Disc rot (`rot`)
+
+Spots where the reflective layer has gone, more towards the rim.
+
+**Looks like:** Breakups that grow towards the end of the disc (its rim), where the reflective layer has gone in spots; a rotten disc stops playing partway.
+
+**Cause:** The disc's bond or lacquer failing with age, heat or a bad pressing: the aluminium corrodes from the edge in.
+
+*default 0 · typical 0–0.3*
+
+| Value | What you see |
+|---|---|
+| 0.1 | an early sign: the odd breakup near the rim |
+| 0.3 | breakups towards the end |
+| 0.6 | frequent breakups, worst at the end |
+| 1 | much of the outer disc unreadable |
+
+### Error correction (`ecc`)
+
+The drive's RS-PC error correction, which fills up to 6.35 mm of erased track in each 16-sector block. Off, any erased sector is lost.
+
+**Looks like:** Off, every scratch and spot shows as a breakup.
+
+**Cause:** The drive's RS-PC product code, which fills up to 6.35 mm of lost track in each 32 kB block; turning it off shows how much it hides.
+
+*default true*
+
+### Position on disc (`position`)
+
+Where the title starts, as a share of the disc from the centre: rot is worse towards the rim.
+
+**Looks like:** Where on the disc the title plays from: rot is worse towards the rim.
+
+**Cause:** A disc is read from the centre out, so the end of a long film, or a later episode, lies near the rim.
+
+*default 0 %*
+
+| Value | What you see |
+|---|---|
+| 0 % | the start of the disc: the least rot |
+| 50 % | halfway out |
+| 90 % | near the rim: the most rot |
+
+### On read errors (`on_error`)
+
+What the player does with pictures it couldn't read whole.
+
+**Looks like:** What a damaged picture looks like: decoded through the damage (wrong or stuck blocks smearing with motion until the next I-picture), or the last good picture frozen.
+
+**Cause:** Players differ: most decode through, some hold the last good picture.
+
+*default skip · options: Skip: decode what was read; blocks smear until the next I-picture; Freeze: hold the last good picture until a clean I-picture*
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Hollywood DVD (7 Mbit/s two-pass VBR) (`hollywood`) | A commercial film disc, carefully encoded in two passes: clean, with the odd soft dark scene. |
+| Recorder, XP (1 hour: 9 Mbit/s) (`xp_recorder`) | A home DVD recorder's best mode: close to the source, encoded in real time. |
+| Recorder, SP (2 hours: 5 Mbit/s) (`sp_recorder`) | A home DVD recorder's standard mode: fine on calm scenes, blocks on fast action and noise. |
+| Recorder, LP (4 hours: 2.5 Mbit/s, half D1) (`lp_recorder`) | A recorder's long-play mode: half the horizontal resolution, soft and blocky in motion. |
+| Recorder, EP (6 hours: 1.6 Mbit/s, half D1) (`ep_recorder`) | A recorder's extended mode: soft, blocky and smeared on anything that moves. |
+| Recorder, SLP (8 hours: 1 Mbit/s, SIF) (`slp_recorder`) | A recorder's longest mode: VHS-like resolution, one field only, heavy blocking. |
+| Budget disc (3 Mbit/s CBR) (`budget`) | A cheap pressed disc squeezed at a constant 3 Mbit/s: blocking and mosquito noise in busy scenes. |
+| Pristine disc (`pristine`) | A new disc without a mark: it plays perfectly. |
+| Played disc (a few fine scratches, all corrected) (`played`) | A disc that has been handled: a few fine scratches the drive corrects completely. |
+| Rental disc (scratches every way) (`rental`) | A rental disc handled by many: scratches in every direction, some of them breaking the picture into blocks or freezing it. |
+| Badly scratched (wiped round and round) (`scratched`) | A disc wiped in circles: scratches along the track, which the error correction can't spread out, so whole stretches break up. |
+| Disc rot (`rotting`) | An old disc whose reflective layer is corroding: errors grow towards the edge (the end of the film). |
+
+
+<a id="signal-rf"></a>
+
+## RF (`signal.rf`)
+
+RF: modulates a composite or S-Video signal onto a vision carrier, as a transmitter or a VCR's or console's RF modulator did (vestigial sideband, negative or positive modulation, the sound carrier; a cheap modulator's chroma delay, over-modulation and buzz), at a signal strength in dBµV. On the way: ghosts, another station on the same or a neighbouring channel (a second input), impulse noise and a level change. An RF input gets those only. A2A and the ADC receive it.
+
+### Signal strength (`strength_dbuv`)
+
+The peak envelope at the receiver's input (75 Ω): 70 dBµV is a clean picture, about 50 snow you notice, 30 a picture deep in snow.
+
+**Looks like:** The weaker the signal, the more snow: moving grain over the whole picture, then the colour fading out (the colour killer turns it off) and the picture sinking into the snow.
+
+**Cause:** Distance from the transmitter, hills and buildings in the way, a poor or indoor aerial, long or lossy downleads.
+
+*default 70 dBµV · typical 30–80 dBµV*
+
+| Value | What you see |
+|---|---|
+| 30 dBµV | deep in snow, no colour: a fringe area on rabbit ears |
+| 40 dBµV | heavy snow, the colour still on |
+| 50 dBµV | snow you notice |
+| 60 dBµV | light grain |
+| 70 dBµV | clean but for faint grain: a good roof aerial |
+
+![Signal strength at 30 dBµV](impairments/signal-rf-strength_dbuv.jpg)
+*Signal strength at 30 dBµV.*
+
+### Video gain (`video_gain_db`)
+
+The video level into the modulator. Above 0 the whites over-modulate (negative modulation runs out of carrier: crushed whites) and the sync tips pass 100%.
+
+**Looks like:** Too low, a flat, grey, dim picture; too high, whites crushed flat (the carrier runs out) with buzz on the sound, and the sync clipped.
+
+**Cause:** A modulator's video level set wrong, or a source too hot for it.
+
+*default 0 dB · typical -2–2 dB*
+
+| Value | What you see |
+|---|---|
+| -4 dB | a dim, flat picture |
+| 0 dB | right |
+| 2 dB | light colours washing out: a console's RF box |
+| 5 dB | light colours flattened to white |
+
+![Video gain at 5 dB](impairments/signal-rf-video_gain_db.jpg)
+*Video gain at 5 dB.*
+
+### Chroma delay (`chroma_delay_ns`)
+
+How much later the modulator's video stage lets the chroma through than the luma (a cheap modulator's filters).
+
+**Looks like:** The colour shifted against the outlines: late (positive) bleeds it to the right of objects, early to the left.
+
+**Cause:** A cheap modulator's filters delaying the chroma band more than the luma.
+
+*default 0 ns · typical -50–200 ns*
+
+| Value | What you see |
+|---|---|
+| -150 ns | colour leading the outlines |
+| 50 ns | a VCR's: barely visible |
+| 150 ns | colour a couple of pixels right: a console's RF box |
+| 300 ns | colour fringes to the right of everything |
+
+![Chroma delay at 300 ns](impairments/signal-rf-chroma_delay_ns.jpg)
+*Chroma delay at 300 ns.*
+
+### Chroma level (`chroma_level_db`)
+
+The modulator's gain on the chroma band.
+
+**Looks like:** Paler colour (negative) or stronger, garish colour (positive).
+
+**Cause:** A modulator's response sloping across the band: often down at the colour.
+
+*default 0 dB · typical -3–2 dB*
+
+| Value | What you see |
+|---|---|
+| -6 dB | washed out |
+| -2 dB | slightly pale: a console's RF box |
+| 0 dB | right |
+| 4 dB | garish colour |
+
+![Chroma level at -6 dB](impairments/signal-rf-chroma_level_db.jpg)
+*Chroma level at -6 dB.*
+
+### Sound modulation (`sound_noise`)
+
+Programme-like modulation of the sound carrier (FM, or AM on L), as r.m.s. deviation against a third of the peak. It shows only where the sound carrier reaches the picture (tuned high, an envelope detector).
+
+**Looks like:** Nothing on a well-tuned set; tuned high, or on an envelope detector, a fine pattern over the picture that moves with the sound.
+
+**Cause:** The programme's sound, on its carrier just above the picture's.
+
+*default 0 % · typical 0–50 %*
+
+| Value | What you see |
+|---|---|
+| 10 % | quiet speech |
+| 30 % | a broadcast's ordinary level |
+| 80 % | loud music |
+
+### Sound buzz (`sound_buzz`)
+
+The picture leaking into the sound modulator (a cheap modulator's buzz): each line's level deviates the sound carrier, at the field rate and with the picture.
+
+**Looks like:** A buzz on the sound at the field rate that changes with the picture (bright scenes buzz louder); on the picture only where the sound carrier reaches it.
+
+**Cause:** The picture leaking into a cheap modulator's sound oscillator.
+
+*default 0 % · typical 0–30 %*
+
+| Value | What you see |
+|---|---|
+| 5 % | a VCR's faint buzz |
+| 30 % | a console's RF box: obvious buzz |
+| 80 % | a loud buzz |
+
+### Ghosts (`ghosts`)
+
+How many echoes (multipath: reflections off buildings and hills), up to four.
+
+**Looks like:** Fainter copies of the picture to its right (an echo arriving later), each its own distance and strength: outlines doubled or smeared.
+
+**Cause:** Multipath: the signal also arriving by reflection off buildings, hills or aircraft, or (a pre-ghost) leaking into a cable ahead of the cable feed.
+
+*default 0*
+
+| Value | What you see |
+|---|---|
+| 1 | one ghost |
+| 2 | two: a city street |
+| 4 | many: outlines smeared over a wide area |
+
+![Ghosts at 4](impairments/signal-rf-ghosts.jpg)
+*Ghosts at 4.*
+
+### Ghost 1 delay (`ghost1_delay_us`)
+
+How much later the echo arrives (negative: earlier, a pre-ghost from pickup ahead of a cable feed).
+
+**Looks like:** How far right of the picture the ghost sits: about 14 pixels per µs on a 720-wide picture (left, for a pre-ghost).
+
+**Cause:** Where the reflection comes from: each µs of delay is 300 m more path; its strength and phase are what it bounced off and the aerial's pattern.
+
+*default 2 µs · typical -1–20 µs*
+
+| Value | What you see |
+|---|---|
+| -1 µs | a pre-ghost just left of edges |
+| 0.5 µs | a smear right of edges |
+| 2 µs | a ghost about 30 pixels right |
+| 12 µs | a distinct second picture well to the right |
+| 35 µs | a ghost most of the way across |
+
+![Ghost 1 delay at 35 µs, with Ghosts 1](impairments/signal-rf-ghost1_delay_us.jpg)
+*Ghost 1 delay at 35 µs, with Ghosts 1.*
+
+### Ghost 1 level (`ghost1_db`)
+
+The echo's level against the direct signal.
+
+**Looks like:** How strong the ghost is against the picture.
+
+**Cause:** Where the reflection comes from: each µs of delay is 300 m more path; its strength and phase are what it bounced off and the aerial's pattern.
+
+*default -10 dB · typical -30–-6 dB*
+
+| Value | What you see |
+|---|---|
+| -30 dB | faint, on sharp edges only |
+| -20 dB | a visible ghost |
+| -10 dB | a clear second picture |
+| -3 dB | almost as strong: a double picture, the colour unstable |
+
+![Ghost 1 level at -3 dB, with Ghosts 1](impairments/signal-rf-ghost1_db.jpg)
+*Ghost 1 level at -3 dB, with Ghosts 1.*
+
+### Ghost 1 phase (`ghost1_phase_deg`)
+
+The echo's carrier phase: 0° a positive ghost, 180° a negative one, ±90° an edge-like one.
+
+**Looks like:** The ghost's polarity: like the picture (0°), light and dark swapped (180°), or an outline of the edges (±90°).
+
+**Cause:** Where the reflection comes from: each µs of delay is 300 m more path; its strength and phase are what it bounced off and the aerial's pattern.
+
+*default 0 °*
+
+| Value | What you see |
+|---|---|
+| -90 ° | an outline of the edges |
+| 0 ° | a positive ghost, like the picture |
+| 90 ° | an outline, the other way round |
+| 180 ° | a negative ghost |
+
+![Ghost 1 phase at 180 °, with Ghosts 1](impairments/signal-rf-ghost1_phase_deg.jpg)
+*Ghost 1 phase at 180 °, with Ghosts 1.*
+
+### Interference (`interference`)
+
+Another station, received alongside: it adds an `interferer` input for its RF signal (made by its own signal.rf, whose strength sets how strong it is).
+
+**Looks like:** On the same channel: horizontal bars (venetian blinds) drifting through the picture, the other station's picture faintly over it. Next to it: a fine herringbone from the neighbour's carriers.
+
+**Cause:** A distant transmitter on the same channel coming in under lifted conditions (high pressure, summer evenings), or a strong station on the neighbouring channel.
+
+*default none · options: None; Co-channel: another station on this channel (venetian blinds); Upper adjacent: the channel above (its vision carrier); Lower adjacent: the channel below (its sound carrier)*
+
+### Interferer offset (`interferer_offset_khz`)
+
+The other station's carrier against its nominal place: a co-channel one at 1 kHz makes about 17–20 blinds per field; 10 kHz (a precision offset) makes them fine.
+
+**Looks like:** How far apart the two carriers are: it sets how many blinds and how fine.
+
+**Cause:** Transmitters on a shared channel were offset by a few kHz on purpose, so the bars are fine and less visible; a precision offset made them finer still.
+
+*default 1 kHz · typical -20–20 kHz*
+
+| Value | What you see |
+|---|---|
+| 0 kHz | in step: no bars, the other picture faint and still |
+| 1 kHz | coarse bars (17–20 a field) drifting slowly |
+| 10 kHz | fine bars: a precision offset |
+| 30 kHz | a fine pattern |
+
+### Interferer timing (`interferer_timing_lines`)
+
+How late the other station's fields run: an unsynchronised station's sync and blanking cross the picture.
+
+**Looks like:** Where the other station's field starts against ours: its sync and blanking show as a dark bar across the picture, which rolls if the stations aren't locked.
+
+**Cause:** Two stations' fields are never in step unless they share a sync source.
+
+*default 0 lines*
+
+| Value | What you see |
+|---|---|
+| 0 lines | in step: its blanking hidden in ours |
+| 25 lines | its blanking bar near the top |
+| 150 lines | its blanking bar across the middle |
+
+### Impulse noise (`impulse_rate_hz`)
+
+Impulses picked up by the antenna, per second (0: none).
+
+**Looks like:** Specks and short streaks flashing up all over the picture.
+
+**Cause:** Electrical sparks near the aerial: car and moped ignitions, motors with brushes, thermostats, electric fences.
+
+*default 0 Hz · typical 0–500 Hz · 0 Hz: none*
+
+| Value | What you see |
+|---|---|
+| 10 Hz | a speck now and then |
+| 100 Hz | a couple of specks a field: a passing car |
+| 500 Hz | a sprinkle of specks in every field |
+| 2000 Hz | dozens of specks a field |
+
+![Impulse noise at 2000 Hz, with Impulse level 75 dBµV](impairments/signal-rf-impulse_rate_hz.jpg)
+*Impulse noise at 2000 Hz, with Impulse level 75 dBµV.*
+
+### Impulse level (`impulse_dbuv`)
+
+The impulses' r.m.s. peak at the receiver's input.
+
+**Looks like:** How strong the impulses are against the signal: faint specks to streaks that knock the sync.
+
+**Cause:** How close and how strong the source of the sparks is.
+
+*default 60 dBµV · typical 40–80 dBµV*
+
+| Value | What you see |
+|---|---|
+| 40 dBµV | lost under a 70 dBµV signal |
+| 60 dBµV | faint dots |
+| 80 dBµV | clear dots and dashes |
+
+![Impulse level at 40 dBµV, with Impulse noise 2000 Hz](impairments/signal-rf-impulse_dbuv.jpg)
+*Impulse level at 40 dBµV, with Impulse noise 2000 Hz.*
+
+### Impulse width (`impulse_us`)
+
+Each impulse's width.
+
+**Looks like:** How long each impulse is: dots, dashes or streaks.
+
+**Cause:** The spark's length, and how the receiver's IF rings with it.
+
+*default 0.3 µs · typical 0.1–1 µs*
+
+| Value | What you see |
+|---|---|
+| 0.1 µs | dots |
+| 0.3 µs | short dashes |
+| 2 µs | streaks |
+
+![Impulse width at 2 µs, with Impulse level 80 dBµV, Impulse noise 2000 Hz](impairments/signal-rf-impulse_us.jpg)
+*Impulse width at 2 µs, with Impulse level 80 dBµV, Impulse noise 2000 Hz.*
+
+### Impulse source (`impulse_source`)
+
+What makes them: ignition (random), or an appliance (in bands near the mains peaks, still on 625 lines and creeping on 525).
+
+**Looks like:** Ignition: specks at random all over. An appliance: bands of specks at the mains peaks, standing still on 625 lines and creeping up or down on 525.
+
+**Cause:** A car's ignition, or a mains appliance with a brushed motor (a hair dryer, a drill).
+
+*default ignition · options: Ignition (car engines: random clicks); Appliance (motors, dimmers: bands near the mains peaks)*
+
+### Level change (`level_change_db`)
+
+Gain (or, negative, loss) on the way, after everything else: a splitter, a long cable, an amplifier.
+
+**Looks like:** Like a change of signal strength: a loss adds snow, a gain can overload the tuner.
+
+**Cause:** What lies between the aerial and the set: a splitter (−4 dB a way), a long cable, an amplifier.
+
+*default 0 dB · typical -20–10 dB*
+
+| Value | What you see |
+|---|---|
+| -30 dB | a heavy loss: deep snow |
+| -8 dB | a four-way splitter: more snow on a weak signal |
+| 0 dB | nothing |
+| 15 dB | an amplifier |
+
+![Level change at -30 dB](impairments/signal-rf-level_change_db.jpg)
+*Level change at -30 dB.*
+
+Ghost 2 delay, Ghost 3 delay, Ghost 4 delay: as Ghost 1 delay.
+
+Ghost 2 level, Ghost 3 level, Ghost 4 level: as Ghost 1 level.
+
+Ghost 2 phase, Ghost 3 phase, Ghost 4 phase: as Ghost 1 phase.
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Broadcast transmitter (`transmitter`) | A TV station received well on a roof aerial: a strong, clean signal. |
+| VCR RF out (`vcr`) | A VCR's RF output on channel 36 or 3: a slight colour delay and a touch of buzz. |
+| Console or computer RF modulator (`console`) | A games console's or home computer's RF box: over-modulated, its colour late and weak, buzz on the sound. |
+| Rabbit ears in town (`rabbit_ears`) | A set-top aerial among buildings: some snow and two ghosts. |
+| Fringe area (`fringe`) | Far from the transmitter: deep snow, the colour coming and going. |
+| Busy road (`ignition`) | A road outside the window: passing cars' ignitions spatter the picture with specks. |
+| Hair dryer next door (`appliance`) | A brushed motor nearby (a hair dryer, a drill): bands of specks at the mains peaks. |
+
+
+<a id="signal-composite"></a>
+
+## Composite (`signal.composite`)
+
+Composite video (CVBS): encodes a YPbPr or RGB signal as NTSC or PAL with realistic filters, setup, burst and errors, or applies level, chroma, bandwidth and noise errors to a composite or S-Video signal.
+
+### Luma bandwidth (`luma_bandwidth`)
+
+−3 dB bandwidth of luma (0: as it comes). On a composite input it limits the whole signal, as a long cable or a narrow link would.
+
+**Looks like:** Softer outlines and less fine detail as it falls.
+
+**Cause:** A narrow link or a long cable, a cheap encoder's filter.
+
+*default 0 MHz · typical 3–5.5 MHz · 0 MHz: as it comes*
+
+| Value | What you see |
+|---|---|
+| 2 MHz | very soft |
+| 3 MHz | soft: a VCR's |
+| 4.2 MHz | an NTSC broadcast's |
+| 5.5 MHz | a PAL broadcast's |
+
+![Luma bandwidth at 2 MHz](impairments/signal-composite-luma_bandwidth.jpg)
+*Luma bandwidth at 2 MHz.*
+
+### Video level (`video_level`)
+
+Gain of the active video against blanking.
+
+**Looks like:** Contrast: too low, a dim, flat picture; too high, whites clip and glare.
+
+**Cause:** An encoder or a link's amplifier set wrong or drifted, or a cable's loss.
+
+*default 100 % · typical 90–110 %*
+
+| Value | What you see |
+|---|---|
+| 70 % | dim and flat |
+| 90 % | a little dull |
+| 100 % | right |
+| 120 % | glaring whites, clipping |
+
+![Video level at 70 %](impairments/signal-composite-video_level.jpg)
+*Video level at 70 %.*
+
+### Black level (`black_level`)
+
+Black level offset.
+
+**Looks like:** Brightness: raised, blacks go grey and washed out; lowered, shadows crush to black.
+
+**Cause:** A wrong setup or pedestal, or a clamp that drifted.
+
+*default 0 IRE · typical -5–5 IRE*
+
+| Value | What you see |
+|---|---|
+| -10 IRE | shadows crushed |
+| -3 IRE | slightly dark |
+| 3 IRE | slightly milky blacks |
+| 10 IRE | grey, washed-out blacks |
+
+![Black level at -10 IRE](impairments/signal-composite-black_level.jpg)
+*Black level at -10 IRE.*
+
+### Chroma level (`chroma_level`)
+
+Chroma gain against the burst (saturation).
+
+**Looks like:** Saturation: pale colour, or strong colour that smears and bleeds.
+
+**Cause:** The encoder's colour gain, or a link's response falling (or peaking) at the subcarrier.
+
+*default 100 % · typical 80–120 %*
+
+| Value | What you see |
+|---|---|
+| 50 % | washed out |
+| 80 % | slightly pale |
+| 100 % | right |
+| 130 % | oversaturated, reds bleeding |
+
+![Chroma level at 50 %](impairments/signal-composite-chroma_level.jpg)
+*Chroma level at 50 %.*
+
+### Chroma phase (`hue`)
+
+Chroma phase against the burst: a hue error on NTSC; on PAL the V switch turns it into a saturation loss (or Hanover bars on a simple decoder).
+
+**Looks like:** On NTSC, every colour turned: skin goes green or purple. On PAL the decoder cancels it to a loss of saturation (or Hanover bars on a simple decoder).
+
+**Cause:** Differential delays and phase shifts in the path: the reason NTSC sets had a tint control.
+
+*default 0 ° · typical -10–10 °*
+
+| Value | What you see |
+|---|---|
+| -20 ° | NTSC: faces purple; PAL: 6% paler |
+| -5 ° | NTSC: a slight tint; PAL: nothing |
+| 5 ° | NTSC: a slight tint the other way |
+| 20 ° | NTSC: faces green; PAL: 6% paler |
+
+### Chroma/luma delay (`chroma_delay`)
+
+Chroma later than luma (negative: earlier), as unequal filter delays in an encoder or link gave: colour bleeds to one side of edges. The hue stays.
+
+**Looks like:** The colour shifted sideways against the outlines: a fringe on one side of edges.
+
+**Cause:** Unequal delays of the encoder's or the link's luma and chroma filters.
+
+*default 0 ns · typical -150–150 ns*
+
+| Value | What you see |
+|---|---|
+| -150 ns | colour leading the outlines |
+| 50 ns | hardly visible |
+| 150 ns | colour a couple of pixels right |
+| 500 ns | colour well off the outlines |
+
+![Chroma/luma delay at 500 ns](impairments/signal-composite-chroma_delay.jpg)
+*Chroma/luma delay at 500 ns.*
+
+### Burst level (`burst_level`)
+
+Burst gain.
+
+**Looks like:** Nothing on a decoder with ACC, which scales the colour by the burst: a weak burst gives strong colour and a strong one weak; too weak and the colour killer turns the colour off.
+
+**Cause:** An encoder's burst level set wrong, or the colour band's level changed after it.
+
+*default 100 % · typical 80–120 %*
+
+| Value | What you see |
+|---|---|
+| 15 % | the colour killed |
+| 60 % | oversaturated colour |
+| 100 % | right |
+| 150 % | pale colour |
+
+![Burst level at 15 %](impairments/signal-composite-burst_level.jpg)
+*Burst level at 15 %.*
+
+### Sync level (`sync_level`)
+
+Sync gain.
+
+**Looks like:** Usually nothing: decoders lock on little sync. With noise or a VCR's timing errors as well, a weak sync makes the picture tear or lose lock.
+
+**Cause:** A distribution amplifier or processing amp that clipped or boosted the sync.
+
+*default 100 % · typical 90–110 %*
+
+| Value | What you see |
+|---|---|
+| 30 % | a clean signal still locks; a noisy one tears |
+| 70 % | low, no visible change |
+| 100 % | right |
+| 130 % | high, no visible change |
+
+### Noise (SNR) (`snr_db`)
+
+Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on 625); 0 adds no noise.
+
+**Looks like:** Fine moving grain over the whole picture, and coloured blotches in flat areas.
+
+**Cause:** Every amplifier, cable and stage on the way adds a little noise.
+
+*default 0 dB · typical 35–60 dB · 0 dB: no noise*
+
+| Value | What you see |
+|---|---|
+| 30 dB | very grainy |
+| 40 dB | grain you notice: an old VCR's output |
+| 50 dB | faint grain in flat areas |
+| 60 dB | clean: a studio |
+
+![Noise (SNR) at 30 dB](impairments/signal-composite-snr_db.jpg)
+*Noise (SNR) at 30 dB.*
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Consumer encoder (equiband 1.3 MHz) (`consumer`) | The encoder chip in a VCR, camcorder, console or computer: equiband colour, no luma filtering. |
+| NTSC broadcast encoder (I/Q 1.3/0.5 MHz, 4.2 MHz luma, notch) (`broadcast_ntsc`) | An NTSC studio encoder by the book: wide I and narrow Q, luma cut at 4.2 MHz and notched under the colour. |
+| PAL broadcast encoder (1.3 MHz, 5.0 MHz luma, notch) (`broadcast_pal`) | A PAL studio encoder: luma cut at 5 MHz and notched under the colour, against cross-colour. |
+| Budget encoder (0.6 MHz chroma, 3 MHz luma) (`budget`) | A cheap encoder (an early home computer, a toy camera): soft luma and smeared colour. |
+
+
+<a id="signal-svideo"></a>
+
+## S-Video (`signal.svideo`)
+
+S-Video (Y/C): encodes a YPbPr or RGB signal as NTSC or PAL with luma and chroma kept apart, or applies level, chroma, bandwidth and noise errors to an S-Video signal.
+
+Luma bandwidth, Video level, Black level, Chroma level, Chroma phase, Chroma/luma delay, Burst level, Sync level, Noise (SNR): as on [Composite](#signal-composite).
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Consumer encoder (equiband 1.3 MHz) (`consumer`) | The encoder chip in a VCR, camcorder, console or computer: equiband colour, no luma filtering. |
+| NTSC broadcast encoder (I/Q 1.3/0.5 MHz, 4.2 MHz luma, notch) (`broadcast_ntsc`) | An NTSC studio encoder by the book: wide I and narrow Q, luma cut at 4.2 MHz and notched under the colour. |
+| PAL broadcast encoder (1.3 MHz, 5.0 MHz luma, notch) (`broadcast_pal`) | A PAL studio encoder: luma cut at 5 MHz and notched under the colour, against cross-colour. |
+| Budget encoder (0.6 MHz chroma, 3 MHz luma) (`budget`) | A cheap encoder (an early home computer, a toy camera): soft luma and smeared colour. |
+
+
+<a id="signal-ypbpr"></a>
+
+## YPbPr (`signal.ypbpr`)
+
+Component YPbPr: converts a YPbPr or RGB signal (BT.601 on SD, BT.709 on HD) to N10, Betacam or MII levels and any sync, with per-channel bandwidth, skew and gain, cable loss and noise.
+
+### Y bandwidth (`y_bandwidth`)
+
+−3 dB bandwidth of the channel (0: as it comes).
+
+**Looks like:** The channel goes soft: on Y the picture's detail, on a colour channel its edges smear.
+
+**Cause:** A narrow link, a format's playback (Betacam SP's colour), a long cable.
+
+*default 0 MHz · 0 MHz: as it comes*
+
+| Value | What you see |
+|---|---|
+| 1.5 MHz | very soft: Betacam SP's colour difference |
+| 4 MHz | soft |
+| 5.75 MHz | an SD link's full band |
+
+![Y bandwidth at 1.5 MHz](impairments/signal-ypbpr-y_bandwidth.jpg)
+*Y bandwidth at 1.5 MHz.*
+
+### Y delay (`y_delay`)
+
+Delay of the channel (negative: earlier). A difference between channels is skew: colour fringes on one side of edges.
+
+**Looks like:** Skew: the channel arrives early or late against the others, so colour fringes on one side of edges.
+
+**Cause:** Cables of unequal length (about 5 ns a metre), or unmatched filters.
+
+*default 0 ns · typical -50–50 ns*
+
+| Value | What you see |
+|---|---|
+| -100 ns | fringes on the other side |
+| 20 ns | unnoticeable |
+| 50 ns | fine fringes on sharp edges |
+| 150 ns | colour fringes a couple of pixels wide |
+
+![Y delay at 150 ns](impairments/signal-ypbpr-y_delay.jpg)
+*Y delay at 150 ns.*
+
+### Y gain (`y_gain`)
+
+Gain of the whole channel, its sync too.
+
+**Looks like:** One channel too strong or weak: on Y the contrast, on a colour channel a colour cast over the whole picture.
+
+**Cause:** A misadjusted or failing amplifier, a poor connection, a wrong termination.
+
+*default 100 % · typical 90–110 %*
+
+| Value | What you see |
+|---|---|
+| 50 % | a strong cast: a channel on half |
+| 90 % | a slight cast |
+| 100 % | right |
+| 200 % | unterminated: twice the level |
+
+![Y gain at 200 %](impairments/signal-ypbpr-y_gain.jpg)
+*Y gain at 200 %.*
+
+### Cable (`cable`)
+
+The coax the signal runs through: its loss grows as √f, so long runs soften edges and leave a slow tail after them.
+
+**Looks like:** How lossy the cable is per metre: thin cable softens the picture soonest.
+
+**Cause:** Studio RG-6, ordinary RG-59, or the thin coax of a consumer lead.
+
+*default rg59 · options: RG-59 (studio video coax); RG-6 (low-loss); Thin consumer RCA lead*
+
+### Cable length (`cable_length`)
+
+Length of the cable (0: none).
+
+**Looks like:** Edges soften and smear to the right, with a slow tail after them; the longer the cable, the more.
+
+**Cause:** Coax loses more at high frequencies (as √f): long runs in a studio or a building.
+
+*default 0 m · typical 1–100 m · 0 m: none*
+
+| Value | What you see |
+|---|---|
+| 10 m | unnoticeable |
+| 50 m | hardly noticeable on SD |
+| 100 m | a little softer: a long studio run |
+| 300 m | smeared, with tails |
+
+![Cable length at 300 m](impairments/signal-ypbpr-cable_length.jpg)
+*Cable length at 300 m.*
+
+### Noise (SNR) (`snr_db`)
+
+Unweighted signal-to-noise ratio of each channel against black-to-white, over 5.75 MHz on SD and 30 MHz on HD; 0 adds no noise.
+
+**Looks like:** Fine moving grain; on the colour channels, coloured blotches.
+
+**Cause:** Every amplifier, cable and stage on the way adds a little noise.
+
+*default 0 dB · typical 40–65 dB · 0 dB: no noise*
+
+| Value | What you see |
+|---|---|
+| 35 dB | grainy |
+| 45 dB | fine grain in flat areas |
+| 60 dB | practically clean |
+
+![Noise (SNR) at 35 dB](impairments/signal-ypbpr-snr_db.jpg)
+*Noise (SNR) at 35 dB.*
+
+Pb bandwidth, Pr bandwidth: as Y bandwidth.
+
+Pb delay, Pr delay: as Y delay.
+
+Pb gain, Pr gain: as Y gain.
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 100 m of RG-59 (`long_cable`) | A long run of ordinary coax: the high frequencies roll off, so fine detail and edges soften. |
+| Betacam SP playback (4.1 MHz Y, 1.5 MHz Pb/Pr) (`betacam_sp`) | A Betacam SP deck's component output: luma to 4.1 MHz, colour difference to 1.5 MHz. |
+
+
+<a id="signal-rgb"></a>
+
+## RGB (`signal.rgb`)
+
+Component RGB at 700 mV: converts a YPbPr or RGB signal, with embedded, sync-on-green, separate (RGBS) or H and V (RGBHV) sync, per-channel bandwidth, skew and gain, cable loss and noise.
+
+R bandwidth, G bandwidth, B bandwidth: as [YPbPr](#signal-ypbpr)'s Y bandwidth.
+
+R delay, G delay, B delay: as [YPbPr](#signal-ypbpr)'s Y delay.
+
+R gain, G gain, B gain: as [YPbPr](#signal-ypbpr)'s Y gain.
+
+Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 100 m of RG-59 (`long_cable`) | A long run of ordinary coax: the high frequencies roll off, so fine detail and edges soften. |
+
+
+<a id="convert-adc"></a>
+
+## ADC (`convert.adc`)
+
+Analog to digital: samples an [ANALOG] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings.
+
+### Colour killer (`killer`)
+
+Turn colour off when the burst (on SECAM, the subcarrier on the back porch) falls below this level (0: never).
+
+**Looks like:** The picture goes black and white when the colour burst is too weak, instead of showing wrong or noisy colour.
+
+**Cause:** A decoder's colour killer, which every colour set had: a weak burst means a B/W programme or a signal too poor to decode.
+
+*default 20 % · typical 5–30 % · 0 %: never*
+
+| Value | What you see |
+|---|---|
+| 0 % | never: weak colour boosted, noisy |
+| 10 % | a tolerant set |
+| 20 % | an ordinary set |
+| 40 % | a strict set: colour drops on a weak burst |
+
+### Colour killer noise (`killer_noise`)
+
+Turn colour off when the burst's SNR falls below this, in dB, as real decoders did for weak, snowy signals: the receiver's AGC keeps the burst's level, but noise buries it (0: never). 10 dB drops colour below about 30 dBµV of RF. NTSC and PAL only.
+
+**Looks like:** On a weak, snowy signal the picture goes black and white instead of showing blotchy colour noise.
+
+**Cause:** A decoder's killer judging the burst's noise: the receiver's AGC keeps the burst's level up while snow buries it.
+
+*default 10 dB · typical 5–20 dB · 0 dB: never*
+
+| Value | What you see |
+|---|---|
+| 0 dB | never: colour noise down to the weakest signal |
+| 6 dB | colour hangs on deep into the snow |
+| 10 dB | an ordinary set: colour off below about 30 dBµV |
+| 20 dB | colour off as soon as snow shows |
+
+![Colour killer noise at 20 dB](impairments/convert-adc-killer_noise.jpg)
+*Colour killer noise at 20 dB.*
+
+### Noise figure (`noise_figure_db`)
+
+RF input: the tuner's noise figure, which with the signal strength sets the snow.
+
+**Looks like:** More snow on a weak signal, as if it were weaker by the same dB; on a strong one, no change.
+
+**Cause:** The tuner's own noise: a good one adds little, an old valve set or a cheap tuner more, a masthead amplifier makes the system's figure low.
+
+*default 6 dB · typical 3–12 dB*
+
+| Value | What you see |
+|---|---|
+| 3 dB | a good tuner, or a masthead amplifier |
+| 6 dB | an ordinary set |
+| 12 dB | an old or cheap tuner: visibly more snow |
+
+![Noise figure at 12 dB](impairments/convert-adc-noise_figure_db.jpg)
+*Noise figure at 12 dB.*
+
+
+<a id="convert-a2a"></a>
+
+## A2A (`convert.a2a`)
+
+Analog to analog: converts any signal form to any other, as a box would. Component to composite or S-Video encodes; composite to S-Video separates Y/C; composite or S-Video to component decodes (with the decoder's settings); between colour systems on the same lines it decodes and encodes again. RF is received first, as a TV's tuner did (with the receiver's settings).
+
+Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
+
+
+<a id="convert-standards_converter"></a>
+
+## Analog Standards Converter (`convert.standards_converter`)
+
+Converts an analog signal between NTSC, PAL and SECAM. On the same lines it transcodes the colour (decode, then encode again) and keeps every field; between 525/59.94 and 625/50 it decodes, converts the fields in a digital field store (drop/repeat, field blend or motion-compensated, or optically: a camera filming a monitor) and encodes on the other standard, with new sync. Composite, S-Video or component out; RF is received first.
+
+Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 1960s optical converter (a camera filming a monitor) (`optical_1960s`) | A camera on one standard filming a monitor on the other, as early transatlantic links did: soft, with a smeared phosphor trail. |
+| Early field drop/repeat converter (`drop_repeat`) | The first digital converters: fields dropped or repeated, so motion judders. |
+| 1970s electronic field-store converter (`field_store_1970s`) | A 1970s field-store converter: neighbouring fields blended, so motion is smooth but doubled. |
+| Late-1990s motion-compensated converter (`motion_compensated_1990s`) | A late-1990s converter that follows motion: smooth and sharp, with the odd artefact on fast action. |
+

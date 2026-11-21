@@ -37,16 +37,30 @@ pub fn descriptor() -> ModuleDescriptor {
         .map(|r| Preset {
             id: r.id,
             name: r.label,
+            description: "The source on this line standard.",
             values: vec![("raster", ParamValue::Enum(r.id.into()))],
         })
         .collect();
-    for (id, name, raster) in [
-        ("console_240p", "Console 240p: RGB, 320 px DAC", "240p"),
-        ("console_288p", "Console 288p: RGB, 320 px DAC", "288p"),
+    for (id, name, description, raster) in [
+        (
+            "console_240p",
+            "Console 240p: RGB, 320 px DAC",
+            "A 1980s–90s games console on a 60 Hz TV: 240 progressive lines from a 320-pixel \
+             video chip, its RGB output.",
+            "240p",
+        ),
+        (
+            "console_288p",
+            "Console 288p: RGB, 320 px DAC",
+            "A 1980s–90s games console on a 50 Hz TV: 288 progressive lines from a 320-pixel \
+             video chip, its RGB output.",
+            "288p",
+        ),
     ] {
         presets.push(Preset {
             id,
             name,
+            description,
             values: vec![
                 ("raster", ParamValue::Enum(raster.into())),
                 ("form", ParamValue::Enum("rgb".into())),

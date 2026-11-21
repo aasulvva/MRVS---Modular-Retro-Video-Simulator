@@ -158,6 +158,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "line_tbc",
             name: "In-deck line TBC (S-VHS)",
+            description: "The line TBC of a 1990s high-end S-VHS deck: straightens each line within one line's window, no frame store.",
             values: vec![
                 ("mode", e("line")),
                 ("window_lines", ParamValue::Float(1.0)),
@@ -169,6 +170,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "broadcast_tbc",
             name: "1980s broadcast TBC",
+            description: "A studio TBC fed by a U-matic or 1-inch deck: corrects the timing fully, fills dropouts.",
             values: vec![
                 ("mode", e("full")),
                 ("window_lines", ParamValue::Float(1.0)),
@@ -180,6 +182,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "frame_sync",
             name: "Frame synchroniser",
+            description: "A frame synchroniser locking a wild feed to the studio: a full TBC with a frame store that freezes when the signal goes.",
             values: vec![
                 ("mode", e("full")),
                 ("window_lines", ParamValue::Float(16.0)),

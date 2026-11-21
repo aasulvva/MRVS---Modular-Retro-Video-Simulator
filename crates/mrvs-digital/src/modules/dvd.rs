@@ -277,10 +277,19 @@ fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
     let b = ParamValue::Bool;
-    let preset =
-        |id, name, resolution: &str, mode: &str, rate, max, two_pass, encoder: &str| Preset {
+    let preset = |id,
+                  name,
+                  description,
+                  resolution: &str,
+                  mode: &str,
+                  rate,
+                  max,
+                  two_pass,
+                  encoder: &str| {
+        Preset {
             id,
             name,
+            description,
             values: vec![
                 ("resolution", e(resolution)),
                 ("rate_control", e(mode)),
@@ -289,10 +298,12 @@ fn presets() -> Vec<Preset> {
                 ("two_pass", b(two_pass)),
                 ("encoder", e(encoder)),
             ],
-        };
-    let disc = |id, name, scratches: i64, direction: &str, width, rot| Preset {
+        }
+    };
+    let disc = |id, name, description, scratches: i64, direction: &str, width, rot| Preset {
         id,
         name,
+        description,
         values: vec![
             ("scratches", ParamValue::Int(scratches)),
             ("direction", e(direction)),
@@ -304,6 +315,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "hollywood",
             "Hollywood DVD (7 Mbit/s two-pass VBR)",
+            "A commercial film disc, carefully encoded in two passes: clean, with the odd soft dark scene.",
             "720",
             "vbr",
             7.0,
@@ -314,6 +326,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "xp_recorder",
             "Recorder, XP (1 hour: 9 Mbit/s)",
+            "A home DVD recorder's best mode: close to the source, encoded in real time.",
             "720",
             "vbr",
             9.0,
@@ -324,6 +337,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "sp_recorder",
             "Recorder, SP (2 hours: 5 Mbit/s)",
+            "A home DVD recorder's standard mode: fine on calm scenes, blocks on fast action and noise.",
             "720",
             "vbr",
             5.0,
@@ -334,6 +348,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "lp_recorder",
             "Recorder, LP (4 hours: 2.5 Mbit/s, half D1)",
+            "A recorder's long-play mode: half the horizontal resolution, soft and blocky in motion.",
             "352",
             "vbr",
             2.5,
@@ -344,6 +359,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "ep_recorder",
             "Recorder, EP (6 hours: 1.6 Mbit/s, half D1)",
+            "A recorder's extended mode: soft, blocky and smeared on anything that moves.",
             "352",
             "vbr",
             1.6,
@@ -354,6 +370,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "slp_recorder",
             "Recorder, SLP (8 hours: 1 Mbit/s, SIF)",
+            "A recorder's longest mode: VHS-like resolution, one field only, heavy blocking.",
             "352_sif",
             "vbr",
             1.0,
@@ -364,6 +381,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "budget",
             "Budget disc (3 Mbit/s CBR)",
+            "A cheap pressed disc squeezed at a constant 3 Mbit/s: blocking and mosquito noise in busy scenes.",
             "720",
             "cbr",
             3.0,
@@ -371,10 +389,19 @@ fn presets() -> Vec<Preset> {
             false,
             "realtime",
         ),
-        disc("pristine", "Pristine disc", 0, "radial", 0.2, 0.0),
+        disc(
+            "pristine",
+            "Pristine disc",
+            "A new disc without a mark: it plays perfectly.",
+            0,
+            "radial",
+            0.2,
+            0.0,
+        ),
         disc(
             "played",
             "Played disc (a few fine scratches, all corrected)",
+            "A disc that has been handled: a few fine scratches the drive corrects completely.",
             3,
             "radial",
             0.2,
@@ -383,6 +410,7 @@ fn presets() -> Vec<Preset> {
         disc(
             "rental",
             "Rental disc (scratches every way)",
+            "A rental disc handled by many: scratches in every direction, some of them breaking the picture into blocks or freezing it.",
             30,
             "random",
             0.3,
@@ -391,12 +419,21 @@ fn presets() -> Vec<Preset> {
         disc(
             "scratched",
             "Badly scratched (wiped round and round)",
+            "A disc wiped in circles: scratches along the track, which the error correction can't spread out, so whole stretches break up.",
             15,
             "circular",
             0.3,
             0.0,
         ),
-        disc("rotting", "Disc rot", 3, "radial", 0.2, 0.8),
+        disc(
+            "rotting",
+            "Disc rot",
+            "An old disc whose reflective layer is corroding: errors grow towards the edge (the end of the film).",
+            3,
+            "radial",
+            0.2,
+            0.8,
+        ),
     ]
 }
 
@@ -702,6 +739,101 @@ fn hints(p: &mut [ParamSpec]) {
         s.only_when(When::Above("scratches", 0.0))
     });
     hint(p, &["scratches"], |s| s.typical(0.0, 50.0));
+    guide(p);
+}
+
+/// The damage parameters' guide: what each looks like, its cause, and what some values look
+/// like.
+fn guide(p: &mut [ParamSpec]) {
+    hint(p, &["scratches"], |s| {
+        s.looks_like(
+            "Nothing while the drive's error correction keeps up; past it, a moment of blocks: \
+             part of a picture lost, then smeared or stuck (or the picture freezing) until \
+             the next I-picture, about half a second later.",
+        )
+        .cause(
+            "Handling: fingers, cases, tables and wiping. Scratches across the track (radial) \
+             cost a fraction of a millimetre per turn, which the correction fills; ones along \
+             it (from wiping round the disc) lose whole blocks.",
+        )
+        .guide(&[
+            (3.0, "a handled disc: nothing visible"),
+            (
+                15.0,
+                "across the track, still nothing; along it, the odd breakup",
+            ),
+            (50.0, "breakups now and then, more along the track"),
+            (150.0, "a disc that skips and breaks up often"),
+        ])
+    });
+    hint(p, &["direction"], |s| {
+        s.looks_like(
+            "Across the track (radial), scratches are rarely seen; along it, the same scratches \
+             break the picture up often.",
+        )
+        .cause(
+            "How the disc was wiped or handled: from the centre out (as the makers advise), \
+             any way, or round and round.",
+        )
+    });
+    hint(p, &["scratch_width"], |s| {
+        s.typical(0.05, 0.5)
+            .looks_like(
+                "Wider scratches lose more track each turn: hairlines are corrected, gouges \
+                 break the picture up.",
+            )
+            .cause("What made them: a fingernail, grit under the disc, a key.")
+            .guide(&[
+                (0.05, "hairlines: always corrected"),
+                (0.2, "ordinary scratches"),
+                (1.0, "deep scratches"),
+                (2.5, "gouges"),
+            ])
+    });
+    hint(p, &["rot"], |s| {
+        s.typical(0.0, 0.3)
+            .looks_like(
+                "Breakups that grow towards the end of the disc (its rim), where the reflective \
+                 layer has gone in spots; a rotten disc stops playing partway.",
+            )
+            .cause(
+                "The disc's bond or lacquer failing with age, heat or a bad pressing: the \
+                 aluminium corrodes from the edge in.",
+            )
+            .guide(&[
+                (0.1, "an early sign: the odd breakup near the rim"),
+                (0.3, "breakups towards the end"),
+                (0.6, "frequent breakups, worst at the end"),
+                (1.0, "much of the outer disc unreadable"),
+            ])
+    });
+    hint(p, &["ecc"], |s| {
+        s.looks_like("Off, every scratch and spot shows as a breakup.")
+            .cause(
+                "The drive's RS-PC product code, which fills up to 6.35 mm of lost track in each \
+             32 kB block; turning it off shows how much it hides.",
+            )
+    });
+    hint(p, &["position"], |s| {
+        s.looks_like("Where on the disc the title plays from: rot is worse towards the rim.")
+            .cause(
+                "A disc is read from the centre out, so the end of a long film, or a later \
+                 episode, lies near the rim.",
+            )
+            .guide(&[
+                (0.0, "the start of the disc: the least rot"),
+                (50.0, "halfway out"),
+                (90.0, "near the rim: the most rot"),
+            ])
+    });
+    hint(p, &["on_error"], |s| {
+        s.looks_like(
+            "What a damaged picture looks like: decoded through the damage (wrong or stuck \
+             blocks smearing with motion until the next I-picture), or the last good picture \
+             frozen.",
+        )
+        .cause("Players differ: most decode through, some hold the last good picture.")
+    });
 }
 
 #[cfg(test)]

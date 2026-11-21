@@ -100,9 +100,10 @@ block, TS packet or DVD sector), before decoding.
   - *when it applies* (`When`: an enum or bool parameter's value, a numeric one above a number, and `All`/`Any`/`Not` of those), and *when each option of an enum applies*. The DAC's settings apply in DAC mode, ProRes's with ProRes, an H.264 profile with x264, a PAL system on 625 lines, a ghost's settings with that many ghosts;
   - a *special value* with a meaning of its own (`0`: "as it comes", "auto", "none");
   - the *typical range* (real equipment or normal use, inside the limits; values outside it are allowed, for exaggeration);
-  - whether it is a *key mode* (VHS's tape speed and deck, the analog source's mode), shown on the node.
+  - whether it is a *key mode* (VHS's tape speed and deck, the analog source's mode), shown on the node;
+  - the *guide* (#142): what the effect *looks like*, its real-world *cause*, and value anchors (`(value, what you see)`, ascending), the scale from mild to ruined. `guide_anchor(value)` is the anchor that describes a value. `Preset::description` says what a preset recreates. The GUI shows them in the tooltip and as ticks under the slider, `mrvs modules` and `mrvs guide` print them; the guide's text was checked against renders of each anchor (`scripts/impairment_stills.py --sheets`).
   
-  Modules add them where they declare their parameters (the builders `only_when`, `option_only_when`, `special`, `typical`, `key`, or `hint(specs, ids, f)` for shared sets, so `settings.rs` hints its encoder and decoder settings once for every module that has them). Registering checks them (`check_hints`): conditions name the type's own parameters and their real options, special values and typical ranges are legal, and the defaults (and every preset over them) leave each enum on an option that applies. `Params::applies`, `option_applies` and `fix_options` (each option that stopped applying back to its default, or the first that applies) are what the front ends use. A test keeps every example free of values that don't apply.
+  Modules add them where they declare their parameters (the builders `only_when`, `option_only_when`, `special`, `typical`, `key`, `looks_like`, `cause`, `guide`, or `hint(specs, ids, f)` for shared sets, so `settings.rs` hints its encoder and decoder settings once for every module that has them). Registering checks them (`check_hints`): conditions name the type's own parameters and their real options, special values, typical ranges and guide anchors are legal (anchors ascending, every text and preset description non-empty), and the defaults (and every preset over them) leave each enum on an option that applies. `Params::applies`, `option_applies` and `fix_options` (each option that stopped applying back to its default, or the first that applies) are what the front ends use. A test keeps every example free of values that don't apply.
 - **Path parameters** (`ParamKind::Path { role }`) name files. The role (`Input` or `Output`) is how the CLI finds what `-i` and `-o` fill in: input-role paths on source nodes and output-role paths on sink nodes. An empty path means "not set".
 - **The registry** maps stable ids (`format.vhs`) to descriptors and factories. Factories must be cheap: heavy setup belongs in `configure`.
 - **A `Graph`** (nodes and edges, what pipeline files store) builds into a `Pipeline`. Building checks ports and signal kinds, requires one connection per input, rejects cycles, and negotiates every edge's format. Errors name the nodes involved.
@@ -1133,8 +1134,10 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   don't apply aren't shown (their values stay) and options that don't apply aren't listed (a current one that
   doesn't, from a file written elsewhere, is marked with the condition); a special value shows as its meaning in
   the value box (`auto`, which can also be typed); a line under the editor gives the typical range (in the warning
-  colour, with a tooltip, outside it) and what the special value means; the name's tooltip lists what each preset
-  sets it to. When an edit (a value, a reset, a preset) makes an option of the node stop applying (an H.264 profile
+  colour, with a tooltip, outside it) and what the special value means; the guide's anchors are ticks under the
+  slider (where the slider puts their values; hover for the text, click to set it, the current value's anchor
+  strong); the name's tooltip gives the description, what it looks like, its cause, the value guide and what each
+  preset sets it to; the preset menu shows each preset's description on hover. When an edit (a value, a reset, a preset) makes an option of the node stop applying (an H.264 profile
   after switching to ProRes), `Document` puts it back with `Params::fix_options` in the same undo step and the
   status bar says what changed and why. A **Signals** section lists the node's ports with their formats in full.
 - **Files:** New, Open, Open Recent (ten, kept with eframe's persistence), the built-in examples (`include_str!` of

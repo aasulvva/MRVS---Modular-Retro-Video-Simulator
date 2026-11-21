@@ -205,9 +205,10 @@ fn params() -> Vec<ParamSpec> {
 
 fn presets() -> Vec<Preset> {
     let e = |s: &str| ParamValue::Enum(s.into());
-    let preset = |id, name, method: &str, vertical: &str, bits: &str| Preset {
+    let preset = |id, name, description, method: &str, vertical: &str, bits: &str| Preset {
         id,
         name,
+        description,
         values: vec![
             ("method", e(method)),
             ("vertical", e(vertical)),
@@ -218,6 +219,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "optical_1960s",
             "1960s optical converter (a camera filming a monitor)",
+            "A camera on one standard filming a monitor on the other, as early transatlantic links did: soft, with a smeared phosphor trail.",
             "optical",
             "2_line",
             "10",
@@ -225,6 +227,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "drop_repeat",
             "Early field drop/repeat converter",
+            "The first digital converters: fields dropped or repeated, so motion judders.",
             "drop_repeat",
             "2_line",
             "8",
@@ -232,6 +235,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "field_store_1970s",
             "1970s electronic field-store converter",
+            "A 1970s field-store converter: neighbouring fields blended, so motion is smooth but doubled.",
             "field_blend",
             "2_line",
             "8",
@@ -239,6 +243,7 @@ fn presets() -> Vec<Preset> {
         preset(
             "motion_compensated_1990s",
             "Late-1990s motion-compensated converter",
+            "A late-1990s converter that follows motion: smooth and sharp, with the odd artefact on fast action.",
             "motion_compensated",
             "6_line",
             "10",

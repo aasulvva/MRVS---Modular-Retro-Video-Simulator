@@ -212,6 +212,7 @@ fn presets(kind: Kind) -> Vec<Preset> {
     let mut presets = vec![Preset {
         id: "long_cable",
         name: "100 m of RG-59",
+        description: "A long run of ordinary coax: the high frequencies roll off, so fine detail and edges soften.",
         values: vec![
             ("cable", ParamValue::Enum("rg59".into())),
             ("cable_length", f(100.0)),
@@ -221,6 +222,7 @@ fn presets(kind: Kind) -> Vec<Preset> {
         presets.push(Preset {
             id: "betacam_sp",
             name: "Betacam SP playback (4.1 MHz Y, 1.5 MHz Pb/Pr)",
+            description: "A Betacam SP deck's component output: luma to 4.1 MHz, colour difference to 1.5 MHz.",
             values: vec![(y, f(4.1)), (pb, f(1.5)), (pr, f(1.5))],
         });
     }
@@ -404,6 +406,85 @@ fn hints(p: &mut [ParamSpec]) {
     });
     hint(p, &["snr_db"], |s| {
         s.special(0.0, "no noise").typical(40.0, 65.0)
+    });
+    guide(p);
+}
+
+/// The link's guide: what each error looks like, its cause, and what some values look like.
+fn guide(p: &mut [ParamSpec]) {
+    let channels = [
+        ("y_bandwidth", "y_delay", "y_gain"),
+        ("pb_bandwidth", "pb_delay", "pb_gain"),
+        ("pr_bandwidth", "pr_delay", "pr_gain"),
+        ("r_bandwidth", "r_delay", "r_gain"),
+        ("g_bandwidth", "g_delay", "g_gain"),
+        ("b_bandwidth", "b_delay", "b_gain"),
+    ];
+    for (bandwidth, delay, gain) in channels {
+        if !p.iter().any(|s| s.id == bandwidth) {
+            continue;
+        }
+        hint(p, &[bandwidth], |s| {
+            s.looks_like("The channel goes soft: on Y the picture's detail, on a colour channel its edges smear.")
+                .cause("A narrow link, a format's playback (Betacam SP's colour), a long cable.")
+                .guide(&[
+                    (1.5, "very soft: Betacam SP's colour difference"),
+                    (4.0, "soft"),
+                    (5.75, "an SD link's full band"),
+                ])
+        });
+        hint(p, &[delay], |s| {
+            s.looks_like(
+                "Skew: the channel arrives early or late against the others, so colour fringes \
+                 on one side of edges.",
+            )
+            .cause("Cables of unequal length (about 5 ns a metre), or unmatched filters.")
+            .guide(&[
+                (-100.0, "fringes on the other side"),
+                (20.0, "unnoticeable"),
+                (50.0, "fine fringes on sharp edges"),
+                (150.0, "colour fringes a couple of pixels wide"),
+            ])
+        });
+        hint(p, &[gain], |s| {
+            s.looks_like(
+                "One channel too strong or weak: on Y the contrast, on a colour channel a \
+                 colour cast over the whole picture.",
+            )
+            .cause("A misadjusted or failing amplifier, a poor connection, a wrong termination.")
+            .guide(&[
+                (50.0, "a strong cast: a channel on half"),
+                (90.0, "a slight cast"),
+                (100.0, "right"),
+                (200.0, "unterminated: twice the level"),
+            ])
+        });
+    }
+    hint(p, &["cable_length"], |s| {
+        s.looks_like(
+            "Edges soften and smear to the right, with a slow tail after them; the longer the \
+             cable, the more.",
+        )
+        .cause("Coax loses more at high frequencies (as √f): long runs in a studio or a building.")
+        .guide(&[
+            (10.0, "unnoticeable"),
+            (50.0, "hardly noticeable on SD"),
+            (100.0, "a little softer: a long studio run"),
+            (300.0, "smeared, with tails"),
+        ])
+    });
+    hint(p, &["cable"], |s| {
+        s.looks_like("How lossy the cable is per metre: thin cable softens the picture soonest.")
+            .cause("Studio RG-6, ordinary RG-59, or the thin coax of a consumer lead.")
+    });
+    hint(p, &["snr_db"], |s| {
+        s.looks_like("Fine moving grain; on the colour channels, coloured blotches.")
+            .cause("Every amplifier, cable and stage on the way adds a little noise.")
+            .guide(&[
+                (35.0, "grainy"),
+                (45.0, "fine grain in flat areas"),
+                (60.0, "practically clean"),
+            ])
     });
 }
 
