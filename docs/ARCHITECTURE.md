@@ -333,13 +333,16 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   burst whose whole phase wanders, as a colour-under deck's does, doesn't confuse it) with the decoder's V switch and flips it
   when 12 of the last 16 lines disagree (the swing is removed through the ident, not filtered by the loop). ACC scales
   chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4).
-- **Colour killer:** a synchronous detector. Each line's burst is split against the PLL's reference (its estimate
-  before the line's update) into an in-phase part, amplitude·cos(residual), unbiased by noise while locked, and a
-  quadrature part. The noise is half the square of the quadrature part's change from two burst lines before (two,
-  so PAL's alternate lines compare like with like): noise is new on every line, while a phase error the PLL is
-  still taking out (a VCR's head switch steps the burst's phase) changes smoothly and isn't noise (#145; counting it
-  as noise killed the colour for ~55 lines after some head switches). Both are smoothed over 100 lines. Chroma goes off when the in-phase
-  level falls below the threshold (% of nominal) or when in-phase² / quadrature² (the burst SNR) falls below the
+- **Colour killer:** a synchronous detector. The level is each line's burst in phase with the PLL's reference (its
+  estimate before the line's update), amplitude·cos(residual), unbiased by noise while locked. The noise is half the
+  square of the burst amplitude's change from two burst lines before (two, so PAL's alternate lines compare like
+  with like). Snow moves the amplitude and the phase alike, new on every line; a phase error alone leaves the
+  amplitude as it is and isn't noise: a VCR's head switch stepping the burst's phase (#145) or a colour-under deck's
+  hue jitter wobbling it from line to line (#149). Both used to count, through the quadrature part's change: the
+  first killed the colour for ~55 lines after some head switches, the second turned any VHS with more than about
+  80 ns of jitter black and white. For noise the amplitude's change has the quadrature's variance (each is one
+  component of it), so the calibration below is unchanged. Both are smoothed over 100 lines. Chroma goes off when
+  the in-phase level falls below the threshold (% of nominal) or when level² / noise (the burst SNR) falls below the
   noise threshold (dB). It comes back only when both are above by the hysteresis (a ratio, applied in dB to the SNR).
   ACC keeps the plain magnitude. The burst SNR runs about 4.5 dB below the video SNR, so the 10 dB default kills
   colour below about 30 dBµV of RF, where the receiver's AGC holds the burst level and only the noise grows.

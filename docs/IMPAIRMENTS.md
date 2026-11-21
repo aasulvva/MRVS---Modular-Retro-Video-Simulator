@@ -172,7 +172,7 @@ How much the tracking error changes from the middle to the top and bottom of the
 
 Line-to-line timing jitter of the drum, r.m.s.: wavy verticals without a TBC.
 
-**Looks like:** Vertical edges go ragged: each line sits a little left or right of the next, so verticals shimmer. A TBC takes it out.
+**Looks like:** Vertical edges go ragged: each line sits a little left or right of the next, so verticals shimmer. A TBC takes it out. The colour-under chroma keeps part of it as hue error, so strong jitter streaks the colour from line to line.
 
 **Cause:** The head drum's speed wobbling from line to line (its motor and bearings), and the tape's slip-stick over the drum.
 
@@ -182,8 +182,8 @@ Line-to-line timing jitter of the drum, r.m.s.: wavy verticals without a TBC.
 |---|---|
 | 10 ns | straight verticals: a good deck |
 | 25 ns | a faint shimmer on verticals: an ordinary deck |
-| 100 ns | ragged verticals, hue noise: a TV may switch the colour off |
-| 300 ns | verticals frayed by several pixels, the colour off |
+| 100 ns | ragged verticals, thin streaks of wrong colour from line to line (more on NTSC: PAL's delay line hides most) |
+| 300 ns | verticals frayed by several pixels, the colour in streaks of wrong hue |
 
 ![Jitter at 300 ns](impairments/format-vhs-jitter.jpg)
 *Jitter at 300 ns.*
@@ -324,10 +324,10 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
 | 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
 | 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 50 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 60 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Verticals that may lose the colour, a clear bend at the top, the bottom torn. | Jitter 80 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals without colour, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 

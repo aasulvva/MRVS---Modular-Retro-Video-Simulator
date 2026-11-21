@@ -475,11 +475,13 @@ fn macros() -> Vec<Macro> {
                 ),
                 (
                     "Bad",
-                    "Verticals that may lose the colour, a clear bend at the top, the bottom torn.",
+                    "Ragged verticals with streaks of wrong colour, a clear bend at the top, the \
+                     bottom torn.",
                 ),
                 (
                     "Ruined",
-                    "Frayed verticals without colour, bent hard at the top, the bottom third torn.",
+                    "Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the \
+                     bottom third torn.",
                 ),
             ]),
             params: TRANSPORT_MACRO,
@@ -489,10 +491,9 @@ fn macros() -> Vec<Macro> {
                     [10.0, 0.5, 0.5, 0.0, 0.0, 0.0],
                     [25.0, 1.0, 1.0, 0.0, 0.0, 0.0],
                     [40.0, 2.0, 2.0, 1.0, 0.3, 0.1],
-                    [50.0, 4.0, 3.0, 2.0, 0.5, 0.2],
-                    // From 80 ns a TV's colour killer drops the colour (#149).
-                    [60.0, 7.0, 5.0, 4.0, 0.7, 0.3],
-                    [80.0, 12.0, 8.0, 8.0, 0.75, 0.35],
+                    [60.0, 4.0, 3.0, 2.0, 0.5, 0.2],
+                    [80.0, 7.0, 5.0, 4.0, 0.7, 0.3],
+                    [100.0, 12.0, 8.0, 8.0, 0.75, 0.35],
                     [200.0, 20.0, 12.0, 15.0, 0.8, 0.4],
                 ];
                 row(p, TRANSPORT_MACRO, &ROWS[level])
@@ -1119,7 +1120,8 @@ fn guide(p: &mut [ParamSpec]) {
     hint(p, &["jitter"], |s| {
         s.looks_like(
             "Vertical edges go ragged: each line sits a little left or right of the next, so \
-             verticals shimmer. A TBC takes it out.",
+             verticals shimmer. A TBC takes it out. The colour-under chroma keeps part of it as \
+             hue error, so strong jitter streaks the colour from line to line.",
         )
         .cause(
             "The head drum's speed wobbling from line to line (its motor and bearings), and \
@@ -1130,9 +1132,13 @@ fn guide(p: &mut [ParamSpec]) {
             (25.0, "a faint shimmer on verticals: an ordinary deck"),
             (
                 100.0,
-                "ragged verticals, hue noise: a TV may switch the colour off",
+                "ragged verticals, thin streaks of wrong colour from line to line (more on NTSC: \
+                 PAL's delay line hides most)",
             ),
-            (300.0, "verticals frayed by several pixels, the colour off"),
+            (
+                300.0,
+                "verticals frayed by several pixels, the colour in streaks of wrong hue",
+            ),
         ])
     });
     hint(p, &["wow"], |s| {
