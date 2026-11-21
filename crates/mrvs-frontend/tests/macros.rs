@@ -13,10 +13,10 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("format.dvd", &["disc"]),
     ("signal.rf", &["reception", "ghosting", "electrical_noise"]),
     ("input.analog_video", &["bandwidth"]),
-    ("signal.composite", &["quality"]),
-    ("signal.svideo", &["quality"]),
-    ("signal.ypbpr", &["quality"]),
-    ("signal.rgb", &["quality"]),
+    ("signal.composite", &["quality", "bandwidth"]),
+    ("signal.svideo", &["quality", "bandwidth"]),
+    ("signal.ypbpr", &["quality", "bandwidth"]),
+    ("signal.rgb", &["quality", "bandwidth"]),
 ];
 
 #[test]
@@ -163,4 +163,38 @@ fn the_source_bandwidth_follows_the_raster() {
     };
     assert_eq!(luma("576i"), (2.2, 1.1));
     assert_eq!(luma("1080i50"), (12.0, 6.0));
+}
+
+/// The component link's bandwidth is a share of the standard's, so a level means the same on
+/// SD and HD; on the I/Q axes the composite encoder's Q follows I.
+#[test]
+fn link_bandwidths_follow_the_raster_and_the_axes() {
+    let registry = registry();
+    let d = registry.get("signal.ypbpr").unwrap();
+    let m = d.macros.iter().find(|m| m.id == "bandwidth").unwrap();
+    let mut p = Params::defaults(&d.params);
+    p.apply_macro(m, 5).unwrap();
+    assert_eq!(p.f64("link_bandwidth"), 40.0);
+
+    let d = registry.get("signal.composite").unwrap();
+    let m = d.macros.iter().find(|m| m.id == "bandwidth").unwrap();
+    let mut p = Params::defaults(&d.params);
+    let ntsc = d.presets.iter().find(|p| p.id == "broadcast_ntsc").unwrap();
+    p.apply_preset(ntsc).unwrap();
+    assert_eq!(
+        m.level(&p),
+        Some(2),
+        "the NTSC broadcast encoder is level 2"
+    );
+    let pal = d.presets.iter().find(|p| p.id == "broadcast_pal").unwrap();
+    let mut q = Params::defaults(&d.params);
+    q.apply_preset(pal).unwrap();
+    assert_eq!(m.level(&q), Some(1), "the PAL broadcast encoder is level 1");
+    p.apply_macro(m, 5).unwrap();
+    let got = (
+        p.f64("luma_bandwidth"),
+        p.f64("chroma_bandwidth"),
+        p.f64("q_bandwidth"),
+    );
+    assert_eq!(got, (3.0, 0.5, 0.2));
 }

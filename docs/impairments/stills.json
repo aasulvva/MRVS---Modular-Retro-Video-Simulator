@@ -207,6 +207,11 @@
     "file": "signal-ypbpr-cable_length.jpg",
     "value": 300.0
   },
+  "signal.ypbpr.link_bandwidth": {
+    "also": {},
+    "file": "signal-ypbpr-link_bandwidth.jpg",
+    "value": 20.0
+  },
   "signal.ypbpr.snr_db": {
     "also": {},
     "file": "signal-ypbpr-snr_db.jpg",

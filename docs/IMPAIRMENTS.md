@@ -1073,7 +1073,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 None | No impulse noise. | Impulse noise 0 Hz |
+| 0 None | No impulse noise. | Impulse noise none |
 | 1 Rare | A faint speck now and then. | Impulse noise 10 Hz, Impulse level 60 dBµV |
 | 2 Occasional | Faint specks every second or so. | Impulse noise 30 Hz, Impulse level 60 dBµV |
 | 3 Passing car | A couple of specks a field: a passing car. | Impulse noise 100 Hz, Impulse level 65 dBµV |
@@ -1279,18 +1279,31 @@ Unweighted signal-to-noise ratio in the video band (4.2 MHz on 525 lines, 5.0 on
 
 Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
 
-**Signal quality** (`quality`): The link's noise, bandwidth and colour timing, from a studio feed to a tired VCR's output.
+**Signal quality** (`quality`): The link's noise and colour timing, from a studio feed to a tired VCR's output.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A clean, full-band signal. | Noise (SNR) 0 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
-| 1 Good | Practically clean. | Noise (SNR) 55 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
-| 2 Broadcast | Faint grain in flat areas, a broadcast's bandwidth. | Noise (SNR) 50 dB, Luma bandwidth 5.5 MHz, Chroma/luma delay 20 ns |
-| 3 Consumer | Faint grain, slightly softer. | Noise (SNR) 46 dB, Luma bandwidth 5 MHz, Chroma/luma delay 50 ns |
-| 4 VCR | Grain you notice: an old VCR's output; soft. | Noise (SNR) 42 dB, Luma bandwidth 4.2 MHz, Chroma/luma delay 80 ns |
-| 5 Old VCR | Grain you notice, soft, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Luma bandwidth 3.5 MHz, Chroma/luma delay 120 ns |
-| 6 Poor | Grainy and soft, the colour a couple of pixels right. | Noise (SNR) 35 dB, Luma bandwidth 3 MHz, Chroma/luma delay 150 ns |
-| 7 Ruined | Very grainy and very soft, the colour well off the outlines. | Noise (SNR) 30 dB, Luma bandwidth 2 MHz, Chroma/luma delay 250 ns |
+| 0 Studio | A clean signal. | Noise (SNR) no noise, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas. | Noise (SNR) 50 dB, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain over the picture. | Noise (SNR) 46 dB, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output. | Noise (SNR) 42 dB, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy, the colour a couple of pixels right. | Noise (SNR) 35 dB, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy, the colour well off the outlines. | Noise (SNR) 30 dB, Chroma/luma delay 250 ns |
+
+**Bandwidth** (`bandwidth`): How much detail luma and the colour keep, from a broadcast encoder's to a toy's. The colour's applies when the node encodes; on a composite input the luma bandwidth limits the whole signal, the colour's subcarrier too.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | Luma as it comes, the colour at 1.3 MHz: most encoders. | Luma bandwidth as it comes, Chroma bandwidth 1.3 MHz |
+| 1 Broadcast | A PAL broadcast's luma: fine detail just softened. | Luma bandwidth 5 MHz, Chroma bandwidth 1.3 MHz |
+| 2 NTSC broadcast | An NTSC broadcast's luma; slightly soft. | Luma bandwidth 4.2 MHz, Chroma bandwidth 1.3 MHz |
+| 3 Consumer | Slightly soft, the colour a little smeared. | Luma bandwidth 3.8 MHz, Chroma bandwidth 1 MHz |
+| 4 Soft | Soft outlines, smeared colour. | Luma bandwidth 3.2 MHz, Chroma bandwidth 0.8 MHz |
+| 5 VCR-like | A VCR's playback: soft, the colour smeared well past the outlines. | Luma bandwidth 3 MHz, Chroma bandwidth 0.5 MHz |
+| 6 Blurry | Blurry, the colour in broad smears. | Luma bandwidth 2.2 MHz, Chroma bandwidth 0.4 MHz |
+| 7 Very blurry | Very soft, the colour only in large areas. | Luma bandwidth 1.5 MHz, Chroma bandwidth 0.3 MHz |
 
 ### Presets
 
@@ -1314,18 +1327,31 @@ Luma bandwidth, Video level, Black level, Chroma level, Chroma phase, Chroma/lum
 
 Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
 
-**Signal quality** (`quality`): The link's noise, bandwidth and colour timing, from a studio feed to a tired VCR's output.
+**Signal quality** (`quality`): The link's noise and colour timing, from a studio feed to a tired VCR's output.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A clean, full-band signal. | Noise (SNR) 0 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
-| 1 Good | Practically clean. | Noise (SNR) 55 dB, Luma bandwidth 0 MHz, Chroma/luma delay 0 ns |
-| 2 Broadcast | Faint grain in flat areas, a broadcast's bandwidth. | Noise (SNR) 50 dB, Luma bandwidth 5.5 MHz, Chroma/luma delay 20 ns |
-| 3 Consumer | Faint grain, slightly softer. | Noise (SNR) 46 dB, Luma bandwidth 5 MHz, Chroma/luma delay 50 ns |
-| 4 VCR | Grain you notice: an old VCR's output; soft. | Noise (SNR) 42 dB, Luma bandwidth 4.2 MHz, Chroma/luma delay 80 ns |
-| 5 Old VCR | Grain you notice, soft, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Luma bandwidth 3.5 MHz, Chroma/luma delay 120 ns |
-| 6 Poor | Grainy and soft, the colour a couple of pixels right. | Noise (SNR) 35 dB, Luma bandwidth 3 MHz, Chroma/luma delay 150 ns |
-| 7 Ruined | Very grainy and very soft, the colour well off the outlines. | Noise (SNR) 30 dB, Luma bandwidth 2 MHz, Chroma/luma delay 250 ns |
+| 0 Studio | A clean signal. | Noise (SNR) no noise, Chroma/luma delay 0 ns |
+| 1 Good | Practically clean. | Noise (SNR) 55 dB, Chroma/luma delay 0 ns |
+| 2 Broadcast | Faint grain in flat areas. | Noise (SNR) 50 dB, Chroma/luma delay 20 ns |
+| 3 Consumer | Faint grain over the picture. | Noise (SNR) 46 dB, Chroma/luma delay 50 ns |
+| 4 VCR | Grain you notice: an old VCR's output. | Noise (SNR) 42 dB, Chroma/luma delay 80 ns |
+| 5 Old VCR | Grain you notice, the colour a pixel off the outlines. | Noise (SNR) 40 dB, Chroma/luma delay 120 ns |
+| 6 Poor | Grainy, the colour a couple of pixels right. | Noise (SNR) 35 dB, Chroma/luma delay 150 ns |
+| 7 Ruined | Very grainy, the colour well off the outlines. | Noise (SNR) 30 dB, Chroma/luma delay 250 ns |
+
+**Bandwidth** (`bandwidth`): How much detail luma and the colour keep, from a broadcast encoder's to a toy's. The colour's applies when the node encodes; on a composite input the luma bandwidth limits the whole signal, the colour's subcarrier too.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | Luma as it comes, the colour at 1.3 MHz: most encoders. | Luma bandwidth as it comes, Chroma bandwidth 1.3 MHz |
+| 1 Broadcast | A PAL broadcast's luma: fine detail just softened. | Luma bandwidth 5 MHz, Chroma bandwidth 1.3 MHz |
+| 2 NTSC broadcast | An NTSC broadcast's luma; slightly soft. | Luma bandwidth 4.2 MHz, Chroma bandwidth 1.3 MHz |
+| 3 Consumer | Slightly soft, the colour a little smeared. | Luma bandwidth 3.8 MHz, Chroma bandwidth 1 MHz |
+| 4 Soft | Soft outlines, smeared colour. | Luma bandwidth 3.2 MHz, Chroma bandwidth 0.8 MHz |
+| 5 VCR-like | A VCR's playback: soft, the colour smeared well past the outlines. | Luma bandwidth 3 MHz, Chroma bandwidth 0.5 MHz |
+| 6 Blurry | Blurry, the colour in broad smears. | Luma bandwidth 2.2 MHz, Chroma bandwidth 0.4 MHz |
+| 7 Very blurry | Very soft, the colour only in large areas. | Luma bandwidth 1.5 MHz, Chroma bandwidth 0.3 MHz |
 
 ### Presets
 
@@ -1402,6 +1428,26 @@ Gain of the whole channel, its sync too.
 ![Y gain at 200 %](impairments/signal-ypbpr-y_gain.jpg)
 *Y gain at 200 %.*
 
+### Link bandwidth (`link_bandwidth`)
+
+Every channel's bandwidth as a share of the standard's (5.5 MHz for Y on SD, 30 MHz on HD, half that for Pb and Pr), so it means the same on any raster; 100 %: as it comes. A channel's own bandwidth, where narrower, applies instead.
+
+**Looks like:** The whole picture goes soft, its colour edges first: Pb and Pr (or the colour in R, G and B) carry less detail than Y to begin with.
+
+**Cause:** A narrow link: a cheap switcher or distribution amplifier, a consumer player's component output, a format's playback.
+
+*default 100 % · 100 %: as it comes*
+
+| Value | What you see |
+|---|---|
+| 20 % | very soft: only large shapes stay sharp |
+| 40 % | like a VCR's playback |
+| 60 % | soft: small text blurred |
+| 85 % | fine detail just softened |
+
+![Link bandwidth at 20 %](impairments/signal-ypbpr-link_bandwidth.jpg)
+*Link bandwidth at 20 %.*
+
 ### Cable (`cable`)
 
 The coax the signal runs through: its loss grows as √f, so long runs soften edges and leave a slow tail after them.
@@ -1465,14 +1511,27 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | No cable loss, no noise. | Cable length 0 m, Noise (SNR) 0 dB |
-| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) 0 dB |
+| 0 Studio | No cable loss, no noise. | Cable length none, Noise (SNR) no noise |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) no noise |
 | 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
 | 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
 | 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
 | 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
 | 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
 | 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the link keeps, on every channel: the standard's full band down to a fifth of it, on SD and HD alike.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | As it comes. | Link bandwidth as it comes |
+| 1 Fine | Fine detail just softened. | Link bandwidth 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Link bandwidth 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Link bandwidth 60 % |
+| 4 Softer | Soft outlines; colour edges a little smeared. | Link bandwidth 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail, smeared colour. | Link bandwidth 40 % |
+| 6 Blurry | Blurry outlines, the colour bleeding past them. | Link bandwidth 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Link bandwidth 20 % |
 
 ### Presets
 
@@ -1494,7 +1553,7 @@ R delay, G delay, B delay: as [YPbPr](#signal-ypbpr)'s Y delay.
 
 R gain, G gain, B gain: as [YPbPr](#signal-ypbpr)'s Y gain.
 
-Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
+Link bandwidth, Cable, Cable length, Noise (SNR): as on [YPbPr](#signal-ypbpr).
 
 ### Simple mode
 
@@ -1504,14 +1563,27 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | No cable loss, no noise. | Cable length 0 m, Noise (SNR) 0 dB |
-| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) 0 dB |
+| 0 Studio | No cable loss, no noise. | Cable length none, Noise (SNR) no noise |
+| 1 Short run | Ten metres of cable: unnoticeable. | Cable length 10 m, Noise (SNR) no noise |
 | 2 Patched | Practically clean. | Cable length 25 m, Noise (SNR) 60 dB |
 | 3 Long run | Hardly noticeable on SD. | Cable length 50 m, Noise (SNR) 55 dB |
 | 4 Very long | A little softer: a long studio run; faint grain. | Cable length 100 m, Noise (SNR) 50 dB |
 | 5 Poor | Softer, fine grain in flat areas. | Cable length 150 m, Noise (SNR) 45 dB |
 | 6 Bad | Soft with tails, grainy. | Cable length 220 m, Noise (SNR) 40 dB |
 | 7 Ruined | Smeared, with tails; grainy. | Cable length 300 m, Noise (SNR) 35 dB |
+
+**Bandwidth** (`bandwidth`): How much horizontal detail the link keeps, on every channel: the standard's full band down to a fifth of it, on SD and HD alike.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Full | As it comes. | Link bandwidth as it comes |
+| 1 Fine | Fine detail just softened. | Link bandwidth 85 % |
+| 2 Slightly soft | Slightly soft fine detail. | Link bandwidth 70 % |
+| 3 Soft | Soft: small text and fine detail blurred. | Link bandwidth 60 % |
+| 4 Softer | Soft outlines; colour edges a little smeared. | Link bandwidth 50 % |
+| 5 VCR-like | Like a VCR's playback: soft outlines, little fine detail, smeared colour. | Link bandwidth 40 % |
+| 6 Blurry | Blurry outlines, the colour bleeding past them. | Link bandwidth 30 % |
+| 7 Very blurry | Very soft: only large shapes stay sharp. | Link bandwidth 20 % |
 
 ### Presets
 

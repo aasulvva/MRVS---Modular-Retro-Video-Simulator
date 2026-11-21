@@ -712,6 +712,7 @@ fn deterministic_checksum() {
                 kind: CableKind::ThinLead,
                 length_m: 15.0,
             }),
+            bandwidth_share: None,
             snr_db: Some(46.0),
         };
         s.channels[0].bandwidth_mhz = Some(4.2);
@@ -725,4 +726,37 @@ fn deterministic_checksum() {
     let sum = mrvs_dsp::math::checksum(&all);
     println!("component link checksum: {sum:#018x}");
     assert_eq!(sum, CHECKSUM, "component link output changed: {sum:#018x}");
+}
+
+/// #142: a bandwidth share filters every channel at that share of the standard's band (Y 5.5
+/// MHz on SD, 30 MHz on HD, Pb and Pr half), and a narrower channel bandwidth wins.
+#[test]
+fn a_bandwidth_share_follows_the_standard() {
+    let cases = [
+        (LineStandard::Sd625, 0, None, 2.75),
+        (LineStandard::Sd625, 1, None, 1.375),
+        (I1080, 0, None, 15.0),
+        (I1080, 2, None, 7.5),
+        (LineStandard::Sd625, 0, Some(2.0), 2.0),
+        (LineStandard::Sd625, 0, Some(4.0), 2.75),
+    ];
+    for (standard, ch, own, mhz) in cases {
+        let fmt = format(standard, SignalForm::YPbPr);
+        let mut s = ComponentSpec {
+            bandwidth_share: Some(0.5),
+            ..spec(SignalForm::YPbPr)
+        };
+        s.channels[ch].bandwidth_mhz = own;
+        let db = gain_db(fmt, &s, ch, mhz);
+        assert!(
+            (db + 3.0).abs() < 0.3,
+            "{standard:?} ch {ch} at {mhz} MHz: {db} dB"
+        );
+    }
+    let s = ComponentSpec {
+        bandwidth_share: Some(1.5),
+        ..spec(SignalForm::YPbPr)
+    };
+    let fmt = format(LineStandard::Sd625, SignalForm::YPbPr);
+    assert!(ComponentLink::new(fmt, &s).is_err());
 }

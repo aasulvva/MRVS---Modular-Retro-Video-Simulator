@@ -261,7 +261,12 @@ fn simple_mode(w: &mut String, d: &ModuleDescriptor) {
                 .values_at(&defaults, level)
                 .iter()
                 .map(|(id, v)| match d.params.iter().find(|s| s.id == *id) {
-                    Some(spec) => format!("{} {}", spec.name, show(&spec.kind, v)),
+                    Some(spec) => match (spec.hints.special, v) {
+                        (Some(special), ParamValue::Float(x)) if special.value == *x => {
+                            format!("{} {}", spec.name, special.label)
+                        }
+                        _ => format!("{} {}", spec.name, show(&spec.kind, v)),
+                    },
                     None => format!("{id} {v}"),
                 })
                 .collect();

@@ -55,8 +55,8 @@ setting a group of its detailed parameters at once, its levels described in the 
 | DVD | Disc condition (scratches, their width, rot) |
 | RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level) |
 | Analog Video Source | Bandwidth: the standard's own (auto), then down to a fifth of it, so SD and HD each get their figures |
-| Composite, S-Video | Signal quality (noise, luma bandwidth, chroma delay) |
-| YPbPr, RGB | Link quality (cable length, noise) |
+| Composite, S-Video | Signal quality (noise, chroma delay); Bandwidth (luma, and the colour's and on I/Q axes Q's when the node encodes; levels 1 and 2 are the PAL and NTSC broadcast encoders) |
+| YPbPr, RGB | Link quality (cable length, noise); Bandwidth (the link bandwidth, a share of the standard's, so a level means the same on SD and HD) |
 
 A new node sits on a level (the defaults are one); a node shows the level its values match, or *Custom*. The GUI
 has a Simple/Detailed switch on each node with scales (the default under View → Simple Mode): Simple shows the
@@ -215,6 +215,9 @@ Any video file FFmpeg can decode is a valid input.
 - **Per channel** (Y/Pb/Pr or R/G/B): a −3 dB bandwidth (Gaussian or sharp), a delay (the difference between channels
   is skew: colour fringes on one side of edges) and a gain. They act on the whole channel, its sync too, as an
   amplifier would.
+- **Link bandwidth:** every channel's bandwidth as a share of the standard's (Y 5.5 MHz on SD, 30 MHz on HD, 60 MHz
+  on 1080p50/60; Pb and Pr half that), so the same setting softens SD and HD alike; 100 % leaves it as it comes. A
+  channel's own bandwidth, where narrower, applies instead.
 - **Cable:** RG-6, RG-59 or a thin consumer RCA lead, with a length. Coax skin-effect loss grows as √f (about 0.65,
   0.95 and 2 dB per 100 m at 1 MHz), with its matching phase: edges soften and leave a slow tail. The step's 50% point
   stays where it was. It acts on every channel, the sync channels too.

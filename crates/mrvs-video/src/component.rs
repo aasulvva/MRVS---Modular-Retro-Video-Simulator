@@ -32,7 +32,7 @@ use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::resample::Interpolator;
 use rayon::prelude::*;
 
-use crate::analog_out::{Lowpass, Shape};
+use crate::analog_out::{Lowpass, Shape, default_bandwidths};
 use crate::colour::Matrix;
 use crate::raster::Raster;
 
@@ -250,6 +250,10 @@ pub struct ComponentSpec {
     /// The low-pass shape of the channel bandwidths.
     pub shape: Shape,
     pub cable: Option<Cable>,
+    /// Every channel's bandwidth as a share (0 … 1] of the standard's ([`default_bandwidths`]:
+    /// 5.5 MHz for Y on SD, half that for Pb and Pr); `None` leaves it as it comes. Where a
+    /// channel's own bandwidth is narrower, that one applies.
+    pub bandwidth_share: Option<f64>,
     /// Unweighted SNR of each video channel against black-to-white, over 5.75 MHz (SD) or
     /// 30 MHz (HD); `None` for no noise.
     pub snr_db: Option<f64>,
@@ -265,6 +269,7 @@ impl ComponentSpec {
             channels: [ChannelErrors::default(); 3],
             shape: Shape::Gaussian,
             cable: None,
+            bandwidth_share: None,
             snr_db: None,
         }
     }
@@ -356,6 +361,12 @@ impl ComponentLink {
         output.validate()?;
         let raster = Raster::new(output)?;
         let fs = raster.fs_mhz();
+        if let Some(s) = spec.bandwidth_share
+            && !(s > 0.0 && s <= 1.0)
+        {
+            return invalid(format!("bandwidth share {s} must be above 0 and at most 1"));
+        }
+        let nominal = default_bandwidths(standard, spec.form);
         let mut channels = [
             (1.0, Filter::None),
             (1.0, Filter::None),
@@ -374,11 +385,18 @@ impl ComponentLink {
             }
             let delay_us = e.delay_ns / 1000.0;
             slot.0 = e.gain as f32;
-            slot.1 = match e.bandwidth_mhz {
+            if let Some(mhz) = e.bandwidth_mhz
+                && (mhz.is_nan() || mhz <= 0.0)
+            {
+                return invalid(format!("{name} bandwidth {mhz} MHz must be positive"));
+            }
+            let shared = spec.bandwidth_share.map(|s| nominal[k] * s);
+            let bandwidth = match (e.bandwidth_mhz, shared) {
+                (Some(own), Some(shared)) => Some(own.min(shared)),
+                (own, shared) => own.or(shared),
+            };
+            slot.1 = match bandwidth {
                 Some(mhz) => {
-                    if mhz.is_nan() || mhz <= 0.0 {
-                        return invalid(format!("{name} bandwidth {mhz} MHz must be positive"));
-                    }
                     let lp = Lowpass::new(spec.shape, mhz);
                     lp.check(fs)?;
                     Filter::Fir(lp.fir_delayed(fs, delay_us))
