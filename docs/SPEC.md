@@ -388,6 +388,11 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - Quality: *Full* is the render's; *Fast* halves the analog sample rates that are `auto` (×2 instead of ×4, the tape's RF too): close to the render, not identical.
   - A frame is the render's frame: the run starts a frame early so the modules with memory have settled.
   - The cost of each module (time, share, time per unit) is shown for the preview's runs and in the render window, to find the bottleneck.
+  - **Waveform monitor:** a digital frame as luma, R'G'B' parade or Y'CbCr parade, 0–100 % graticule. An `[ANALOG]` signal as volts over the whole line (sync, burst and blanking included), each channel or a parade, graticule in IRE (525 lines, with the setup marked) or mV.
+  - **Vectorscope:** 75 % or 100 % bar targets and the burst. A composite or S-Video signal is demodulated line by line, locked to each line's burst (as a TV's decoder is, so tape timing errors don't smear it); lines without burst are skipped. PAL as received (±V, both sets of targets) or with the V switch undone (+V). YPbPr and RGB from their channels; SECAM and monochrome have no vector display, so the scope reads the decoded picture. Gain ×1, ×2 or ×5.
+  - **Line select:** a click on the picture (or raster) narrows both scopes to that line; Esc shows them all again.
+  - **Full raster** (`[ANALOG]`): every sample of every line as volts, the sync tip black and peak white white, woven as a frame, the fields stacked or one field, any channel; the deck's dropouts tinted red. The pointer reads line, µs, volts and dropout.
+  - **A/B:** keeps the previewed node as B; selecting another (A) shows both at the same frame and quality, split by a line you drag, or side by side. The graph marks B.
 
 ### 2.6 Utility modules (`[DIGITAL]`)
 

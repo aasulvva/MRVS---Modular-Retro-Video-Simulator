@@ -14,6 +14,7 @@ mrvs-io.workspace = true
 mrvs-video.workspace = true
 mrvs-tape.workspace = true
 mrvs-digital.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

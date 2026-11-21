@@ -521,3 +521,79 @@ fn the_preview_shows_the_selected_node() {
     });
     harness.get_by_label("Output (its input)");
 }
+
+/// The scopes draw what the picture shows; a click on the picture picks their line; the full
+/// raster shows the analog signal; A/B keeps one node and shows another beside it.
+#[test]
+fn the_scopes_raster_and_compare() {
+    let file = pattern_pipeline();
+    let mut harness = app(Some(file.to_str().unwrap()));
+    click_node(&mut harness, "VHS");
+    let vhs = node_id(&harness, "VHS");
+    wait_until(&mut harness, "the VHS preview", |app| {
+        app.preview_panel().is_current()
+    });
+
+    // Both scopes on.
+    for label in ["Waveform", "Vectorscope"] {
+        harness.get_by_label(label).click();
+        harness.run_steps(2);
+    }
+    let drawn = |app: &MrvsApp| app.preview_panel().scopes.drawn();
+    wait_until(&mut harness, "the scopes", |app| {
+        let [w, v, _] = drawn(app);
+        w.is_some() && v.is_some()
+    });
+    let [w, v, _] = drawn(harness.state());
+    assert_eq!(w, Some(Ok(())));
+    assert_eq!(v, Some(Ok(())), "PAL composite off the tape has vectors");
+    harness.get_by_label("±V");
+
+    // A click in the middle of the picture: a line of the first field's picture.
+    let timeline = harness.get_by_label("⏮").rect();
+    let toolbar = harness.get_by_label("Fields").rect();
+    let column = harness
+        .get_all_by_label("Waveform")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    let centre = egui::pos2(
+        (timeline.left() + column.left()) / 2.0,
+        (toolbar.bottom() + timeline.top()) / 2.0,
+    );
+    click_at(&mut harness, centre);
+    let line = harness.state().preview_panel().scopes.line;
+    assert!(
+        line.is_some_and(|l| (100..=500).contains(&l)),
+        "picked {line:?}"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(harness.state().preview_panel().scopes.line, None);
+
+    // The full raster.
+    harness
+        .get_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some("Picture"))
+        .expect("the view drop-down")
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Full raster").click();
+    harness.run_steps(2);
+    wait_until(&mut harness, "the raster", |app| drawn(app)[2].is_some());
+    assert_eq!(drawn(harness.state())[2], Some(Ok(())));
+    click_at(&mut harness, centre);
+    assert!(harness.state().preview_panel().scopes.line.is_some());
+
+    // A/B: VHS kept as B, the encoder as A.
+    harness.get_by_label("A/B").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().preview_panel().compared(), Some(vhs));
+    click_node(&mut harness, "Encoder");
+    let encoder = node_id(&harness, "Encoder");
+    wait_until(&mut harness, "A and B", |app| {
+        let p = app.preview_panel();
+        p.previewed() == Some(encoder) && p.is_current() && p.compare_is_current()
+    });
+    harness.get_by_label("B: VHS");
+}

@@ -28,3 +28,4 @@ pub mod params_panel;
 pub mod preview_panel;
 pub mod render;
 pub mod render_dialog;
+pub mod scopes;

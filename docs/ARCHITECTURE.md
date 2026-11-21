@@ -1165,6 +1165,17 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
     field line-doubled; a timeline (slider with the cached frames under it, ⏮ ◀ ▶ ⏭, timecode, frame and field);
     ← → a frame, Shift+← → a field, Home and End; Full or Fast quality; "Updated in …", and a *Cost* menu with the
     run's `cost_table`.
+  - *The scopes* (`mrvs_frontend::scope`, GUI-free; `scopes.rs` draws them in a resizable column on the panel's
+    right): `waveform`, `vectorscope` and `raster` take the shown frame (`Source::Frame`, read through the same
+    `Pixels` as the picture) or the target's raw fields (`Source::Fields`), and return a `Trace` (a 2D histogram,
+    shown on a log scale) or an RGBA image, with the graticule and targets in the image's coordinates for the
+    painter. They run on the UI thread, in parallel over lines, only when the frame, field or settings change (the
+    panel memoises each by key). The analog vectorscope demodulates against `ColorSystem::subcarrier_phase_at`,
+    fits each line's burst phase over the middle half of the burst and rotates the line to the nominal angle,
+    low-passes over one subcarrier cycle and divides by the black-to-white span, as the encoder scales U and V.
+    `frame_line_of_row` / `row_of_frame_line` map the Preview ADC's rows to frame lines for line select.
+  - *A/B:* a second `Preview` for B, updated with A's frame and quality, with its own texture; the wipe clips A and
+    B to either side of the split, both fitted to A's rectangle.
   - *The target:* the acceptance test (`tests/preview.rs`, NTSC test pattern → composite → VHS → ADC, preview 5 s
     in, the tape's noise changed a little either side of the format's through `Document`) times a change to the new
     frame, debounce and build included, and checks Fast quality's is under a second. In a release build on a
