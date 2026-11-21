@@ -1,8 +1,8 @@
 //! The modules of this crate, for the pipeline graph:
 //!
-//! - `format.minidv`, `format.digital8`, `format.dvcam`, `format.dvcpro` and `format.dvcpro50`
-//!   ([`dv25`]): DV decks, recording their input as DV25, DVCPRO or DVCPRO50 through the DV
-//!   engine ([`crate::dv`]) and playing it back.
+//! - `format.minidv`, `format.digital8`, `format.dvcam`, `format.dvcpro`, `format.dvcpro50` and
+//!   `format.dvcpro_hd` ([`dv25`]): DV decks, recording their input as DV25, DVCPRO, DVCPRO50 or
+//!   DVCPRO HD through the DV engine ([`crate::dv`]) and playing it back.
 //! - `format.dvd` ([`dvd`]): DVD-Video, MPEG-2 through the MPEG engine ([`crate::mpeg`]).
 
 pub mod dv25;
@@ -17,6 +17,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(dv25::dvcam())?;
     registry.register(dv25::dvcpro())?;
     registry.register(dv25::dvcpro50())?;
+    registry.register(dv25::dvcpro_hd())?;
     registry.register(dvd::dvd())?;
     Ok(())
 }

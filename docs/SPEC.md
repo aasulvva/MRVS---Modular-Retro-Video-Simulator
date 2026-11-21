@@ -51,7 +51,7 @@ setting a group of its detailed parameters at once, its levels described in the 
 | Module | Scales |
 |---|---|
 | VHS | Tape condition (dropouts, their length, edge damage, tape noise); Transport (jitter, wow and flutter, head-switch skew, tension, tracking and its slant); Heads (wear, clog, crosstalk) |
-| miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50 | Tape condition (errors, burst length); Heads (clog, both heads) |
+| miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | Tape condition (errors, burst length); Heads (clog, both heads) |
 | DVD | Disc condition (scratches, their width, rot); Compression (bit rate, 9 down to 1.5 Mbit/s; the XP, film-disc, SP and LP presets are levels 0, 1, 3 and 6) |
 | RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level); Modulator (over-modulation, the colour's delay and level, buzz; the VCR and console presets are levels 2 and 4) |
 | Analog Video Source, DAC | Bandwidth (the bandwidth share: the standard's own, then down to a fifth of it, so SD, HD and the DAC's auto raster alike); DAC quality (with the DAC horizontal mode: bits, level error, glitches) |
@@ -332,14 +332,21 @@ what the deck outputs: concealed blocks are the previous frame's data, flagged a
 `.dv` file. Presets: fresh tape, used tape (the default), worn tape, clogging head, dying tape; Digital8 adds an old
 Video8 tape.
 
-**DVCAM**, **DVCPRO** and **DVCPRO50** (`format.dvcam`, `format.dvcpro`, `format.dvcpro50`, #31): the same engine,
-settings, presets and outputs as miniDV, for the professional DV formats. Their wider tracks (DVCAM 15 µm, DVCPRO 18
-µm, against miniDV's 10) fail less, so their default tape is cleaner: a burst every few seconds, mostly corrected.
+**DVCAM**, **DVCPRO**, **DVCPRO50** and **DVCPRO HD** (`format.dvcam`, `format.dvcpro`, `format.dvcpro50`,
+`format.dvcpro_hd`, #31): the same engine, settings, presets and outputs as miniDV, for the professional DV formats.
+Their wider tracks (DVCAM 15 µm, DVCPRO 18 µm, against miniDV's 10) fail less, so their default tape is cleaner: a
+burst every few seconds, mostly corrected.
 - *DVCAM* (Sony) records miniDV's DV25 bitstream: 4:1:1 on 525, 4:2:0 on 625.
 - *DVCPRO* (Panasonic, SMPTE 314M, D-7) is 25 Mbit/s 4:1:1 on both systems, so 625 halves the colour's horizontal
   detail instead of its vertical.
 - *DVCPRO50* (SMPTE 314M) is 50 Mbit/s 4:2:2: two DV channels a frame (20 or 24 tracks), twice the bits. Its tape
   passes four heads, so a clogged head loses every fourth track.
+- *DVCPRO HD* (SMPTE 370M, D-12) is 100 Mbit/s 4:2:2 BT.709, the HD picture subsampled horizontally before coding,
+  which is much of its look: 1080i as 1280 × 1080 (59.94 Hz) or 1440 × 1080 (50 Hz), top field first, four channels;
+  720p as 960 × 720 at 59.94 or 50 frames/s, two channels; always 16:9, the pixel aspect (3:2 or 4:3) stretching it
+  back. A *Raster* setting (auto: 720p for progressive input at 50 Hz or more, else 1080i) replaces the aspect ratio,
+  and the standard is 59.94 or 50 Hz. The squeeze is a proper anti-alias filter (a 60 dB Kaiser-windowed sinc at the
+  recorded width's Nyquist frequency), so detail beyond it is lost, not folded back. Four heads, as DVCPRO50.
 
 **DVD-Video** (`format.dvd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the MPEG engine with MPEG-2 Main
 Profile at Main Level (ISO/IEC 13818-2, the DVD-Video Book), FFmpeg's `mpeg2video`. Input is converted to 4:2:0
@@ -382,7 +389,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | Video8 / Hi8 | Analog tape | Shared engine |
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
-| | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); DVCAM, DVCPRO and DVCPRO50 done (#31) |
+| | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 plus transport-stream damage |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 |
 | | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |

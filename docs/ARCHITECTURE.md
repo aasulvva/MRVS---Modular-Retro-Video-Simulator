@@ -44,9 +44,9 @@ crates/
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
                  macroblock shuffling; the MPEG engine: FFmpeg `mpeg2video`, rate control, two passes, soft
                  pulldown, the elementary stream's headers and a format's rules; intra-DCT to come), damage and
-                 concealment, per-format parameter sets (DV25, DVCPRO, DVCPRO50, DVD), the DVD as a medium
-                 (sector layout, disc geometry, scratches, rot, ECC) and their format modules (miniDV, Digital8,
-                 DVCAM, DVCPRO, DVCPRO50, DVD-Video)
+                 concealment, per-format parameter sets (DV25, DVCPRO, DVCPRO50, DVCPRO HD, DVD), the DVD as a
+                 medium (sector layout, disc geometry, scratches, rot, ECC) and their format modules (miniDV,
+                 Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD, DVD-Video)
   mrvs-camera    camera simulation
   mrvs-frontend  what the two front ends share, so a pipeline renders the same from either: the registry of
                  built-in module types, stored relative paths, the path parameters a render fills in, render
@@ -837,18 +837,25 @@ noise: each copy's filters trim the last one's high-frequency noise), copies kee
 
 ### DV engine (`mrvs_digital::dv`)
 `DvEngine` is a DV deck: it records `[DIGITAL]` frames as DIF frames and plays them back. A `DvSpec` sets the
-bitstream (`DvKind`: DV25, DVCPRO or DVCPRO50), the system (525 or 625, or `None` to follow the input's rate: 25 and
+bitstream (`DvKind`: DV25, DVCPRO, DVCPRO50 or DVCPRO HD with its `HdRaster`), the system (525 or 625, or `None` to follow the input's rate: 25 and
 50 Hz → 625) and the aspect ratio (4:3, 16:9, or auto: 16:9 when the input is wider than 1.55:1). A `DvProfile` is a
 kind on a system: its channels, tracks, heads, frame size and native format.
 - **Native format** (`formats::dv25::DvProfile::format`): 720 × 480 or 720 × 576, BT.601, limited range, bottom field
   first, PAR 10:11 / 12:11 (16:9: 40:33 / 16:11, the ITU convention). DV25 is 4:1:1 co-sited on 525 and 4:2:0 with
-  DV's line-sequential chroma on 625; DVCPRO is 4:1:1 on both; DVCPRO50 4:2:2. Any other input goes through the
-  `Converter` first (raster, rate, scan, field order, colour model).
+  DV's line-sequential chroma on 625; DVCPRO is 4:1:1 on both; DVCPRO50 4:2:2. DVCPRO HD is 4:2:2 BT.709, always
+  16:9: 1080i as 1280 × 1080 (59.94 Hz, PAR 3:2) or 1440 × 1080 (50 Hz, PAR 4:3), top field first; 720p as 960 × 720
+  (PAR 4:3) at twice the system's frame rate. Any other input goes through the `Converter` first (raster, rate, scan,
+  field order, colour model). For DVCPRO HD the converter makes the square-pixel picture (1920 or 1280 wide) and
+  `Squeeze` resamples it to the recorded width through a Kaiser-windowed sinc (−6 dB at the recorded Nyquist
+  frequency, 60 dB down 10% above it), luma and co-sited chroma alike: a real anti-alias filter, where the
+  converter's widened cubic would let about a fifth of the detail just above Nyquist fold back.
 - **Codec:** FFmpeg's `dvvideo` (`mrvs_io::RawEncoder`), which picks the profile from the raster and subsampling
   (DVCPRO 625 from 4:1:1, DVCPRO50 from 4:2:2), codes interlaced frames with the adaptive 2-4-8 DCT, and sets the
   VAUX 16:9 flag from the display aspect ratio. Each frame is one packet: a DIF frame of 120 000 (525) or 144 000
-  (625) bytes, twice that for DVCPRO50. FFmpeg flags every 4:1:1 525 stream APT 1 (SMPTE 314M), DVCPRO's own.
-- **DIF structure** (`dv::dif`): one channel (two for DVCPRO50) of 10 or 12 DIF sequences, each a track of 150
+  (625) bytes, twice that for DVCPRO50 and DVCPRO HD 720p, four times for DVCPRO HD 1080i. FFmpeg flags every
+  4:1:1 525 stream APT 1 (SMPTE 314M), DVCPRO's own.
+- **DIF structure** (`dv::dif`): one channel (two for DVCPRO50 and DVCPRO HD 720p, four for 1080i) of 10 or 12 DIF
+  sequences, each a track of 150
   80-byte blocks: header, two subcode, three VAUX, then nine groups of an audio block and 15 video blocks. The
   channels follow each other in the frame, each numbering its sequences from 0, its blocks carrying the channel in
   byte 1's FSC and FSP bits; the engine counts the tracks through all channels in order. The 135 video blocks are 27
@@ -859,7 +866,8 @@ kind on a system: its channels, tracks, heads, frame size and native format.
   superblocks in columns 2, 1, 3, 0, 4 and rows `i + 2, 6, 8, 0, 4` (mod 10 or 12). Superblocks are 9 × 3 16×16
   macroblocks at 625; at 525, 4½ columns × 6 rows of 32×8 macroblocks, the half column on the right 16×16.
 - **Tape** (`dv::tape`): each DIF sequence is a track, recorded by the heads in turn: head A (even) or B (odd) on
-  the 25 Mbit/s formats; DVCPRO50's tape runs twice as fast past heads in pairs, modelled as four heads in turn
+  the 25 Mbit/s formats; DVCPRO50's and DVCPRO HD's tape runs faster past heads in pairs, modelled as four heads in
+  turn
   (`DvProfile::heads`). A track's video sector
   is 149 sync blocks: two VAUX, the 135 video blocks in DIF order, one VAUX and 11 of C2 (outer Reed-Solomon)
   parity.
@@ -887,8 +895,9 @@ kind on a system: its channels, tracks, heads, frame size and native format.
 
 `format.minidv` and `format.digital8` (`mrvs_digital::modules::dv25`) are the consumer DV25 modules: one engine, two
 names (Digital8 is miniDV's bitstream on Hi8/Video8 tape). `format.dvcam` (DV25 on 15 µm tracks), `format.dvcpro`
-(DVCPRO, 4:1:1) and `format.dvcpro50` (4:2:2, two channels) are the professional ones (#31), with the same settings
-and presets but a cleaner default tape (0.3 bursts a second, median 4 sync blocks: the Tape condition scale's level
+(DVCPRO, 4:1:1), `format.dvcpro50` (4:2:2, two channels) and `format.dvcpro_hd` (a raster setting, 1080i or 720p
+or auto from the input, in place of the aspect ratio, and a 59.94 or 50 Hz standard) are the professional ones
+(#31), with the same settings and presets but a cleaner default tape (0.3 bursts a second, median 4 sync blocks: the Tape condition scale's level
 1). Output 0 is the decoded picture, output 1 the DIF stream.
 - *Settings:* standard (auto, 525, 625), aspect (auto, 4:3, 16:9), tape errors and burst length, head clog (and,
   advanced, both heads), concealment, total loss and, advanced, the error correction.
@@ -902,13 +911,17 @@ and presets but a cleaner default tape (0.3 bursts a second, median 4 sync block
 recording within ±0.5 dB of `dvvideo` alone, per plane, on a zone plate and bars, for every bitstream and system, and
 the same DIF frames whether the input arrives at 4:4:4 or already native), the `[RAW-DIGITAL]` output of every DV
 module captured through a graph and muxed to `.dv` (read back with the system, field order, subsampling, siting and
-16:9 flag intact), and conversion of HD input.
+16:9 flag intact), conversion of HD input, and DVCPRO HD: every raster from its own HD input (valid four- or
+two-channel DIF frames, within ±0.5 dB of `dvvideo` alone), the module's `.dv` read back at its raster, field order
+and pixel aspect, and the squeeze (a luma grating at 40% of the recorded Nyquist frequency passes whole; one at 125%
+is filtered out, not aliased).
 `mrvs-digital/tests/damage.rs` holds the damage acceptance (on a worn tape, every frame is its clean decode except
 for the lost segments' macroblocks, which are exactly the previous output frame's, sample for sample, and every DIF
 frame stays valid), concealment's STA flags, a burst landing in five superblock rows and columns and never a band,
 C2's 11-block cliff, clogs losing every other track, freeze and the blue and black screens, errors flagged `0xF`
-and shown grey or as they are, a checksum of the damage, every preset of every DV module, and DVCPRO50's damage over
-both channels (four heads' clogs, C2 per track, total loss, a dying tape's stream still valid).
+and shown grey or as they are, a checksum of the damage, every preset of every DV module, and the damage of DVCPRO50's
+and DVCPRO HD's frames over all their channels (four heads' clogs, C2 per track, total loss, a dying tape's stream
+still valid).
 
 ### MPEG engine (`mrvs_digital::mpeg`)
 `MpegEngine` records `[DIGITAL]` frames as MPEG-1 or MPEG-2 and plays them back, for every MPEG-family format (DVD so
@@ -1246,7 +1259,7 @@ emphasis, track model) for one of them.
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** (`mrvs_digital::mpeg`; DVD so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD: sectors on the CLV spiral, scratches, rot, ECC blocks) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
-| **DV-family digital** (`mrvs_digital::dv`; all but DVCPRO HD so far) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
+| **DV-family digital** (`mrvs_digital::dv`) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 
 ## 5. Licensing

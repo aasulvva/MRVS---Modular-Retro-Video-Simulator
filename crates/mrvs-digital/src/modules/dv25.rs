@@ -3,8 +3,8 @@
 //! - `format.minidv` and `format.digital8`: consumer DV25. Digital8 records the same bitstream
 //!   as miniDV on Hi8/Video8 tape, and adds a preset for an old Video8 tape.
 //! - `format.dvcam`: Sony's professional DV25, on wider tracks.
-//! - `format.dvcpro` and `format.dvcpro50`: Panasonic's DVCPRO (25 Mbit/s 4:1:1) and DVCPRO50
-//!   (50 Mbit/s 4:2:2).
+//! - `format.dvcpro`, `format.dvcpro50` and `format.dvcpro_hd`: Panasonic's DVCPRO (25 Mbit/s
+//!   4:1:1), DVCPRO50 (50 Mbit/s 4:2:2) and DVCPRO HD (100 Mbit/s, anamorphic 1080i or 720p).
 //!
 //! They share their settings; the professional formats default to a cleaner tape.
 
@@ -21,13 +21,14 @@ use mrvs_video::modules::settings::{advanced, boolean, choice, float};
 use crate::dv::conceal::{Concealment, DeckSpec, TotalLoss};
 use crate::dv::tape::{SECTOR_BLOCKS, TapeSpec};
 use crate::dv::{Aspect, DvEngine, DvSpec, Played};
-use crate::formats::dv25::{DvKind, DvSystem};
+use crate::formats::dv25::{DvKind, DvSystem, HdRaster};
 
 pub const MINIDV: &str = "format.minidv";
 pub const DIGITAL8: &str = "format.digital8";
 pub const DVCAM: &str = "format.dvcam";
 pub const DVCPRO: &str = "format.dvcpro";
 pub const DVCPRO50: &str = "format.dvcpro50";
+pub const DVCPRO_HD: &str = "format.dvcpro_hd";
 
 const AUTO_STANDARD: EnumOption = opt("auto", "Auto (625/50 for 25 and 50 Hz input, else 525/60)");
 const DV25_STANDARDS: &[EnumOption] = &[
@@ -46,14 +47,30 @@ const DVCPRO50_STANDARDS: &[EnumOption] = &[
     opt("625", "625/50 (720×576, 4:2:2)"),
 ];
 
+const HD_STANDARDS: &[EnumOption] = &[
+    opt("auto", "Auto (50 Hz for 25 and 50 Hz input, else 59.94 Hz)"),
+    opt("59.94", "59.94 Hz (1080i 1280×1080, 720p 960×720)"),
+    opt("50", "50 Hz (1080i 1440×1080, 720p 960×720)"),
+];
+
 /// The line systems, with the sampling each bitstream uses on them.
 fn standards(kind: DvKind) -> &'static [EnumOption] {
     match kind {
         DvKind::Dv25 => DV25_STANDARDS,
         DvKind::Dvcpro25 => DVCPRO_STANDARDS,
         DvKind::Dvcpro50 => DVCPRO50_STANDARDS,
+        DvKind::DvcproHd(_) => HD_STANDARDS,
     }
 }
+
+const HD_RASTERS: &[EnumOption] = &[
+    opt(
+        "auto",
+        "Auto (720p for progressive input at 50 Hz or more, else 1080i)",
+    ),
+    opt("1080i", "1080i (1280×1080 or 1440×1080, top field first)"),
+    opt("720p", "720p (960×720)"),
+];
 
 const ASPECTS: &[EnumOption] = &[
     opt("auto", "Auto (16:9 for wide input, else 4:3)"),
@@ -101,14 +118,26 @@ fn params(kind: DvKind, pro: bool) -> Vec<ParamSpec> {
             standards(kind),
             "auto",
         ),
-        choice(
-            "aspect",
-            "Aspect ratio",
-            "The picture's shape. 16:9 is recorded anamorphically and flagged in the stream.",
-            RECORDING,
-            ASPECTS,
-            "auto",
-        ),
+        if matches!(kind, DvKind::DvcproHd(_)) {
+            choice(
+                "raster",
+                "Raster",
+                "1080 lines interlaced or 720 progressive, both recorded with fewer samples a \
+                 line than they show (anamorphic) and always 16:9.",
+                RECORDING,
+                HD_RASTERS,
+                "auto",
+            )
+        } else {
+            choice(
+                "aspect",
+                "Aspect ratio",
+                "The picture's shape. 16:9 is recorded anamorphically and flagged in the stream.",
+                RECORDING,
+                ASPECTS,
+                "auto",
+            )
+        },
         float(
             "errors",
             "Tape errors",
@@ -131,7 +160,7 @@ fn params(kind: DvKind, pro: bool) -> Vec<ParamSpec> {
             "clog",
             "Head clog",
             "The share of the time a head is clogged: its tracks are lost (every other \
-             track, every fourth on DVCPRO50): bands across the picture stale.",
+             track, every fourth on DVCPRO50 and HD): bands across the picture stale.",
             HEADS,
             (0.0, 1.0, Unit::None),
             t.clog,
@@ -438,19 +467,52 @@ pub fn dvcpro50() -> ModuleDescriptor {
     )
 }
 
-/// What the parameters ask for, recording `kind`.
+/// The DVCPRO HD module.
+pub fn dvcpro_hd() -> ModuleDescriptor {
+    deck(
+        DVCPRO_HD,
+        "DVCPRO HD",
+        "A DVCPRO HD deck (Panasonic, SMPTE 370M, D-12): DV at 100 Mbit/s, 4:2:2 BT.709, the HD \
+         picture subsampled horizontally before coding: 1080i as 1280×1080 (59.94 Hz) or \
+         1440×1080 (50 Hz), top field first, and 720p as 960×720 (59.94 or 50 frames/s), shown \
+         at 16:9. A third of 1080i59.94's and 720p's horizontal detail is gone, a quarter of \
+         1080i50's: much of its look. Four DV channels a frame on 1080i, two on 720p; four \
+         heads, so a clogged head loses every fourth track; otherwise the same tape errors, \
+         error correction and concealment as DVCPRO. Outputs the decoded picture (at the \
+         recorded width, its pixel aspect stretching it to 16:9) and the DIF stream (.dv).",
+        DvKind::DvcproHd(HdRaster::I1080),
+        true,
+        None,
+        |p| factory(p, DvKind::DvcproHd(HdRaster::I1080), "DVCPRO HD"),
+    )
+}
+
+/// What the parameters ask for, recording `kind`. For DVCPRO HD, the raster parameter picks the
+/// raster; on auto it is 1080i here, and the module picks it from its input.
 pub fn dv_spec(kind: DvKind, params: &Params) -> DvSpec {
+    let hd = matches!(kind, DvKind::DvcproHd(_));
     DvSpec {
-        kind,
+        kind: if hd {
+            DvKind::DvcproHd(match params.enum_id("raster") {
+                "720p" => HdRaster::P720,
+                _ => HdRaster::I1080,
+            })
+        } else {
+            kind
+        },
         system: match params.enum_id("standard") {
-            "525" => Some(DvSystem::Sys525),
-            "625" => Some(DvSystem::Sys625),
+            "525" | "59.94" => Some(DvSystem::Sys525),
+            "625" | "50" => Some(DvSystem::Sys625),
             _ => None,
         },
-        aspect: match params.enum_id("aspect") {
-            "4_3" => Aspect::Standard,
-            "16_9" => Aspect::Wide,
-            _ => Aspect::Auto,
+        aspect: if hd {
+            Aspect::Wide
+        } else {
+            match params.enum_id("aspect") {
+                "4_3" => Aspect::Standard,
+                "16_9" => Aspect::Wide,
+                _ => Aspect::Auto,
+            }
         },
         tape: TapeSpec {
             errors_per_s: params.f64("errors"),
@@ -479,9 +541,11 @@ fn factory(
     kind: DvKind,
     name: &'static str,
 ) -> Result<Box<dyn Module>, ModuleError> {
+    let auto_raster = matches!(kind, DvKind::DvcproHd(_)) && params.enum_id("raster") == "auto";
     Ok(Box::new(DvModule {
         name,
         spec: dv_spec(kind, params),
+        auto_raster,
         engine: None,
     }))
 }
@@ -489,6 +553,8 @@ fn factory(
 struct DvModule {
     name: &'static str,
     spec: DvSpec,
+    /// DVCPRO HD with its raster picked from the input.
+    auto_raster: bool,
     engine: Option<DvEngine>,
 }
 
@@ -517,6 +583,9 @@ impl Module for DvModule {
                 self.name
             )));
         };
+        if self.auto_raster {
+            self.spec.kind = DvKind::DvcproHd(HdRaster::for_input(input));
+        }
         let engine = DvEngine::new(*input, &self.spec)?;
         let outputs = vec![
             SignalFormat::Digital(engine.output()),
@@ -607,7 +676,8 @@ fn guide(p: &mut [ParamSpec]) {
     hint(p, &["clog"], |s| {
         s.looks_like(
             "Bursts of about half a second in which one head reads nothing: its tracks are lost \
-             (every other track; every fourth on DVCPRO50's four heads), and a track holds a \
+             (every other track; every fourth on the four heads of DVCPRO50 and HD), and a track \
+             holds a \
              band across the picture: those bands are concealed (stale on motion, or grey); \
              when both heads clog, the picture freezes whole.",
         )
@@ -722,6 +792,42 @@ mod tests {
                         total_loss: TotalLoss::Blue,
                     },
                 }
+            );
+        }
+    }
+
+    #[test]
+    fn dvcpro_hd_parameters_map_to_the_spec() {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        let e = |s: &str| ParamValue::Enum(s.into());
+        let hd = DvKind::DvcproHd(HdRaster::I1080);
+        let p = r.params_for(DVCPRO_HD, None, &[]).unwrap();
+        assert!(p.get("aspect").is_none());
+        assert_eq!(
+            dv_spec(hd, &p),
+            DvSpec {
+                kind: hd,
+                aspect: Aspect::Wide,
+                tape: typical(true),
+                ..DvSpec::default()
+            }
+        );
+        for (raster, standard, kind, system) in [
+            ("1080i", "50", HdRaster::I1080, DvSystem::Sys625),
+            ("720p", "59.94", HdRaster::P720, DvSystem::Sys525),
+        ] {
+            let p = r
+                .params_for(
+                    DVCPRO_HD,
+                    None,
+                    &[("raster", e(raster)), ("standard", e(standard))],
+                )
+                .unwrap();
+            let spec = dv_spec(hd, &p);
+            assert_eq!(
+                (spec.kind, spec.system),
+                (DvKind::DvcproHd(kind), Some(system))
             );
         }
     }

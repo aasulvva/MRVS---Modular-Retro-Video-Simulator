@@ -592,6 +592,7 @@ fn modules_lists_every_type() {
             "format.digital8",
             "format.dvcam",
             "format.dvcpro",
+            "format.dvcpro_hd",
             "format.dvcpro50",
             "format.dvd",
             "format.minidv",

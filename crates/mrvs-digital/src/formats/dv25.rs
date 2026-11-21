@@ -1,11 +1,14 @@
 //! The DV family's bitstreams: DV25 (IEC 61834: miniDV, Digital8, DVCAM), DVCPRO (SMPTE 314M,
-//! 25 Mbit/s 4:1:1) and DVCPRO50 (SMPTE 314M, 50 Mbit/s 4:2:2).
+//! 25 Mbit/s 4:1:1), DVCPRO50 (SMPTE 314M, 50 Mbit/s 4:2:2) and DVCPRO HD (SMPTE 370M, 100
+//! Mbit/s 4:2:2).
 //!
-//! A frame is one or more *channels* of 10 (525/59.94) or 12 (625/50) DIF sequences each, one
-//! sequence per helical track: DV25 and DVCPRO have one channel, DVCPRO50 two, one after the
-//! other in the DIF frame. DV25 is 720×480 4:1:1 or 720×576 4:2:0 with DV's line-sequential
-//! chroma; DVCPRO is 4:1:1 on both systems; DVCPRO50 is 4:2:2. All are BT.601, interlaced bottom
-//! field first.
+//! A frame is one or more *channels* of 10 (59.94 Hz) or 12 (50 Hz) DIF sequences each, one
+//! sequence per helical track: DV25 and DVCPRO have one channel, DVCPRO50 and DVCPRO HD 720p
+//! two, DVCPRO HD 1080i four, one after the other in the DIF frame. DV25 is 720×480 4:1:1 or
+//! 720×576 4:2:0 with DV's line-sequential chroma; DVCPRO is 4:1:1 on both systems; DVCPRO50 is
+//! 4:2:2. All are BT.601, interlaced bottom field first. DVCPRO HD records HD subsampled
+//! horizontally (anamorphic): 1080i as 1280×1080 (59.94) or 1440×1080 (50), top field first,
+//! and 720p as 960×720, 4:2:2 BT.709, always 16:9.
 
 use mrvs_core::Rational;
 use mrvs_core::signal::{
@@ -74,6 +77,28 @@ pub enum DvKind {
     Dvcpro25,
     /// DVCPRO50 (SMPTE 314M): 50 Mbit/s, 4:2:2, two channels.
     Dvcpro50,
+    /// DVCPRO HD (SMPTE 370M, D-12): 100 Mbit/s, 4:2:2, anamorphic HD.
+    DvcproHd(HdRaster),
+}
+
+/// DVCPRO HD's rasters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HdRaster {
+    /// 1080 lines interlaced: 1280×1080 at 29.97 frames/s, 1440×1080 at 25; four channels.
+    I1080,
+    /// 720 lines progressive: 960×720 at 59.94 or 50 frames/s; two channels.
+    P720,
+}
+
+impl HdRaster {
+    /// The raster for an input: 720p for progressive input at 50 Hz or more, else 1080i.
+    pub fn for_input(input: &FrameFormat) -> HdRaster {
+        if input.scan == Scan::Progressive && input.frame_rate.to_f64() > 49.0 {
+            HdRaster::P720
+        } else {
+            HdRaster::I1080
+        }
+    }
 }
 
 /// A DV bitstream on a line system: what a frame looks like and how it's laid out on tape.
@@ -102,7 +127,8 @@ impl DvProfile {
     pub const fn channels(self) -> usize {
         match self.kind {
             DvKind::Dv25 | DvKind::Dvcpro25 => 1,
-            DvKind::Dvcpro50 => 2,
+            DvKind::Dvcpro50 | DvKind::DvcproHd(HdRaster::P720) => 2,
+            DvKind::DvcproHd(HdRaster::I1080) => 4,
         }
     }
 
@@ -117,21 +143,28 @@ impl DvProfile {
     }
 
     /// The heads that record the tracks, in turn. The 25 Mbit/s formats have two, of opposite
-    /// azimuth; DVCPRO50's tape runs twice as fast past heads in pairs, each pair writing two
-    /// tracks at once, so we give it four.
+    /// azimuth; DVCPRO50's and DVCPRO HD's tape runs faster past heads in pairs, each pair
+    /// writing two tracks at once, so we give them four.
     pub const fn heads(self) -> usize {
         match self.kind {
             DvKind::Dv25 | DvKind::Dvcpro25 => 2,
-            DvKind::Dvcpro50 => 4,
+            DvKind::Dvcpro50 | DvKind::DvcproHd(_) => 4,
         }
     }
 
+    /// Frames per second: the system's, or twice it for 720p.
     pub const fn frame_rate(self) -> Rational {
-        self.system.frame_rate()
+        match self.kind {
+            DvKind::DvcproHd(HdRaster::P720) => self.system.frame_rate().mul(Rational::integer(2)),
+            _ => self.system.frame_rate(),
+        }
     }
 
-    /// The native frame format, 4:3 or (`wide`) 16:9.
+    /// The native frame format, 4:3 or (`wide`) 16:9; DVCPRO HD is always 16:9.
     pub fn format(self, wide: bool) -> FrameFormat {
+        if let DvKind::DvcproHd(raster) = self.kind {
+            return self.hd_format(raster);
+        }
         let aspect = if wide { ASPECT_16_9 } else { ASPECT_4_3 };
         let system = self.system;
         let colorimetry = match system {
@@ -141,7 +174,7 @@ impl DvProfile {
         let (subsampling, siting) = match (self.kind, system) {
             (DvKind::Dv25, DvSystem::Sys625) => (Subsampling::S420, ChromaSiting::DvPal420),
             (DvKind::Dv25 | DvKind::Dvcpro25, _) => (Subsampling::S411, ChromaSiting::Left),
-            (DvKind::Dvcpro50, _) => (Subsampling::S422, ChromaSiting::Left),
+            (DvKind::Dvcpro50 | DvKind::DvcproHd(_), _) => (Subsampling::S422, ChromaSiting::Left),
         };
         FrameFormat {
             width: 720,
@@ -157,13 +190,52 @@ impl DvProfile {
             par: par_for(720, system.height(), aspect, ParConvention::Itu),
         }
     }
+
+    /// DVCPRO HD's anamorphic 16:9 rasters: the PAR stretches 1280, 1440 and 960 samples to
+    /// 1920 and 1280.
+    fn hd_format(self, raster: HdRaster) -> FrameFormat {
+        let (width, height, scan, par) = match (raster, self.system) {
+            (HdRaster::I1080, DvSystem::Sys525) => (
+                1280,
+                1080,
+                Scan::Interlaced(FieldOrder::Tff),
+                Rational::new(3, 2),
+            ),
+            (HdRaster::I1080, DvSystem::Sys625) => (
+                1440,
+                1080,
+                Scan::Interlaced(FieldOrder::Tff),
+                Rational::new(4, 3),
+            ),
+            (HdRaster::P720, _) => (960, 720, Scan::Progressive, Rational::new(4, 3)),
+        };
+        FrameFormat {
+            width,
+            height,
+            color_model: ColorModel::YCbCr,
+            subsampling: Subsampling::S422,
+            siting: ChromaSiting::Left,
+            bit_depth: 8,
+            range: Range::Limited,
+            colorimetry: Colorimetry::Bt709,
+            scan,
+            frame_rate: self.frame_rate(),
+            par,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const KINDS: [DvKind; 3] = [DvKind::Dv25, DvKind::Dvcpro25, DvKind::Dvcpro50];
+    const KINDS: [DvKind; 5] = [
+        DvKind::Dv25,
+        DvKind::Dvcpro25,
+        DvKind::Dvcpro50,
+        DvKind::DvcproHd(HdRaster::I1080),
+        DvKind::DvcproHd(HdRaster::P720),
+    ];
 
     #[test]
     fn native_formats_are_valid() {
@@ -189,6 +261,48 @@ mod tests {
         assert_eq!(bytes(DvKind::Dv25), [120_000, 144_000]);
         assert_eq!(bytes(DvKind::Dvcpro25), [120_000, 144_000]);
         assert_eq!(bytes(DvKind::Dvcpro50), [240_000, 288_000]);
+        assert_eq!(bytes(DvKind::DvcproHd(HdRaster::I1080)), [480_000, 576_000]);
+        assert_eq!(bytes(DvKind::DvcproHd(HdRaster::P720)), [240_000, 288_000]);
+        for (raster, system, w, h, rate) in [
+            (
+                HdRaster::I1080,
+                DvSystem::Sys525,
+                1280,
+                1080,
+                Rational::NTSC_FRAME,
+            ),
+            (
+                HdRaster::I1080,
+                DvSystem::Sys625,
+                1440,
+                1080,
+                Rational::integer(25),
+            ),
+            (
+                HdRaster::P720,
+                DvSystem::Sys525,
+                960,
+                720,
+                Rational::new(60000, 1001),
+            ),
+            (
+                HdRaster::P720,
+                DvSystem::Sys625,
+                960,
+                720,
+                Rational::integer(50),
+            ),
+        ] {
+            let f = DvProfile::new(DvKind::DvcproHd(raster), system).format(false);
+            assert_eq!(
+                (f.width, f.height, f.frame_rate),
+                (w, h, rate),
+                "{raster:?}"
+            );
+            // Always 16:9.
+            let dar = f.par.mul(Rational::new(i64::from(w), i64::from(h)));
+            assert_eq!(dar, Rational::new(16, 9), "{raster:?} {system:?}");
+        }
         let sub = |kind, system| DvProfile::new(kind, system).format(false).subsampling;
         assert_eq!(sub(DvKind::Dv25, DvSystem::Sys625), Subsampling::S420);
         assert_eq!(sub(DvKind::Dvcpro25, DvSystem::Sys625), Subsampling::S411);

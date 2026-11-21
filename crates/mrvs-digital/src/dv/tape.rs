@@ -2,7 +2,7 @@
 //!
 //! Each DIF sequence is one track (a frame of several channels has the channels' sequences one
 //! after another), recorded by the heads in turn: A (even tracks) and B (odd) on the 25 Mbit/s
-//! formats, four heads on DVCPRO50 ([`DvProfile::heads`]). A
+//! formats, four heads on DVCPRO50 and DVCPRO HD ([`DvProfile::heads`]). A
 //! track's video sector is 149 sync blocks (IEC 61834-2): two VAUX, the 135 video blocks in
 //! DIF order, one more VAUX and 11 of C2 (outer Reed-Solomon) parity.
 //! - **Errors** come in bursts of consecutive sync blocks: a Poisson number per frame, each on
