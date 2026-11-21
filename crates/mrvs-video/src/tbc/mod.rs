@@ -14,6 +14,17 @@
 //!   a fraction of a subcarrier cycle. With a frame store, a field without sync is replaced by a
 //!   stored one at the same place in the colour sequence.
 //!
+//! The burst only gives the timing when it arrives with its line (a *direct* signal). A
+//! colour-under deck (VHS, Video8, U-matic, Betamax) plays its chroma back on a crystal-stable
+//! subcarrier: its burst stays put while the line moves, and timing from it snaps each line to
+//! the nearest whole subcarrier cycle (a jagged picture). Real TBCs had a heterodyne / direct
+//! switch for it; [`BurstUse::Auto`] tells the two apart per field by how far the lines' bursts
+//! are from their nominal phase (a direct burst: noise; a colour-under one: fsc·τ, spread).
+//! On a heterodyne field the TBC times the lines from sync, and its colour corrector turns each
+//! moved line's chroma by the subcarrier phase of the move (fsc × the correction), so the colour
+//! stays steady on the corrected timing as it was on the deck's crystal; without it the hue
+//! would jitter with the correction.
+//!
 //! Corrections beyond the window are clamped (the excess stays). Without velocity compensation
 //! the change of correction to the next line is left in the samples as a timing ramp over the
 //! line (hue banding). Then the dropout compensator, sync regeneration and the TBC's
@@ -26,6 +37,8 @@ mod output;
 use mrvs_core::CoreError;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{ColorSystem, LineStandard};
+use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_dsp::hilbert::Hilbert;
 use mrvs_dsp::pll::TrackingLoop;
 use mrvs_dsp::resample::Interpolator;
 use rayon::prelude::*;
@@ -44,6 +57,11 @@ fn invalid(msg: impl Into<String>) -> CoreError {
 /// Below this fraction of the nominal amplitude, a line's burst isn't used for timing.
 const NO_BURST: f64 = 0.25;
 
+/// [`BurstUse::Auto`]: a field whose lines' bursts are this close to their nominal phase
+/// (r.m.s., turns) is direct; this far off, heterodyne; in between, as the field before.
+const DIRECT_BELOW: f64 = 0.06;
+const HETERODYNE_ABOVE: f64 = 0.12;
+
 /// What the TBC corrects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TbcMode {
@@ -54,6 +72,18 @@ pub enum TbcMode {
     /// Against a fixed reference, sync and burst: H and V.
     #[default]
     Full,
+}
+
+/// Whether a full TBC times the lines from their burst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BurstUse {
+    /// Per field: from the burst when it arrives with the lines, else from sync only.
+    #[default]
+    Auto,
+    /// From the burst (a direct signal: a broadcast, a camera, a direct-colour VTR).
+    Direct,
+    /// From sync only (a colour-under deck's output, whose burst doesn't move with the lines).
+    Heterodyne,
 }
 
 /// What a frame store puts out when a field has no sync.
@@ -76,6 +106,8 @@ pub struct TbcSpec {
     pub window_lines: Option<f64>,
     /// The line TBC's reference: the time constant of the loop it follows, in lines.
     pub reference_lines: f64,
+    /// Whether a full TBC times the lines from their burst.
+    pub burst: BurstUse,
     /// A full TBC's frame store, for sync loss.
     pub frame_store: bool,
     pub on_sync_loss: SyncLoss,
@@ -94,6 +126,7 @@ impl Default for TbcSpec {
             velocity_compensation: true,
             window_lines: None,
             reference_lines: 100.0,
+            burst: BurstUse::Auto,
             frame_store: false,
             on_sync_loss: SyncLoss::Freeze,
             doc: true,
@@ -122,6 +155,9 @@ struct BurstTiming {
     /// Samples per subcarrier cycle.
     cycle: f64,
     nominal: f64,
+    /// Composite: the chroma band, taken out to turn it (S-Video's C is all chroma).
+    band: Option<Fir>,
+    hilbert: Hilbert,
 }
 
 /// The time-base corrector. See the module docs.
@@ -136,6 +172,8 @@ pub struct Tbc {
     burst: Option<BurstTiming>,
     reference: TrackingLoop,
     reference_started: bool,
+    /// [`BurstUse::Auto`]'s last decision: the burst arrives with the lines.
+    direct: bool,
     /// The frame store, by field index modulo the colour sequence.
     store: Vec<Option<AnalogField>>,
     interp: Interpolator,
@@ -184,12 +222,18 @@ impl Tbc {
             .filter(|_| matches!(format.form, SignalForm::Composite | SignalForm::SVideo))
             .map(|system| {
                 let fsc = system.fsc().expect("a QAM system").to_f64() / 1e6;
+                let fs = raster.fs_mhz() * 1e6;
+                let svideo = format.form == SignalForm::SVideo;
                 BurstTiming {
                     system,
-                    channel: usize::from(format.form == SignalForm::SVideo),
+                    channel: usize::from(svideo),
                     window: burst_window(&raster),
                     cycle: raster.fs_mhz() / fsc,
                     nominal: system.burst().expect("checked").amplitude_pp_v / 2.0,
+                    band: (!svideo).then(|| {
+                        Fir::bandpass(fs, (fsc - 1.5) * 1e6, (fsc + 1.5) * 1e6, 0.6e6, 50.0)
+                    }),
+                    hilbert: Hilbert::new(fs, 0.5e6, 50.0),
                 }
             });
         Ok(Tbc {
@@ -200,6 +244,7 @@ impl Tbc {
             burst,
             reference: TrackingLoop::with_time_constant(spec.reference_lines),
             reference_started: false,
+            direct: true,
             store: vec![None; colour_sequence(&format)],
             interp: Interpolator::new(),
             doc: Doc::new(&format, &raster),
@@ -238,7 +283,7 @@ impl Tbc {
         let hsync: Vec<bool> = (0..lines)
             .map(|n| n > 0 && self.raster.has_hsync(self.raster.frame_line(fim, n)))
             .collect();
-        let readings: Vec<Option<f64>> = (0..lines)
+        let readings: Vec<Option<(f64, Option<f64>)>> = (0..lines)
             .into_par_iter()
             .map(|n| {
                 if !hsync[n as usize] {
@@ -250,8 +295,40 @@ impl Tbc {
                     return None;
                 }
                 let sync = self.slicer.reading(field, n)?;
-                Some(match (&self.burst, self.spec.mode) {
-                    (Some(b), TbcMode::Full) => self.burst_refined(b, field, n, sync),
+                let deviation = match (&self.burst, self.spec.mode, self.spec.burst) {
+                    (Some(b), _, BurstUse::Auto) | (Some(b), TbcMode::Full, BurstUse::Direct) => {
+                        self.burst_deviation(b, field, n)
+                    }
+                    _ => None,
+                };
+                Some((sync, deviation))
+            })
+            .collect();
+        let direct = match self.spec.burst {
+            BurstUse::Direct => true,
+            BurstUse::Heterodyne => false,
+            BurstUse::Auto => {
+                let d: Vec<f64> = readings.iter().flatten().filter_map(|r| r.1).collect();
+                if !d.is_empty() {
+                    let rms = libm::sqrt(d.iter().map(|x| x * x).sum::<f64>() / d.len() as f64);
+                    if rms < DIRECT_BELOW {
+                        self.direct = true;
+                    } else if rms > HETERODYNE_ABOVE {
+                        self.direct = false;
+                    }
+                }
+                self.direct
+            }
+        };
+        let readings: Vec<Option<f64>> = readings
+            .iter()
+            .enumerate()
+            .map(|(n, r)| {
+                let (sync, deviation) = (*r)?;
+                Some(match (&self.burst, deviation) {
+                    (Some(b), Some(d)) if direct && self.spec.mode == TbcMode::Full => {
+                        refine(b, f64::from(field.timing_offsets()[n]), d, sync)
+                    }
                     _ => sync,
                 })
             })
@@ -302,6 +379,9 @@ impl Tbc {
         for (o, c) in out.timing_offsets_mut().iter_mut().zip(&corrections) {
             *o = (f64::from(*o) - c) as f32;
         }
+        if !direct && let Some(b) = &self.burst {
+            colour_correct(b, &mut out, &corrections);
+        }
         if !self.spec.velocity_compensation {
             self.velocity_ramps(&mut out, &corrections);
         }
@@ -321,20 +401,16 @@ impl Tbc {
         out
     }
 
-    /// Line `n`'s timing from its sync reading `sync`, refined by the burst: the real burst
-    /// arrives late by the line's offset τ, so its phase lag is fsc·τ less what the samples show
-    /// (noise); that fixes the timing modulo a subcarrier cycle, and the sync picks the cycle.
-    fn burst_refined(&self, b: &BurstTiming, field: &AnalogField, n: u32, sync: f64) -> f64 {
+    /// How far line `n`'s burst is from its nominal phase on the line's samples, turns (`None`:
+    /// too weak to use). A direct burst arrives with its line: only noise. A colour-under
+    /// deck's stays on its crystal while the line moves: fsc·τ.
+    fn burst_deviation(&self, b: &BurstTiming, field: &AnalogField, n: u32) -> Option<f64> {
         let (amplitude, angle) = fit_burst(field, b.channel, n, b.system, &b.window);
         if amplitude < NO_BURST * b.nominal {
-            return sync;
+            return None;
         }
-        let abs = field.absolute_line(n);
-        let expected = burst_angle_deg(b.system, abs).expect("a QAM system");
-        let deviation = wrap_turns((angle - expected) / 360.0);
-        let tau = f64::from(field.timing_offsets()[n as usize]);
-        let from_burst = tau - deviation * b.cycle;
-        from_burst + b.cycle * libm::round((sync - from_burst) / b.cycle)
+        let expected = burst_angle_deg(b.system, field.absolute_line(n)).expect("a QAM system");
+        Some(wrap_turns((angle - expected) / 360.0))
     }
 
     /// Without velocity compensation: the change of correction to the next line, left in the
@@ -363,6 +439,45 @@ impl Tbc {
                 });
         }
     }
+}
+
+/// The colour corrector: each line moved by `corrections` (samples) has its chroma turned by
+/// the subcarrier phase of the move, so a colour-under deck's colour (steady on its crystal)
+/// stays steady on the corrected timing.
+fn colour_correct(b: &BurstTiming, field: &mut AnalogField, corrections: &[f64]) {
+    let spl = field.samples_per_line() as usize;
+    field
+        .channel_mut(b.channel)
+        .par_chunks_mut(spl)
+        .zip(corrections)
+        .filter(|(_, c)| **c != 0.0)
+        .for_each_init(FirScratch::default, |scratch, (line, c)| {
+            let chroma = match &b.band {
+                Some(band) => {
+                    let mut x = vec![0.0f32; spl];
+                    band.apply(line, &mut x, scratch);
+                    x
+                }
+                None => line.to_vec(),
+            };
+            let mut quadrature = vec![0.0f32; spl];
+            b.hilbert.apply(&chroma, &mut quadrature, scratch);
+            // Later by c: the subcarrier's phase there is fsc·c less.
+            let (sin, cos) = libm::sincos(-std::f64::consts::TAU * c / b.cycle);
+            let (sin, cos) = (sin as f32, cos as f32);
+            for ((o, x), q) in line.iter_mut().zip(&chroma).zip(&quadrature) {
+                *o += x * (cos - 1.0) - q * sin;
+            }
+        });
+}
+
+/// A line's timing from its sync reading `sync`, refined by its burst: the real burst arrives
+/// late by the line's offset τ, so its phase lag is fsc·τ less what the samples show
+/// (`deviation`, noise); that fixes the timing modulo a subcarrier cycle, and the sync picks the
+/// cycle.
+fn refine(b: &BurstTiming, tau: f64, deviation: f64, sync: f64) -> f64 {
+    let from_burst = tau - deviation * b.cycle;
+    from_burst + b.cycle * libm::round((sync - from_burst) / b.cycle)
 }
 
 /// The colour sequence: the fewest fields (1, 2, 4 or 8) after which the subcarrier phase at a

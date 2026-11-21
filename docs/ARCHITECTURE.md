@@ -297,7 +297,10 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
     Jim Easterbrook's pyctools-pal), with the credit in the file header:
     - each line's active picture, plus a tile's width either side, is resampled to exactly 4fsc on a line-locked
       grid, so the subcarrier advances a quarter cycle per sample. A line late by τ is read τ earlier, so the tiles
-      see lines where they really are, as a decoder without a TBC would;
+      see lines where they really are, as a decoder without a TBC would. The held span has room for the picture to
+      move by up to `MAX_SHIFT_US` (8 µs) either way, the tiles cover where the layer's pictures are, and each line
+      gets chroma over its own active picture (at `start + τ`), so a VCR's wow doesn't cut the colour off at the
+      sides (#144);
     - the samples are cut into raised-cosine tiles overlapping by half (2D: 32 samples × 16 field lines; 3D:
       16 samples × 32 frame rows × 8 fields, each field on its own rows and the others blank, as ld-decode does)
       and transformed (`mrvs_dsp::fft::TileFft`);
@@ -330,7 +333,10 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   chroma by nominal over the burst amplitude smoothed over 50 lines (×0.25–×4).
 - **Colour killer:** a synchronous detector. Each line's burst is split against the PLL's reference (its estimate
   before the line's update) into an in-phase part, amplitude·cos(residual), unbiased by noise while locked, and a
-  quadrature part, whose square is the noise. Both are smoothed over 100 lines. Chroma goes off when the in-phase
+  quadrature part. The noise is half the square of the quadrature part's change from two burst lines before (two,
+  so PAL's alternate lines compare like with like): noise is new on every line, while a phase error the PLL is
+  still taking out (a VCR's head switch steps the burst's phase) changes smoothly and isn't noise (#145; counting it
+  as noise killed the colour for ~55 lines after some head switches). Both are smoothed over 100 lines. Chroma goes off when the in-phase
   level falls below the threshold (% of nominal) or when in-phase² / quadrature² (the burst SNR) falls below the
   noise threshold (dB). It comes back only when both are above by the hysteresis (a ratio, applied in dB to the SNR).
   ACC keeps the plain magnitude. The burst SNR runs about 4.5 dB below the video SNR, so the 10 dB default kills
@@ -523,6 +529,14 @@ gives one field out.
   (`decode::burst::fit_burst`): the real burst lags by fsc·τ less what the samples show, which gives the timing modulo
   a subcarrier cycle; the sync reading picks the cycle. Lines without a reading take their neighbours' (linear between
   readings).
+- **Direct or heterodyne** (`TbcSpec::burst`, #146): the burst only gives the timing when it arrives with its line. A
+  colour-under deck re-modulates its chroma onto a crystal-stable subcarrier, so its burst's deviation from nominal
+  on the line's samples is fsc·τ, and timing from it would snap each line to the nearest whole cycle (a jagged
+  picture with the colour intact). *Auto* takes a field as direct when its lines' burst deviations are under 0.06
+  turn r.m.s., heterodyne over 0.12, else as the field before. On a heterodyne field the lines are timed from sync
+  alone (both modes) and the **colour corrector** turns each moved line's chroma by −fsc·c (composite: the chroma
+  band-passed out, ±1.5 MHz, and turned with its Hilbert transform; S-Video: the C channel), so it stays steady on
+  the corrected timing as it was on the deck's crystal, as a heterodyne TBC's colour processor does.
 - **Correction** c: a line TBC's is the reading less a `TrackingLoop` over the readings (time constant 100 lines), a
   full TBC's the reading itself, both clamped to the window. The output offset is τ − c.
 - **Velocity compensation off:** the change of correction to the next line, Δ, is left in the samples as a ramp

@@ -15,7 +15,7 @@ use mrvs_video::composite::{Encoder, EncoderSpec, Errors};
 use mrvs_video::generate::render_field;
 use mrvs_video::pattern::Pattern;
 use mrvs_video::raster::Raster;
-use mrvs_video::tbc::{SyncLoss, Tbc, TbcMode, TbcSpec};
+use mrvs_video::tbc::{BurstUse, SyncLoss, Tbc, TbcMode, TbcSpec};
 
 /// Head-drum jitter (AR(1) per line), ns r.m.s., and its line-to-line correlation.
 const JITTER_NS: f64 = 30.0;
@@ -629,4 +629,24 @@ fn deterministic_checksum() {
     println!("checksum {a:#018x}");
     assert_eq!(a, b);
     assert_eq!(a, 0x7c48_f571_a26b_1367);
+}
+
+/// #146: on a direct signal (its burst arrives with its lines) a full TBC on Auto times the
+/// lines from the burst, as Direct does, and that beats sync alone.
+#[test]
+fn auto_uses_a_direct_signals_burst() {
+    for system in [ColorSystem::Pal, ColorSystem::NtscM] {
+        let input = playback(system, 6, Some(40.0));
+        let with = |burst| line_to_line_ns(&correct(&input, &TbcSpec { burst, ..full() }));
+        let (auto, direct, sync) = (
+            with(BurstUse::Auto),
+            with(BurstUse::Direct),
+            with(BurstUse::Heterodyne),
+        );
+        assert_eq!(auto, direct, "{system:?}");
+        assert!(
+            direct < 0.5 * sync,
+            "{system:?}: {direct:.2} ns from the burst, {sync:.2} ns from sync"
+        );
+    }
 }

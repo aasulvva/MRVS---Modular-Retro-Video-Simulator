@@ -57,6 +57,11 @@ impl TransformDims {
 /// How far from a whole bin the carrier may be.
 const BIN_TOLERANCE: f64 = 0.1;
 
+/// How far a line's picture may be from its nominal place, µs (a line's timing offset: a
+/// VCR's wow, skew and tension add up to a few µs). The picture of a line further off loses its
+/// chroma beyond this.
+const MAX_SHIFT_US: f64 = 8.0;
+
 /// `x` wrapped to [0, 1).
 fn wrap(x: f64) -> f64 {
     x - libm::floor(x)
@@ -200,8 +205,12 @@ pub(super) struct TransformPal {
     start: f64,
     /// The active picture's width in 4fsc samples.
     width: usize,
-    /// 4fsc samples kept either side of the active picture (a tile's width).
+    /// A tile's width, 4fsc samples.
     margin: usize,
+    /// How far a line's picture may move (by its timing offset), 4fsc samples.
+    slack: usize,
+    /// Where the nominal active picture starts in a held line: `margin + slack`.
+    pad: usize,
     blank: f32,
     interlaced: bool,
     /// Rows a field fills: field rows (2D), frame rows (3D).
@@ -254,6 +263,8 @@ impl TransformPal {
             start,
             width,
             margin: tile[2],
+            slack: libm::ceil(MAX_SHIFT_US * 4.0 * fsc) as usize,
+            pad: tile[2] + libm::ceil(MAX_SHIFT_US * 4.0 * fsc) as usize,
             blank: format.levels.blanking_v as f32,
             interlaced,
             tile_rows: match dims {
@@ -319,7 +330,7 @@ impl TransformPal {
     /// Resamples `field`'s picture lines to 4fsc.
     fn hold(&self, field: &AnalogField) -> Held {
         let fim = field.field_in_frame();
-        let len = self.width + 2 * self.margin;
+        let len = self.len();
         let offsets = field.timing_offsets();
         let lines: Vec<(usize, u32)> = (0..field.line_count())
             .filter_map(|n| {
@@ -334,7 +345,7 @@ impl TransformPal {
                 let tau = offsets[n as usize];
                 let mut samples = vec![0.0f32; len];
                 // A line late by τ is read τ earlier: the transform sees it where it really is.
-                let from = self.start - self.margin as f64 / self.ratio - f64::from(tau);
+                let from = self.start - self.pad as f64 / self.ratio - f64::from(tau);
                 self.interpolator
                     .resample(field.line(0, n), self.ratio, from, &mut samples);
                 let k = if self.interlaced { row / 2 } else { row };
@@ -354,6 +365,34 @@ impl TransformPal {
             line_count: field.line_count(),
             samples_per_line: field.samples_per_line(),
         }
+    }
+
+    /// A held line's length, 4fsc samples: the active picture with room either side for it to
+    /// move, and a tile beyond that.
+    fn len(&self) -> usize {
+        self.width + 2 * self.pad
+    }
+
+    /// Where the picture of a line late by `tau` (input samples) starts in its held samples:
+    /// the transform sees the line where it really is, so its picture moves with its timing.
+    fn picture_start(&self, tau: f32) -> f64 {
+        let shift = f64::from(tau) * self.ratio;
+        self.pad as f64 + shift.clamp(-(self.slack as f64), self.slack as f64)
+    }
+
+    /// The held samples (start, end) that the pictures of the lines in fields `s..s + n` cover.
+    fn span(&self, s: i64, n: usize) -> Option<(usize, usize)> {
+        let (lo, hi) = (s..s + n as i64)
+            .filter_map(|seq| self.field(seq))
+            .flat_map(|f| f.rows.iter().flatten())
+            .map(|line| self.picture_start(line.tau))
+            .fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        (lo <= hi).then(|| {
+            (
+                libm::floor(lo) as usize,
+                (libm::ceil(hi) as usize + self.width + 1).min(self.len() - self.margin),
+            )
+        })
     }
 
     /// The held field `seq`, if it is held.
@@ -380,6 +419,9 @@ impl TransformPal {
     fn layer(&mut self, s: i64) {
         let [zt, yt, xt] = self.dims.tile();
         let (half_y, half_x) = (yt as i64 / 2, xt as i64 / 2);
+        let Some((lo, hi)) = self.span(s, zt) else {
+            return;
+        };
         let tile_ys: Vec<i64> = (0..)
             .map(|i| -half_y + i * half_y)
             .take_while(|ty| *ty < self.tile_rows as i64)
@@ -398,19 +440,19 @@ impl TransformPal {
                     )
                 },
                 |(scratch, real, spectrum, kept), &ty| {
-                    let len = self.width + 2 * self.margin;
+                    let len = self.len();
                     let mut strip = vec![0.0f64; zt * yt * len];
-                    let mut tx = -half_x;
-                    while tx < self.width as i64 {
+                    // Overlapping tiles from half a tile before the pictures to past their end,
+                    // so the windows add up to one over them.
+                    let mut tx = lo as i64 - half_x;
+                    while tx < hi as i64 {
                         self.tile(s, ty, tx, real);
                         self.fft.forward(real, spectrum, scratch);
                         self.filter(spectrum, kept);
                         self.fft.inverse(kept, real, scratch);
-                        // Only the active picture gets chroma.
-                        let (a, b) = (tx.max(0), (tx + xt as i64).min(self.width as i64));
                         for (plane, out) in real.chunks_exact(xt).zip(strip.chunks_exact_mut(len)) {
-                            for p in a..b {
-                                out[self.margin + p as usize] += plane[(p - tx) as usize];
+                            for (o, v) in out[tx as usize..][..xt].iter_mut().zip(plane) {
+                                *o += v;
                             }
                         }
                         tx += half_x;
@@ -420,7 +462,7 @@ impl TransformPal {
             )
             .collect();
         let scale = 1.0 / self.fft.len() as f64;
-        let len = self.width + 2 * self.margin;
+        let len = self.len();
         for (ty, strip) in tile_ys.iter().zip(strips) {
             for z in 0..zt {
                 let seq = s + z as i64;
@@ -434,12 +476,19 @@ impl TransformPal {
                     let Some(k) = self.row_of(&self.held[index], ty + y as i64) else {
                         continue;
                     };
-                    let f = &mut self.held[index];
-                    if f.rows.get(k).is_none_or(Option::is_none) {
+                    let Some(tau) = self.held[index]
+                        .rows
+                        .get(k)
+                        .and_then(|l| Some(l.as_ref()?.tau))
+                    else {
                         continue;
-                    }
+                    };
+                    // Only the line's active picture, where it really is, gets chroma.
+                    let a = libm::floor(self.picture_start(tau)) as usize;
+                    let b = (a + self.width + 1).min(len);
                     let from = &strip[(z * yt + y) * len..][..len];
-                    for (o, v) in f.chroma[k].iter_mut().zip(from) {
+                    let f = &mut self.held[index];
+                    for (o, v) in f.chroma[k][a..b].iter_mut().zip(&from[a..b]) {
                         *o += v * scale;
                     }
                 }
@@ -463,7 +512,7 @@ impl TransformPal {
                 });
                 match line {
                     Some(line) => {
-                        let from = (self.margin as i64 + tx) as usize;
+                        let from = tx as usize;
                         for ((o, x), w) in row.iter_mut().zip(&line.samples[from..]).zip(w) {
                             *o = f64::from(*x) * w;
                         }
@@ -533,7 +582,7 @@ impl TransformPal {
                 let b =
                     (libm::ceil(self.start + self.width as f64 / self.ratio) as usize + 1).min(spl);
                 let from =
-                    (a as f64 + f64::from(line.tau) - self.start) * self.ratio + self.margin as f64;
+                    (a as f64 + f64::from(line.tau) - self.start) * self.ratio + self.pad as f64;
                 self.interpolator
                     .resample(&c4, 1.0 / self.ratio, from, &mut c[a..b]);
                 Some((line.n, c))

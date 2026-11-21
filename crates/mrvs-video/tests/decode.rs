@@ -1377,4 +1377,103 @@ fn transform_checksum() {
     );
 }
 
-const TRANSFORM_CHECKSUM: u64 = 0xac35_cc62_ba58_a00a;
+const TRANSFORM_CHECKSUM: u64 = 0xf755_adc0_2308_810c;
+
+/// #144: lines whose timing is off (a VCR's wow, with no TBC) keep their chroma to the edges of
+/// their picture: Transform PAL's window follows the lines, as a comb (which works on the
+/// line-locked samples) does.
+#[test]
+fn transform_pal_keeps_the_edges_of_late_and_early_lines() {
+    let system = ColorSystem::Pal;
+    let flat = Pattern::Flat {
+        y: 0.4,
+        pb: -0.15,
+        pr: 0.3,
+    };
+    let input = source(&flat, system, 8);
+    let fs = Raster::new(*input[0].format()).unwrap().fs_mhz();
+    let w = width(&input[0]);
+    let lines = picture_lines(&input[0], 20);
+    let chroma = |d: &AnalogField, from: f64, to: f64| {
+        let zero = AnalogField::new(*d.format(), 0).unwrap();
+        let sum: f64 = lines
+            .iter()
+            .map(|&n| {
+                libm::hypot(
+                    rms_diff(d, &zero, 1, n, from, to),
+                    rms_diff(d, &zero, 2, n, from, to),
+                )
+            })
+            .sum();
+        sum / lines.len() as f64
+    };
+    for late_us in [3.0, -3.0] {
+        // The encoder puts the subcarrier where the lines really are, as a VCR's colour-under
+        // playback does.
+        let mut shifted = input.clone();
+        for f in &mut shifted {
+            f.timing_offsets_mut().fill((late_us * fs) as f32);
+        }
+        let composite = encode(&shifted, system, SignalForm::Composite);
+        let comb = decode(&composite, &spec(Separation::Comb3Line));
+        let f = 4;
+        for sep in [Separation::TransformPal2D, Separation::TransformPal3D] {
+            let decoded = decode(&composite, &spec(sep));
+            for (from, to) in [(0.5, 2.0), (w - 2.0, w - 0.5)] {
+                let (c, t) = (chroma(&comb[f], from, to), chroma(&decoded[f], from, to));
+                assert!(
+                    t > 0.9 * c && c > 0.25,
+                    "{sep:?}, lines {late_us} µs late, {from:.1}–{to:.1} µs: chroma {t:.3} V, \
+                     the comb's {c:.3} V"
+                );
+            }
+        }
+    }
+}
+
+/// #145: a burst whose phase steps at each field's start (a VCR's head switch, its chroma on a
+/// crystal while the heads' timing differs) is a phase error the PLL takes out over some lines,
+/// not noise: the noise killer leaves the colour on. (It used to count the error as noise and
+/// kill the colour for ~55 lines.)
+#[test]
+fn a_phase_step_at_the_head_switch_keeps_the_colour() {
+    let system = ColorSystem::Pal;
+    let fields = 8;
+    let input = source(&flat(30.0), system, fields);
+    // Noisy enough that the burst's SNR is a few dB above the noise killer's 10 dB (without
+    // the step the colour stays on; at 20 dB the killer rightly takes it).
+    let clean = encode_with(
+        &input,
+        &EncoderSpec {
+            system: Some(system),
+            errors: Errors {
+                snr_db: Some(23.0),
+                ..Errors::default()
+            },
+            ..EncoderSpec::new(SignalForm::SVideo)
+        },
+    );
+    let want = mean_uv(&decode(&clean, &DecoderSpec::default())[0], 150).amplitude();
+    // Every other field's C a quarter cycle late.
+    let interp = mrvs_dsp::resample::Interpolator::new();
+    let mut stepped = clean.clone();
+    for field in stepped.iter_mut().skip(1).step_by(2) {
+        let fs = Raster::new(*field.format()).unwrap().fs_mhz();
+        let delay = 0.25 * fs / 4.433_618_75;
+        let c = field.channel(1).to_vec();
+        interp.fractional_delay(&c, delay, field.channel_mut(1));
+    }
+    let decoded = decode(&stepped, &DecoderSpec::default());
+    for f in &decoded[2..] {
+        let lines = picture_lines(f, 1);
+        let min = lines
+            .iter()
+            .map(|&n| mean_uv(f, n).amplitude() / want)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            min > 0.5,
+            "field {}: the colour stays on every line ({min:.2})",
+            f.field_index()
+        );
+    }
+}
