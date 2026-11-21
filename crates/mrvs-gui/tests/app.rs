@@ -597,3 +597,60 @@ fn the_scopes_raster_and_compare() {
     });
     harness.get_by_label("B: VHS");
 }
+
+/// #142: a damage setting's tooltip says what it looks like and its cause, and its value guide
+/// is a row of ticks under the slider: hovering one says what that value looks like, clicking
+/// it sets the value.
+#[test]
+fn the_guide_shows_under_the_slider_and_in_the_tooltip() {
+    let examples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/vhs-sp-x264.json"
+    );
+    let mut harness = app(Some(examples));
+    click_node(&mut harness, "VHS");
+    let vhs = node_id(&harness, "VHS");
+    assert_eq!(harness.state().selection(), vec![vhs]);
+    // Tall enough for the whole panel.
+    harness.set_size(egui::vec2(1600.0, 2400.0));
+    harness.run_steps(3);
+
+    // The name is in the first column of the slider's row (its text isn't its accessible label).
+    let slider = harness
+        .get_all_by_label("Head clog")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Slider)
+        .expect("the Head clog slider")
+        .rect();
+    harness.hover_at(egui::pos2(slider.left() - 140.0, slider.center().y));
+    harness.run_steps(3);
+    harness.get_by_label_contains("Looks like: Bursts of about half a second");
+    harness.get_by_label_contains("Cause: Oxide shed from the tape");
+    harness.get_by_label_contains("0.05: about every 10 s");
+
+    // The ticks: the strip under the slider, labelled by the parameter's name too.
+    let strip = harness
+        .get_all_by_label("Head clog")
+        .map(|n| n.rect())
+        .find(|r| r.height() < 10.0)
+        .expect("the guide's ticks under the Head clog slider");
+    let radius = 18.0 / 2.5;
+    let at = |v: f32| {
+        egui::pos2(
+            strip.left() + radius + (strip.width() - 2.0 * radius) * v,
+            strip.center().y,
+        )
+    };
+    harness.hover_at(at(0.3));
+    harness.run_steps(3);
+    harness.get_by_label_contains("every couple of seconds: snowy a third of the time");
+    click_at(&mut harness, at(0.3));
+    let clog = harness
+        .state()
+        .document()
+        .graph()
+        .node(vhs)
+        .unwrap()
+        .params
+        .f64("clog");
+    assert_eq!(clog, 0.3, "clicking a tick sets its value");
+}

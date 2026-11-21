@@ -160,21 +160,25 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "itu_704",
             name: "720 → 704 (the BT.601 active picture)",
+            description: "Cuts the 8 pixels each side a BT.601 line has beyond the 4:3 picture.",
             values: custom(8, 0),
         },
         Preset {
             id: "pad_720",
             name: "704 → 720",
+            description: "Pads a 704-wide picture back to 720 with black at the sides.",
             values: custom(0, 8),
         },
         Preset {
             id: "centre_cut",
             name: "Centre-cut 16:9 → 4:3",
+            description: "A widescreen picture with its sides cut off for a 4:3 TV, as broadcasters did.",
             values: vec![("shape", e("centre_cut")), ("pan", ParamValue::Float(0.0))],
         },
         Preset {
             id: "pillarbox",
             name: "Pillarbox 4:3 → 16:9",
+            description: "A 4:3 picture in a 16:9 frame, with black bars at the sides.",
             values: vec![("shape", e("pillarbox"))],
         },
     ]

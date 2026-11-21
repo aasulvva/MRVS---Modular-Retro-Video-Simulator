@@ -573,6 +573,38 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
     hint(p, &["killer", "killer_noise"], |s| s.special(0.0, "never"));
     hint(p, &["killer"], |s| s.typical(5.0, 30.0));
     hint(p, &["killer_noise"], |s| s.typical(5.0, 20.0));
+    hint(p, &["killer"], |s| {
+        s.looks_like(
+            "The picture goes black and white when the colour burst is too weak, instead of \
+             showing wrong or noisy colour.",
+        )
+        .cause(
+            "A decoder's colour killer, which every colour set had: a weak burst means a B/W \
+             programme or a signal too poor to decode.",
+        )
+        .guide(&[
+            (0.0, "never: weak colour boosted, noisy"),
+            (10.0, "a tolerant set"),
+            (20.0, "an ordinary set"),
+            (40.0, "a strict set: colour drops on a weak burst"),
+        ])
+    });
+    hint(p, &["killer_noise"], |s| {
+        s.looks_like(
+            "On a weak, snowy signal the picture goes black and white instead of showing \
+             blotchy colour noise.",
+        )
+        .cause(
+            "A decoder's killer judging the burst's noise: the receiver's AGC keeps the \
+             burst's level up while snow buries it.",
+        )
+        .guide(&[
+            (0.0, "never: colour noise down to the weakest signal"),
+            (6.0, "colour hangs on deep into the snow"),
+            (10.0, "an ordinary set: colour off below about 30 dBµV"),
+            (20.0, "colour off as soon as snow shows"),
+        ])
+    });
     hint(p, &["killer_hysteresis"], |s| {
         s.only_when(When::Any(&[
             When::Above("killer", 0.0),
@@ -660,7 +692,7 @@ const DETECTORS: &[EnumOption] = &[
 /// The receiver's settings, for an RF input.
 pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
     let d = ReceiverSpec::default();
-    vec![
+    let mut params = vec![
         rf_system_param(
             "RF input: the system the receiver's IF is built for. Set it to the transmitter's: \
              another one puts its sound carrier outside the trap.",
@@ -720,7 +752,24 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
             (20.0, 80.0, Unit::Db),
             d.selectivity_db,
         )),
-    ]
+    ];
+    hint(&mut params, &["noise_figure_db"], |s| {
+        s.typical(3.0, 12.0)
+            .looks_like(
+                "More snow on a weak signal, as if it were weaker by the same dB; on a strong \
+                 one, no change.",
+            )
+            .cause(
+                "The tuner's own noise: a good one adds little, an old valve set or a cheap \
+                 tuner more, a masthead amplifier makes the system's figure low.",
+            )
+            .guide(&[
+                (3.0, "a good tuner, or a masthead amplifier"),
+                (6.0, "an ordinary set"),
+                (12.0, "an old or cheap tuner: visibly more snow"),
+            ])
+    });
+    params
 }
 
 /// What [`receiver_params`] describe.

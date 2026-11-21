@@ -239,7 +239,8 @@ fn params() -> Vec<ParamSpec> {
         float(
             "clog",
             "Head clog",
-            "The share of the time one head is clogged: every other field turns to snow.",
+            "The share of the time one head is clogged. A clog lasts about half a second, and \
+             meanwhile every other field turns to snow.",
             HEADS,
             (0.0, 1.0, Unit::None),
             t.clog,
@@ -391,6 +392,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "studio_sp",
             name: "Fresh SP tape on a professional deck",
+            description: "A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets.",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("pro")),
@@ -404,11 +406,13 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "home_sp",
             name: "Home recording, SP",
+            description: "An off-air recording at SP on an ordinary home deck: soft, a little noisy, the odd dropout.",
             values: vec![("speed", e("sp")), ("tier", e("consumer"))],
         },
         Preset {
             id: "home_ep",
             name: "Home recording, EP (NTSC)",
+            description: "A six-hour EP recording on a home deck: noisier and softer, with more crosstalk and dropouts.",
             values: vec![
                 ("speed", e("ep")),
                 ("tier", e("consumer")),
@@ -418,6 +422,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "hq_sp",
             name: "VHS HQ deck, SP",
+            description: "An SP recording on a better HQ deck: crisper edges and less noise than a plain deck.",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("prosumer")),
@@ -427,6 +432,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "rental",
             name: "Rental tape (a duplicate, played many times)",
+            description: "A high-street rental: a duplicated copy, played many times on many decks: dropouts, damaged edges, worn heads and a slightly off tracking.",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("consumer")),
@@ -441,6 +447,7 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "worn_ep",
             name: "Worn EP copy (NTSC)",
+            description: "A copy of an EP recording, worn from use: dropouts everywhere, wobbly verticals, bent top and noisy tracking.",
             values: vec![
                 ("speed", e("ep")),
                 ("tier", e("consumer")),
@@ -460,11 +467,84 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "nth_generation",
             name: "Fifth-generation copy",
+            description: "A copy of a copy of a copy, each over composite on a home deck: smeared colour, soft and noisy.",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("consumer")),
                 ("generations", ParamValue::Int(5)),
                 ("dub_link", e("composite")),
+            ],
+        },
+        Preset {
+            id: "clogged_head",
+            name: "Clogging head",
+            description: "A deck with a dirty head: every ten seconds or so, for half a second, \
+                          every other field turns to snow.",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("clog", f(0.05)),
+            ],
+        },
+        Preset {
+            id: "bad_tracking",
+            name: "Bad tracking",
+            description: "A tape recorded on another deck, the tracking off: the colour fading \
+                          down the picture and a band of noise across the bottom.",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("tracking", f(0.7)),
+                ("tracking_slant", f(0.3)),
+            ],
+        },
+        Preset {
+            id: "stretched_tape",
+            name: "Stretched tape",
+            description: "A tape stretched by a jam or heat: the picture sways and wobbles, its \
+                          top bends and the head switch tears at the bottom.",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("wow", f(8.0)),
+                ("jitter", f(80.0)),
+                ("tension", f(5.0)),
+                ("switch_skew", f(4.0)),
+            ],
+        },
+        Preset {
+            id: "played_to_death",
+            name: "Played to death",
+            description: "A tape played hundreds of times on tired decks: shedding oxide, chewed \
+                          edges, worn heads, crosstalk, noise and off tracking.",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("dropouts", f(40.0)),
+                ("dropout_length", f(25.0)),
+                ("edge_damage", f(5.0)),
+                ("noise", f(1.5)),
+                ("crosstalk", f(1.5)),
+                ("head_wear", f(0.6)),
+                ("tracking", f(0.25)),
+                ("tracking_slant", f(0.2)),
+                ("jitter", f(50.0)),
+                ("wow", f(2.0)),
+            ],
+        },
+        Preset {
+            id: "camcorder",
+            name: "Camcorder tape",
+            description: "A home camcorder's recording (VHS or VHS-C) played on a home deck: the \
+                          camcorder's small transport leaves more wobble and a bigger \
+                          head-switch skew.",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("consumer")),
+                ("dropouts", f(3.0)),
+                ("jitter", f(45.0)),
+                ("wow", f(2.5)),
+                ("switch_skew", f(2.5)),
             ],
         },
     ]
@@ -743,6 +823,251 @@ fn hints(p: &mut [ParamSpec]) {
     hint(p, &["head_wear"], |s| s.typical(0.0, 0.5));
     hint(p, &["clog"], |s| s.typical(0.0, 0.1));
     hint(p, &["chroma_delay"], |s| s.typical(0.0, 200.0));
+    guide(p);
+}
+
+/// The damage parameters' guide: what each looks like, its cause, and what some values look
+/// like (on a 576i or 480i picture through an ADC; a TV shows the same).
+fn guide(p: &mut [ParamSpec]) {
+    hint(p, &["dropouts"], |s| {
+        s.looks_like(
+            "Short horizontal streaks, white or black, flashing up for one field at a random \
+             place. The deck's dropout compensator fills those it detects with the line above, \
+             so many show as a short step in the picture instead.",
+        )
+        .cause(
+            "Specks of oxide missing from the tape (shed, scratched off or never coated) and \
+             dirt between tape and head: the head loses contact and the FM signal drops out.",
+        )
+        .guide(&[
+            (0.5, "a streak every couple of seconds: a good tape"),
+            (2.0, "a few a second: a used tape"),
+            (10.0, "one every few frames: a worn tape"),
+            (50.0, "two in most frames: a badly shedding tape"),
+            (200.0, "several streaks in every frame"),
+        ])
+    });
+    hint(p, &["dropout_length"], |s| {
+        s.looks_like(
+            "How long the dropouts' streaks are, from specks to bands across several lines.",
+        )
+        .cause("The size of the flaw: a speck of dust, a scratch, a patch of shed oxide.")
+        .guide(&[
+            (3.0, "specks"),
+            (15.0, "dashes, a quarter of the picture's width"),
+            (50.0, "streaks the width of the picture"),
+            (200.0, "bands over several lines"),
+        ])
+    });
+    hint(p, &["edge_damage"], |s| {
+        s.looks_like(
+            "Dropouts crowding into the top and bottom few lines of the picture, mostly in the \
+             overscan a TV hides.",
+        )
+        .cause(
+            "The tape's edges wear first: creased, stretched or chewed by a deck's transport, \
+             and rubbed by its guides.",
+        )
+        .guide(&[
+            (0.5, "a few more at the edges"),
+            (2.0, "the top and bottom lines flicker with streaks"),
+            (5.0, "a chewed edge: streaks in every field there"),
+            (15.0, "the edges a band of streaks"),
+        ])
+    });
+    hint(p, &["noise"], |s| {
+        s.looks_like(
+            "Grain over the whole picture, moving from field to field, with coloured blotches \
+             in flat areas.",
+        )
+        .cause(
+            "The tape's own noise (its oxide's grain) and the playback head and amplifier's: \
+             cheap or old tape is noisier, premium grades quieter.",
+        )
+        .guide(&[
+            (0.5, "a premium tape: cleaner than usual"),
+            (1.0, "the format's own grain (more on LP and EP)"),
+            (2.0, "a little grainier"),
+            (4.0, "visibly grainy, colour blotches in flat areas"),
+            (8.0, "heavy grain, blotchy colour, noisy blacks"),
+        ])
+    });
+    hint(p, &["crosstalk"], |s| {
+        s.looks_like(
+            "A faint mix of the neighbouring track's picture into this one. The neighbour holds \
+             the next lines, so on a still or slow picture it hardly shows; it shows on motion \
+             and fine detail, and as colour from the other field where the deck's comb can't \
+             cancel it.",
+        )
+        .cause(
+            "The head also reads the neighbouring tracks, which LP and EP record narrower than \
+             the head; the heads' azimuth rejects it well at high frequencies, less at low ones.",
+        )
+        .guide(&[
+            (0.5, "less than the format's"),
+            (1.0, "the format's own: invisible on a still picture"),
+            (2.0, "still hard to see: faint, on motion"),
+            (4.0, "a faint mix of lines on moving detail"),
+        ])
+    });
+    hint(p, &["tracking"], |s| {
+        s.looks_like(
+            "The picture gets noisier as the heads run off their tracks; past halfway, streaks \
+             of noise and then a band of snow appear where they read the neighbouring track \
+             instead.",
+        )
+        .cause(
+            "A tape recorded on another deck, whose tracks lie a little differently, or the \
+             tracking control set wrong; the deck's auto-tracking finds the best spot, not a \
+             perfect one.",
+        )
+        .guide(&[
+            (
+                0.3,
+                "no visible change: FM holds the picture until most of the signal is gone",
+            ),
+            (0.7, "a little noisier"),
+            (0.85, "grainy, streaks in the dark areas"),
+            (0.9, "snow and torn lines, the colour gone"),
+        ])
+    });
+    hint(p, &["tracking_slant"], |s| {
+        s.typical(0.0, 0.3)
+            .looks_like(
+                "The tracking error is worse at the top or the bottom of the picture: that edge \
+                 gets noisy, or grows a band of noise, before the rest.",
+            )
+            .cause(
+                "A tape recorded on a deck whose head drum or tape guides are set a little \
+                 differently: its tracks are slanted against the playing deck's path.",
+            )
+            .guide(&[
+                (0.3, "no visible change on its own"),
+                (
+                    0.6,
+                    "on its own, still none: it adds to the tracking error, most at the bottom",
+                ),
+                (0.9, "the colour fading at the bottom"),
+                (1.0, "the bottom of the picture washed out and torn"),
+            ])
+    });
+    hint(p, &["jitter"], |s| {
+        s.looks_like(
+            "Vertical edges go ragged: each line sits a little left or right of the next, so \
+             verticals shimmer. A TBC takes it out.",
+        )
+        .cause(
+            "The head drum's speed wobbling from line to line (its motor and bearings), and \
+             the tape's slip-stick over the drum.",
+        )
+        .guide(&[
+            (10.0, "straight verticals: a good deck"),
+            (25.0, "a faint shimmer on verticals: an ordinary deck"),
+            (
+                100.0,
+                "ragged verticals, hue noise: a TV may switch the colour off",
+            ),
+            (300.0, "verticals frayed by several pixels, the colour off"),
+        ])
+    });
+    hint(p, &["wow"], |s| {
+        s.looks_like(
+            "The picture's timing wanders slowly (a few times a second): on a TV the lines \
+             follow it, so it mostly shows as a gentle sway or bend; a TBC takes it out.",
+        )
+        .cause(
+            "The tape's speed varying: the capstan and its servo hunting, a worn pinch roller, \
+             a stretched or sticky tape.",
+        )
+        .guide(&[
+            (0.5, "invisible: a good transport"),
+            (1.0, "an ordinary deck: hardly visible"),
+            (5.0, "a slow sway of the picture's edges"),
+            (20.0, "the picture swaying and bending sideways"),
+        ])
+    });
+    hint(p, &["switch_skew"], |s| {
+        s.looks_like(
+            "At the bottom of the picture, where the heads change, the lines jump sideways and \
+             the TV pulls them back over the next lines: a hook or tear at the bottom edge \
+             (usually in the overscan).",
+        )
+        .cause(
+            "The two heads' timing differs a little (their positions on the drum, the tape's \
+             tension): every field's last lines come from the other head than the rest.",
+        )
+        .guide(&[
+            (-5.0, "the last few lines pulled left"),
+            (1.0, "an ordinary deck: the last line or two ragged"),
+            (3.0, "the last few lines pulled right"),
+            (10.0, "the last few lines torn to the right"),
+        ])
+    });
+    hint(p, &["switch_transient"], |s| {
+        s.typical(0.1, 1.0)
+            .looks_like(
+                "A short burst of noise on the line where the heads change, near the bottom.",
+            )
+            .cause(
+                "The playback switching from one head to the other: for a moment neither \
+                 reads the tape cleanly.",
+            )
+            .guide(&[
+                (0.3, "a speck in the overscan: an ordinary deck"),
+                (2.0, "a noisy dash at the bottom"),
+                (5.0, "a noisy line at the bottom"),
+            ])
+    });
+    hint(p, &["tension"], |s| {
+        s.looks_like(
+            "The timing drifts along each field and jumps back at its start: verticals lean, \
+             and bend sharply at the top of the picture (flagging) where a TV catches up.",
+        )
+        .cause(
+            "The tape's tension differing from the recording's (a worn tension band, a \
+             stretched tape, another deck): the tracks are read longer or shorter than written.",
+        )
+        .guide(&[
+            (1.0, "a slight lean"),
+            (3.0, "the top of the picture bends a little"),
+            (8.0, "a clear bend at the top"),
+            (20.0, "the top quarter bent hard sideways"),
+        ])
+    });
+    hint(p, &["head_wear"], |s| {
+        s.looks_like(
+            "The picture gets softer and noisier: the heads lose the high frequencies, the \
+             fine detail and the FM carrier's top.",
+        )
+        .cause(
+            "Thousands of hours of tape running over the heads wear their tips down, widening \
+             the gap and the spacing to the tape.",
+        )
+        .guide(&[
+            (0.1, "no visible change"),
+            (0.3, "hardly visible: a well-used deck"),
+            (0.6, "slightly grainier and softer"),
+            (1.0, "grainy and soft"),
+        ])
+    });
+    hint(p, &["clog"], |s| {
+        s.looks_like(
+            "Bursts of about half a second in which one head reads almost nothing: every other \
+             field is snow and the colour drops out, so the picture flickers in black and white \
+             behind a veil of noisy streaks, then clears.",
+        )
+        .cause(
+            "Oxide shed from the tape building up on a head (old or cheap tapes, a dirty deck); \
+             it comes and goes, and a head-cleaning tape clears it.",
+        )
+        .guide(&[
+            (0.01, "a snowy burst about once a minute"),
+            (0.05, "about every 10 s"),
+            (0.1, "about every 5 s"),
+            (0.3, "every couple of seconds: snowy a third of the time"),
+            (0.7, "mostly snowy, with clear moments"),
+        ])
+    });
 }
 
 #[cfg(test)]

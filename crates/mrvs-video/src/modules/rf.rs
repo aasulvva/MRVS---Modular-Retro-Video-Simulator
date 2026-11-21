@@ -269,11 +269,12 @@ fn params() -> Vec<ParamSpec> {
 
 fn presets() -> Vec<Preset> {
     let f = ParamValue::Float;
-    let preset = |id, name, values: [f64; 6]| {
+    let preset = |id, name, description, values: [f64; 6]| {
         let [strength, gain, delay, level, buzz, noise] = values;
         Preset {
             id,
             name,
+            description,
             values: vec![
                 ("strength_dbuv", f(strength)),
                 ("video_gain_db", f(gain)),
@@ -288,14 +289,68 @@ fn presets() -> Vec<Preset> {
         preset(
             "transmitter",
             "Broadcast transmitter",
+            "A TV station received well on a roof aerial: a strong, clean signal.",
             [70.0, 0.0, 0.0, 0.0, 0.0, 30.0],
         ),
-        preset("vcr", "VCR RF out", [75.0, 0.0, 50.0, -1.0, 5.0, 0.0]),
+        preset(
+            "vcr",
+            "VCR RF out",
+            "A VCR's RF output on channel 36 or 3: a slight colour delay and a touch of buzz.",
+            [75.0, 0.0, 50.0, -1.0, 5.0, 0.0],
+        ),
         preset(
             "console",
             "Console or computer RF modulator",
+            "A games console's or home computer's RF box: over-modulated, its colour late and weak, buzz on the sound.",
             [75.0, 2.0, 150.0, -2.0, 30.0, 0.0],
         ),
+        Preset {
+            id: "rabbit_ears",
+            name: "Rabbit ears in town",
+            description: "A set-top aerial among buildings: some snow and two ghosts.",
+            values: vec![
+                ("strength_dbuv", f(46.0)),
+                ("ghosts", ParamValue::Int(2)),
+                ("ghost1_delay_us", f(1.5)),
+                ("ghost1_db", f(-14.0)),
+                ("ghost1_phase_deg", f(30.0)),
+                ("ghost2_delay_us", f(8.0)),
+                ("ghost2_db", f(-20.0)),
+                ("ghost2_phase_deg", f(150.0)),
+            ],
+        },
+        Preset {
+            id: "fringe",
+            name: "Fringe area",
+            description: "Far from the transmitter: deep snow, the colour coming and going.",
+            values: vec![("strength_dbuv", f(33.0))],
+        },
+        Preset {
+            id: "ignition",
+            name: "Busy road",
+            description: "A road outside the window: passing cars' ignitions spatter the picture \
+                          with specks.",
+            values: vec![
+                ("strength_dbuv", f(60.0)),
+                ("impulse_rate_hz", f(300.0)),
+                ("impulse_dbuv", f(62.0)),
+                ("impulse_us", f(0.3)),
+                ("impulse_source", ParamValue::Enum("ignition".into())),
+            ],
+        },
+        Preset {
+            id: "appliance",
+            name: "Hair dryer next door",
+            description: "A brushed motor nearby (a hair dryer, a drill): bands of specks at the \
+                          mains peaks.",
+            values: vec![
+                ("strength_dbuv", f(60.0)),
+                ("impulse_rate_hz", f(1500.0)),
+                ("impulse_dbuv", f(55.0)),
+                ("impulse_us", f(0.2)),
+                ("impulse_source", ParamValue::Enum("appliance".into())),
+            ],
+        },
     ]
 }
 
@@ -562,6 +617,285 @@ fn hints(p: &mut [ParamSpec]) {
         s.only_when(When::Above("impulse_rate_hz", 0.0))
     });
     hint(p, &["impulse_rate_hz"], |s| s.special(0.0, "none"));
+    guide(p);
+}
+
+/// The damage parameters' guide: what each looks like, its cause, and what some values look
+/// like (received by a TV, or by A2A or the ADC).
+fn guide(p: &mut [ParamSpec]) {
+    hint(p, &["strength_dbuv"], |s| {
+        s.looks_like(
+            "The weaker the signal, the more snow: moving grain over the whole picture, then \
+             the colour fading out (the colour killer turns it off) and the picture sinking \
+             into the snow.",
+        )
+        .cause(
+            "Distance from the transmitter, hills and buildings in the way, a poor or indoor \
+             aerial, long or lossy downleads.",
+        )
+        .guide(&[
+            (
+                30.0,
+                "deep in snow, no colour: a fringe area on rabbit ears",
+            ),
+            (40.0, "heavy snow, the colour still on"),
+            (50.0, "snow you notice"),
+            (60.0, "light grain"),
+            (70.0, "clean but for faint grain: a good roof aerial"),
+        ])
+    });
+    hint(p, &["video_gain_db"], |s| {
+        s.typical(-2.0, 2.0)
+            .looks_like(
+                "Too low, a flat, grey, dim picture; too high, whites crushed flat (the \
+                 carrier runs out) with buzz on the sound, and the sync clipped.",
+            )
+            .cause("A modulator's video level set wrong, or a source too hot for it.")
+            .guide(&[
+                (-4.0, "a dim, flat picture"),
+                (0.0, "right"),
+                (2.0, "light colours washing out: a console's RF box"),
+                (5.0, "light colours flattened to white"),
+            ])
+    });
+    hint(p, &["chroma_delay_ns"], |s| {
+        s.typical(-50.0, 200.0)
+            .looks_like(
+                "The colour shifted against the outlines: late (positive) bleeds it to the \
+                 right of objects, early to the left.",
+            )
+            .cause("A cheap modulator's filters delaying the chroma band more than the luma.")
+            .guide(&[
+                (-150.0, "colour leading the outlines"),
+                (50.0, "a VCR's: barely visible"),
+                (150.0, "colour a couple of pixels right: a console's RF box"),
+                (300.0, "colour fringes to the right of everything"),
+            ])
+    });
+    hint(p, &["chroma_level_db"], |s| {
+        s.typical(-3.0, 2.0)
+            .looks_like("Paler colour (negative) or stronger, garish colour (positive).")
+            .cause("A modulator's response sloping across the band: often down at the colour.")
+            .guide(&[
+                (-6.0, "washed out"),
+                (-2.0, "slightly pale: a console's RF box"),
+                (0.0, "right"),
+                (4.0, "garish colour"),
+            ])
+    });
+    hint(p, &["sound_noise"], |s| {
+        s.typical(0.0, 50.0)
+            .looks_like(
+                "Nothing on a well-tuned set; tuned high, or on an envelope detector, a fine \
+                 pattern over the picture that moves with the sound.",
+            )
+            .cause("The programme's sound, on its carrier just above the picture's.")
+            .guide(&[
+                (10.0, "quiet speech"),
+                (30.0, "a broadcast's ordinary level"),
+                (80.0, "loud music"),
+            ])
+    });
+    hint(p, &["sound_buzz"], |s| {
+        s.typical(0.0, 30.0)
+            .looks_like(
+                "A buzz on the sound at the field rate that changes with the picture (bright \
+                 scenes buzz louder); on the picture only where the sound carrier reaches it.",
+            )
+            .cause("The picture leaking into a cheap modulator's sound oscillator.")
+            .guide(&[
+                (5.0, "a VCR's faint buzz"),
+                (30.0, "a console's RF box: obvious buzz"),
+                (80.0, "a loud buzz"),
+            ])
+    });
+    hint(p, &["ghosts"], |s| {
+        s.looks_like(
+            "Fainter copies of the picture to its right (an echo arriving later), each its own \
+             distance and strength: outlines doubled or smeared.",
+        )
+        .cause(
+            "Multipath: the signal also arriving by reflection off buildings, hills or \
+             aircraft, or (a pre-ghost) leaking into a cable ahead of the cable feed.",
+        )
+        .guide(&[
+            (1.0, "one ghost"),
+            (2.0, "two: a city street"),
+            (4.0, "many: outlines smeared over a wide area"),
+        ])
+    });
+    for ids in [
+        [
+            "ghost1_delay_us",
+            "ghost2_delay_us",
+            "ghost3_delay_us",
+            "ghost4_delay_us",
+        ],
+        ["ghost1_db", "ghost2_db", "ghost3_db", "ghost4_db"],
+        [
+            "ghost1_phase_deg",
+            "ghost2_phase_deg",
+            "ghost3_phase_deg",
+            "ghost4_phase_deg",
+        ],
+    ] {
+        hint(p, &ids, |s| {
+            s.cause(
+                "Where the reflection comes from: each µs of delay is 300 m more path; its \
+                 strength and phase are what it bounced off and the aerial's pattern.",
+            )
+        });
+    }
+    hint(
+        p,
+        &[
+            "ghost1_delay_us",
+            "ghost2_delay_us",
+            "ghost3_delay_us",
+            "ghost4_delay_us",
+        ],
+        |s| {
+            s.typical(-1.0, 20.0)
+                .looks_like(
+                    "How far right of the picture the ghost sits: about 14 pixels per µs on a \
+                     720-wide picture (left, for a pre-ghost).",
+                )
+                .guide(&[
+                    (-1.0, "a pre-ghost just left of edges"),
+                    (0.5, "a smear right of edges"),
+                    (2.0, "a ghost about 30 pixels right"),
+                    (12.0, "a distinct second picture well to the right"),
+                    (35.0, "a ghost most of the way across"),
+                ])
+        },
+    );
+    hint(
+        p,
+        &["ghost1_db", "ghost2_db", "ghost3_db", "ghost4_db"],
+        |s| {
+            s.looks_like("How strong the ghost is against the picture.")
+                .guide(&[
+                    (-30.0, "faint, on sharp edges only"),
+                    (-20.0, "a visible ghost"),
+                    (-10.0, "a clear second picture"),
+                    (
+                        -3.0,
+                        "almost as strong: a double picture, the colour unstable",
+                    ),
+                ])
+        },
+    );
+    hint(
+        p,
+        &[
+            "ghost1_phase_deg",
+            "ghost2_phase_deg",
+            "ghost3_phase_deg",
+            "ghost4_phase_deg",
+        ],
+        |s| {
+            s.looks_like(
+                "The ghost's polarity: like the picture (0°), light and dark swapped (180°), \
+                 or an outline of the edges (±90°).",
+            )
+            .guide(&[
+                (-90.0, "an outline of the edges"),
+                (0.0, "a positive ghost, like the picture"),
+                (90.0, "an outline, the other way round"),
+                (180.0, "a negative ghost"),
+            ])
+        },
+    );
+    hint(p, &["interference"], |s| {
+        s.looks_like(
+            "On the same channel: horizontal bars (venetian blinds) drifting through the \
+             picture, the other station's picture faintly over it. Next to it: a fine \
+             herringbone from the neighbour's carriers.",
+        )
+        .cause(
+            "A distant transmitter on the same channel coming in under lifted conditions \
+             (high pressure, summer evenings), or a strong station on the neighbouring channel.",
+        )
+    });
+    hint(p, &["interferer_offset_khz"], |s| {
+        s.typical(-20.0, 20.0)
+            .looks_like("How far apart the two carriers are: it sets how many blinds and how fine.")
+            .cause(
+                "Transmitters on a shared channel were offset by a few kHz on purpose, so the \
+                 bars are fine and less visible; a precision offset made them finer still.",
+            )
+            .guide(&[
+                (0.0, "in step: no bars, the other picture faint and still"),
+                (1.0, "coarse bars (17–20 a field) drifting slowly"),
+                (10.0, "fine bars: a precision offset"),
+                (30.0, "a fine pattern"),
+            ])
+    });
+    hint(p, &["interferer_timing_lines"], |s| {
+        s.looks_like(
+            "Where the other station's field starts against ours: its sync and blanking show \
+             as a dark bar across the picture, which rolls if the stations aren't locked.",
+        )
+        .cause("Two stations' fields are never in step unless they share a sync source.")
+        .guide(&[
+            (0.0, "in step: its blanking hidden in ours"),
+            (25.0, "its blanking bar near the top"),
+            (150.0, "its blanking bar across the middle"),
+        ])
+    });
+    hint(p, &["impulse_rate_hz"], |s| {
+        s.typical(0.0, 500.0)
+            .looks_like("Specks and short streaks flashing up all over the picture.")
+            .cause(
+                "Electrical sparks near the aerial: car and moped ignitions, motors with \
+                 brushes, thermostats, electric fences.",
+            )
+            .guide(&[
+                (10.0, "a speck now and then"),
+                (100.0, "a couple of specks a field: a passing car"),
+                (500.0, "a sprinkle of specks in every field"),
+                (2000.0, "dozens of specks a field"),
+            ])
+    });
+    hint(p, &["impulse_dbuv"], |s| {
+        s.typical(40.0, 80.0)
+            .looks_like("How strong the impulses are against the signal: faint specks to streaks that knock the sync.")
+            .cause("How close and how strong the source of the sparks is.")
+            .guide(&[
+                (40.0, "lost under a 70 dBµV signal"),
+                (60.0, "faint dots"),
+                (80.0, "clear dots and dashes"),
+            ])
+    });
+    hint(p, &["impulse_us"], |s| {
+        s.typical(0.1, 1.0)
+            .looks_like("How long each impulse is: dots, dashes or streaks.")
+            .cause("The spark's length, and how the receiver's IF rings with it.")
+            .guide(&[(0.1, "dots"), (0.3, "short dashes"), (2.0, "streaks")])
+    });
+    hint(p, &["impulse_source"], |s| {
+        s.looks_like(
+            "Ignition: specks at random all over. An appliance: bands of specks at the mains \
+             peaks, standing still on 625 lines and creeping up or down on 525.",
+        )
+        .cause(
+            "A car's ignition, or a mains appliance with a brushed motor (a hair dryer, a drill).",
+        )
+    });
+    hint(p, &["level_change_db"], |s| {
+        s.typical(-20.0, 10.0)
+            .looks_like("Like a change of signal strength: a loss adds snow, a gain can overload the tuner.")
+            .cause(
+                "What lies between the aerial and the set: a splitter (−4 dB a way), a long \
+                 cable, an amplifier.",
+            )
+            .guide(&[
+                (-30.0, "a heavy loss: deep snow"),
+                (-8.0, "a four-way splitter: more snow on a weak signal"),
+                (0.0, "nothing"),
+                (15.0, "an amplifier"),
+            ])
+    });
 }
 
 #[cfg(test)]

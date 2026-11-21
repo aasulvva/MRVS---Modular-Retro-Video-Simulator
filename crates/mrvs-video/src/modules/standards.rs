@@ -104,27 +104,31 @@ pub(crate) fn method_params(group: &'static str, methods: &'static [EnumOption])
 
 fn presets() -> Vec<Preset> {
     let e = |s: &str| ParamValue::Enum(s.into());
-    let preset = |id, name, method: &str, vertical: &str| Preset {
+    let preset = |id, name, description, method: &str, vertical: &str| Preset {
         id,
         name,
+        description,
         values: vec![("method", e(method)), ("vertical", e(vertical))],
     };
     vec![
         preset(
             "drop_repeat",
             "Early field drop/repeat converter",
+            "The first digital converters: fields dropped or repeated, so motion judders.",
             "drop_repeat",
             "2_line",
         ),
         preset(
             "electronic_1980s",
             "1980s electronic converter",
+            "A 1980s broadcast converter: neighbouring fields blended, so motion is smooth but doubled.",
             "field_blend",
             "4_line",
         ),
         preset(
             "motion_compensated_1990s",
             "Late-1990s motion-compensated converter",
+            "A late-1990s converter that follows motion: smooth and sharp, with the odd artefact on fast action.",
             "motion_compensated",
             "6_line",
         ),

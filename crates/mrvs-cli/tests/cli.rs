@@ -550,9 +550,23 @@ fn modules_lists_every_type() {
         "{text}"
     );
     assert!(
-        text.contains("presets: lossless, archive, high_quality, web, small"),
+        text.contains(
+            "          lossless  Lossless (x264 QP 0): Bit-exact H.264, for further processing \
+             or comparison."
+        ),
         "{text}"
     );
+    assert!(
+        text.contains("      crf (float 0…51) = 18  CRF\n"),
+        "parameters are listed with their names: {text}"
+    );
+    // One type alone, and an unknown one.
+    let one = ok(&["modules", "format.vhs"]);
+    assert!(
+        one.contains("format.vhs  VHS") && !one.contains("format.dvd"),
+        "{one}"
+    );
+    assert!(fails(&["modules", "format.betamax"]).contains("no module type `format.betamax`"));
     let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
     let modules = json["modules"].as_array().unwrap();
     let ids: Vec<&str> = modules
@@ -774,4 +788,67 @@ fn parameter_hints_are_listed_and_checked() {
         "{stderr}"
     );
     assert!(out.status.success(), "{stdout}{stderr}");
+}
+
+/// docs/IMPAIRMENTS.md is what `mrvs guide` writes from the modules' help, with every still it
+/// links there.
+#[test]
+fn the_impairment_guide_is_up_to_date() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let stills = docs.join("impairments");
+    let written = ok(&["guide", "--stills", stills.to_str().unwrap()]);
+    let committed = std::fs::read_to_string(docs.join("IMPAIRMENTS.md")).unwrap();
+    assert!(
+        written == committed,
+        "docs/IMPAIRMENTS.md is out of date: run \
+         `mrvs guide --stills docs/impairments > docs/IMPAIRMENTS.md`"
+    );
+    for line in written.lines().filter(|l| l.starts_with("![")) {
+        let file = line
+            .rsplit_once("](impairments/")
+            .and_then(|(_, f)| f.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("a still outside docs/impairments: {line}"));
+        assert!(stills.join(file).exists(), "{file} is missing");
+    }
+    // The guide covers the damage settings, and their presets.
+    assert!(written.contains("### Head clog (`clog`)"), "{written}");
+    assert!(written.contains("| 0.05 | about every 10 s |"), "{written}");
+    assert!(
+        written.contains("| Clogging head (`clogged_head`) |"),
+        "{written}"
+    );
+}
+
+#[test]
+fn modules_show_the_guide() {
+    let vhs = ok(&["modules", "format.vhs"]);
+    assert!(
+        vhs.contains("          looks like: Bursts of about half a second"),
+        "{vhs}"
+    );
+    assert!(
+        vhs.contains("          cause: Oxide shed from the tape"),
+        "{vhs}"
+    );
+    assert!(vhs.contains("            0.05: about every 10 s"), "{vhs}");
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(&["modules", "format.vhs", "--json"])).unwrap();
+    let vhs = &json["modules"][0];
+    let clog = vhs["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "clog")
+        .unwrap();
+    assert!(clog["looks_like"].as_str().unwrap().starts_with("Bursts"));
+    assert_eq!(
+        clog["guide"][1],
+        serde_json::json!([0.05, "about every 10 s"])
+    );
+    assert!(
+        vhs["presets"][0]["description"]
+            .as_str()
+            .unwrap()
+            .ends_with('.')
+    );
 }

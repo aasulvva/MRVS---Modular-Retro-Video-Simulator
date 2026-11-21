@@ -221,6 +221,7 @@ pub fn descriptor() -> ModuleDescriptor {
         .map(|r| Preset {
             id: r.id,
             name: r.label,
+            description: "The file scaled to this raster, as full-resolution 4:4:4.",
             values: vec![
                 ("raster", ParamValue::Enum(r.id.into())),
                 ("format", ParamValue::Enum("ycbcr444".into())),

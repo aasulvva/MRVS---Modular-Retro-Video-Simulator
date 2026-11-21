@@ -25,6 +25,7 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 ## Documentation
 
 - [Specification](docs/SPEC.md): signal types, modules and supported formats
+- [Impairment guide](docs/IMPAIRMENTS.md): what every damage setting looks like, what causes it, and what its values do, with stills
 - [Architecture](docs/ARCHITECTURE.md): stack, signal model, shared engines and references
 - [Development setup](docs/DEVELOPMENT.md): toolchain, FFmpeg and everyday commands
 
@@ -86,8 +87,9 @@ mrvs render pipeline.json -i input.mov -o output.mkv \
 - An existing output is only overwritten with `-y`. Errors exit with code 1.
 
 Other commands: `mrvs inspect pipeline.json [-i input]` (nodes, parameters and negotiated formats),
-`mrvs validate pipeline.json` (checks a file), `mrvs modules [--json]` (module types and their parameters, with when each applies, its typical range and
-special values) and
+`mrvs validate pipeline.json` (checks a file), `mrvs modules [TYPE] [--json]` (module types and their parameters, with when each applies, its typical range and
+special values, what each damage setting looks like, its cause and value guide, and the presets),
+`mrvs guide` (the [impairment guide](docs/IMPAIRMENTS.md) as Markdown) and
 `mrvs info` (FFmpeg and encoders).
 
 ## Licence

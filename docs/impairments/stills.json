@@ -1,0 +1,230 @@
+{
+  "convert.adc.killer_noise": {
+    "also": {},
+    "file": "convert-adc-killer_noise.jpg",
+    "value": 20.0
+  },
+  "convert.adc.noise_figure_db": {
+    "also": {},
+    "file": "convert-adc-noise_figure_db.jpg",
+    "value": 12.0
+  },
+  "format.dvd.scratches": {
+    "also": {},
+    "file": "format-dvd-scratches.jpg",
+    "value": 150
+  },
+  "format.minidv.burst_length": {
+    "also": {
+      "concealment": "grey",
+      "errors": 20.0
+    },
+    "file": "format-minidv-burst_length.jpg",
+    "value": 40.0
+  },
+  "format.minidv.clog": {
+    "also": {
+      "concealment": "grey"
+    },
+    "file": "format-minidv-clog.jpg",
+    "value": 0.5
+  },
+  "format.minidv.errors": {
+    "also": {
+      "concealment": "grey"
+    },
+    "file": "format-minidv-errors.jpg",
+    "value": 500.0
+  },
+  "format.vhs.clog": {
+    "also": {},
+    "file": "format-vhs-clog.jpg",
+    "value": 0.7
+  },
+  "format.vhs.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-vhs-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.vhs.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-vhs-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.vhs.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-vhs-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.vhs.head_wear": {
+    "also": {},
+    "file": "format-vhs-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.vhs.jitter": {
+    "also": {},
+    "file": "format-vhs-jitter.jpg",
+    "value": 300.0
+  },
+  "format.vhs.noise": {
+    "also": {},
+    "file": "format-vhs-noise.jpg",
+    "value": 8.0
+  },
+  "format.vhs.tension": {
+    "also": {},
+    "file": "format-vhs-tension.jpg",
+    "value": 20.0
+  },
+  "format.vhs.tracking": {
+    "also": {},
+    "file": "format-vhs-tracking.jpg",
+    "value": 0.9
+  },
+  "format.vhs.tracking_slant": {
+    "also": {},
+    "file": "format-vhs-tracking_slant.jpg",
+    "value": 1.0
+  },
+  "signal.composite.black_level": {
+    "also": {},
+    "file": "signal-composite-black_level.jpg",
+    "value": -10.0
+  },
+  "signal.composite.burst_level": {
+    "also": {},
+    "file": "signal-composite-burst_level.jpg",
+    "value": 15.0
+  },
+  "signal.composite.chroma_delay": {
+    "also": {},
+    "file": "signal-composite-chroma_delay.jpg",
+    "value": 500.0
+  },
+  "signal.composite.chroma_level": {
+    "also": {},
+    "file": "signal-composite-chroma_level.jpg",
+    "value": 50.0
+  },
+  "signal.composite.luma_bandwidth": {
+    "also": {},
+    "file": "signal-composite-luma_bandwidth.jpg",
+    "value": 2.0
+  },
+  "signal.composite.snr_db": {
+    "also": {},
+    "file": "signal-composite-snr_db.jpg",
+    "value": 30.0
+  },
+  "signal.composite.video_level": {
+    "also": {},
+    "file": "signal-composite-video_level.jpg",
+    "value": 70.0
+  },
+  "signal.rf.chroma_delay_ns": {
+    "also": {},
+    "file": "signal-rf-chroma_delay_ns.jpg",
+    "value": 300.0
+  },
+  "signal.rf.chroma_level_db": {
+    "also": {},
+    "file": "signal-rf-chroma_level_db.jpg",
+    "value": -6.0
+  },
+  "signal.rf.ghost1_db": {
+    "also": {
+      "ghosts": 1
+    },
+    "file": "signal-rf-ghost1_db.jpg",
+    "value": -3.0
+  },
+  "signal.rf.ghost1_delay_us": {
+    "also": {
+      "ghosts": 1
+    },
+    "file": "signal-rf-ghost1_delay_us.jpg",
+    "value": 35.0
+  },
+  "signal.rf.ghost1_phase_deg": {
+    "also": {
+      "ghosts": 1
+    },
+    "file": "signal-rf-ghost1_phase_deg.jpg",
+    "value": 180.0
+  },
+  "signal.rf.ghosts": {
+    "also": {},
+    "file": "signal-rf-ghosts.jpg",
+    "value": 4
+  },
+  "signal.rf.impulse_dbuv": {
+    "also": {
+      "impulse_rate_hz": 2000.0
+    },
+    "file": "signal-rf-impulse_dbuv.jpg",
+    "value": 40.0
+  },
+  "signal.rf.impulse_rate_hz": {
+    "also": {
+      "impulse_dbuv": 75.0
+    },
+    "file": "signal-rf-impulse_rate_hz.jpg",
+    "value": 2000.0
+  },
+  "signal.rf.impulse_us": {
+    "also": {
+      "impulse_dbuv": 80.0,
+      "impulse_rate_hz": 2000.0
+    },
+    "file": "signal-rf-impulse_us.jpg",
+    "value": 2.0
+  },
+  "signal.rf.level_change_db": {
+    "also": {},
+    "file": "signal-rf-level_change_db.jpg",
+    "value": -30.0
+  },
+  "signal.rf.strength_dbuv": {
+    "also": {},
+    "file": "signal-rf-strength_dbuv.jpg",
+    "value": 30.0
+  },
+  "signal.rf.video_gain_db": {
+    "also": {},
+    "file": "signal-rf-video_gain_db.jpg",
+    "value": 5.0
+  },
+  "signal.ypbpr.cable_length": {
+    "also": {},
+    "file": "signal-ypbpr-cable_length.jpg",
+    "value": 300.0
+  },
+  "signal.ypbpr.snr_db": {
+    "also": {},
+    "file": "signal-ypbpr-snr_db.jpg",
+    "value": 35.0
+  },
+  "signal.ypbpr.y_bandwidth": {
+    "also": {},
+    "file": "signal-ypbpr-y_bandwidth.jpg",
+    "value": 1.5
+  },
+  "signal.ypbpr.y_delay": {
+    "also": {},
+    "file": "signal-ypbpr-y_delay.jpg",
+    "value": 150.0
+  },
+  "signal.ypbpr.y_gain": {
+    "also": {},
+    "file": "signal-ypbpr-y_gain.jpg",
+    "value": 200.0
+  }
+}
