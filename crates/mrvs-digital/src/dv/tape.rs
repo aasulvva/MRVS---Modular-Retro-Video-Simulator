@@ -1,6 +1,8 @@
 //! The tape: errors along the helical tracks, the deck's C2 error correction, and head clogs.
 //!
-//! Each DIF sequence is one track, recorded by head A (even sequences) or head B (odd). A
+//! Each DIF sequence is one track (a frame of several channels has the channels' sequences one
+//! after another), recorded by the heads in turn: A (even tracks) and B (odd) on the 25 Mbit/s
+//! formats, four heads on DVCPRO50 ([`DvProfile::heads`]). A
 //! track's video sector is 149 sync blocks (IEC 61834-2): two VAUX, the 135 video blocks in
 //! DIF order, one more VAUX and 11 of C2 (outer Reed-Solomon) parity.
 //! - **Errors** come in bursts of consecutive sync blocks: a Poisson number per frame, each on
@@ -8,7 +10,7 @@
 //! - **C2 correction** fills up to 11 erased sync blocks per sector, so short bursts vanish
 //!   and a track that takes more loses every flagged block: DV's cliff, perfect until it
 //!   breaks up.
-//! - **A clogged head** reads nothing: every other track is lost. A chain over frames (a clog
+//! - **A clogged head** reads nothing: every other track is lost (every fourth with four heads). A chain over frames (a clog
 //!   lasts half a second on average); some clogs take both heads, and the frame is lost.
 //!
 //! Errors are drawn per frame (seeded by the frame's index), so a slice of a render has that
@@ -19,7 +21,7 @@ use mrvs_core::module::{Rng, Seeder};
 use mrvs_dsp::noise::{gaussian_pair, uniform};
 
 use crate::dv::dif::{SEGMENT_MBS, SEGMENTS, VIDEO_BLOCKS};
-use crate::formats::dv25::DvSystem;
+use crate::formats::dv25::DvProfile;
 
 /// Seeder streams ("DE", "DC").
 pub(crate) const ERROR_STREAM: u32 = 0x4445;
@@ -68,17 +70,18 @@ impl Default for TapeSpec {
 pub enum Clog {
     #[default]
     None,
-    /// Head A (even tracks) or B (odd).
+    /// One head: head `h` of `n` records tracks `h`, `h + n`, … (with two, A takes the even
+    /// tracks and B the odd).
     Head(u8),
     Both,
 }
 
 impl Clog {
-    /// Whether the clog loses track `track`.
-    pub fn loses(self, track: usize) -> bool {
+    /// Whether the clog loses track `track` of a deck with `heads` heads.
+    pub fn loses(self, track: usize, heads: usize) -> bool {
         match self {
             Clog::None => false,
-            Clog::Head(h) => track % 2 == usize::from(h),
+            Clog::Head(h) => track % heads == usize::from(h),
             Clog::Both => true,
         }
     }
@@ -94,15 +97,16 @@ pub struct Damage {
 
 impl Damage {
     /// No damage.
-    pub fn none(system: DvSystem) -> Damage {
+    pub fn none(profile: impl Into<DvProfile>) -> Damage {
+        let tracks = profile.into().tracks();
         Damage {
-            sequences: system.sequences(),
-            bad: vec![false; system.sequences() * VIDEO_BLOCKS],
+            sequences: tracks,
+            bad: vec![false; tracks * VIDEO_BLOCKS],
             clog: Clog::None,
         }
     }
 
-    /// Marks video block `block` (0–134, DIF order) of sequence `sequence` bad.
+    /// Marks video block `block` (0–134, DIF order) of sequence (track) `sequence` bad.
     pub fn mark(&mut self, sequence: usize, block: usize) {
         self.bad[sequence * VIDEO_BLOCKS + block] = true;
     }
@@ -144,18 +148,19 @@ impl Damage {
 #[derive(Debug, Clone)]
 pub struct Tape {
     spec: TapeSpec,
-    system: DvSystem,
+    profile: DvProfile,
     fps: f64,
     /// The last frame's index and clog state.
     clog: Option<(u64, Clog)>,
 }
 
 impl Tape {
-    pub fn new(system: DvSystem, spec: TapeSpec) -> Tape {
+    pub fn new(profile: impl Into<DvProfile>, spec: TapeSpec) -> Tape {
+        let profile = profile.into();
         Tape {
             spec,
-            system,
-            fps: system.frame_rate().to_f64(),
+            profile,
+            fps: profile.frame_rate().to_f64(),
             clog: None,
         }
     }
@@ -163,7 +168,7 @@ impl Tape {
     /// What frame `frame` loses.
     pub fn damage(&mut self, frame: u64, seeder: &Seeder) -> Damage {
         let clog = self.clog(frame, seeder);
-        let tracks = self.system.sequences();
+        let tracks = self.profile.tracks();
         let mut erased = vec![[false; SECTOR_BLOCKS]; tracks];
         let s = &self.spec;
         if s.errors_per_s > 0.0 && s.burst_blocks > 0.0 {
@@ -184,14 +189,15 @@ impl Tape {
         self.read(&erased, clog)
     }
 
-    /// What the deck reads from tracks with these sync blocks erased (one sector per DIF
-    /// sequence, in recording order: two VAUX, 135 video, one VAUX, 11 C2 parity) and these
+    /// What the deck reads from tracks with these sync blocks erased (one sector per track, in
+    /// recording order: two VAUX, 135 video, one VAUX, 11 C2 parity) and these
     /// heads clogged, after C2 correction.
     pub fn read(&self, erased: &[[bool; SECTOR_BLOCKS]], clog: Clog) -> Damage {
-        let mut damage = Damage::none(self.system);
+        let mut damage = Damage::none(self.profile);
         damage.clog = clog;
+        let heads = self.profile.heads();
         for (track, sector) in erased.iter().enumerate() {
-            if clog.loses(track) {
+            if clog.loses(track, heads) {
                 (0..VIDEO_BLOCKS).for_each(|b| damage.mark(track, b));
                 continue;
             }
@@ -238,7 +244,10 @@ impl Tape {
             if u < self.spec.clog_both {
                 Clog::Both
             } else {
-                Clog::Head(u8::from(uniform(&mut rng) >= 0.5))
+                // With two heads, exactly `uniform >= 0.5`.
+                let heads = self.profile.heads();
+                let h = (f64::from(uniform(&mut rng)) * heads as f64) as usize;
+                Clog::Head(h.min(heads - 1) as u8)
             }
         } else {
             Clog::None
@@ -272,6 +281,7 @@ fn poisson(rng: &mut Rng, mean: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::dv25::DvSystem;
     use mrvs_core::graph::NodeId;
 
     #[test]

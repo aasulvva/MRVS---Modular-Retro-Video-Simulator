@@ -1,7 +1,12 @@
-//! `format.minidv` and `format.digital8`: consumer DV25 decks (SPEC §2.4), around the DV engine
-//! ([`crate::dv`]): the recording, the tape's errors and the deck's concealment. Digital8 records
-//! the same DV25 bitstream as miniDV on Hi8/Video8 tape, so the two modules share their
-//! settings; Digital8 adds a preset for an old Video8 tape.
+//! The DV decks (SPEC §2.4), around the DV engine ([`crate::dv`]): the recording, the tape's
+//! errors and the deck's concealment.
+//! - `format.minidv` and `format.digital8`: consumer DV25. Digital8 records the same bitstream
+//!   as miniDV on Hi8/Video8 tape, and adds a preset for an old Video8 tape.
+//! - `format.dvcam`: Sony's professional DV25, on wider tracks.
+//! - `format.dvcpro` and `format.dvcpro50`: Panasonic's DVCPRO (25 Mbit/s 4:1:1) and DVCPRO50
+//!   (50 Mbit/s 4:2:2).
+//!
+//! They share their settings; the professional formats default to a cleaner tape.
 
 use std::sync::Arc;
 
@@ -16,16 +21,39 @@ use mrvs_video::modules::settings::{advanced, boolean, choice, float};
 use crate::dv::conceal::{Concealment, DeckSpec, TotalLoss};
 use crate::dv::tape::{SECTOR_BLOCKS, TapeSpec};
 use crate::dv::{Aspect, DvEngine, DvSpec, Played};
-use crate::formats::dv25::DvSystem;
+use crate::formats::dv25::{DvKind, DvSystem};
 
 pub const MINIDV: &str = "format.minidv";
 pub const DIGITAL8: &str = "format.digital8";
+pub const DVCAM: &str = "format.dvcam";
+pub const DVCPRO: &str = "format.dvcpro";
+pub const DVCPRO50: &str = "format.dvcpro50";
 
-const STANDARDS: &[EnumOption] = &[
-    opt("auto", "Auto (625/50 for 25 and 50 Hz input, else 525/60)"),
+const AUTO_STANDARD: EnumOption = opt("auto", "Auto (625/50 for 25 and 50 Hz input, else 525/60)");
+const DV25_STANDARDS: &[EnumOption] = &[
+    AUTO_STANDARD,
     opt("525", "525/60 (720×480, 4:1:1)"),
     opt("625", "625/50 (720×576, 4:2:0)"),
 ];
+const DVCPRO_STANDARDS: &[EnumOption] = &[
+    AUTO_STANDARD,
+    opt("525", "525/60 (720×480, 4:1:1)"),
+    opt("625", "625/50 (720×576, 4:1:1)"),
+];
+const DVCPRO50_STANDARDS: &[EnumOption] = &[
+    AUTO_STANDARD,
+    opt("525", "525/60 (720×480, 4:2:2)"),
+    opt("625", "625/50 (720×576, 4:2:2)"),
+];
+
+/// The line systems, with the sampling each bitstream uses on them.
+fn standards(kind: DvKind) -> &'static [EnumOption] {
+    match kind {
+        DvKind::Dv25 => DV25_STANDARDS,
+        DvKind::Dvcpro25 => DVCPRO_STANDARDS,
+        DvKind::Dvcpro50 => DVCPRO50_STANDARDS,
+    }
+}
 
 const ASPECTS: &[EnumOption] = &[
     opt("auto", "Auto (16:9 for wide input, else 4:3)"),
@@ -51,24 +79,26 @@ const HEADS: &str = "Heads";
 const DECK: &str = "Deck";
 
 /// The module's default condition: a used tape, the odd error getting past the correction
-/// (a few blocks every few seconds).
-fn typical() -> TapeSpec {
+/// (a few blocks every few seconds). The professional formats' wider tracks fail less: their
+/// default is a burst every few seconds, mostly corrected (the Tape condition scale's level 1).
+fn typical(pro: bool) -> TapeSpec {
+    let (errors_per_s, burst_blocks) = if pro { (0.3, 4.0) } else { (1.0, 6.0) };
     TapeSpec {
-        errors_per_s: 1.0,
-        burst_blocks: 6.0,
+        errors_per_s,
+        burst_blocks,
         ..TapeSpec::default()
     }
 }
 
-fn params() -> Vec<ParamSpec> {
-    let t = typical();
-    vec![
+fn params(kind: DvKind, pro: bool) -> Vec<ParamSpec> {
+    let t = typical(pro);
+    let mut p = vec![
         choice(
             "standard",
             "Standard",
             "The line system. Input at another raster or rate is converted to it first.",
             RECORDING,
-            STANDARDS,
+            standards(kind),
             "auto",
         ),
         choice(
@@ -100,8 +130,8 @@ fn params() -> Vec<ParamSpec> {
         float(
             "clog",
             "Head clog",
-            "The share of the time a head is clogged: every other track is lost: every \
-             other band across the picture stale.",
+            "The share of the time a head is clogged: its tracks are lost (every other \
+             track, every fourth on DVCPRO50): bands across the picture stale.",
             HEADS,
             (0.0, 1.0, Unit::None),
             t.clog,
@@ -137,11 +167,14 @@ fn params() -> Vec<ParamSpec> {
             DECK,
             t.ecc,
         )),
-    ]
+    ];
+    hints(&mut p);
+    p
 }
 
 /// Simple mode's scales (#142): the tape's errors and the heads' clogging, 0 pristine to 7
-/// ruined, in the value guides' words. Level 2 and 0 are the defaults.
+/// ruined, in the value guides' words. Level 2 (1 on the professional formats) and 0 are the
+/// defaults.
 fn macros() -> Vec<Macro> {
     vec![
         Macro {
@@ -190,7 +223,7 @@ fn macros() -> Vec<Macro> {
                 ("Clean", "Clean heads: no clogs."),
                 (
                     "Dusty",
-                    "A short clog every few minutes: half the picture's bands go stale.",
+                    "A short clog every few minutes: bands across the picture go stale.",
                 ),
                 ("Dirty", "A clog about once a minute."),
                 ("Clogging", "A clog every half minute or so."),
@@ -224,7 +257,7 @@ fn macros() -> Vec<Macro> {
 const TAPE_MACRO: &[&str] = &["errors", "burst_length"];
 const HEADS_MACRO: &[&str] = &["clog", "clog_both"];
 
-fn presets(digital8: bool) -> Vec<Preset> {
+fn presets(extra: Option<Preset>) -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
     let mut presets = vec![
@@ -283,70 +316,132 @@ fn presets(digital8: bool) -> Vec<Preset> {
             ],
         },
     ];
-    if digital8 {
-        presets.push(Preset {
-            id: "old_video8",
-            name: "Recorded on an old Video8 tape",
-            description: "Digital8 recorded on a Video8 tape (as the format allowed): its thicker tracks and older oxide give more errors.",
-            values: vec![
-                ("errors", f(6.0)),
-                ("burst_length", f(10.0)),
-                ("clog", f(0.02)),
-            ],
-        });
-    }
+    presets.extend(extra);
     presets
+}
+
+/// One DV deck's module.
+fn deck(
+    type_id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    kind: DvKind,
+    pro: bool,
+    extra: Option<Preset>,
+    factory: fn(&Params) -> Result<Box<dyn Module>, ModuleError>,
+) -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id,
+        name,
+        category: Category::Format,
+        description,
+        params: params(kind, pro),
+        presets: presets(extra),
+        macros: macros(),
+        factory,
+    }
 }
 
 /// The miniDV module.
 pub fn minidv() -> ModuleDescriptor {
-    ModuleDescriptor {
-        type_id: MINIDV,
-        name: "miniDV",
-        category: Category::Format,
-        description: "A miniDV deck (IEC 61834, DV25) recording its input and playing it back: \
-                      FFmpeg's dvvideo encoder (intra-frame DCT with adaptive 2-4-8 field \
-                      coding, segment-based fixed-rate quantisation) at 720×480 4:1:1 or \
-                      720×576 4:2:0 with DV's line-sequential chroma, 4:3 or 16:9. Outputs the \
-                      decoded picture and the DIF stream (.dv). The tape loses blocks in bursts \
-                      along its tracks and to clogged heads; the deck corrects short bursts and \
-                      conceals the rest with the previous frame's macroblocks, scattered by DV's \
-                      shuffling.",
-        params: {
-            let mut p = params();
-            hints(&mut p);
-            p
-        },
-        presets: presets(false),
-        macros: macros(),
-        factory: |p| factory(p, "miniDV"),
-    }
+    deck(
+        MINIDV,
+        "miniDV",
+        "A miniDV deck (IEC 61834, DV25) recording its input and playing it back: FFmpeg's \
+         dvvideo encoder (intra-frame DCT with adaptive 2-4-8 field coding, segment-based \
+         fixed-rate quantisation) at 720×480 4:1:1 or 720×576 4:2:0 with DV's line-sequential \
+         chroma, 4:3 or 16:9. Outputs the decoded picture and the DIF stream (.dv). The tape \
+         loses blocks in bursts along its tracks and to clogged heads; the deck corrects short \
+         bursts and conceals the rest with the previous frame's macroblocks, scattered by DV's \
+         shuffling.",
+        DvKind::Dv25,
+        false,
+        None,
+        |p| factory(p, DvKind::Dv25, "miniDV"),
+    )
 }
 
 /// The Digital8 module.
 pub fn digital8() -> ModuleDescriptor {
-    ModuleDescriptor {
-        type_id: DIGITAL8,
-        name: "Digital8",
-        category: Category::Format,
-        description: "A Digital8 deck: the DV25 bitstream of miniDV (IEC 61834) recorded on \
-                      Hi8/Video8 tape, at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the \
-                      same tape errors, head clogs, error correction and concealment. Outputs \
-                      the decoded picture and the DIF stream (.dv).",
-        params: {
-            let mut p = params();
-            hints(&mut p);
-            p
-        },
-        presets: presets(true),
-        macros: macros(),
-        factory: |p| factory(p, "Digital8"),
-    }
+    deck(
+        DIGITAL8,
+        "Digital8",
+        "A Digital8 deck: the DV25 bitstream of miniDV (IEC 61834) recorded on Hi8/Video8 tape, \
+         at 720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, with the same tape errors, head clogs, \
+         error correction and concealment. Outputs the decoded picture and the DIF stream (.dv).",
+        DvKind::Dv25,
+        false,
+        Some(Preset {
+            id: "old_video8",
+            name: "Recorded on an old Video8 tape",
+            description: "Digital8 recorded on a Video8 tape (as the format allowed): its thicker tracks and older oxide give more errors.",
+            values: vec![
+                ("errors", ParamValue::Float(6.0)),
+                ("burst_length", ParamValue::Float(10.0)),
+                ("clog", ParamValue::Float(0.02)),
+            ],
+        }),
+        |p| factory(p, DvKind::Dv25, "Digital8"),
+    )
 }
 
-/// What the parameters ask for.
-pub fn dv_spec(params: &Params) -> DvSpec {
+/// The DVCAM module.
+pub fn dvcam() -> ModuleDescriptor {
+    deck(
+        DVCAM,
+        "DVCAM",
+        "A DVCAM deck (Sony's professional DV): the DV25 bitstream of miniDV (IEC 61834) at \
+         720×480 4:1:1 or 720×576 4:2:0, 4:3 or 16:9, on 15 µm tracks instead of miniDV's 10 \
+         (the tape runs half as fast again), so a tape fails less: the default tape is cleaner. \
+         The same tape errors, head clogs, error correction and concealment. Outputs the decoded \
+         picture and the DIF stream (.dv).",
+        DvKind::Dv25,
+        true,
+        None,
+        |p| factory(p, DvKind::Dv25, "DVCAM"),
+    )
+}
+
+/// The DVCPRO module.
+pub fn dvcpro() -> ModuleDescriptor {
+    deck(
+        DVCPRO,
+        "DVCPRO",
+        "A DVCPRO deck (Panasonic, SMPTE 314M, D-7): DV at 25 Mbit/s, but 4:1:1 on both \
+         systems (720×480 and 720×576: on 625 it keeps DV's vertical colour detail and halves \
+         the horizontal instead), 4:3 or 16:9, on 18 µm tracks of metal-particle tape, so a tape \
+         fails less: the default tape is cleaner. The same tape errors, head clogs, error \
+         correction and concealment as miniDV. Outputs the decoded picture and the DIF stream \
+         (.dv).",
+        DvKind::Dvcpro25,
+        true,
+        None,
+        |p| factory(p, DvKind::Dvcpro25, "DVCPRO"),
+    )
+}
+
+/// The DVCPRO50 module.
+pub fn dvcpro50() -> ModuleDescriptor {
+    deck(
+        DVCPRO50,
+        "DVCPRO50",
+        "A DVCPRO50 deck (Panasonic, SMPTE 314M): DV at 50 Mbit/s, 4:2:2 at 720×480 or \
+         720×576, 4:3 or 16:9: two DV channels a frame, so twice DVCPRO's bits, half its \
+         compression and full studio colour. The tape runs twice as fast past four heads, so a \
+         clogged head loses every fourth track; otherwise the same tape errors, error \
+         correction and concealment as DVCPRO. Outputs the decoded picture and the DIF stream \
+         (.dv).",
+        DvKind::Dvcpro50,
+        true,
+        None,
+        |p| factory(p, DvKind::Dvcpro50, "DVCPRO50"),
+    )
+}
+
+/// What the parameters ask for, recording `kind`.
+pub fn dv_spec(kind: DvKind, params: &Params) -> DvSpec {
     DvSpec {
+        kind,
         system: match params.enum_id("standard") {
             "525" => Some(DvSystem::Sys525),
             "625" => Some(DvSystem::Sys625),
@@ -379,10 +474,14 @@ pub fn dv_spec(params: &Params) -> DvSpec {
     }
 }
 
-fn factory(params: &Params, name: &'static str) -> Result<Box<dyn Module>, ModuleError> {
+fn factory(
+    params: &Params,
+    kind: DvKind,
+    name: &'static str,
+) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(DvModule {
         name,
-        spec: dv_spec(params),
+        spec: dv_spec(kind, params),
         engine: None,
     }))
 }
@@ -470,8 +569,8 @@ fn guide(p: &mut [ParamSpec]) {
              previous frame's, which shows as small stale squares where things move.",
         )
         .cause(
-            "Dropouts, scratches and dirt along the tape's tracks, as on any tape; DV's narrow \
-             10 µm tracks make it touchy.",
+            "Dropouts, scratches and dirt along the tape's tracks, as on any tape; the narrower \
+             the tracks, the touchier: miniDV's are 10 µm, DVCAM's 15, DVCPRO's 18.",
         )
         .guide(&[
             (
@@ -507,10 +606,10 @@ fn guide(p: &mut [ParamSpec]) {
     });
     hint(p, &["clog"], |s| {
         s.looks_like(
-            "Bursts of about half a second in which one head reads nothing: every other track \
-             is lost, and a track holds a band across the picture: every other band is \
-             concealed (stale on motion, or grey); when both heads clog, the picture freezes \
-             whole.",
+            "Bursts of about half a second in which one head reads nothing: its tracks are lost \
+             (every other track; every fourth on DVCPRO50's four heads), and a track holds a \
+             band across the picture: those bands are concealed (stale on motion, or grey); \
+             when both heads clog, the picture freezes whole.",
         )
         .cause(
             "Oxide and dirt building up on a head; DV's tiny heads clog easily, from a dirty \
@@ -569,13 +668,20 @@ mod tests {
     fn parameters_map_to_the_spec() {
         let mut r = Registry::new();
         super::super::register(&mut r).unwrap();
-        for id in [MINIDV, DIGITAL8] {
+        for (id, kind, pro) in [
+            (MINIDV, DvKind::Dv25, false),
+            (DIGITAL8, DvKind::Dv25, false),
+            (DVCAM, DvKind::Dv25, true),
+            (DVCPRO, DvKind::Dvcpro25, true),
+            (DVCPRO50, DvKind::Dvcpro50, true),
+        ] {
             assert_eq!(r.get(id).unwrap().category, Category::Format);
             let p = r.params_for(id, None, &[]).unwrap();
             assert_eq!(
-                dv_spec(&p),
+                dv_spec(kind, &p),
                 DvSpec {
-                    tape: typical(),
+                    kind,
+                    tape: typical(pro),
                     ..DvSpec::default()
                 }
             );
@@ -599,8 +705,9 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                dv_spec(&p),
+                dv_spec(kind, &p),
                 DvSpec {
+                    kind,
                     system: Some(DvSystem::Sys625),
                     aspect: Aspect::Wide,
                     tape: TapeSpec {

@@ -42,7 +42,7 @@ clog* 0.01 "a snowy burst about once a minute", 0.05 "about every 10 s"). Every 
 recreates. The GUI shows them in the parameter's tooltip, with the guide's values as ticks under the slider (hover
 for the text, click to set it); `mrvs modules [TYPE]` lists them (and `--json`); and `mrvs guide` writes them as
 the impairment guide, [IMPAIRMENTS.md](IMPAIRMENTS.md), with a still of each (#142). A test requires them for the
-damage settings of VHS, miniDV and Digital8, DVD, RF, the composite, S-Video and component links and the
+damage settings of VHS, the DV decks, DVD, RF, the composite, S-Video and component links and the
 receivers.
 
 **Simple mode** (#142): a module can have a few *scales* with eight levels, 0 (pristine) to 7 (ruined), each
@@ -51,7 +51,7 @@ setting a group of its detailed parameters at once, its levels described in the 
 | Module | Scales |
 |---|---|
 | VHS | Tape condition (dropouts, their length, edge damage, tape noise); Transport (jitter, wow and flutter, head-switch skew, tension, tracking and its slant); Heads (wear, clog, crosstalk) |
-| miniDV, Digital8 | Tape condition (errors, burst length); Heads (clog, both heads) |
+| miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50 | Tape condition (errors, burst length); Heads (clog, both heads) |
 | DVD | Disc condition (scratches, their width, rot); Compression (bit rate, 9 down to 1.5 Mbit/s; the XP, film-disc, SP and LP presets are levels 0, 1, 3 and 6) |
 | RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level); Modulator (over-modulation, the colour's delay and level, buzz; the VCR and console presets are levels 2 and 4) |
 | Analog Video Source, DAC | Bandwidth (the bandwidth share: the standard's own, then down to a fifth of it, so SD, HD and the DAC's auto raster alike); DAC quality (with the DAC horizontal mode: bits, level error, glitches) |
@@ -332,6 +332,15 @@ what the deck outputs: concealed blocks are the previous frame's data, flagged a
 `.dv` file. Presets: fresh tape, used tape (the default), worn tape, clogging head, dying tape; Digital8 adds an old
 Video8 tape.
 
+**DVCAM**, **DVCPRO** and **DVCPRO50** (`format.dvcam`, `format.dvcpro`, `format.dvcpro50`, #31): the same engine,
+settings, presets and outputs as miniDV, for the professional DV formats. Their wider tracks (DVCAM 15 µm, DVCPRO 18
+µm, against miniDV's 10) fail less, so their default tape is cleaner: a burst every few seconds, mostly corrected.
+- *DVCAM* (Sony) records miniDV's DV25 bitstream: 4:1:1 on 525, 4:2:0 on 625.
+- *DVCPRO* (Panasonic, SMPTE 314M, D-7) is 25 Mbit/s 4:1:1 on both systems, so 625 halves the colour's horizontal
+  detail instead of its vertical.
+- *DVCPRO50* (SMPTE 314M) is 50 Mbit/s 4:2:2: two DV channels a frame (20 or 24 tracks), twice the bits. Its tape
+  passes four heads, so a clogged head loses every fourth track.
+
 **DVD-Video** (`format.dvd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the MPEG engine with MPEG-2 Main
 Profile at Main Level (ISO/IEC 13818-2, the DVD-Video Book), FFmpeg's `mpeg2video`. Input is converted to 4:2:0
 (MPEG-2 siting), BT.601, at 720, 704 or 352 × 480 (525/60) or 576 (625/50), or 352 × 240/288 progressive (SIF),
@@ -373,7 +382,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | Video8 / Hi8 | Analog tape | Shared engine |
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
-| | DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all three) |
+| | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); DVCAM, DVCPRO and DVCPRO50 done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 plus transport-stream damage |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 |
 | | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |
@@ -411,7 +420,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **Missing encoders** (`ffmpeg-free` has no x264 or x265) are refused when the pipeline is built, before anything is written, with how to get them; the GUI (#24) disables the codec with that message (`VideoCodec::available`).
   - **Full raster:** to keep blanking and sync for analysis, digitise with the ADC's full-raster area; the output writes whatever raster it is given (a size the coded subsampling can't divide is refused with the reason).
   - Colour metadata (primaries, transfer, matrix, range), field order and pixel aspect ratio are always written.
-- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: miniDV's and Digital8's `.dv`, DVD's `.vob` or `.m2v`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
+- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: the DV decks' `.dv`, DVD's `.vob` or `.m2v`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
   - **Container:** *native* by default, from the file's extension, else the medium's own (`.dv`, `.vob`, `.m2t`, `.mxf`; `.m2v` for an elementary stream). Any other container the codec allows repackages the packets unchanged into it (DV → `.dv`, MOV, MKV, MXF; MPEG-2 → VOB, MPG, TS, MXF, MKV, M2V); a container the codec can't go in is refused with the ones it can. Repackaging keeps every coded picture byte for byte, so damage stays, but not the medium's own structure: a VOB's 2048-byte packs and navigation packs are gone, so the result is no longer a DVD file. In `.dv`, FFmpeg's muxer writes each frame's subcode and VAUX blocks itself (timecode, date, and the aspect flag from the stream), and its audio blocks when it carries audio; the header and video blocks are as recorded.
   - **Audio** (passed through from the source file, timed from its video's start and trimmed by `--range`, as the Video File Output does):
     - *In the file* (the default): copied when the container takes the codec, otherwise converted to the container's own (VOB → AC-3, `.dv` → 16-bit 48 kHz stereo PCM in the DIF stream, MPG/TS → MP2, MXF → 24-bit PCM). `.m2v` takes no audio, so it goes to a sidecar there.

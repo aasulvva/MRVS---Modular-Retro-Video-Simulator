@@ -8,11 +8,12 @@
 //!
 //! Every block starts with a three-byte ID: the section type in the top three bits of byte 0,
 //! the DIF sequence number in the top four bits of byte 1, and the block number within its
-//! section in byte 2. Video blocks carry STA (error status) and QNO (quantiser) in byte 3.
+//! section in byte 2. A frame of several channels (DVCPRO50) has them one after the other, each
+//! numbering its sequences from 0; byte 1's FSC and FSP bits say which channel a block is in. Video blocks carry STA (error status) and QNO (quantiser) in byte 3.
 
 use std::ops::Range;
 
-use crate::formats::dv25::DvSystem;
+use crate::formats::dv25::DvProfile;
 
 /// Bytes in a DIF block.
 pub const BLOCK_BYTES: usize = 80;
@@ -104,7 +105,8 @@ pub const fn video_block(segment: usize, k: usize) -> usize {
     LEADING_BLOCKS + segment / 3 + 1 + SEGMENT_MBS * segment + k
 }
 
-/// The bytes of video segment `segment` of sequence `sequence` within a DIF frame.
+/// The bytes of video segment `segment` of sequence `sequence` within a DIF frame (counting
+/// the sequences of all channels in order: the frame's tracks).
 pub fn segment_bytes(sequence: usize, segment: usize) -> Range<usize> {
     let start = (sequence * SEQUENCE_BLOCKS + video_block(segment, 0)) * BLOCK_BYTES;
     start..start + SEGMENT_MBS * BLOCK_BYTES
@@ -120,27 +122,46 @@ pub fn set_sta(block: &mut [u8], sta: u8) {
     block[3] = (block[3] & 0x0F) | (sta << 4);
 }
 
-/// Checks that `data` is one DIF frame of `system`, every block where it belongs.
-pub fn check_frame(system: DvSystem, data: &[u8]) -> Result<(), String> {
-    if data.len() != system.frame_bytes() {
+/// A block's channel, from its FSC and FSP bits: channels 0 and 1 have FSP set, and FSC tells
+/// the two of a pair apart.
+pub fn channel(block: &[u8]) -> usize {
+    let (fsc, fsp) = ((block[1] >> 3) & 1, (block[1] >> 2) & 1);
+    usize::from(fsc) + 2 * usize::from(1 - fsp)
+}
+
+/// Checks that `data` is one DIF frame of `profile`, every block where it belongs.
+pub fn check_frame(profile: impl Into<DvProfile>, data: &[u8]) -> Result<(), String> {
+    let profile = profile.into();
+    if data.len() != profile.frame_bytes() {
         return Err(format!(
-            "a {}-line DIF frame is {} bytes, not {}",
-            system.lines(),
-            system.frame_bytes(),
+            "a {:?} {}-line DIF frame is {} bytes, not {}",
+            profile.kind,
+            profile.system.lines(),
+            profile.frame_bytes(),
             data.len()
         ));
     }
+    let sequences = profile.system.sequences();
     for (i, block) in data.chunks_exact(BLOCK_BYTES).enumerate() {
-        let (seq, at) = (i / SEQUENCE_BLOCKS, i % SEQUENCE_BLOCKS);
+        let (track, at) = (i / SEQUENCE_BLOCKS, i % SEQUENCE_BLOCKS);
         let (section, number) = layout(at);
         let want = BlockId {
             section,
-            sequence: seq as u8,
+            sequence: (track % sequences) as u8,
             number,
         };
         let id = block_id(block);
         if id != Some(want) {
             return Err(format!("DIF block {i}: {id:?}, expected {want:?}"));
+        }
+        // Only DVCPRO50 and HD use the channel bits: single-channel streams set FSP (and
+        // leave FSC clear) or, in older DV25, may leave both clear.
+        if profile.channels() > 1 && channel(block) != track / sequences {
+            return Err(format!(
+                "DIF block {i}: channel {}, expected {}",
+                channel(block),
+                track / sequences
+            ));
         }
         debug_assert_eq!(section.code(), block[0] >> 5);
     }

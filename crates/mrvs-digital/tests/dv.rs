@@ -1,4 +1,5 @@
-//! The DV engine and `format.minidv` / `format.digital8` (#21): the DIF structure, the
+//! The DV engine and its decks: `format.minidv` / `format.digital8` (#21), `format.dvcam`,
+//! `format.dvcpro` and `format.dvcpro50` (#31): the DIF structure (one channel or two), the
 //! macroblock map against FFmpeg's decoder, a clean recording's quality against `dvvideo`
 //! alone, the `[RAW-DIGITAL]` output as a `.dv` file, and conversion to the native format.
 
@@ -14,7 +15,7 @@ use mrvs_core::signal::{
 use mrvs_digital::dv::dif::{self, BLOCK_BYTES, SEGMENT_MBS, SEGMENTS};
 use mrvs_digital::dv::shuffle::{MbRect, macroblock};
 use mrvs_digital::dv::{Aspect, DvEngine, DvSpec, Played};
-use mrvs_digital::formats::dv25::DvSystem;
+use mrvs_digital::formats::dv25::{DvKind, DvProfile, DvSystem};
 use mrvs_io::{
     Container, Input, InputOverrides, RawDecodeOptions, RawDecoder, RawEncoder, VideoTrack, Writer,
 };
@@ -22,6 +23,21 @@ use mrvs_video::generate::{DigitalRaster, render_frame};
 use mrvs_video::pattern::Pattern;
 
 const SYSTEMS: [DvSystem; 2] = [DvSystem::Sys525, DvSystem::Sys625];
+const KINDS: [DvKind; 3] = [DvKind::Dv25, DvKind::Dvcpro25, DvKind::Dvcpro50];
+
+/// Every bitstream on every system.
+fn profiles() -> impl Iterator<Item = DvProfile> {
+    KINDS
+        .into_iter()
+        .flat_map(|k| SYSTEMS.map(|s| DvProfile::new(k, s)))
+}
+
+fn spec(profile: DvProfile) -> DvSpec {
+    DvSpec {
+        kind: profile.kind,
+        ..DvSpec::default()
+    }
+}
 
 fn record(system: DvSystem, frames: &[Frame], spec: &DvSpec) -> (DvEngine, Vec<Played>) {
     let mut engine = DvEngine::new(*frames[0].format(), spec).unwrap();
@@ -44,13 +60,21 @@ fn decode(dec: &mut RawDecoder, packet: &RawPacket) -> Frame {
 
 #[test]
 fn every_dif_block_is_where_iec_61834_puts_it() {
-    for system in SYSTEMS {
-        let (_, played) = record(system, &source(system, &ZONE, 2), &DvSpec::default());
+    // DVCPRO50's two channels each number their sequences from 0, and carry their channel in
+    // the blocks' FSC/FSP bits.
+    for profile in profiles() {
+        let system = profile.system;
+        let (engine, played) = record(system, &source(system, &ZONE, 2), &spec(profile));
+        assert_eq!(engine.profile(), profile);
         assert_eq!(played.len(), 2);
         for p in &played {
-            assert_eq!(dif::check_frame(system, &p.packet.data), Ok(()));
+            assert_eq!(
+                dif::check_frame(profile, &p.packet.data),
+                Ok(()),
+                "{profile:?}"
+            );
             assert!(p.packet.keyframe);
-            for seq in 0..system.sequences() {
+            for seq in 0..profile.tracks() {
                 for seg in 0..SEGMENTS {
                     let bytes = &p.packet.data[dif::segment_bytes(seq, seg)];
                     for block in bytes.chunks_exact(BLOCK_BYTES) {
@@ -131,13 +155,11 @@ fn the_macroblock_map_matches_ffmpegs_decoder() {
 fn a_clean_recording_is_dvvideo_alone() {
     // Acceptance: with no damage, the deck's picture is within ±0.5 dB of FFmpeg's dvvideo
     // encoding and decoding the same frames.
-    for (system, pattern) in SYSTEMS
-        .into_iter()
-        .flat_map(|s| [(s, ZONE), (s, Pattern::SmpteBars)])
-    {
+    for (profile, pattern) in profiles().flat_map(|p| [(p, ZONE), (p, Pattern::SmpteBars)]) {
+        let system = profile.system;
         let src = source(system, &pattern, 4);
-        let native = convert(&src, system.format(false));
-        let (_, played) = record(system, &native, &DvSpec::default());
+        let native = convert(&src, profile.format(false));
+        let (_, played) = record(system, &native, &spec(profile));
         let mut enc =
             RawEncoder::new(mrvs_core::signal::CodecId::DvVideo, native[0].format(), &[]).unwrap();
         let mut packets = Vec::new();
@@ -153,15 +175,15 @@ fn a_clean_recording_is_dvvideo_alone() {
             for plane in 0..3 {
                 let (deck, ffmpeg) = (psnr(n, &p.frame, plane), psnr(n, &alone, plane));
                 println!(
-                    "{system:?} {pattern:?} frame {i} plane {plane}: {deck:.2} vs {ffmpeg:.2} dB"
+                    "{profile:?} {pattern:?} frame {i} plane {plane}: {deck:.2} vs {ffmpeg:.2} dB"
                 );
-                assert!((deck - ffmpeg).abs() <= 0.5, "{system:?} plane {plane}");
+                assert!((deck - ffmpeg).abs() <= 0.5, "{profile:?} plane {plane}");
                 // A dense zone plate is hard for DV; this only catches a broken picture.
-                assert!(deck > 25.0, "{system:?} plane {plane}: {deck:.1} dB");
+                assert!(deck > 25.0, "{profile:?} plane {plane}: {deck:.1} dB");
             }
         }
         // Recording the 4:4:4 source converts it the same way.
-        let (_, direct) = record(system, &src, &DvSpec::default());
+        let (_, direct) = record(system, &src, &spec(profile));
         for (a, b) in direct.iter().zip(&played) {
             assert_eq!(a.packet.data, b.packet.data);
         }
@@ -174,9 +196,75 @@ fn the_raw_output_is_a_dv_file_ffmpeg_reads() {
     // FFmpeg demuxes and decodes, with the system, field order and aspect flag intact.
     let r = registry();
     let dir = scratch("raw");
-    for (module, raster, aspect, lines, wide) in [
-        ("format.minidv", "480i", "4_3", 480, false),
-        ("format.digital8", "576i", "16_9", 576, true),
+    let (s411, s420, s422) = (
+        (Subsampling::S411, ChromaSiting::Left),
+        (Subsampling::S420, ChromaSiting::DvPal420),
+        (Subsampling::S422, ChromaSiting::Left),
+    );
+    for (module, kind, raster, aspect, lines, wide, sampling) in [
+        (
+            "format.minidv",
+            DvKind::Dv25,
+            "480i",
+            "4_3",
+            480,
+            false,
+            s411,
+        ),
+        (
+            "format.digital8",
+            DvKind::Dv25,
+            "576i",
+            "16_9",
+            576,
+            true,
+            s420,
+        ),
+        (
+            "format.dvcam",
+            DvKind::Dv25,
+            "576i",
+            "4_3",
+            576,
+            false,
+            s420,
+        ),
+        (
+            "format.dvcpro",
+            DvKind::Dvcpro25,
+            "480i",
+            "16_9",
+            480,
+            true,
+            s411,
+        ),
+        (
+            "format.dvcpro",
+            DvKind::Dvcpro25,
+            "576i",
+            "4_3",
+            576,
+            false,
+            s411,
+        ),
+        (
+            "format.dvcpro50",
+            DvKind::Dvcpro50,
+            "480i",
+            "4_3",
+            480,
+            false,
+            s422,
+        ),
+        (
+            "format.dvcpro50",
+            DvKind::Dvcpro50,
+            "576i",
+            "16_9",
+            576,
+            true,
+            s422,
+        ),
     ] {
         let e = |s: &str| ParamValue::Enum(s.into());
         let mut g = Graph::new();
@@ -213,13 +301,18 @@ fn the_raw_output_is_a_dv_file_ffmpeg_reads() {
 
         let system = DvSystem::for_rate(DigitalRaster::find(raster).unwrap().frame_rate);
         let spec = DvSpec {
+            kind,
             aspect: if wide { Aspect::Wide } else { Aspect::Standard },
             ..DvSpec::default()
         };
         let probe =
             DvEngine::new(DigitalRaster::find(raster).unwrap().format(false, 8), &spec).unwrap();
         assert_eq!(probe.system(), system);
-        let path = dir.join(format!("{module}.dv"));
+        let profile = DvProfile::new(kind, system);
+        for p in &packets {
+            assert_eq!(dif::check_frame(profile, &p.data), Ok(()), "{module}");
+        }
+        let path = dir.join(format!("{module}-{raster}.dv"));
         let mut w = Writer::create(
             &path,
             Container::Dv,
@@ -236,11 +329,7 @@ fn the_raw_output_is_a_dv_file_ffmpeg_reads() {
         let f = *input.format();
         assert_eq!((f.width, f.height), (720, lines), "{module}");
         assert_eq!(f.scan, Scan::Interlaced(FieldOrder::Bff), "{module}");
-        let (sub, siting) = match system {
-            DvSystem::Sys525 => (Subsampling::S411, ChromaSiting::Left),
-            DvSystem::Sys625 => (Subsampling::S420, ChromaSiting::DvPal420),
-        };
-        assert_eq!((f.subsampling, f.siting), (sub, siting), "{module}");
+        assert_eq!((f.subsampling, f.siting), sampling, "{module} {raster}");
         let dar = f.par.to_f64() * 720.0 / f64::from(lines);
         assert_eq!(dar > 1.6, wide, "{module}: PAR {}", f.par);
         let mut n = 0;
@@ -264,10 +353,11 @@ fn input_is_converted_to_the_native_format() {
             .map(|i| render_frame(&ZONE, &r, false, 8, i).unwrap())
             .collect();
         let (engine, played) = record(system, &frames, &DvSpec::default());
-        assert_eq!(engine.output(), system.format(wide), "{raster}");
+        let native = DvProfile::from(system).format(wide);
+        assert_eq!(engine.output(), native, "{raster}");
         assert_eq!(played.len(), 3, "{raster}");
         for p in &played {
-            assert_eq!(p.frame.format(), &system.format(wide));
+            assert_eq!(p.frame.format(), &native);
         }
     }
     // Forcing the system converts the rate too.
