@@ -46,6 +46,7 @@ def chain_for(type_id):
         "format.dvcam",
         "format.dvcpro",
         "format.dvcpro50",
+        "format.dvcpro_hd",
         "format.dvd",
     ):
         return [DIGITAL_SOURCE, (type_id, "Module", {})], "Module"
@@ -103,6 +104,7 @@ DUPLICATE = (
     "format.dvcam.",
     "format.dvcpro.",
     "format.dvcpro50.",
+    "format.dvcpro_hd.",
     "signal.svideo.",
     "signal.rgb.",
     "convert.a2a.",

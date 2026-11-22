@@ -3,7 +3,10 @@
 //! 1. **Conversion** to the profile's native format ([`DvProfile::format`]): for DV25 720 × 480
 //!    4:1:1 or 720 × 576 4:2:0 with DV's line-sequential chroma, for DVCPRO 4:1:1 and for
 //!    DVCPRO50 4:2:2; BT.601, bottom field first, with the 16:9 flag carried by the pixel aspect
-//!    ratio.
+//!    ratio. DVCPRO HD is 4:2:2 BT.709, 1080i (top field first) or 720p.
+//!    DVCPRO HD records fewer samples a line than its picture shows: the converter makes the
+//!    square-pixel picture (1920 or 1280 wide), and [`Squeeze`] filters and resamples it to the
+//!    recorded width (1280, 1440 or 960), as the camera's or deck's downconverter does.
 //! 2. **Encoding** with FFmpeg's `dvvideo`, one DIF frame per picture.
 //! 3. **The tape** ([`tape`]): error bursts along the tracks, C2 correction and head clogs,
 //!    giving the video blocks of the DIF frame ([`dif`]) that don't play back.
@@ -22,6 +25,7 @@ use mrvs_core::module::{ModuleError, Seeder};
 use mrvs_core::signal::{CodecId, Frame, FrameFormat, RawPacket, RawStreamInfo};
 use mrvs_io::{RawDecodeOptions, RawDecoder, RawEncoder};
 use mrvs_video::digital::aspect::{ParConvention, aspect_of};
+use mrvs_video::digital::kernel::{Kernel, Weights};
 use mrvs_video::digital::{Converter, Spec};
 
 use crate::formats::dv25::{DvKind, DvProfile, DvSystem};
@@ -41,7 +45,7 @@ pub enum Aspect {
 /// How a DV deck is set up. The default is a perfect tape.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DvSpec {
-    /// The bitstream: DV25, DVCPRO or DVCPRO50.
+    /// The bitstream: DV25, DVCPRO, DVCPRO50 or DVCPRO HD.
     pub kind: DvKind,
     /// `None` follows the input's frame rate ([`DvSystem::for_rate`]).
     pub system: Option<DvSystem>,
@@ -93,6 +97,7 @@ pub fn screens(format: &FrameFormat) -> Result<Screens, ModuleError> {
 pub struct DvEngine {
     profile: DvProfile,
     converter: Converter,
+    squeeze: Option<Squeeze>,
     encoder: RawEncoder,
     decoder: RawDecoder,
     tape: Tape,
@@ -117,12 +122,16 @@ impl DvEngine {
         };
         let profile = DvProfile::new(spec.kind, system);
         let native = profile.format(wide);
+        let squeeze = match spec.kind {
+            DvKind::DvcproHd(_) => Some(Squeeze::new(native)?),
+            _ => None,
+        };
         let target = Spec {
-            width: native.width,
+            width: squeeze.as_ref().map_or(native.width, |s| s.from.width),
             height: native.height,
             scan: native.scan,
             frame_rate: native.frame_rate,
-            par: native.par,
+            par: squeeze.as_ref().map_or(native.par, |s| s.from.par),
             color_model: native.color_model,
             subsampling: native.subsampling,
             siting: native.siting,
@@ -137,6 +146,7 @@ impl DvEngine {
         Ok(DvEngine {
             profile,
             converter,
+            squeeze,
             encoder,
             decoder,
             tape: Tape::new(profile, spec.tape),
@@ -184,6 +194,10 @@ impl DvEngine {
     fn pump(&mut self, seeder: &Seeder) -> Result<Vec<Played>, ModuleError> {
         let mut out = Vec::new();
         while let Some(frame) = self.converter.pop()? {
+            let frame = match &self.squeeze {
+                Some(s) => s.apply(&frame)?,
+                None => frame,
+            };
             // DV is always limited range; the samples' meaning doesn't change.
             let frame = frame.with_format(self.output())?;
             let packets = self.encoder.encode(&frame).map_err(io)?;
@@ -238,5 +252,86 @@ impl DvEngine {
                 })
             })
             .collect()
+    }
+}
+
+/// DVCPRO HD's horizontal subsampling: a lowpass at the recorded width's Nyquist frequency
+/// (a Kaiser-windowed sinc, −6 dB there, 60 dB down 10% above it) resampling the square-pixel
+/// picture to the recorded width, luma and 4:2:2 chroma alike.
+struct Squeeze {
+    /// The square-pixel picture it takes.
+    from: FrameFormat,
+    to: FrameFormat,
+    luma: Weights,
+    chroma: Weights,
+}
+
+/// The squeeze's stopband attenuation, dB, and its transition band as a share of the recorded
+/// Nyquist frequency.
+const SQUEEZE_ATTEN_DB: f64 = 60.0;
+const SQUEEZE_TRANSITION: f64 = 0.2;
+
+impl Squeeze {
+    /// The squeeze to `to`, from the square-pixel picture its PAR stretches it to.
+    fn new(to: FrameFormat) -> Result<Squeeze, ModuleError> {
+        let full = to
+            .par
+            .mul(mrvs_core::Rational::integer(i64::from(to.width)));
+        if full.den() != 1 {
+            return Err(ModuleError::Other(format!(
+                "DV: {} samples at PAR {} isn't a whole picture width",
+                to.width, to.par
+            )));
+        }
+        let from = FrameFormat {
+            width: full.num() as u32,
+            par: mrvs_core::Rational::integer(1),
+            ..to
+        };
+        from.validate()?;
+        // Recorded samples per picture sample, and the lowpass in cycles per picture sample.
+        let r = f64::from(to.width) / f64::from(from.width);
+        let kernel = Kernel::lowpass(0.5 * r, SQUEEZE_TRANSITION * 0.5 * r, SQUEEZE_ATTEN_DB);
+        let step = 1.0 / r;
+        let luma = Weights::new(
+            from.width as usize,
+            to.width as usize,
+            |j| (j as f64 + 0.5) * step - 0.5,
+            kernel,
+            step,
+        );
+        // Co-sited 4:2:2 chroma: chroma sample k sits on luma sample 2k, in either picture.
+        let (cw_from, _) = from.plane_dims(1);
+        let (cw_to, _) = to.plane_dims(1);
+        let chroma = Weights::new(
+            cw_from as usize,
+            cw_to as usize,
+            |k| ((2 * k) as f64 + 0.5) * step * 0.5 - 0.25,
+            kernel,
+            step,
+        );
+        Ok(Squeeze {
+            from,
+            to,
+            luma,
+            chroma,
+        })
+    }
+
+    fn apply(&self, frame: &Frame) -> Result<Frame, ModuleError> {
+        debug_assert_eq!(frame.format().width, self.from.width);
+        let mut out = Frame::new(FrameFormat {
+            frame_rate: frame.format().frame_rate,
+            ..self.to
+        })?;
+        for p in 0..3 {
+            let w = if p == 0 { &self.luma } else { &self.chroma };
+            let src = frame.plane(p);
+            let dst = out.plane_mut(p);
+            for y in 0..src.height() as usize {
+                w.apply(src.row(y), dst.row_mut(y));
+            }
+        }
+        Ok(out)
     }
 }

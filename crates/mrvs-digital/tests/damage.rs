@@ -1,8 +1,8 @@
 //! DV tape damage and the deck's concealment (#21): concealed macroblocks are exactly the
 //! previous frame's, scattered by the shuffle; C2 correction's cliff; head clogs and total loss;
 //! errors passed on (grey or as they are); the damaged stream stays a valid DIF stream; and a
-//! checksum of the damage. DVCPRO50's two-channel frames (#31) take the same damage over all
-//! their tracks.
+//! checksum of the damage. DVCPRO50's two-channel and DVCPRO HD's four-channel frames (#31)
+//! take the same damage over all their tracks.
 
 mod common;
 
@@ -17,8 +17,8 @@ use mrvs_digital::dv::dif::{self, BLOCK_BYTES, SEGMENT_MBS, SEGMENTS, VIDEO_BLOC
 use mrvs_digital::dv::shuffle::{MbRect, macroblock};
 use mrvs_digital::dv::tape::{Clog, Damage, FIRST_VIDEO, SECTOR_BLOCKS, Tape, TapeSpec};
 use mrvs_digital::dv::{DvEngine, DvSpec, Played, screens};
-use mrvs_digital::formats::dv25::{DvKind, DvProfile, DvSystem};
-use mrvs_digital::modules::dv25::{DIGITAL8, DVCAM, DVCPRO, DVCPRO50, MINIDV, dv_spec};
+use mrvs_digital::formats::dv25::{DvKind, DvProfile, DvSystem, HdRaster};
+use mrvs_digital::modules::dv25::{DIGITAL8, DVCAM, DVCPRO, DVCPRO_HD, DVCPRO50, MINIDV, dv_spec};
 use mrvs_io::{RawDecodeOptions, RawDecoder};
 
 const SYSTEMS: [DvSystem; 2] = [DvSystem::Sys525, DvSystem::Sys625];
@@ -407,6 +407,7 @@ fn every_preset_records() {
         (DVCAM, DvKind::Dv25),
         (DVCPRO, DvKind::Dvcpro25),
         (DVCPRO50, DvKind::Dvcpro50),
+        (DVCPRO_HD, DvKind::DvcproHd(HdRaster::I1080)),
     ] {
         let d = r.get(id).unwrap();
         assert!(d.presets.len() >= 5);
@@ -419,14 +420,23 @@ fn every_preset_records() {
 }
 
 #[test]
-fn dvcpro50_damage_covers_both_channels() {
-    // A DVCPRO50 frame is two channels of 10 or 12 tracks. Its four heads each record every
-    // fourth track, over both channels; C2 corrects each track on its own; a lost frame is
-    // lost in both channels; and the damaged stream is still a valid two-channel DIF stream.
-    for system in SYSTEMS {
-        let profile = DvProfile::new(DvKind::Dvcpro50, system);
+fn damage_covers_every_channel() {
+    // A DVCPRO50 frame is two channels of 10 or 12 tracks, a DVCPRO HD 1080i frame four. Their
+    // four heads each record every fourth track, over all channels; C2 corrects each track on
+    // its own; a lost frame is lost in every channel; and the damaged stream is still a valid
+    // DIF stream.
+    let kinds = [
+        (DvKind::Dvcpro50, 2),
+        (DvKind::DvcproHd(HdRaster::I1080), 4),
+        (DvKind::DvcproHd(HdRaster::P720), 2),
+    ];
+    for (kind, system, channels) in kinds
+        .into_iter()
+        .flat_map(|(k, c)| SYSTEMS.map(|s| (k, s, c)))
+    {
+        let profile = DvProfile::new(kind, system);
         let tracks = profile.tracks();
-        assert_eq!(tracks, 2 * system.sequences());
+        assert_eq!(tracks, channels * system.sequences());
 
         let mut tape = Tape::new(
             profile,
@@ -436,8 +446,9 @@ fn dvcpro50_damage_covers_both_channels() {
                 ..TapeSpec::default()
             },
         );
+        // Clogs last about half a second: enough frames for a few dozen of them.
         let mut heads = [0; 4];
-        for f in 0..100 {
+        for f in 0..1000 {
             let d = tape.damage(f, &seeder());
             if let Clog::Head(h) = d.clog {
                 heads[usize::from(h)] += 1;
@@ -447,9 +458,9 @@ fn dvcpro50_damage_covers_both_channels() {
                 }
             }
         }
-        assert!(heads.iter().all(|&n| n > 0), "{system:?}: {heads:?}");
+        assert!(heads.iter().all(|&n| n > 0), "{profile:?}: {heads:?}");
 
-        // C2 on a track of the second channel.
+        // C2 on a track of the last channel.
         let tape = Tape::new(profile, TapeSpec::default());
         let burst = |n: usize| {
             let mut erased = vec![[false; SECTOR_BLOCKS]; tracks];
@@ -461,9 +472,9 @@ fn dvcpro50_damage_covers_both_channels() {
         assert!((30..42).all(|b| lost.is_bad(tracks - 2, b)));
         assert_eq!(lost.bits().iter().filter(|&&b| b).count(), 12);
 
-        // A lost frame shows the deck's blue screen in both channels' halves.
+        // A lost frame shows the deck's blue screen all over.
         let spec = DvSpec {
-            kind: DvKind::Dvcpro50,
+            kind,
             ..DvSpec::default()
         };
         let (engine, clean) = record(&source(system, &ZONE, 2), &spec);
@@ -489,7 +500,12 @@ fn dvcpro50_damage_covers_both_channels() {
         assert_eq!(dif::check_frame(profile, &out.stream), Ok(()));
         let picture = decode(&engine, &out.stream, &clean[1].packet);
         let rows = picture.plane(0).height() as usize;
-        for half in [0..rows / 2, rows / 2..rows] {
+        for half in [
+            0..rows / 4,
+            rows / 4..rows / 2,
+            rows / 2..rows * 3 / 4,
+            rows * 3 / 4..rows,
+        ] {
             let (mut sum, mut n) = (0.0, 0);
             for y in half.clone() {
                 let row = picture.plane(0).row(y);
@@ -497,12 +513,15 @@ fn dvcpro50_damage_covers_both_channels() {
                 n += row.len();
             }
             let y = sum / n as f64;
-            assert!((y - 0.0855).abs() < 0.01, "{system:?} rows {half:?}: Y {y}");
+            assert!(
+                (y - 0.0855).abs() < 0.01,
+                "{profile:?} rows {half:?}: Y {y}"
+            );
         }
 
         // A dying tape: every frame still a valid DIF stream that decodes.
         let spec = DvSpec {
-            kind: DvKind::Dvcpro50,
+            kind,
             tape: TapeSpec {
                 errors_per_s: 200.0,
                 burst_blocks: 20.0,
@@ -517,7 +536,13 @@ fn dvcpro50_damage_covers_both_channels() {
             ..DvSpec::default()
         };
         let (_, played) = record(&source(system, &ZONE, 12), &spec);
-        assert_eq!(played.len(), 12);
+        // 720p's frames come twice as fast as the interlaced source's.
+        let frames = if kind == DvKind::DvcproHd(HdRaster::P720) {
+            24
+        } else {
+            12
+        };
+        assert_eq!(played.len(), frames, "{profile:?}");
         assert!(played.iter().any(|p| !p.damage.is_clean()));
         for p in &played {
             assert_eq!(dif::check_frame(profile, &p.packet.data), Ok(()));

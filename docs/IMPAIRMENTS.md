@@ -14,6 +14,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [DVCAM](#format-dvcam) (`format.dvcam`)
 - [DVCPRO](#format-dvcpro) (`format.dvcpro`)
 - [DVCPRO50](#format-dvcpro50) (`format.dvcpro50`)
+- [DVCPRO HD](#format-dvcpro_hd) (`format.dvcpro_hd`)
 - [DVD-Video](#format-dvd) (`format.dvd`)
 - [RF](#signal-rf) (`signal.rf`)
 - [Composite](#signal-composite) (`signal.composite`)
@@ -412,9 +413,9 @@ The median burst, in sync blocks along a track (they vary about tenfold either w
 
 ### Head clog (`clog`)
 
-The share of the time a head is clogged: its tracks are lost (every other track, every fourth on DVCPRO50): bands across the picture stale.
+The share of the time a head is clogged: its tracks are lost (every other track, every fourth on DVCPRO50 and HD): bands across the picture stale.
 
-**Looks like:** Bursts of about half a second in which one head reads nothing: its tracks are lost (every other track; every fourth on DVCPRO50's four heads), and a track holds a band across the picture: those bands are concealed (stale on motion, or grey); when both heads clog, the picture freezes whole.
+**Looks like:** Bursts of about half a second in which one head reads nothing: its tracks are lost (every other track; every fourth on the four heads of DVCPRO50 and HD), and a track holds a band across the picture: those bands are concealed (stale on motion, or grey); when both heads clog, the picture freezes whole.
 
 **Cause:** Oxide and dirt building up on a head; DV's tiny heads clog easily, from a dirty deck or tape brands with different lubricants. A cleaning tape clears it.
 
@@ -670,6 +671,55 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 ## DVCPRO50 (`format.dvcpro50`)
 
 A DVCPRO50 deck (Panasonic, SMPTE 314M): DV at 50 Mbit/s, 4:2:2 at 720×480 or 720×576, 4:3 or 16:9: two DV channels a frame, so twice DVCPRO's bits, half its compression and full studio colour. The tape runs twice as fast past four heads, so a clogged head loses every fourth track; otherwise the same tape errors, error correction and concealment as DVCPRO. Outputs the decoded picture and the DIF stream (.dv).
+
+Tape errors, Burst length, Head clog, Both heads, Concealment, Total loss, Error correction: as on [miniDV](#format-minidv).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 3 |
+| 1 Fresh | A burst of stale squares now and then, most of them corrected. | Tape errors 0.3, Burst length 4 |
+| 2 Used | A used tape: a burst of stale squares every few seconds. | Tape errors 1, Burst length 6 |
+| 3 Well used | Stale squares about once a second. | Tape errors 5, Burst length 8 |
+| 4 Worn | A worn tape: squares every few frames. | Tape errors 20, Burst length 10 |
+| 5 Poor | Squares in most frames. | Tape errors 60, Burst length 14 |
+| 6 Bad | Squares in every frame, some in large patches. | Tape errors 150, Burst length 25 |
+| 7 Ruined | A mosaic of stale squares, the picture lagging behind itself. | Tape errors 500, Burst length 40 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short clog every few minutes: bands across the picture go stale. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A clog about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A clog every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A clog about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A clog every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Fresh tape, clean heads (`fresh`) | A new tape on a clean deck: an error now and then, all hidden by the error correction. |
+| Used tape (`used`) | A tape that has been recorded and played a few times: the odd concealed block. |
+| Worn tape: frequent blocks (`worn`) | A tape recorded over and over: frequent blocks, some of them visibly concealed from the last frame. |
+| Clogging head (`clogged_head`) | Oxide building up on a head: now and then the picture breaks into blocks for a moment, sometimes freezing. |
+| Dying tape on a dirty deck, errors shown grey (`dying`) | A shedding tape on a dirty deck, with the errors shown as grey blocks and lost frames as blue, as a deck's error display does. |
+
+
+<a id="format-dvcpro_hd"></a>
+
+## DVCPRO HD (`format.dvcpro_hd`)
+
+A DVCPRO HD deck (Panasonic, SMPTE 370M, D-12): DV at 100 Mbit/s, 4:2:2 BT.709, the HD picture subsampled horizontally before coding: 1080i as 1280×1080 (59.94 Hz) or 1440×1080 (50 Hz), top field first, and 720p as 960×720 (59.94 or 50 frames/s), shown at 16:9. A third of 1080i59.94's and 720p's horizontal detail is gone, a quarter of 1080i50's: much of its look. Four DV channels a frame on 1080i, two on 720p; four heads, so a clogged head loses every fourth track; otherwise the same tape errors, error correction and concealment as DVCPRO. Outputs the decoded picture (at the recorded width, its pixel aspect stretching it to 16:9) and the DIF stream (.dv).
 
 Tape errors, Burst length, Head clog, Both heads, Concealment, Total loss, Error correction: as on [miniDV](#format-minidv).
 
