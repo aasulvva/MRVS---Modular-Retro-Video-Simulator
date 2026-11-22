@@ -1,9 +1,12 @@
-//! The DVD as a medium: the title's sectors on the disc's spiral, and what scratches, rot and
-//! the drive's error correction leave of them.
+//! Optical discs as a medium (DVD, and the CD of Video CD and Super Video CD): the title's
+//! sectors on the disc's spiral, and what scratches, rot and the drive's error correction leave
+//! of them.
 //!
-//! - [`layout`]: the coded pictures in 2048-byte packs, as FFmpeg's `dvd` muxer writes them.
-//! - [`disc`]: the single-layer disc's CLV geometry: where each sector is.
-//! - [`damage`]: scratches, disc rot and RS-PC error correction, by ECC block.
+//! - [`layout`]: the coded pictures in packs, as FFmpeg's `dvd`, `vcd` and `svcd` muxers write
+//!   them.
+//! - [`disc`]: the discs' CLV geometry: where each sector is.
+//! - [`damage`]: scratches, disc rot and error correction: RS-PC by ECC block on a DVD, CIRC
+//!   by sector on a CD.
 //!
 //! [`DiscMedium`] plays a title back for the MPEG engine: an unreadable sector's bytes are cut
 //! from the coded pictures, as a player's demuxer skips a sector the drive couldn't read.
@@ -21,8 +24,8 @@ use mrvs_core::signal::RawPacket;
 use crate::mpeg::Medium;
 
 pub use damage::{Condition, Damage, Direction, Scratch};
-use disc::CAPACITY_SECTORS;
-use layout::Layout;
+use disc::Disc;
+use layout::{Layout, PackFormat};
 
 /// A title on a disc.
 pub struct DiscMedium {
@@ -45,11 +48,31 @@ impl DiscMedium {
         )
     }
 
+    /// A title laid out by `layout`, starting `position` (0 … 1) of the way through the disc
+    /// `damage` describes.
+    /// A title in pack `format` on `disc`, as [`DiscMedium::new`] (its audio's sectors
+    /// interleaved, or empty in their place).
+    pub fn on(
+        disc: &'static Disc,
+        format: &'static PackFormat,
+        condition: Condition,
+        position: f64,
+        time_base: Rational,
+        seeder: &Seeder,
+    ) -> Self {
+        DiscMedium::with_damage(
+            Damage::on(disc, condition, seeder),
+            position,
+            Layout::of(format, time_base, format.audio_bytes_per_s),
+        )
+    }
+
     pub fn with_damage(damage: Damage, position: f64, layout: Layout) -> Self {
+        let capacity = damage.disc().capacity_sectors;
         DiscMedium {
             layout,
             damage,
-            start: (position.clamp(0.0, 1.0) * CAPACITY_SECTORS as f64) as u64,
+            start: (position.clamp(0.0, 1.0) * capacity as f64) as u64,
             lost: 0,
         }
     }

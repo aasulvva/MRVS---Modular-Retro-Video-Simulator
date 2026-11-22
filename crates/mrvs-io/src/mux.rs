@@ -32,6 +32,10 @@ pub enum Container {
     MpegTs,
     /// MPEG-1 system / program stream (`.mpg`).
     Mpg,
+    /// Video CD MPEG-1 system stream (`.mpg`): FFmpeg's `vcd` muxer, one 2324-byte pack a
+    /// Mode 2 Form 2 sector at the CD's 75 sectors a second (1,411,200 bit/s), empty sectors
+    /// where there is nothing to send.
+    Vcd,
 }
 
 /// The video codecs a container can be asked to carry.
@@ -81,14 +85,15 @@ impl VideoKind {
             VideoKind::H264 | VideoKind::Hevc => &[Mkv, Mp4, Mov, MpegTs],
             VideoKind::ProRes => &[Mov, Mkv, Mxf],
             VideoKind::Dv => &[Dv, Mov, Mkv, Mxf],
-            VideoKind::Mpeg1 => &[Mpg, Mkv],
+            VideoKind::Mpeg1 => &[Mpg, Vcd, Mkv],
             VideoKind::Mpeg2 => &[Vob, Mpg, MpegTs, Mxf, Mkv, M2v],
         }
     }
 }
 
 impl Container {
-    pub const ALL: [Container; 9] = [
+    /// Every container. A path's extension names the first with it (`.mpg`: [`Container::Mpg`]).
+    pub const ALL: [Container; 10] = [
         Container::Mkv,
         Container::Mp4,
         Container::Mov,
@@ -98,6 +103,7 @@ impl Container {
         Container::MpegTs,
         Container::Mpg,
         Container::M2v,
+        Container::Vcd,
     ];
 
     /// FFmpeg's muxer.
@@ -112,14 +118,17 @@ impl Container {
             Container::MpegTs => "mpegts",
             Container::Mpg => "mpeg",
             Container::M2v => "mpeg2video",
+            Container::Vcd => "vcd",
         }
     }
 
     /// Options the muxer needs to write the medium's format: the DVD's 10.08 Mbit/s mux rate
-    /// (FFmpeg's `dvd` muxer otherwise derives one from the streams).
+    /// (FFmpeg's `dvd` muxer otherwise derives one from the streams), and the Video CD's
+    /// 2324-byte packs at 75 sectors a second.
     pub const fn muxer_options(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Container::Vob => &[("muxrate", "10080000")],
+            Container::Vcd => &[("packetsize", "2324"), ("muxrate", "1411200")],
             _ => &[],
         }
     }
@@ -134,7 +143,7 @@ impl Container {
             Container::Dv => "dv",
             Container::Vob => "vob",
             Container::MpegTs => "m2t",
-            Container::Mpg => "mpg",
+            Container::Mpg | Container::Vcd => "mpg",
             Container::M2v => "m2v",
         }
     }
@@ -158,6 +167,7 @@ impl Container {
         match (info.container, info.codec) {
             (ContainerHint::Dv, _) => Some(Container::Dv),
             (ContainerHint::MpegPs, CodecId::Mpeg1Video) => Some(Container::Mpg),
+            (ContainerHint::Vcd, _) => Some(Container::Vcd),
             (ContainerHint::MpegPs, _) => Some(Container::Vob),
             (ContainerHint::MpegTs, _) => Some(Container::MpegTs),
             (ContainerHint::Mxf, _) => Some(Container::Mxf),
@@ -549,6 +559,9 @@ mod tests {
         assert!(!Container::M2v.accepts_raw(CodecId::Mpeg1Video));
         assert_eq!(Container::from_path("t/a.m2v"), Some(Container::M2v));
         assert_eq!(Container::Vob.muxer(), "dvd");
+        assert_eq!(Container::from_path("a.mpg"), Some(Container::Mpg));
+        assert!(Container::Vcd.accepts_raw(CodecId::Mpeg1Video));
+        assert!(!Container::Vcd.accepts_raw(CodecId::Mpeg2Video));
         assert!(!Container::Mkv.accepts_raw(CodecId::MrvsIntraDct));
         assert_eq!(Container::from_path("a/b.TS"), Some(Container::MpegTs));
         assert_eq!(Container::from_path("x.mov"), Some(Container::Mov));

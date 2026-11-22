@@ -188,6 +188,8 @@ fn copy_ok(container: Container, id: Id, rate: u32, channels: u32) -> bool {
         Container::Dv => id == PCM_S16LE && rate == 48_000 && channels == 2,
         Container::Vob => matches!(id, AC3 | MP2),
         Container::Mpg => matches!(id, MP2 | MP3),
+        // The White Book's audio: MPEG-1 Layer II at 44.1 kHz.
+        Container::Vcd => id == MP2 && rate == 44_100 && channels <= 2,
         Container::MpegTs => matches!(id, MP2 | MP3 | AAC | AC3 | EAC3),
         Container::M2v => false,
     }
@@ -274,6 +276,8 @@ fn transcode_target(container: Container, codec: AudioCodec, source_bits: usize)
         Container::Vob => t("ac3", Some(48_000), (1, 6), 96_000),
         // `Writer::create` refuses audio for .m2v before it gets here.
         Container::Mpg | Container::MpegTs | Container::M2v => t("mp2", None, (1, 2), 112_000),
+        // 224 kbit/s stereo, as a Video CD has it.
+        Container::Vcd => t("mp2", Some(44_100), (2, 2), 112_000),
     }
 }
 

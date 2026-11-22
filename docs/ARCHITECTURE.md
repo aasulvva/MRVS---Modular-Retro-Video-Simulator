@@ -42,11 +42,12 @@ crates/
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
                  control, generations), per-format parameter sets (VHS) and their format modules
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
-                 macroblock shuffling; the MPEG engine: FFmpeg `mpeg2video`, rate control, two passes, soft
-                 pulldown, the elementary stream's headers and a format's rules; intra-DCT to come), damage and
-                 concealment, per-format parameter sets (DV25, DVCPRO, DVCPRO50, DVCPRO HD, DVD), the DVD as a
-                 medium (sector layout, disc geometry, scratches, rot, ECC) and their format modules (miniDV,
-                 Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD, DVD-Video)
+                 macroblock shuffling; the MPEG engine: FFmpeg `mpeg1video` and `mpeg2video`, rate control, two
+                 passes, soft pulldown, the elementary stream's headers and a format's rules; intra-DCT to come),
+                 damage and concealment, per-format parameter sets (DV25, DVCPRO, DVCPRO50, DVCPRO HD, DVD,
+                 Video CD), optical discs as a medium (sector layout, DVD and CD geometry, scratches, rot, RS-PC
+                 and CIRC) and their format modules (miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD,
+                 DVD-Video, Video CD)
   mrvs-camera    camera simulation
   mrvs-frontend  what the two front ends share, so a pipeline renders the same from either: the registry of
                  built-in module types, stored relative paths, the path parameters a render fills in, render
@@ -924,19 +925,22 @@ and DVCPRO HD's frames over all their channels (four heads' clogs, C2 per track,
 still valid).
 
 ### MPEG engine (`mrvs_digital::mpeg`)
-`MpegEngine` records `[DIGITAL]` frames as MPEG-1 or MPEG-2 and plays them back, for every MPEG-family format (DVD so
-far). An `MpegSpec` sets the codec, the coded format, the rate control (`RateControl`: VBR or CBR, average and peak
-rate, VBV buffer), the GOP (`Gop`: N, B-pictures, closed), one or two passes, the encoder's effort, soft pulldown and
-the player's output.
+`MpegEngine` records `[DIGITAL]` frames as MPEG-1 or MPEG-2 and plays them back, for every MPEG-family format (DVD and
+Video CD so far). An `MpegSpec` sets the codec, the coded format, the rate control (`RateControl`: VBR or CBR, average
+and peak rate, VBV buffer), the GOP (`Gop`: N, B-pictures, closed), one or two passes, the encoder's effort, soft
+pulldown, the player's output and the medium's container (`ContainerHint`, on the `[RAW-DIGITAL]` stream).
 - **Conversion:** the `Converter` to the coded format, per field (`RateMode::PerField`), so 59.94p input becomes real
-  fields and 23.976p a hard 2:3 when pulldown is off. 24 frames/s film for pulldown is relabelled 23.976, every frame
-  kept.
+  fields and 23.976p a hard 2:3 when pulldown is off. 24 frames/s film coded at 23.976 (pulldown, or a Video CD's
+  film) is relabelled 23.976, every frame kept.
 - **Codec:** FFmpeg's `mpeg2video` (`RawEncoder`) with `b`, `maxrate` (`minrate` too for CBR), `bufsize`, `g`, `bf`,
   `+cgop`, `sc_threshold` off and `strict_gop` (GOPs of exactly N), and a sequence display extension with
   `video_format`. *Authoring* adds rate-distortion mode decisions, trellis quantisation, 10-bit DC, the intra VLC table,
   the non-linear quantiser (`qmax` 28, its limit) and, when interlaced, the alternate scan; *real-time* keeps FFmpeg's
-  plain defaults, so recorders block sooner, as their hardware encoders did. Each packet is one coded picture; an
-  I-picture's packet carries the sequence and GOP headers.
+  plain defaults, so recorders block sooner, as their hardware encoders did. MPEG-1 (`mpeg1video`) has none of
+  MPEG-2's extensions, 10-bit DC, intra VLC table, non-linear quantiser or alternate scan, so those go to MPEG-2
+  alone; it gets `me_range` 64 instead, so FFmpeg sets the constrained parameters flag where the raster, rate and
+  buffer allow. Each packet is one coded picture, lasting a frame (FFmpeg leaves the duration unset; the engine
+  fills it in, so a disc's layout can time its audio); an I-picture's packet carries the sequence and GOP headers.
 - **Two passes** (`mrvs_io::Spool`): the first pass codes the frames as they arrive (keeping only the statistics,
   `Pass::First`) and spools them as 8-bit codes to a temporary file (exact: the encoder quantises to 8 bits), removed
   when the engine goes. `finish` opens the second pass (`Pass::Second`), and `drain` codes and plays it a GOP at a
@@ -949,10 +953,11 @@ the player's output.
 - **The elementary stream** (`mpeg::es`): start codes and the header fields MRVS reads or rewrites (sequence header and
   extension, GOP header, picture header and coding extension), and `pictures`, each coded picture with its headers in
   force, its bytes and its displayed fields.
-- **Rules** (`mpeg::check`): `check(es, &Limits)` lists what a stream breaks: raster, frame rate, aspect (16:9 only
-  at some widths), profile and level, chroma format, VBV size, the `bit_rate` field, GOP length in displayed fields,
-  open GOPs, and the peak: no run of pictures may hold more than the peak rate over their duration plus a full VBV
-  buffer.
+- **Rules** (`mpeg::check`): `check(es, &Limits)` lists what a stream breaks: the syntax (`Syntax::Mpeg1`, no
+  sequence extension; or `Mpeg2` with its profile and level and chroma format), raster, frame rate, aspect (MPEG-1's
+  pel aspect codes; MPEG-2's 16:9 only at some widths), VBV size, the `bit_rate` field (with MPEG-2's extension
+  bits), GOP length in displayed fields, open GOPs, and the peak: no run of pictures may hold more than the peak rate
+  over their duration plus a full VBV buffer.
 - **The medium** (`Medium`): each coded picture, in coded order, loses the byte ranges the medium says; a picture lost
   whole isn't decoded (an empty packet would end the decoder's stream). A module installs its medium with
   `set_medium` once it has its seeder.
@@ -969,30 +974,52 @@ the player's output.
 `formats::dvd` holds the DVD-Video Book's numbers: `DvdStandard` (525 or 625 by rate; 36 or 30 fields a GOP, 15 or
 12 usually, `video_format`), `Resolution` (720, 704, 352 half D1, 352 SIF), `native` (4:2:0 MPEG-2 siting, BT.601,
 the ITU PAR: 10:11 at 720 and 704, 20:11 at 352, 40:33 for 16:9; film 23.976p), 9.8 Mbit/s video in a 10.08 Mbit/s
-mux, the 1 835 008-bit VBV buffer, and `limits` for `check`.
+mux, the 1 835 008-bit VBV buffer, and `limits` for `check`. `formats::vcd` holds the Video CD's (White Book):
+SIF 352 × 288 / 240 progressive with MPEG-1's centred chroma, 4:3 (12:11 / 10:11), 25, 29.97 or 23.976 frames/s,
+a constant 1 150 000 bit/s through 327 680 bits of VBV buffer, GOPs of 15 or 18 (FFmpeg's `-target vcd`), and
+`limits`: MPEG-1, pel aspect 8 (625) or 12 (525), the constrained parameters flag not required (FFmpeg's own
+`-target vcd` streams leave it clear).
 
-### The DVD as a medium (`mrvs_digital::dvd`)
-`DiscMedium` is the MPEG engine's `Medium` for a DVD: it lays the title's coded pictures out in sectors, finds each
-sector on the disc, and cuts the bytes of the ones the drive can't read, as a player's demuxer skips them.
-- **Layout** (`dvd::layout`), as FFmpeg's `dvd` muxer writes a VOB: a navigation pack at each GOP (VOBU), then 2048-byte
-  video packs, a 14-byte pack header and a 9-byte PES header each, plus 10 bytes of PTS and DTS where a picture starts.
-  A 192 kbit/s AC-3 track's packs are interleaved between video packs as its time comes: the graph carries only the
-  video, but a disc's sectors are shared. Without audio, a recording's layout takes exactly the sectors the muxed
-  `.vob` does (a test checks).
-- **Geometry** (`dvd::disc`, ECMA-267, single layer): the data zone starts at physical sector 0x30000, 24 mm out; the
-  track pitch is 0.74 µm and a channel bit 0.1333 µm, so a sector (26 sync frames of 1488 channel bits) is 5.157 mm
-  of track and an ECC block (16 sectors) 82.5 mm. Sector `n` is at r = √(r₀² + n·L·p/π), after (r − r₀)/p turns;
-  the 2 298 496 sectors of 4.7 GB end just inside 58 mm. The title starts `position` of the way through the data zone.
+### Optical discs as a medium (`mrvs_digital::dvd`)
+`DiscMedium` is the MPEG engine's `Medium` for a disc, a DVD or a Video CD's CD (`DiscMedium::on(disc, pack format,
+…)`): it lays the title's coded pictures out in sectors, finds each sector on the disc, and cuts the bytes of the
+ones the drive can't read, as a player's demuxer skips them.
+- **Layout** (`dvd::layout`, a `PackFormat`), as FFmpeg's muxers write it. A DVD's VOB (`layout::DVD`, the `dvd`
+  muxer): a navigation pack at each GOP (VOBU), then 2048-byte video packs, a 14-byte pack header and a 9-byte PES
+  header each, plus 10 bytes of PTS and DTS where a picture starts. A 192 kbit/s AC-3 track's packs are interleaved
+  between video packs as its time comes: the graph carries only the video, but a disc's sectors are shared. Without
+  audio, a recording's layout takes exactly the sectors the muxed `.vob` does (a test checks). A Video CD's system
+  stream (`layout::VCD`, the `vcd` muxer): one 2324-byte pack a Mode 2 Form 2 sector, a 12-byte MPEG-1 pack header
+  and one PES packet, 7 bytes of header or 16 when a picture starts in it (stamped once); a 224 kbit/s MP2 track's
+  packs (with the White Book's 20 bytes of padding) interleaved, and the disc's 75 sectors a second kept: by each
+  picture's start at least that many have gone, after the system header and the buffer's preload (7 sectors). The
+  muxer writes empty sectors where there is nothing to send, so the layout matches it to a sector or so (a test
+  checks, on 525 and 625).
+- **Geometry** (`dvd::disc`, a `Disc`: data radius, pitch, sector length, capacity, the laser spot at the surface
+  and the `Correction`). `disc::DVD` (ECMA-267, single layer): the data zone starts at physical sector 0x30000,
+  24 mm out; the track pitch is 0.74 µm and a channel bit 0.1333 µm, so a sector (26 sync frames of 1488 channel
+  bits) is 5.157 mm of track and an ECC block (16 sectors) 82.5 mm. `disc::CD` (74 minutes, IEC 60908): the program
+  area from 25 mm, 1.6 µm pitch, 1.2 m/s, so a sector (98 frames, 1/75 s) is 16 mm and 333 000 of them reach
+  57.8 mm. Sector `n` is at r = √(r₀² + n·L·p/π), after (r − r₀)/p turns; the 2 298 496 sectors of 4.7 GB end just
+  inside 58 mm. The title starts `position` of the way through the data zone. The module's free functions and
+  constants are the DVD's.
 - **Scratches** (`dvd::damage`, stream "DS", drawn once for the disc): straight segments uniform over the data zone's
   area, of log-normal length (median 15 mm) and width (the setting's median), heading radially (± 10°), any way, or
   along the track (± 2°). Turn by turn as the reading goes out, each scratch's crossings with the turn's circle
-  erase width + half the 0.5 mm laser spot over sin φ (φ the angle to the track), at most the scratch's extent along
-  the track or the arc of the turn that fits in its width.
-- **Disc rot** (stream "DR", per ECC block, seeded by the block's place): Poisson spots, `rot` × 0.1 per block at the
-  rim falling to a tenth of that at 24 mm (∝ 0.1 + 0.9x³), of log-normal length (median 3 mm).
-- **Error correction:** RS-PC's PO code fills 16 erased rows of an ECC block's 208: 6.35 mm of erased track in all. A
-  block with more erased is unreadable, all 16 sectors; one with less reads perfectly (the cliff). Without
-  correction, every sector an erasure touches is lost. Blocks are judged once, in order, and forgotten.
+  erase width + half the laser spot (0.5 mm on a DVD, 0.8 mm on a CD: NA 0.45 through 1.2 mm of polycarbonate) over
+  sin φ (φ the angle to the track), at most the scratch's extent along the track or the arc of the turn that fits in
+  its width.
+- **Disc rot** (stream "DR", per ECC block or CD sector, seeded by its place): Poisson spots, `rot` × 0.1 per DVD
+  ECC block's length of track (82.5 mm) at the rim, falling to a tenth of that at the data's start (∝ 0.1 + 0.9x³),
+  of log-normal length (median 3 mm).
+- **Error correction** (`Correction`): on a DVD (`Block`), RS-PC's PO code fills 16 erased rows of an ECC block's
+  208: 6.35 mm of erased track in all. A block with more erased is unreadable, all 16 sectors; one with less reads
+  perfectly (the cliff). On a CD (`Circ`), each sector is judged: CIRC's C2 code fills four erasures a codeword, and
+  its de-interleaving spreads a burst's frames four apart over 108 frames, so it fills 2.4 mm of erasure within the
+  17.6 mm before a sector's end; more, and the sector is lost (Mode 2 Form 2 has no further layer). A sector's
+  erasures are those from 17.6 mm before it to its end, its own rot and the last sector's. Without correction, every
+  sector an erasure touches is lost (on a CD, with the interleave's spread). Units are judged once, in order, and
+  forgotten.
 
 `mrvs-digital/tests/disc.rs` checks a radial scratch corrected (and without correction, a sector or two lost per turn,
 a turn's sectors apart), the cliff (6.15 mm erased is corrected, 6.55 mm loses whole ECC blocks), a scratch along the
@@ -1002,7 +1029,9 @@ and the acceptance: a bad sector in a GOP's first P-picture spoils the rest of t
 nothing else, every other picture exactly the clean decode, skipping decoding through it and freezing holding the
 picture before, the damaged stream still demuxing and decoding from a `.vob`; `format.dvd` with 200 scratches
 losing sectors and still giving a picture per frame under both player settings, every damage preset, and a damage
-checksum (`the_damage_is_locked`).
+checksum (`the_damage_is_locked`). For the CD (#33): its geometry, CIRC correcting 2.2 mm and losing a sector or two
+a turn at 2.6 mm (which a DVD corrects), a hairline lost without correction, and light scratching (20 scratches
+0.4 mm wide, each way) losing more of a CD's track than of a DVD's.
 
 `format.dvd` (`mrvs_digital::modules::dvd`) is DVD-Video. Output 0 is the player's picture, output 1 the coded
 pictures (`ContainerHint::MpegPs`: a `.vob`, or a `.m2v`).
@@ -1018,6 +1047,29 @@ pictures (`ContainerHint::MpegPs`: a `.vob`, or a `.m2v`).
 - *Presets:* Hollywood (7 Mbit/s two-pass), recorder XP (9), SP (5), LP (2.5, half D1), EP (1.6, half D1), SLP (1,
   SIF), budget (3 Mbit/s CBR); and the disc's, setting only its damage so they combine: pristine, played, rental (30
   scratches any way), badly scratched (15 along the track) and disc rot (0.8).
+
+`format.vcd` (`mrvs_digital::modules::vcd`) is Video CD. Output 0 is the player's picture (SIF as decoded), output
+1 the coded pictures (`ContainerHint::Vcd`: a `.mpg` in the Video CD's sectors).
+- *Settings:* standard, film (23.976 on 525 or converted), two passes, GOP length (0 auto) and B-pictures, and,
+  advanced, closed GOPs and the encoder; the disc, as DVD's (CIRC for error correction); the player's behaviour on
+  read errors. The rate is fixed: CBR 1.15 Mbit/s, VBV 327 680 bits. `mpeg_spec` refuses a GOP longer than the
+  standard's fields.
+- *Defaults:* auto GOP with two B-pictures, closed, authoring, one pass; a handled disc (three fine radial
+  scratches, which CIRC corrects); a skipping player.
+- *Simple mode:* the disc's scale, with fewer scratches than DVD's for the same words (from the share of GOPs broken
+  over 20 discs, two minutes from the start: nothing up to about 10 fine radial scratches, then a cliff, as a
+  cluster of crossings that beats CIRC does so at every turn they share).
+- *Presets:* pressed (authoring, two B-pictures) and burned CD-R (real-time, none); and the disc's: pristine,
+  played, rental (15 scratches any way), badly scratched (10 along the track) and disc rot (0.8).
+
+`mrvs-digital/tests/vcd.rs` checks every preset on 525 and 625 against the Video CD's rules (MPEG-1 without
+extensions, SIF, pel aspect 12 / 8, `bit_rate` 1.15 Mbit/s, VBV 20, constrained parameters, the GOPs, IBBP or IPPP),
+a stream coded with FFmpeg's `-target vcd` settings passing and MPEG-2, a D1 raster and a 2.5 Mbit/s stream with a
+bigger buffer caught, the constant rate a second at a time, film at 23.976 (frame_rate_code 1), the `mpg` port
+through a graph written as the Video CD's `.mpg` (whole 2324-byte sectors, each a pack or empty, MPEG-1 pack
+headers, 75 sectors a second, read back as SIF with every picture), the layout against FFmpeg's `vcd` muxer, and
+#33's point: a scratch erasing 2.6 mm a turn, which a DVD corrects (every picture the clean decode), breaking the
+Video CD up.
 
 `mrvs-digital/tests/dvd.rs` checks every preset on 525 and 625 against the DVD-Video rules (and its sequence header:
 raster, 4:3, `bit_rate` the peak, VBV 112, closed GOPs, IBBP), the checker catching a 30-picture GOP and a 15 Mbit/s
@@ -1069,9 +1121,11 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - Metadata comes from the stream, with the first decoded frame's interlace flags taking precedence over the stream's field order (a parser's guess for H.264 in MP4). Missing values are guessed: colorimetry from the height (480 → BT.601 525, 576 → 625, else BT.709), siting from the codec (DV 625 4:2:0 → DV PAL siting, MPEG-1 → centred, else left). DV 625 4:2:0 is always read as DV PAL siting, since FFmpeg reports it as top-left, and top-left siting without vertical subsampling (DV 525's 4:1:1) reads as left. `InputOverrides` replace anything.
   - **The frame rate is assumed constant.**
   - Field-coded HEVC (x265 `interlace=tff|bff`) decodes in FFmpeg 8.1 as half-height pictures flagged interlaced, the top field flagged top-field-first, and the stream reports the field size and rate. `Input` recognises it (HEVC whose first two pictures are flagged with opposite parities) and weaves each pair (`Frame::weave`) into a frame at half the picture rate; a last unpaired field is dropped.
-- **Writing** (`Writer`): one video stream and optional audio, into MKV, MP4, MOV, MXF, DV, VOB, MPEG-TS or MPG, or
-  video alone into an M2V elementary stream. VOB is FFmpeg's `dvd` muxer at the DVD's 10.08 Mbit/s mux rate: 2048-byte
-  packs, each with a pack header, and a navigation pack at each I-picture.
+- **Writing** (`Writer`): one video stream and optional audio, into MKV, MP4, MOV, MXF, DV, VOB, MPEG-TS, MPG or a
+  Video CD's MPG, or video alone into an M2V elementary stream. VOB is FFmpeg's `dvd` muxer at the DVD's 10.08 Mbit/s
+  mux rate: 2048-byte packs, each with a pack header, and a navigation pack at each I-picture. `Container::Vcd` is
+  the `vcd` muxer with 2324-byte packets at 1 411 200 bit/s (75 sectors a second), for MPEG-1 only; its extension is
+  `.mpg`, which a path names as the plain `Mpg` unless the stream's own container is the Video CD's.
   - Frames are encoded with x264, x265 or ProRes (`EncoderSettings`: codec, AVOptions, interlace coding). Colorimetry, range, chroma location, field order and PAR are always written to the bitstream and the container.
   - Interlaced frames are field-coded by x264 (interlaced DCT and motion estimation, field order flagged per frame) and ProRes. x265 codes them woven by default, with the field order flagged; `InterlaceCoding::Fields` codes each field as a half-height picture at the field rate (`FieldCoding::Pictures`: the frame is split with `Frame::split_fields`, each field flagged with its parity, and `interlace=tff|bff` added to `x265-params`). libx265 needs the fields as separate input pictures: given whole frames with `interlace=` it labels each frame a field. MKV, MP4 and MOV then report the field size with the field order tagged, which players other than FFmpeg-based ones may show as half-height pictures.
   - Each codec has a list of containers (for example ProRes → MOV/MKV/MXF, MPEG-2 → VOB/MPG/TS/MXF/MKV/M2V). Anything else is refused with the alternatives.
@@ -1099,6 +1153,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
     | DV | 16-bit PCM, 48 kHz, stereo |
     | VOB | AC-3, 48 kHz |
     | MPG, MPEG-TS | MP2 |
+    | Video CD | MP2, 224 kbit/s stereo, 44.1 kHz |
 - **Modules** (`mrvs_io::modules`):
   - `input.digital_video` (the Digital Video Source, SPEC §2.1) decodes a file and converts it with `mrvs_video::digital::Converter`: a raster preset or custom size and rate, the colour model and subsampling, colorimetry, aspect fitting and the rate-conversion mode. Advanced parameters override what the file says about its scan, aspect and colorimetry. Every parameter defaults to `source`/pass-through, so pipeline files saved before #9 behave the same; the raster presets set 4:4:4.
   - `input.analog_video` (the Analog Video Source, SPEC §2.1) decodes a file and renders it with `mrvs_video::analog_out::AnalogRenderer`: raster, sample rate, YPbPr or RGB, sync placement, pure analog or DAC (dot-clock presets and non-idealities), bandwidths and filter shape, aspect and fit. Its units are fields (whole frames on 240p/288p/progressive HD).
@@ -1109,7 +1164,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - Reaching the start: from frame 48 on, the reader seeks (`Input::seek_to_frame`: to the keyframe before, half a frame early, then decodes and drops frames until the timestamp's frame number is the one wanted); before that, or if the container can't land exactly, it decodes from the start and skips. A test checks that both give the same frames from MKV and MP4 with long GOPs.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
   - Path parameters list the extensions they take (`ParamKind::Path { extensions }`, empty for any; `mrvs modules` shows them), so `-o` can match files to outputs: the Video File Output's four containers, and the Raw Digital Output's `EXTENSIONS`, every extension `Container::from_path` maps to a container a raw codec goes in.
-  - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-DIGITAL]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension, else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
+  - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-DIGITAL]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension (the medium's own container when it has that extension: a Video CD's `.mpg`), else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
 - **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.
 - **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It also marks the owned swscale context `Send`, so a source module can move between threads. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
 
@@ -1258,7 +1313,7 @@ emphasis, track model) for one of them.
 | **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
-| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD: sectors on the CLV spiral, scratches, rot, ECC blocks) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
+| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD and VCD so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
 | **DV-family digital** (`mrvs_digital::dv`) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 

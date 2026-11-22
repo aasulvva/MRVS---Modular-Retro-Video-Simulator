@@ -110,6 +110,18 @@ const DAMAGE: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "format.vcd",
+        &[
+            "scratches",
+            "direction",
+            "scratch_width",
+            "rot",
+            "ecc",
+            "position",
+            "on_error",
+        ],
+    ),
+    (
         "signal.rf",
         &[
             "strength_dbuv",

@@ -16,6 +16,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [DVCPRO50](#format-dvcpro50) (`format.dvcpro50`)
 - [DVCPRO HD](#format-dvcpro_hd) (`format.dvcpro_hd`)
 - [DVD-Video](#format-dvd) (`format.dvd`)
+- [Video CD](#format-vcd) (`format.vcd`)
 - [RF](#signal-rf) (`signal.rf`)
 - [Composite](#signal-composite) (`signal.composite`)
 - [S-Video](#signal-svideo) (`signal.svideo`)
@@ -916,6 +917,134 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Rental disc (scratches every way) (`rental`) | A rental disc handled by many: scratches in every direction, some of them breaking the picture into blocks or freezing it. |
 | Badly scratched (wiped round and round) (`scratched`) | A disc wiped in circles: scratches along the track, which the error correction can't spread out, so whole stretches break up. |
 | Disc rot (`rotting`) | An old disc whose reflective layer is corroding: errors grow towards the edge (the end of the film). |
+
+
+<a id="format-vcd"></a>
+
+## Video CD (`format.vcd`)
+
+A Video CD and its player: FFmpeg's mpeg1video encoder under the White Book's rules (MPEG-1 at 352 × 288 or 352 × 240, progressive, a constant 1.15 Mbit/s through a 40 KiB VBV buffer, GOPs of 15 or 18 pictures), 4:3, with film at 23.976 frames/s. The disc: a CD's 2324-byte Mode 2 Form 2 sectors, with only CIRC to correct scratches across or along the track and disc rot, so it breaks up sooner than a DVD; a player that decodes through damage or freezes. Outputs the player's picture and the MPEG-1 system stream (.mpg in the Video CD's sectors).
+
+### Scratches (`scratches`)
+
+Scratches on the read side deep enough to disturb the laser, over the whole disc. A CD's laser spot is wider at the surface than a DVD's (0.8 mm), and CIRC, all the correction a Video CD's sectors have, fills only 2.4 mm of erased track in each 17.6 mm: scratches a DVD shrugs off break a Video CD up once enough of them cross the track close together.
+
+**Looks like:** Nothing while CIRC keeps up; past it, a moment of blocks: part of a picture lost, then smeared or stuck (or the picture freezing) until the next I-picture, about half a second later. Scratches that beat it do so at every turn they cross together, so the breakups then come for minutes at a time; a title whose first I-picture is lost starts grey.
+
+**Cause:** Handling: fingers, cases, tables and wiping. Each crossing of the track costs a scratch's width and half the laser spot; CIRC fills 2.4 mm of that in each 17.6 mm of track, so a few scratches crossing close together beat it.
+
+*default 3 · typical 0–30*
+
+| Value | What you see |
+|---|---|
+| 3 | a handled disc: nothing visible |
+| 15 | across the track, still nothing |
+| 30 | some discs break up for minutes at a time, others still play |
+| 60 | breaking up nearly all the time |
+
+![Scratches at 60, with Scratch direction Any way (handling marks)](impairments/format-vcd-scratches.jpg)
+*Scratches at 60, with Scratch direction Any way (handling marks).*
+
+### Scratch direction (`direction`)
+
+Which way the scratches run across the track.
+
+**Looks like:** Across the track (radial), a few scratches are never seen; along it, two or three break the picture up.
+
+**Cause:** How the disc was wiped or handled: from the centre out (as the makers advise), any way, or round and round.
+
+*default radial · options: Radial (wiped from the centre out); Any way (handling marks); Along the track (wiped round the disc)*
+
+### Scratch width (`scratch_width`)
+
+The median scratch's width.
+
+**Looks like:** Wider scratches lose more track each turn: hairlines are corrected, a deep scratch or a gouge breaks the picture up for long stretches.
+
+**Cause:** What made them: a fingernail, grit under the disc, a key.
+
+*default 0.2 mm · typical 0.05–0.5 mm*
+
+| Value | What you see |
+|---|---|
+| 0.05 mm | hairlines: always corrected |
+| 0.5 mm | still corrected |
+| 1 mm | deep scratches: now and then long stretches break up |
+| 2.5 mm | gouges: long stretches break up on many discs |
+
+### Disc rot (`rot`)
+
+Spots where the reflective layer has gone, more towards the rim.
+
+**Looks like:** Breakups that grow towards the end of the disc (its rim), where the reflective layer has gone in spots. A CD shows them sooner than a DVD: CIRC can't fill a 3 mm spot.
+
+**Cause:** The disc's lacquer failing with age, heat or a bad pressing (or a CD-R's dye fading): the aluminium corrodes from the edge in.
+
+*default 0 · typical 0–0.3*
+
+| Value | What you see |
+|---|---|
+| 0.02 | an early sign: the odd breakup, more near the rim |
+| 0.1 | near the rim, breakups a few times a minute |
+| 0.3 | near the rim, a breakup every few seconds |
+| 1 | near the rim, broken up a third of the time |
+
+### Error correction (`ecc`)
+
+The drive's CIRC error correction, which fills up to 2.4 mm of erased track within each 17.6 mm it interleaves (a Video CD's Mode 2 Form 2 sectors have no second layer). Off, any erased sector is lost.
+
+**Looks like:** Off, every scratch and spot shows as a breakup.
+
+**Cause:** The drive's CIRC, which fills up to 2.4 mm of lost track in each 17.6 mm it interleaves; turning it off shows how much it hides.
+
+*default true*
+
+### Position on disc (`position`)
+
+Where the track starts, as a share of the disc from the centre: rot is worse towards the rim.
+
+**Looks like:** Where on the disc the track plays from: rot is worse towards the rim.
+
+**Cause:** A disc is read from the centre out, so the end of a film (or the second disc's worth of it on the first) lies near the rim.
+
+*default 0 %*
+
+| Value | What you see |
+|---|---|
+| 0 % | the start of the disc: the least rot |
+| 50 % | halfway out |
+| 90 % | near the rim: the most rot |
+
+On read errors: as on [DVD-Video](#format-dvd).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Disc condition** (`disc`): The disc's wear: its scratches, how wide they are, and rot.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Mint | No scratches. | Scratches 0, Scratch width 0.2 mm, Disc rot 0 |
+| 1 Handled | A handled disc: nothing visible. | Scratches 3, Scratch width 0.2 mm, Disc rot 0 |
+| 2 Used | Light scratches, all corrected: still nothing visible. | Scratches 8, Scratch width 0.2 mm, Disc rot 0 |
+| 3 Scratched | The odd breakup, on some discs. | Scratches 12, Scratch width 0.3 mm, Disc rot 0.05 |
+| 4 Rental | A rental disc: breakups now and then. | Scratches 15, Scratch width 0.3 mm, Disc rot 0.05 |
+| 5 Worn | Frequent breakups, more towards the end. | Scratches 20, Scratch width 0.3 mm, Disc rot 0.1 |
+| 6 Damaged | A disc that breaks up much of the time. | Scratches 25, Scratch width 0.35 mm, Disc rot 0.1 |
+| 7 Ruined | Breaking up nearly all the time. | Scratches 40, Scratch width 0.5 mm, Disc rot 0.2 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Pressed Video CD (authoring encoder) (`pressed`) | A commercial disc, carefully encoded with two B-pictures between references: soft (SIF) but clean on calm scenes. |
+| Burned CD-R (real-time encoder) (`burned`) | A home-made disc from a capture card or a quick conversion: no B-pictures and plain encoder decisions, so it blocks sooner in motion. |
+| Pristine disc (`pristine`) | A new disc without a mark: it plays perfectly. |
+| Played disc (a few fine scratches, all corrected) (`played`) | A disc that has been handled: a few fine scratches CIRC corrects completely. |
+| Rental disc (scratches every way) (`rental`) | A rental disc handled by many: scratches in every direction; on many discs, stretches that break up into blocks or freeze. |
+| Badly scratched (wiped round and round) (`scratched`) | A disc wiped in circles: scratches along the track, which CIRC can't spread out, so whole stretches break up. |
+| Disc rot (`rotting`) | An old disc whose reflective layer is corroding: breakups throughout, growing towards the edge (the end of the disc). |
 
 
 <a id="signal-rf"></a>

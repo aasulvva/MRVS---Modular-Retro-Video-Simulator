@@ -236,10 +236,16 @@ fn every_example_renders() {
             // 576i PAL composite through a VHS deck, digitised: 25 fps.
             "vhs-sp-x264" => (Some(s420), dir.join("vhs.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
+            // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
+            "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
             other => panic!("add {other}.json to this test"),
         };
         // A second output for the format's raw stream; `-o` matches each file by extension.
-        let raw = (name == "dvd-sp-vob").then(|| dir.join("dvd-sp.vob"));
+        let raw = match name.as_str() {
+            "dvd-sp-vob" => Some(dir.join("dvd-sp.vob")),
+            "vcd-mpg" => Some(dir.join("vcd.mpg")),
+            _ => None,
+        };
         let mut args = vec!["render", s(&path), "-o", s(&out)];
         if let Some(raw) = &raw {
             args.extend(["-o", s(raw)]);
@@ -269,14 +275,29 @@ fn every_example_renders() {
         if let Some(raw) = &raw {
             assert!(stdout.contains(s(raw)), "{stdout}");
             let (video, n, audio) = probe(raw);
-            // The clip's audio is PCM, which a VOB can't carry: it is converted to AC-3.
-            assert_eq!((video.as_str(), n), ("mpeg2video", want), "{name}: VOB");
-            assert_eq!(audio.as_deref(), Some("ac3"), "{name}: VOB audio");
+            // The clip's audio is PCM, which neither disc carries: it is converted to AC-3 for
+            // the VOB, to MP2 for the Video CD.
+            let (codec, audio_codec) = if name == "vcd-mpg" {
+                ("mpeg1video", "mp2")
+            } else {
+                ("mpeg2video", "ac3")
+            };
+            assert_eq!((video.as_str(), n), (codec, want), "{name}: raw stream");
+            assert_eq!(audio.as_deref(), Some(audio_codec), "{name}: raw audio");
+        }
+        if name == "vcd-mpg" {
+            // The Video CD's own sectors: a pack or an empty sector every 2324 bytes.
+            let mpg = std::fs::read(raw.as_ref().unwrap()).unwrap();
+            assert_eq!(mpg.len() % 2324, 0);
+            assert!(
+                mpg.chunks(2324)
+                    .all(|p| p[..4] == [0, 0, 1, 0xBA] || p.iter().all(|&b| b == 0))
+            );
         }
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 15);
+    assert_eq!(count, 16);
 }
 
 #[test]
@@ -293,6 +314,7 @@ fn examples_are_saved_canonically() {
         "ntsc-480i-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
+        "vcd-mpg",
         "vhs-ep-worn-x264",
         "vhs-mesecam-x264",
         "vhs-sp-x264",
@@ -597,6 +619,7 @@ fn modules_lists_every_type() {
             "format.dvd",
             "format.minidv",
             "format.vhs",
+            "format.vcd",
             "output.raw_digital",
             "output.video_file",
             "utility.crop_pad",

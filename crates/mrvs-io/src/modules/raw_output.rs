@@ -1,6 +1,6 @@
 //! `output.raw_digital`: writes a digital format's `[RAW-DIGITAL]` bitstream to a file as it
-//! is (damage included): miniDV's `.dv`, DVD's `.vob` or `.m2v`, or the same packets in
-//! another container, with the source's audio passed through or beside it in a sidecar.
+//! is (damage included): miniDV's `.dv`, DVD's `.vob` or `.m2v`, Video CD's `.mpg`, or the same
+//! packets in another container, with the source's audio passed through or beside it in a sidecar.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +52,10 @@ const CONTAINERS: &[EnumOption] = &[
     EnumOption {
         id: "mpg",
         label: "MPEG program stream (.mpg)",
+    },
+    EnumOption {
+        id: "vcd",
+        label: "Video CD system stream (.mpg, MPEG-1 only)",
     },
     EnumOption {
         id: "m2t",
@@ -114,8 +118,8 @@ pub fn descriptor() -> ModuleDescriptor {
         name: "Raw Digital Output",
         category: Category::Output,
         description: "Writes a digital format's [RAW-DIGITAL] bitstream to a file as it is, damage \
-                      and all (miniDV's .dv, DVD's .vob or .m2v), with nothing re-encoded or \
-                      re-timed, and the source's audio in the file or in a .mka sidecar.",
+                      and all (miniDV's .dv, DVD's .vob or .m2v, Video CD's .mpg), with nothing \
+                      re-encoded or re-timed, and the source's audio in the file or in a .mka sidecar.",
         params: vec![
             spec(
                 "path",
@@ -131,7 +135,8 @@ pub fn descriptor() -> ModuleDescriptor {
                 "container",
                 "Container",
                 "`native` takes the container from the file's extension, else the medium's own \
-                 (.dv for DV, .vob for DVD). Another container repackages the packets unchanged, \
+                 (.dv for DV, .vob for DVD, the Video CD's 2324-byte sectors for VCD; a .mpg \
+                 file from a VCD keeps them). Another container repackages the packets unchanged, \
                  so every coded picture and its damage stays byte for byte, but the medium's own \
                  structure doesn't: a VOB's 2048-byte packs and navigation packs are gone, so \
                  the result is no longer a DVD file. In .dv the DIF frames are kept as \
@@ -148,7 +153,7 @@ pub fn descriptor() -> ModuleDescriptor {
                 "Audio",
                 "The source file's audio: in the file (copied when the container takes it, \
                  otherwise converted to the container's own: AC-3 in a VOB, 16-bit 48 kHz PCM in \
-                 .dv, MP2 in MPG/TS, 24-bit PCM in MXF; .m2v takes none, so it goes to a \
+                 .dv, MP2 in MPG/TS, 224 kbit/s 44.1 kHz MP2 on a VCD, 24-bit PCM in MXF; .m2v takes none, so it goes to a \
                  sidecar), never converted (copied into the file, or to a sidecar when the \
                  container can't take it untouched), always in a sidecar, or none. The sidecar \
                  has the output's name with a .mka extension and holds the source's packets \
@@ -185,6 +190,7 @@ pub fn container_choice(id: &str) -> Option<Container> {
         "dv" => Some(Container::Dv),
         "vob" => Some(Container::Vob),
         "mpg" => Some(Container::Mpg),
+        "vcd" => Some(Container::Vcd),
         "m2t" => Some(Container::MpegTs),
         "m2v" => Some(Container::M2v),
         _ => None,
@@ -212,9 +218,15 @@ pub fn resolve_container(
     path: &Path,
     info: &RawStreamInfo,
 ) -> Result<Container, ModuleError> {
+    let native = Container::for_raw(info);
+    // A file named for the medium's own container (a VCD's .mpg) gets that container.
+    let named = Container::from_path(path).map(|c| match native {
+        Some(n) if n.extension() == c.extension() => n,
+        _ => c,
+    });
     let container = chosen
-        .or_else(|| Container::from_path(path))
-        .or_else(|| Container::for_raw(info))
+        .or(named)
+        .or(native)
         .or(match (info.container, info.codec) {
             (ContainerHint::Es, CodecId::Mpeg2Video) => Some(Container::M2v),
             _ => None,
@@ -443,7 +455,13 @@ mod tests {
         assert_eq!(audio_choice(p.enum_id("audio")), AudioChoice::File);
         for o in CONTAINERS.iter().filter(|o| o.id != "native") {
             let c = container_choice(o.id).unwrap();
-            assert_eq!(c.extension(), o.id, "{}", o.id);
+            // Each option is named for its extension, the Video CD's after its muxer.
+            let name = if c == Container::Vcd {
+                c.muxer()
+            } else {
+                c.extension()
+            };
+            assert_eq!(name, o.id, "{}", o.id);
         }
         for (id, a) in [
             ("never_convert", AudioChoice::NeverConvert),
@@ -505,6 +523,14 @@ mod tests {
             err(Some(Container::Mov), "a.mov", &dvd),
             "unsupported: MPEG-2 video can't be written to .mov; use vob, mpg, m2t, mxf, mkv, m2v"
         );
+        // A Video CD's .mpg keeps its sectors; another MPEG-1 stream's is a plain program stream.
+        let vcd = info(CodecId::Mpeg1Video, ContainerHint::Vcd);
+        let ps1 = info(CodecId::Mpeg1Video, ContainerHint::MpegPs);
+        assert_eq!(ok(None, "a.mpg", &vcd), Container::Vcd);
+        assert_eq!(ok(None, "a", &vcd), Container::Vcd);
+        assert_eq!(ok(None, "a.mkv", &vcd), Container::Mkv);
+        assert_eq!(ok(Some(Container::Mpg), "a.mpg", &vcd), Container::Mpg);
+        assert_eq!(ok(None, "a.mpg", &ps1), Container::Mpg);
         let es1 = info(CodecId::Mpeg1Video, ContainerHint::Es);
         assert!(err(None, "a.bin", &es1).starts_with("can't tell the container from a.bin"));
     }
