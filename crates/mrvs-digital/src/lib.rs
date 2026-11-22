@@ -6,7 +6,7 @@
 //! - [`dv`]: the DV engine (FFmpeg `dvvideo`, the DIF structure and its macroblock shuffling).
 //! - [`mpeg`]: the MPEG engine (FFmpeg `mpeg1video` and `mpeg2video`, rate control, two passes,
 //!   soft pulldown, the elementary stream's headers and a format's rules).
-//! - [`dvd`]: optical discs as a medium, a DVD or a Video CD's CD (sector layout, disc geometry,
+//! - [`dvd`]: optical discs as a medium, a DVD or a (Super) Video CD's CD (sector layout, disc geometry,
 //!   scratches, rot and error correction).
 //! - [`formats`]: the formats' parameter sets.
 //! - [`modules`]: the format modules for the pipeline graph.

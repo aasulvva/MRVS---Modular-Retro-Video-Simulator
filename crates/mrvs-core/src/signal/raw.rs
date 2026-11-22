@@ -26,6 +26,8 @@ pub enum ContainerHint {
     MpegPs,
     /// A Video CD's MPEG-1 system stream in 2324-byte sectors (`.mpg`).
     Vcd,
+    /// A Super Video CD's MPEG-2 program stream in 2324-byte sectors (`.mpg`).
+    Svcd,
     /// MPEG transport stream (`.m2t`).
     MpegTs,
     Mxf,

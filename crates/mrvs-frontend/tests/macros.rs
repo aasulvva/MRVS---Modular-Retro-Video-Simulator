@@ -16,6 +16,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("format.dvcpro_hd", &["tape", "heads"]),
     ("format.dvd", &["disc", "compression"]),
     ("format.vcd", &["disc"]),
+    ("format.svcd", &["disc", "compression"]),
     (
         "signal.rf",
         &["reception", "ghosting", "electrical_noise", "modulator"],
@@ -238,6 +239,9 @@ fn presets_sit_on_the_levels_their_scales_name() {
         ("format.dvd", "compression", "hollywood", 1),
         ("format.dvd", "compression", "sp_recorder", 3),
         ("format.dvd", "compression", "lp_recorder", 6),
+        ("format.svcd", "compression", "pressed", 1),
+        ("format.svcd", "compression", "burned", 2),
+        ("format.svcd", "compression", "two_discs", 4),
         ("signal.rf", "modulator", "vcr", 2),
         ("signal.rf", "modulator", "console", 4),
         ("convert.standards_converter", "optical", "optical_1960s", 2),

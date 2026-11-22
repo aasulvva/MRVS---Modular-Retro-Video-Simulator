@@ -36,6 +36,9 @@ pub enum Container {
     /// Mode 2 Form 2 sector at the CD's 75 sectors a second (1,411,200 bit/s), empty sectors
     /// where there is nothing to send.
     Vcd,
+    /// Super Video CD MPEG-2 program stream (`.mpg`): FFmpeg's `svcd` muxer, one 2324-byte pack
+    /// a Mode 2 Form 2 sector.
+    Svcd,
 }
 
 /// The video codecs a container can be asked to carry.
@@ -86,14 +89,14 @@ impl VideoKind {
             VideoKind::ProRes => &[Mov, Mkv, Mxf],
             VideoKind::Dv => &[Dv, Mov, Mkv, Mxf],
             VideoKind::Mpeg1 => &[Mpg, Vcd, Mkv],
-            VideoKind::Mpeg2 => &[Vob, Mpg, MpegTs, Mxf, Mkv, M2v],
+            VideoKind::Mpeg2 => &[Vob, Mpg, Svcd, MpegTs, Mxf, Mkv, M2v],
         }
     }
 }
 
 impl Container {
     /// Every container. A path's extension names the first with it (`.mpg`: [`Container::Mpg`]).
-    pub const ALL: [Container; 10] = [
+    pub const ALL: [Container; 11] = [
         Container::Mkv,
         Container::Mp4,
         Container::Mov,
@@ -104,6 +107,7 @@ impl Container {
         Container::Mpg,
         Container::M2v,
         Container::Vcd,
+        Container::Svcd,
     ];
 
     /// FFmpeg's muxer.
@@ -119,16 +123,18 @@ impl Container {
             Container::Mpg => "mpeg",
             Container::M2v => "mpeg2video",
             Container::Vcd => "vcd",
+            Container::Svcd => "svcd",
         }
     }
 
     /// Options the muxer needs to write the medium's format: the DVD's 10.08 Mbit/s mux rate
-    /// (FFmpeg's `dvd` muxer otherwise derives one from the streams), and the Video CD's
-    /// 2324-byte packs at 75 sectors a second.
+    /// (FFmpeg's `dvd` muxer otherwise derives one from the streams), the Video CD's 2324-byte
+    /// packs at 75 sectors a second, and the Super Video CD's 2324-byte packs.
     pub const fn muxer_options(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Container::Vob => &[("muxrate", "10080000")],
             Container::Vcd => &[("packetsize", "2324"), ("muxrate", "1411200")],
+            Container::Svcd => &[("packetsize", "2324")],
             _ => &[],
         }
     }
@@ -143,7 +149,7 @@ impl Container {
             Container::Dv => "dv",
             Container::Vob => "vob",
             Container::MpegTs => "m2t",
-            Container::Mpg | Container::Vcd => "mpg",
+            Container::Mpg | Container::Vcd | Container::Svcd => "mpg",
             Container::M2v => "m2v",
         }
     }
@@ -168,6 +174,7 @@ impl Container {
             (ContainerHint::Dv, _) => Some(Container::Dv),
             (ContainerHint::MpegPs, CodecId::Mpeg1Video) => Some(Container::Mpg),
             (ContainerHint::Vcd, _) => Some(Container::Vcd),
+            (ContainerHint::Svcd, _) => Some(Container::Svcd),
             (ContainerHint::MpegPs, _) => Some(Container::Vob),
             (ContainerHint::MpegTs, _) => Some(Container::MpegTs),
             (ContainerHint::Mxf, _) => Some(Container::Mxf),
@@ -189,7 +196,12 @@ impl Container {
         if kind.containers().contains(&self) {
             return Ok(());
         }
-        let names: Vec<&str> = kind.containers().iter().map(|c| c.extension()).collect();
+        let mut names: Vec<&str> = Vec::new();
+        for c in kind.containers() {
+            if !names.contains(&c.extension()) {
+                names.push(c.extension());
+            }
+        }
         Err(unsupported(format!(
             "{} can't be written to .{}; use {}",
             kind.name(),
@@ -562,6 +574,8 @@ mod tests {
         assert_eq!(Container::from_path("a.mpg"), Some(Container::Mpg));
         assert!(Container::Vcd.accepts_raw(CodecId::Mpeg1Video));
         assert!(!Container::Vcd.accepts_raw(CodecId::Mpeg2Video));
+        assert!(Container::Svcd.accepts_raw(CodecId::Mpeg2Video));
+        assert!(!Container::Svcd.accepts_raw(CodecId::Mpeg1Video));
         assert!(!Container::Mkv.accepts_raw(CodecId::MrvsIntraDct));
         assert_eq!(Container::from_path("a/b.TS"), Some(Container::MpegTs));
         assert_eq!(Container::from_path("x.mov"), Some(Container::Mov));
