@@ -13,8 +13,8 @@ use mrvs_video::modules::opt;
 use mrvs_video::modules::settings::{choice, float};
 
 use super::cd::{
-    CdModule, CdSettings, ENCODING, PLAYER, RECORDING, cd_settings, disc_hints, disc_macro,
-    disc_params, disc_presets, encoding_params,
+    CdModule, CdSettings, ENCODING, RECORDING, cd_settings, disc_hints, disc_macro, disc_params,
+    disc_presets, encoding_params,
 };
 use super::dvd::is_film_rate;
 use crate::dvd::layout::SVCD;
@@ -22,7 +22,7 @@ use crate::formats::dvd::{Coding, DvdStandard, VBV_BITS};
 use crate::formats::svcd::{
     MAX_VIDEO_BITRATE, TARGET_BITRATE, TARGET_MAX_BITRATE, native, usual_gop,
 };
-use crate::mpeg::{BitrateMode, Gop, MpegSpec, PlayerOutput, RateControl};
+use crate::mpeg::{BitrateMode, Gop, MpegSpec, RateControl};
 
 pub const TYPE_ID: &str = "format.svcd";
 
@@ -47,17 +47,6 @@ const FILM: &[EnumOption] = &[
 ];
 
 const RATE_CONTROL: &[EnumOption] = &[opt("vbr", "Variable (VBR)"), opt("cbr", "Constant (CBR)")];
-
-const PLAYERS: &[EnumOption] = &[
-    opt(
-        "interlaced",
-        "Interlaced (480i/576i; film through 2:3 pulldown)",
-    ),
-    opt(
-        "progressive",
-        "Progressive (pictures as decoded; film at 23.976)",
-    ),
-];
 
 fn params() -> Vec<ParamSpec> {
     let mbit = |b: u64| b as f64 / 1e6;
@@ -121,15 +110,6 @@ fn params() -> Vec<ParamSpec> {
     p.extend(encoding_params(
         "Pictures from one I-picture to the next. 0 is auto: 18 on 525, 15 on 625 (as \
          FFmpeg's Super Video CD target has it), 12 for film.",
-    ));
-    p.push(choice(
-        "player",
-        "Player output",
-        "How the player sends the pictures out: interlaced to a TV (film with the 2:3 \
-         pulldown made), or as decoded (a computer's player).",
-        PLAYER,
-        PLAYERS,
-        "interlaced",
     ));
     p.extend(disc_params());
     p
@@ -248,7 +228,6 @@ pub struct SvcdSettings {
     pub wide: Option<bool>,
     pub film: bool,
     pub rate: RateControl,
-    pub player: PlayerOutput,
     pub cd: CdSettings,
 }
 
@@ -279,10 +258,6 @@ pub fn settings(params: &Params) -> SvcdSettings {
                 BitrateMode::Cbr => bitrate,
             },
             vbv_bits: VBV_BITS,
-        },
-        player: match params.enum_id("player") {
-            "progressive" => PlayerOutput::Progressive,
-            _ => PlayerOutput::Interlaced,
         },
         cd: cd_settings(params),
     }
@@ -335,7 +310,7 @@ pub fn mpeg_spec(s: &SvcdSettings, input: &FrameFormat) -> Result<MpegSpec, Modu
         two_pass: s.cd.two_pass,
         effort: s.cd.effort,
         pulldown,
-        player: s.player,
+        player: s.cd.player,
         on_error: s.cd.on_error,
         video_format: Some(standard.video_format()),
         fit: Fit::Pad,
@@ -370,7 +345,7 @@ fn hints(p: &mut [ParamSpec]) {
 mod tests {
     use super::*;
     use crate::dvd::{Condition, Direction};
-    use crate::mpeg::{Effort, OnError};
+    use crate::mpeg::{Effort, OnError, PlayerOutput};
     use mrvs_core::Rational;
     use mrvs_core::module::Registry;
     use mrvs_core::signal::{ChromaSiting, ColorModel, Colorimetry, Range, Subsampling};
@@ -414,13 +389,13 @@ mod tests {
                     max_bitrate: TARGET_MAX_BITRATE,
                     vbv_bits: VBV_BITS,
                 },
-                player: PlayerOutput::Interlaced,
                 cd: CdSettings {
                     gop: 0,
                     b_frames: 2,
                     closed: true,
                     two_pass: false,
                     effort: Effort::Authoring,
+                    player: PlayerOutput::Tv,
                     on_error: OnError::Skip,
                     disc: Condition {
                         scratches: 3,

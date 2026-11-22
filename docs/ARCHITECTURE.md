@@ -969,7 +969,10 @@ pulldown, the player's output and the medium's container (`ContainerHint`, on th
   lost, and the last picture is shown again in its place: a picture for every coded one, whatever the medium did. The
   player then outputs the pictures (`PlayerOutput`): *interlaced* puts film through 2:3 to 29.97 frames/s top field
   first and outputs full-height progressive pictures as interlaced frames (SIF stays as it is); *progressive* outputs
-  them as decoded. The coded pictures, after the medium, are the `[RAW-DIGITAL]` output.
+  them as decoded; *TV*, a (Super) Video CD player's, is *interlaced* followed by the full BT.601 raster: SIF's
+  lines doubled into both fields by a nearest-neighbour `Converter` (film through 2:3 on the way), then pictures
+  narrower than 720 scaled across onto its nominal picture (352 → 704, 480 → 720). The player's conversions are
+  `Converter` stages, flushed in turn at the end. The coded pictures, after the medium, are the `[RAW-DIGITAL]` output.
 
 `formats::dvd` holds the DVD-Video Book's numbers: `DvdStandard` (525 or 625 by rate; 36 or 30 fields a GOP, 15 or
 12 usually, `video_format`), `Resolution` (720, 704, 352 half D1, 352 SIF), `native` (4:2:0 MPEG-2 siting, BT.601,
@@ -1054,14 +1057,16 @@ pictures (`ContainerHint::MpegPs`: a `.vob`, or a `.m2v`).
   SIF), budget (3 Mbit/s CBR); and the disc's, setting only its damage so they combine: pristine, played, rental (30
   scratches any way), badly scratched (15 along the track) and disc rot (0.8).
 
-`format.vcd` (`mrvs_digital::modules::vcd`) is Video CD. Output 0 is the player's picture (SIF as decoded), output
+`format.vcd` (`mrvs_digital::modules::vcd`) is Video CD. Output 0 is the player's picture (by default a TV player's
+576i / 480i, else SIF as decoded), output
 1 the coded pictures (`ContainerHint::Vcd`: a `.mpg` in the Video CD's sectors).
 - *Settings:* standard, film (23.976 on 525 or converted), two passes, GOP length (0 auto) and B-pictures, and,
-  advanced, closed GOPs and the encoder; the disc, as DVD's (CIRC for error correction); the player's behaviour on
+  advanced, closed GOPs and the encoder; the disc, as DVD's (CIRC for error correction); the player's output (TV or
+  as decoded) and behaviour on
   read errors. The rate is fixed: CBR 1.15 Mbit/s, VBV 327 680 bits. `mpeg_spec` refuses a GOP longer than the
   standard's fields.
 - *Defaults:* auto GOP with two B-pictures, closed, authoring, one pass; a handled disc (three fine radial
-  scratches, which CIRC corrects); a skipping player.
+  scratches, which CIRC corrects); a skipping TV player.
 - *Simple mode:* the disc's scale, with fewer scratches than DVD's for the same words (from the share of GOPs broken
   over 20 discs, two minutes from the start: nothing up to about 10 fine radial scratches, then a cliff, as a
   cluster of crossings that beats CIRC does so at every turn they share).
@@ -1071,7 +1076,8 @@ pictures (`ContainerHint::MpegPs`: a `.vob`, or a `.m2v`).
 `mrvs-digital/tests/vcd.rs` checks every preset on 525 and 625 against the Video CD's rules (MPEG-1 without
 extensions, SIF, pel aspect 12 / 8, `bit_rate` 1.15 Mbit/s, VBV 20, constrained parameters, the GOPs, IBBP or IPPP),
 a stream coded with FFmpeg's `-target vcd` settings passing and MPEG-2, a D1 raster and a 2.5 Mbit/s stream with a
-bigger buffer caught, the constant rate a second at a time, film at 23.976 (frame_rate_code 1), the `mpg` port
+bigger buffer caught, the constant rate a second at a time, film at 23.976 (frame_rate_code 1; 2:3 to 29.97 on the
+TV player), the TV player's picture (every line in both fields, the margins blank, the SIF picture scaled), the `mpg` port
 through a graph written as the Video CD's `.mpg` (whole 2324-byte sectors, each a pack or empty, MPEG-1 pack
 headers, 75 sectors a second, read back as SIF with every picture), the layout against FFmpeg's `vcd` muxer, and
 #33's point: a scratch erasing 2.6 mm a turn, which a DVD corrects (every picture the clean decode), breaking the
@@ -1083,19 +1089,19 @@ parameters, the disc's scale and presets and the module itself (`CdModule`, the 
 out in a `PackFormat`) with `format.vcd` in `modules::cd`.
 - *Settings:* standard, aspect ratio, film (soft pulldown on 525, or converted), rate control, bit rate and peak,
   two passes, GOP length (0 auto: 18 / 15, 12 for film) and B-pictures, and, advanced, closed GOPs and the encoder;
-  the player's output; the disc, as the Video CD's. `mpeg_spec` codes the input as DVD's does (film, progressive at
+  the player's output (TV or as decoded, shared with `format.vcd`); the disc, as the Video CD's. `mpeg_spec` codes the input as DVD's does (film, progressive at
   the standard's rate, else interlaced), takes 16:9 for input wider than 1.55:1, and refuses a GOP longer than the
   standard's fields.
-- *Defaults:* VBR at FFmpeg's target rates, one pass, two B-pictures, closed, authoring; a handled disc; a skipping,
-  interlaced player.
+- *Defaults:* VBR at FFmpeg's target rates, one pass, two B-pictures, closed, authoring; a handled disc; a skipping
+  TV player.
 - *Simple mode:* the disc's scale (the Video CD's) and Compression (2.6 down to 0.6 Mbit/s).
 - *Presets:* pressed (2.3 Mbit/s VBR), burned CD-R (real-time, a constant 2.04), a film on two discs (1.5 Mbit/s,
   two passes); and the Video CD's disc presets.
 
 `mrvs-digital/tests/svcd.rs` checks every preset on 525 and 625 against the Super Video CD's rules (480 × 480 / 576,
-4:3, interlaced as the input, the GOPs), a stream coded with FFmpeg's `-target svcd` settings passing and MPEG-1, a
+4:3, interlaced as the input, the GOPs, 720 samples from the TV player), a stream coded with FFmpeg's `-target svcd` settings passing and MPEG-1, a
 D1 raster and DVD's 9.8 Mbit/s caught, the sequence header's peak rate and VBV, film's pulldown (24 pictures, 60
-fields) and 16:9 from HD input, the `mpg` port through a graph written as the disc's `.mpg` (whole sectors, MPEG-2
+fields; 24 frames as decoded) and 16:9 from HD input, the `mpg` port through a graph written as the disc's `.mpg` (whole sectors, MPEG-2
 pack headers, read back at 480 with every picture), and the layout against FFmpeg's `svcd` muxer. Over clips much
 shorter than 75 pictures, lavc's second pass can't fit 1.5 Mbit/s round the I-pictures and refuses to open.
 

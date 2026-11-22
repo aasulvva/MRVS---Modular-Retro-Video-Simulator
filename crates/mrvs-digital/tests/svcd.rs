@@ -74,9 +74,10 @@ fn every_preset_is_svcd_compliant() {
             assert_eq!(played.frames.len(), 75, "{what}");
             assert_eq!(played.packets.len(), 75, "{what}");
             let out = engine.output();
+            // A TV player scales the 480 samples to 720.
             assert_eq!(
                 (out.width, out.height, out.scan),
-                (480, lines, Scan::Interlaced(order)),
+                (720, lines, Scan::Interlaced(order)),
                 "{what}"
             );
             assert!(played.frames.iter().all(|f| f.format() == &out), "{what}");
@@ -203,10 +204,22 @@ fn film_gets_soft_pulldown_and_wide_is_16_9() {
     let (engine, played) = record(&spec, &source, None);
     let out = engine.output();
     assert_eq!(
-        (out.scan, out.frame_rate),
-        (Scan::Interlaced(FieldOrder::Tff), Rational::NTSC_FRAME)
+        (out.width, out.scan, out.frame_rate),
+        (720, Scan::Interlaced(FieldOrder::Tff), Rational::NTSC_FRAME)
     );
     assert_eq!((played.frames.len(), played.packets.len()), (30, 24));
+    // As decoded: the disc's 480 × 480 film frames at 23.976.
+    let decoded = mpeg_spec(
+        &preset(None, &[("player", ParamValue::Enum("decoded".into()))]),
+        source[0].format(),
+    )
+    .unwrap();
+    let (engine, film) = record(&decoded, &source, None);
+    let out = engine.output();
+    assert_eq!(
+        (out.width, out.height, out.frame_rate, film.frames.len()),
+        (480, 480, Rational::new(24000, 1001), 24)
+    );
     let es = stream(&played.packets);
     assert_eq!(check(&es, &svcd::limits(DvdStandard::Ntsc)), vec![]);
     let pics = es::pictures(&es);

@@ -1,5 +1,5 @@
 //! What `format.vcd` and `format.svcd` share: the CD and its damage (scratches, rot, CIRC), the
-//! encoder's effort, the player's behaviour on read errors, the disc's simple-mode scale and
+//! encoder's effort, the player's output and its behaviour on read errors, the disc's simple-mode scale and
 //! presets, and the module around the MPEG engine playing from the disc.
 
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use super::dvd::emit;
 use crate::dvd::disc::CD;
 use crate::dvd::layout::PackFormat;
 use crate::dvd::{Condition, Direction, DiscMedium};
-use crate::mpeg::{Effort, MpegEngine, MpegSpec, OnError};
+use crate::mpeg::{Effort, MpegEngine, MpegSpec, OnError, PlayerOutput};
 
 pub(crate) const ENCODERS: &[EnumOption] = &[
     opt("authoring", "Authoring (careful, as a pressed disc's)"),
@@ -30,6 +30,17 @@ const DIRECTIONS: &[EnumOption] = &[
     opt("radial", "Radial (wiped from the centre out)"),
     opt("random", "Any way (handling marks)"),
     opt("circular", "Along the track (wiped round the disc)"),
+];
+
+const PLAYERS: &[EnumOption] = &[
+    opt(
+        "tv",
+        "TV (480i / 576i at 720 samples, as a player sends it; film through 2:3)",
+    ),
+    opt(
+        "decoded",
+        "As decoded (a computer's player: the disc's own raster; film at 23.976)",
+    ),
 ];
 
 const ON_ERROR: &[EnumOption] = &[
@@ -95,7 +106,7 @@ pub(crate) fn encoding_params(gop_help: &'static str) -> Vec<ParamSpec> {
     ]
 }
 
-/// The disc's parameters and the player's behaviour on read errors.
+/// The disc's parameters, and the player's output and behaviour on read errors.
 pub(crate) fn disc_params() -> Vec<ParamSpec> {
     vec![
         integer(
@@ -152,6 +163,17 @@ pub(crate) fn disc_params() -> Vec<ParamSpec> {
             (0.0, 100.0, Unit::Percent),
             0.0,
         )),
+        choice(
+            "player",
+            "Player output",
+            "What the player sends out. A disc player scales the picture to a TV's full raster \
+             (720 samples a line) and sends it interlaced: a Video CD's SIF lines each go to \
+             both fields, so its lines show doubled, and film goes through 2:3 pulldown. A \
+             computer's player shows the pictures as decoded.",
+            PLAYER,
+            PLAYERS,
+            "tv",
+        ),
         choice(
             "on_error",
             "On read errors",
@@ -280,6 +302,7 @@ pub struct CdSettings {
     pub closed: bool,
     pub two_pass: bool,
     pub effort: Effort,
+    pub player: PlayerOutput,
     pub on_error: OnError,
     pub disc: Condition,
     /// Where the track starts, 0 … 1 of the disc.
@@ -295,6 +318,10 @@ pub(crate) fn cd_settings(params: &Params) -> CdSettings {
         effort: match params.enum_id("encoder") {
             "realtime" => Effort::Realtime,
             _ => Effort::Authoring,
+        },
+        player: match params.enum_id("player") {
+            "decoded" => PlayerOutput::Progressive,
+            _ => PlayerOutput::Tv,
         },
         on_error: match params.enum_id("on_error") {
             "freeze" => OnError::Freeze,

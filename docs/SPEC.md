@@ -382,7 +382,7 @@ and disc rot. Every stream is checked against the DVD-Video rules in the tests.
 **Video CD** (`format.vcd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`, #33): the MPEG engine with MPEG-1
 (ISO/IEC 11172-2, the White Book), FFmpeg's `mpeg1video`. Input is converted to SIF: 352 × 288 at 25 frames/s (625)
 or 352 × 240 at 29.97 (525), progressive, 4:2:0 with MPEG-1's centred chroma, BT.601, 4:3 (wide input letterboxed).
-Output 0 is the player's picture (SIF as decoded), output 1 the MPEG-1 video stream, which the Raw Digital Output
+Output 0 is the player's picture, output 1 the MPEG-1 video stream, which the Raw Digital Output
 writes as the Video CD's own `.mpg`: an MPEG-1 system stream in 2324-byte packs, one a Mode 2 Form 2 sector, at the
 CD's 75 sectors a second (FFmpeg's `vcd` muxer, which fills unused sectors with empty ones).
 - *Recording:* the standard (auto follows the input's rate) and film: 23.976 and 24 frames/s progressive input on
@@ -397,7 +397,10 @@ CD's 75 sectors a second (FFmpeg's `vcd` muxer, which fills unused sectors with 
   17.6 mm its de-interleaving spans (108 frames); more, and every sector the erasure reaches is lost. So a few
   scratches crossing the track close together beat it, on every turn they share, where a DVD's 6.35 mm per 82.5 mm
   block fills them. Rot's spots (median 3 mm) are lost on a CD where a DVD mostly corrects them.
-- *Player:* on read errors, skip or freeze, as on DVD.
+- *Player:* its output: *TV* (the default), as a disc player sends it, at 720 × 576 / 480 interlaced: each SIF line
+  in both fields (so the lines show doubled), 352 samples scaled onto the 704 of the nominal picture, and film
+  through 2:3 to 29.97 frames/s; or *as decoded*, a computer's player's SIF (film at 23.976). On read errors, skip
+  or freeze, as on DVD.
 
 Presets: a pressed Video CD (authoring encoder, two B-pictures) and a burned CD-R (a real-time encoder, no
 B-pictures); and, combining with those, the disc: pristine, played (three fine radial scratches, all corrected; the
@@ -417,7 +420,9 @@ the MPEG-2 video stream, which the Raw Digital Output writes as the disc's own `
 - *Encoding:* VBR or CBR, at FFmpeg's `-target svcd` rates by default (2.04 Mbit/s average, 2.516 peak; the disc
   allows 2.6 Mbit/s of video) through DVD's 1.8 Mbit VBV buffer. One or two passes, the GOP length (auto: 18 on
   525, 15 on 625, 12 for film) and B-pictures; advanced, closed GOPs and the encoder.
-- *Player:* interlaced (film through 2:3 pulldown) or progressive output; on read errors, skip or freeze.
+- *Player:* as the Video CD's: *TV* (the default) scales the 480 samples to 720 and sends the pictures interlaced
+  (film through 2:3), *as decoded* gives the disc's 480-sample pictures (film at 23.976); on read errors, skip or
+  freeze.
 - *Disc:* as the Video CD's. Its pictures are about twice as big, so they span more sectors and a lost sector
   breaks more of them; a title whose first I-picture is lost starts blank until the next.
 

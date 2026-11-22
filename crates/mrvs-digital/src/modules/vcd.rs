@@ -20,7 +20,7 @@ use super::dvd::is_film_rate;
 use crate::dvd::layout::VCD;
 use crate::formats::dvd::DvdStandard;
 use crate::formats::vcd::{BITRATE, VBV_BITS, native, usual_gop};
-use crate::mpeg::{BitrateMode, Gop, MpegSpec, PlayerOutput, RateControl};
+use crate::mpeg::{BitrateMode, Gop, MpegSpec, RateControl};
 
 pub const TYPE_ID: &str = "format.vcd";
 
@@ -179,8 +179,7 @@ pub fn mpeg_spec(s: &VcdSettings, input: &FrameFormat) -> Result<MpegSpec, Modul
         two_pass: s.cd.two_pass,
         effort: s.cd.effort,
         pulldown: false,
-        // SIF goes out as decoded.
-        player: PlayerOutput::Progressive,
+        player: s.cd.player,
         on_error: s.cd.on_error,
         video_format: None,
         fit: Fit::Pad,
@@ -211,7 +210,7 @@ fn hints(p: &mut [ParamSpec]) {
 mod tests {
     use super::*;
     use crate::dvd::{Condition, Direction};
-    use crate::mpeg::{Effort, OnError};
+    use crate::mpeg::{Effort, OnError, PlayerOutput};
     use mrvs_core::Rational;
     use mrvs_core::module::Registry;
     use mrvs_core::signal::{
@@ -256,6 +255,7 @@ mod tests {
                     closed: true,
                     two_pass: false,
                     effort: Effort::Authoring,
+                    player: PlayerOutput::Tv,
                     on_error: OnError::Skip,
                     disc: Condition {
                         scratches: 3,
