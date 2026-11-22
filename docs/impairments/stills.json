@@ -36,6 +36,13 @@
     "file": "format-minidv-errors.jpg",
     "value": 500.0
   },
+  "format.vcd.scratches": {
+    "also": {
+      "direction": "random"
+    },
+    "file": "format-vcd-scratches.jpg",
+    "value": 60
+  },
   "format.vhs.clog": {
     "also": {},
     "file": "format-vhs-clog.jpg",

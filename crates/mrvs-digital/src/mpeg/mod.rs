@@ -1,9 +1,9 @@
 //! The MPEG engine: an MPEG-1/MPEG-2 recorder and player, shared by the MPEG-family formats
-//! (DVD so far; VCD, SVCD, HDV, IMX, XDCAM and D-VHS use it too).
+//! (DVD and Video CD so far; SVCD, HDV, IMX, XDCAM and D-VHS use it too).
 //!
 //! 1. **Conversion** to the format's coded raster ([`MpegSpec::native`]), with
 //!    `mrvs_video`'s [`Converter`].
-//! 2. **Encoding** with FFmpeg's `mpeg2video` (or `mpeg1video`) under the format's rate control
+//! 2. **Encoding** with FFmpeg's `mpeg2video` or `mpeg1video` under the format's rate control
 //!    ([`RateControl`]: VBR or CBR, peak rate, VBV buffer), GOP structure ([`Gop`]) and encoder
 //!    effort ([`Effort`]). Two-pass encoding spools the converted frames ([`mrvs_io::Spool`]) and codes
 //!    them again at the end, streamed through [`MpegEngine::drain`].
@@ -25,7 +25,9 @@ use std::ops::Range;
 
 use mrvs_core::Rational;
 use mrvs_core::module::ModuleError;
-use mrvs_core::signal::{CodecId, FieldOrder, Frame, FrameFormat, RawPacket, RawStreamInfo, Scan};
+use mrvs_core::signal::{
+    CodecId, ContainerHint, FieldOrder, Frame, FrameFormat, RawPacket, RawStreamInfo, Scan,
+};
 use mrvs_io::{Pass, RawDecodeOptions, RawDecoder, RawEncoder};
 use mrvs_video::digital::{Converter, Fit, RateMode, Spec};
 
@@ -117,6 +119,8 @@ pub struct MpegSpec {
     pub video_format: Option<u8>,
     /// How input of another shape fits the coded raster.
     pub fit: Fit,
+    /// The medium's container, for the `[RAW-DIGITAL]` stream.
+    pub container: ContainerHint,
 }
 
 /// The medium the stream is recorded on. Plays back each coded picture (in coded order) and
@@ -143,9 +147,11 @@ fn io(e: mrvs_io::IoError) -> ModuleError {
     ModuleError::Other(format!("MPEG: {e}"))
 }
 
-/// FFmpeg's options for `spec`.
+/// FFmpeg's options for `spec`. MPEG-1 has no sequence display extension, 10-bit DC, intra VLC
+/// table, non-linear quantiser or alternate scan: those go to MPEG-2 alone.
 pub fn encoder_options(spec: &MpegSpec) -> Vec<(String, String)> {
     let r = &spec.rate;
+    let mpeg2 = spec.codec == CodecId::Mpeg2Video;
     let mut o: Vec<(&str, String)> = vec![
         ("b", r.bitrate.to_string()),
         ("bufsize", r.vbv_bits.to_string()),
@@ -165,7 +171,12 @@ pub fn encoder_options(spec: &MpegSpec) -> Vec<(String, String)> {
     if spec.gop.closed {
         o.push(("flags", "+cgop".into()));
     }
-    if let Some(v) = spec.video_format {
+    if !mpeg2 {
+        // Motion vectors within ±64 samples: FFmpeg then sets MPEG-1's constrained parameters
+        // flag (when the raster, rate and buffer allow it, as a Video CD's do).
+        o.push(("me_range", "64".into()));
+    }
+    if let Some(v) = spec.video_format.filter(|_| mpeg2) {
         o.push(("video_format", v.to_string()));
         o.push(("seq_disp_ext", "1".into()));
     }
@@ -175,15 +186,21 @@ pub fn encoder_options(spec: &MpegSpec) -> Vec<(String, String)> {
             ("trellis", "2"),
             ("cmp", "2"),
             ("subcmp", "2"),
-            ("dc", "10"),
-            ("intra_vlc", "1"),
-            ("non_linear_quant", "1"),
-            // The non-linear quantiser's limit.
-            ("qmax", "28"),
         ] {
             o.push((k, v.into()));
         }
-        if spec.native.scan != Scan::Progressive {
+        if mpeg2 {
+            for (k, v) in [
+                ("dc", "10"),
+                ("intra_vlc", "1"),
+                ("non_linear_quant", "1"),
+                // The non-linear quantiser's limit.
+                ("qmax", "28"),
+            ] {
+                o.push((k, v.into()));
+            }
+        }
+        if mpeg2 && spec.native.scan != Scan::Progressive {
             o.push(("alternate_scan", "1".into()));
         }
     }
@@ -243,11 +260,11 @@ impl MpegEngine {
     ) -> Result<MpegEngine, ModuleError> {
         let native = spec.native;
         // Film at 24 frames/s plays at 23.976 on 525-line media, every frame kept.
-        let relabel =
-            (spec.pulldown && input.frame_rate == Rational::integer(24)).then_some(FrameFormat {
-                frame_rate: native.frame_rate,
-                ..input
-            });
+        let film = native.frame_rate == Rational::new(24000, 1001);
+        let relabel = (film && input.frame_rate == Rational::integer(24)).then_some(FrameFormat {
+            frame_rate: native.frame_rate,
+            ..input
+        });
         let source = relabel.unwrap_or(input);
         let target = Spec {
             width: native.width,
@@ -275,6 +292,7 @@ impl MpegEngine {
         };
         let encoder = RawEncoder::with_pass(spec.codec, &native, &options, &pass).map_err(io)?;
         let mut info = encoder.info().clone();
+        info.container = spec.container;
         if spec.pulldown {
             info.time_base = pulldown::FIELD_TIME_BASE;
         }
@@ -456,6 +474,10 @@ impl MpegEngine {
         for mut packet in packets {
             if self.spec.pulldown {
                 pulldown::patch(&mut packet);
+            } else if packet.duration == 0 {
+                // FFmpeg's MPEG encoders leave it unset: a picture is a frame.
+                let frame = self.info.coded_format.frame_rate.recip().to_f64();
+                packet.duration = (frame / self.info.time_base.to_f64()).round() as i64;
             }
             if let Some(medium) = &mut self.medium {
                 let lost = medium.read(self.played, &packet);

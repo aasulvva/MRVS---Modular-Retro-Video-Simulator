@@ -15,6 +15,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("format.dvcpro50", &["tape", "heads"]),
     ("format.dvcpro_hd", &["tape", "heads"]),
     ("format.dvd", &["disc", "compression"]),
+    ("format.vcd", &["disc"]),
     (
         "signal.rf",
         &["reception", "ghosting", "electrical_noise", "modulator"],

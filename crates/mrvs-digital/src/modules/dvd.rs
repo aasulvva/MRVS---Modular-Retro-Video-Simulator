@@ -9,7 +9,9 @@ use mrvs_core::module::{
     Category, Context, EnumOption, Flow, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
     ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
-use mrvs_core::signal::{CodecId, FieldOrder, FrameFormat, Scan, Signal, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    CodecId, ContainerHint, FieldOrder, FrameFormat, Scan, Signal, SignalFormat, SignalKind,
+};
 use mrvs_video::digital::Fit;
 use mrvs_video::digital::aspect::{ParConvention, aspect_of};
 use mrvs_video::modules::opt;
@@ -633,7 +635,7 @@ pub fn settings(params: &Params) -> DvdSettings {
 }
 
 /// Whether `rate` is film's: 23.976 or 24 frames/s.
-fn is_film_rate(rate: Rational) -> bool {
+pub(crate) fn is_film_rate(rate: Rational) -> bool {
     rate == Rational::new(24000, 1001) || rate == Rational::integer(24)
 }
 
@@ -698,6 +700,7 @@ pub fn mpeg_spec(s: &DvdSettings, input: &FrameFormat) -> Result<MpegSpec, Modul
         on_error: s.on_error,
         video_format: Some(standard.video_format()),
         fit: Fit::Pad,
+        container: ContainerHint::MpegPs,
     })
 }
 
@@ -735,7 +738,7 @@ impl DvdModule {
     }
 }
 
-fn emit(played: Played, out: &mut Outputs) {
+pub(crate) fn emit(played: Played, out: &mut Outputs) {
     for f in played.frames {
         out.push(0, Signal::Digital(f));
     }

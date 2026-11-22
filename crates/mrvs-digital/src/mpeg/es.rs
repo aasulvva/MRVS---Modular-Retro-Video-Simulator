@@ -103,6 +103,8 @@ pub struct SequenceHeader {
     pub bit_rate: u32,
     /// `vbv_buffer_size_value`, in 16 384 bits.
     pub vbv_buffer: u32,
+    /// `constrained_parameters_flag` (MPEG-1; 0 in MPEG-2).
+    pub constrained: bool,
 }
 
 /// The bit offset of `frame_rate_code` in a sequence header.
@@ -118,6 +120,7 @@ impl SequenceHeader {
             frame_rate_code: get(data, at, FRAME_RATE_BIT, 4) as u8,
             bit_rate: get(data, at, 32, 18),
             vbv_buffer: get(data, at, 51, 10),
+            constrained: get(data, at, 61, 1) == 1,
         }
     }
 

@@ -48,6 +48,7 @@ def chain_for(type_id):
         "format.dvcpro50",
         "format.dvcpro_hd",
         "format.dvd",
+        "format.vcd",
     ):
         return [DIGITAL_SOURCE, (type_id, "Module", {})], "Module"
     if type_id == "signal.rf":
@@ -92,6 +93,9 @@ STILL = {
     "signal.rf.impulse_dbuv": {"also": {"impulse_rate_hz": 2000.0}},
     "signal.rf.impulse_us": {"also": {"impulse_rate_hz": 2000.0, "impulse_dbuv": 80.0}},
     "signal.ypbpr.cable_length": {},
+    # A Video CD past CIRC at the clip's start loses its first I-picture whole (a grey or black
+    # picture); scratches every way leave some of it, which shows the breakup.
+    "format.vcd.scratches": {"also": {"direction": "random"}},
 }
 # Parameters not rendered: those with the same help and pictures as another's (the ghosts after
 # the first, the other DV decks' miniDV's, S-Video's composite's, RGB's YPbPr's, Pb's and Pr's Y's, A2A's
@@ -134,6 +138,9 @@ NO_STILL = (
     "format.dvd.scratch_width",
     "format.dvd.rot",
     "format.dvd.position",
+    "format.vcd.scratch_width",
+    "format.vcd.rot",
+    "format.vcd.position",
 )
 RANGE = "0..0.4"
 # The test picture: FFmpeg's testsrc2 (colour bars, a moving gradient line) beside its Mandelbrot

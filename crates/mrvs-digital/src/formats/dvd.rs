@@ -16,7 +16,7 @@ use mrvs_core::signal::{
 };
 use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9, ParConvention, par_for};
 
-use crate::mpeg::check::Limits;
+use crate::mpeg::check::{Limits, Syntax};
 use crate::mpeg::es::MP_AT_ML;
 
 /// The video bit rate's ceiling, bit/s.
@@ -114,8 +114,10 @@ impl DvdStandard {
             },
             aspects: &[2, 3],
             wide_widths: &[720, 704],
-            profile_level: MP_AT_ML,
-            chroma_format: 1,
+            syntax: Syntax::Mpeg2 {
+                profile_level: MP_AT_ML,
+                chroma_format: 1,
+            },
             vbv_bits: VBV_BITS,
             max_bitrate: MAX_VIDEO_BITRATE,
             max_gop_fields: self.max_gop_fields(),

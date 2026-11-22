@@ -1,25 +1,37 @@
-//! Checking an MPEG-2 video stream against a format's rules (the DVD-Video Book's, say): the
-//! rasters, frame rate, aspect ratios, profile and level, chroma format, VBV buffer, bit rate,
-//! GOP length and closure, and the peak rate the VBV buffer allows.
+//! Checking an MPEG-1 or MPEG-2 video stream against a format's rules (the DVD-Video Book's or
+//! the Video CD's White Book, say): the syntax, rasters, frame rate, aspect ratios, profile and
+//! level, chroma format, VBV buffer, bit rate, GOP length and closure, and the peak rate the VBV
+//! buffer allows.
 
 use std::fmt;
 
 use super::es::{self, Picture};
 
+/// The video syntax a format uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    /// MPEG-1 (ISO/IEC 11172-2): no sequence extension, 4:2:0.
+    Mpeg1,
+    /// MPEG-2 (ISO/IEC 13818-2) at this `profile_and_level_indication` and `chroma_format`
+    /// (1 = 4:2:0).
+    Mpeg2 {
+        profile_level: u8,
+        chroma_format: u8,
+    },
+}
+
 /// A format's rules for its video stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limits {
+    pub syntax: Syntax,
     /// The allowed `(width, height)` rasters.
     pub rasters: &'static [(u32, u32)],
     /// The allowed `frame_rate_code`s.
     pub frame_rate_codes: &'static [u8],
-    /// The allowed `aspect_ratio_information` codes.
+    /// The allowed `aspect_ratio_information` codes (MPEG-1: `pel_aspect_ratio`).
     pub aspects: &'static [u8],
-    /// The widths where 16:9 (code 3) is allowed.
+    /// The widths where 16:9 (MPEG-2's code 3) is allowed.
     pub wide_widths: &'static [u32],
-    pub profile_level: u8,
-    /// `chroma_format` (1 = 4:2:0).
-    pub chroma_format: u8,
     /// The largest VBV buffer, bits.
     pub vbv_bits: u64,
     /// The highest video bit rate, bit/s.
@@ -54,6 +66,8 @@ pub enum Violation {
     },
     OpenGop(usize),
     NotMpeg2,
+    /// An MPEG-2 sequence extension where MPEG-1 is wanted.
+    NotMpeg1,
     /// More bits in a stretch of pictures than the peak rate and the VBV buffer allow.
     Peak {
         first: usize,
@@ -79,6 +93,7 @@ impl fmt::Display for Violation {
             Violation::GopLength { gop, fields } => write!(f, "GOP {gop} is {fields} fields"),
             Violation::OpenGop(g) => write!(f, "GOP {g} is open"),
             Violation::NotMpeg2 => write!(f, "no MPEG-2 sequence extension"),
+            Violation::NotMpeg1 => write!(f, "an MPEG-2 sequence extension in MPEG-1"),
             Violation::Peak {
                 first,
                 pictures,
@@ -113,12 +128,38 @@ pub fn check(es: &[u8], limits: &Limits) -> Vec<Violation> {
     let mut field_rate = 0.0;
     for p in &pictures {
         let Some(s) = p.sequence else {
-            report(Violation::NotMpeg2);
+            report(match limits.syntax {
+                Syntax::Mpeg1 => Violation::NotMpeg1,
+                Syntax::Mpeg2 { .. } => Violation::NotMpeg2,
+            });
             continue;
         };
-        let Some(x) = p.sequence_extension else {
-            report(Violation::NotMpeg2);
-            continue;
+        // The MPEG-2 extension's high bits of the rate and buffer, if it is MPEG-2.
+        let (rate_ext, vbv_ext) = match (limits.syntax, p.sequence_extension) {
+            (Syntax::Mpeg1, None) => (0, 0),
+            (Syntax::Mpeg1, Some(_)) => {
+                report(Violation::NotMpeg1);
+                continue;
+            }
+            (Syntax::Mpeg2 { .. }, None) => {
+                report(Violation::NotMpeg2);
+                continue;
+            }
+            (
+                Syntax::Mpeg2 {
+                    profile_level,
+                    chroma_format,
+                },
+                Some(x),
+            ) => {
+                if x.profile_level != profile_level {
+                    report(Violation::ProfileLevel(x.profile_level));
+                }
+                if x.chroma_format != chroma_format {
+                    report(Violation::ChromaFormat(x.chroma_format));
+                }
+                (x.bit_rate_ext, x.vbv_buffer_ext)
+            }
         };
         if !limits.rasters.contains(&(s.width, s.height)) {
             report(Violation::Raster {
@@ -139,17 +180,11 @@ pub fn check(es: &[u8], limits: &Limits) -> Vec<Violation> {
                 aspect: s.aspect,
             });
         }
-        if x.profile_level != limits.profile_level {
-            report(Violation::ProfileLevel(x.profile_level));
-        }
-        if x.chroma_format != limits.chroma_format {
-            report(Violation::ChromaFormat(x.chroma_format));
-        }
-        let vbv = u64::from(s.vbv_buffer | (x.vbv_buffer_ext << 10)) * 16_384;
+        let vbv = u64::from(s.vbv_buffer | (vbv_ext << 10)) * 16_384;
         if vbv > limits.vbv_bits {
             report(Violation::Vbv(vbv));
         }
-        let rate = u64::from(s.bit_rate | (x.bit_rate_ext << 18)) * 400;
+        let rate = u64::from(s.bit_rate | (rate_ext << 18)) * 400;
         if rate > limits.max_bitrate {
             report(Violation::BitRate(rate));
         }

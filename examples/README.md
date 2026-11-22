@@ -2,7 +2,8 @@
 
 Pipelines as the GUI saves them, with empty file paths so `-i` and `-o` fill them in. Most are a
 Digital Video Source feeding a Video File Output and differ in its codec settings; `bars-x264.json`
-renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` has two outputs.
+renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` and `vcd-mpg.json` have
+two outputs.
 
 | File | Output | Input it needs |
 |---|---|---|
@@ -17,6 +18,7 @@ renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` has two
 | `ntsc-480i-x264.json` | The source converted to 720×480 59.94i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
 | `pal-to-ntsc-analog-x264.json` | 0.4 s of moving edges as PAL composite, converted to NTSC-M composite by a 1970s-style field-store converter (8-bit store, field blend), digitised by the ADC, lossless H.264 in MKV | none |
 | `pal-to-ntsc-x264.json` | 2 s of moving edges on 576i converted to 480i 29.97 by a field-blending standards converter (the double image on motion), lossless H.264 in MKV | none |
+| `vcd-mpg.json` | Two outputs: the source on a Video CD (MPEG-1 SIF at a constant 1.15 Mbit/s, 352 × 288 or 352 × 240 by its rate), played back from a handled disc (three fine scratches, which CIRC corrects), as lossless H.264 in MKV (`Output`); and the disc's own MPEG-1 system stream in the Video CD's 2324-byte sectors, written by the Raw Digital Output as a `.mpg` with the source's audio (as 224 kbit/s MP2 at 44.1 kHz, unless it already is) (`MPG`) | anything |
 | `vhs-ep-worn-x264.json` | The source as 480i NTSC composite, dubbed once (second generation) on a consumer deck from a worn EP tape: dropouts, wavy verticals, head-switch skew, worn heads and tracking noise at the bottom; digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-mesecam-x264.json` | The source as 576i SECAM composite, recorded and played back on VHS SP as MESECAM, digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-sp-x264.json` | The source as 576i PAL composite, recorded and played back on VHS SP, digitised by the ADC, lossless H.264 in MKV | anything |

@@ -24,6 +24,8 @@ pub enum ContainerHint {
     Dv,
     /// MPEG program stream (`.vob`, `.mpg`).
     MpegPs,
+    /// A Video CD's MPEG-1 system stream in 2324-byte sectors (`.mpg`).
+    Vcd,
     /// MPEG transport stream (`.m2t`).
     MpegTs,
     Mxf,

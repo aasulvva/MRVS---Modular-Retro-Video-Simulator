@@ -1,6 +1,7 @@
 //! The DVD as a medium (#22): scratches crossing the spiral, the drive's error correction and its
 //! cliff, disc rot towards the rim, the title's layout in sectors against FFmpeg's `dvd` muxer,
-//! and the player's damage bounded by I-pictures, decoded through (skip) or held (freeze).
+//! and the player's damage bounded by I-pictures, decoded through (skip) or held (freeze). The
+//! CD of Video CD (#33): CIRC per sector, and what the same scratches cost it.
 
 mod common;
 
@@ -201,6 +202,8 @@ fn the_layout_matches_the_muxer() {
     let s = settings(&registry().params_for(DVD, Some("pristine"), &[]).unwrap());
     let spec = mpeg_spec(&s, source[0].format()).unwrap();
     let (engine, played) = record(&spec, &source, None);
+    // Each coded picture lasts a frame, so the layout can time the audio's packs (#33).
+    assert!(played.packets.iter().all(|p| p.duration == 1));
     let mut layout = Layout::with_audio(engine.stream().time_base, 0.0);
     for p in &played.packets {
         layout.place(p);
@@ -459,4 +462,87 @@ fn the_damage_is_locked() {
     }
     println!("lost {count} sectors, hash {hash:#018x}");
     assert_eq!((count, hash), (564_176, 0x2e92_aa90_df33_db35));
+}
+
+/// A CD with these scratches and nothing else.
+fn scratched_cd(scratches: Vec<Scratch>, ecc: bool) -> Damage {
+    let condition = Condition {
+        ecc,
+        ..Condition::default()
+    };
+    Damage::with_scratches_on(&disc::CD, condition, scratches, &SEEDER)
+}
+
+/// CD sectors at about `r` mm, `turns` turns of them.
+fn cd_sectors_at(r: f64, turns: f64) -> Range<u64> {
+    let first = (disc::CD.track_to(r) / disc::CD.sector_mm) as u64;
+    let n = (turns * 2.0 * PI * r / disc::CD.sector_mm) as u64;
+    first..first + n
+}
+
+/// #33: CIRC corrects each burst up to 2.4 mm of track; a longer one loses its sector and,
+/// de-interleaved, the next one or two. A Mode 2 Form 2 sector has nothing else to fall back
+/// on, so a scratch across the track that a DVD's RS-PC fills (it takes 6.35 mm a block)
+/// loses a sector or two at every turn of a CD.
+#[test]
+fn circ_corrects_short_bursts_and_loses_long_ones() {
+    let spot = disc::CD.spot_mm / 2.0;
+    let range = cd_sectors_at(40.0, 12.0);
+    let at = |w| Scratch::at(40.0, 2.0, PI / 2.0, 6.0, w);
+    // 2.2 mm erased: corrected.
+    assert_eq!(
+        lost(&mut scratched_cd(vec![at(2.2 - spot)], true), range.clone()),
+        Vec::<u64>::new()
+    );
+    // 2.6 mm: every turn loses the sector under it and the interleave's next.
+    let gone = lost(&mut scratched_cd(vec![at(2.6 - spot)], true), range.clone());
+    let turns = runs(&gone);
+    assert!((11..=13).contains(&turns.len()), "{turns:?}");
+    assert!(turns.iter().all(|r| (2..=3).contains(&r.1)), "{turns:?}");
+    let per_turn = 2.0 * PI * 40.0 / disc::CD.sector_mm;
+    for w in turns.windows(2) {
+        let gap = (w[1].0 - w[0].0) as f64;
+        assert!((gap - per_turn).abs() < 2.0, "{gap} vs {per_turn}");
+    }
+    // A DVD corrects the same scratch.
+    let dvd_range = sectors_at(40.0, 12.0);
+    assert_eq!(
+        lost(&mut scratched(vec![at(2.6 - spot)], true), dvd_range),
+        Vec::<u64>::new()
+    );
+    // Without correction, even a hairline loses its sectors.
+    let hair = lost(&mut scratched_cd(vec![at(0.1)], false), range);
+    let hair_runs = runs(&hair).len();
+    assert!((11..=13).contains(&hair_runs), "{hair:?}");
+}
+
+/// The same light scratching costs a CD far more of its track than a DVD: CIRC fills 2.4 mm of
+/// erasure in its 17.6 mm interleave span where a DVD's ECC block fills 6.35 mm in 82.5, and
+/// the CD's wider spot widens every scratch. (Badly scratched, both are mostly gone: a DVD's
+/// erasures add up over its long blocks.)
+#[test]
+fn scratches_cost_a_cd_more_than_a_dvd() {
+    // The same band of the disc, 30 to 45 mm.
+    let band = |disc: &disc::Disc| {
+        let a = (disc.track_to(30.0) / disc.sector_mm) as u64;
+        let b = (disc.track_to(45.0) / disc.sector_mm) as u64;
+        a..b
+    };
+    for direction in [Direction::Radial, Direction::Random, Direction::Circular] {
+        let condition = Condition {
+            scratches: 20,
+            direction,
+            width_mm: 0.4,
+            ..Condition::default()
+        };
+        let share = |disc: &'static disc::Disc| {
+            let mut d = Damage::on(disc, condition, &SEEDER);
+            let sectors = band(disc);
+            let n = sectors.end - sectors.start;
+            lost(&mut d, sectors).len() as f64 / n as f64
+        };
+        let (cd, dvd) = (share(&disc::CD), share(&disc::DVD));
+        println!("{direction:?}: lost CD {cd:.4}, DVD {dvd:.4}");
+        assert!(cd > dvd && cd > 0.01, "{direction:?}: CD {cd}, DVD {dvd}");
+    }
 }
