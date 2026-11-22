@@ -1,8 +1,9 @@
 //! The DV engine: a DV deck recording `[DIGITAL]` frames and playing them back.
 //!
-//! 1. **Conversion** to the system's native format ([`DvSystem::format`]): 720 × 480 4:1:1 or
-//!    720 × 576 4:2:0 with DV's line-sequential chroma, BT.601, bottom field first, with the
-//!    16:9 flag carried by the pixel aspect ratio.
+//! 1. **Conversion** to the profile's native format ([`DvProfile::format`]): for DV25 720 × 480
+//!    4:1:1 or 720 × 576 4:2:0 with DV's line-sequential chroma, for DVCPRO 4:1:1 and for
+//!    DVCPRO50 4:2:2; BT.601, bottom field first, with the 16:9 flag carried by the pixel aspect
+//!    ratio.
 //! 2. **Encoding** with FFmpeg's `dvvideo`, one DIF frame per picture.
 //! 3. **The tape** ([`tape`]): error bursts along the tracks, C2 correction and head clogs,
 //!    giving the video blocks of the DIF frame ([`dif`]) that don't play back.
@@ -23,7 +24,7 @@ use mrvs_io::{RawDecodeOptions, RawDecoder, RawEncoder};
 use mrvs_video::digital::aspect::{ParConvention, aspect_of};
 use mrvs_video::digital::{Converter, Spec};
 
-use crate::formats::dv25::DvSystem;
+use crate::formats::dv25::{DvKind, DvProfile, DvSystem};
 use conceal::{Concealer, DeckSpec, Screens};
 use tape::{Damage, Tape, TapeSpec};
 
@@ -40,6 +41,8 @@ pub enum Aspect {
 /// How a DV deck is set up. The default is a perfect tape.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DvSpec {
+    /// The bitstream: DV25, DVCPRO or DVCPRO50.
+    pub kind: DvKind,
     /// `None` follows the input's frame rate ([`DvSystem::for_rate`]).
     pub system: Option<DvSystem>,
     pub aspect: Aspect,
@@ -88,7 +91,7 @@ pub fn screens(format: &FrameFormat) -> Result<Screens, ModuleError> {
 /// A DV deck. Push frames in order and collect what plays back; call [`DvEngine::finish`] at
 /// the end.
 pub struct DvEngine {
-    system: DvSystem,
+    profile: DvProfile,
     converter: Converter,
     encoder: RawEncoder,
     decoder: RawDecoder,
@@ -112,7 +115,8 @@ impl DvEngine {
             Aspect::Standard => false,
             Aspect::Wide => true,
         };
-        let native = system.format(wide);
+        let profile = DvProfile::new(spec.kind, system);
+        let native = profile.format(wide);
         let target = Spec {
             width: native.width,
             height: native.height,
@@ -129,13 +133,13 @@ impl DvEngine {
         let converter = Converter::new(input, &target)?;
         let encoder = RawEncoder::new(CodecId::DvVideo, &native, &[]).map_err(io)?;
         let decoder = RawDecoder::new(encoder.info(), &RawDecodeOptions::default()).map_err(io)?;
-        let concealer = Concealer::new(system, spec.deck, screens(&native)?);
+        let concealer = Concealer::new(profile, spec.deck, screens(&native)?);
         Ok(DvEngine {
-            system,
+            profile,
             converter,
             encoder,
             decoder,
-            tape: Tape::new(system, spec.tape),
+            tape: Tape::new(profile, spec.tape),
             concealer,
             recorded: 0,
             pending: VecDeque::new(),
@@ -143,7 +147,11 @@ impl DvEngine {
     }
 
     pub fn system(&self) -> DvSystem {
-        self.system
+        self.profile.system
+    }
+
+    pub fn profile(&self) -> DvProfile {
+        self.profile
     }
 
     /// The decoded pictures' format.
@@ -192,7 +200,7 @@ impl DvEngine {
     ) -> Result<Vec<Played>, ModuleError> {
         let mut out = Vec::new();
         for mut packet in packets {
-            debug_assert_eq!(dif::check_frame(self.system, &packet.data), Ok(()));
+            debug_assert_eq!(dif::check_frame(self.profile, &packet.data), Ok(()));
             let damage = self.tape.damage(self.recorded, seeder);
             let concealed = self.concealer.apply(
                 std::mem::take(&mut packet.data),

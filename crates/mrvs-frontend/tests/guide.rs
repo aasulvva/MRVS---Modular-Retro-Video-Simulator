@@ -50,6 +50,42 @@ const DAMAGE: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "format.dvcam",
+        &[
+            "errors",
+            "burst_length",
+            "clog",
+            "clog_both",
+            "concealment",
+            "total_loss",
+            "ecc",
+        ],
+    ),
+    (
+        "format.dvcpro",
+        &[
+            "errors",
+            "burst_length",
+            "clog",
+            "clog_both",
+            "concealment",
+            "total_loss",
+            "ecc",
+        ],
+    ),
+    (
+        "format.dvcpro50",
+        &[
+            "errors",
+            "burst_length",
+            "clog",
+            "clog_both",
+            "concealment",
+            "total_loss",
+            "ecc",
+        ],
+    ),
+    (
         "format.dvd",
         &[
             "scratches",

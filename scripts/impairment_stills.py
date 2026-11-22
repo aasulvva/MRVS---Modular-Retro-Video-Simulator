@@ -40,7 +40,14 @@ def chain_for(type_id):
     """The chain that shows `type_id`'s parameters, and the label of the node they're on."""
     if type_id == "format.vhs":
         return [ANALOG_SOURCE, PAL, (type_id, "Module", {}), ADC], "Module"
-    if type_id in ("format.minidv", "format.digital8", "format.dvd"):
+    if type_id in (
+        "format.minidv",
+        "format.digital8",
+        "format.dvcam",
+        "format.dvcpro",
+        "format.dvcpro50",
+        "format.dvd",
+    ):
         return [DIGITAL_SOURCE, (type_id, "Module", {})], "Module"
     if type_id == "signal.rf":
         return [ANALOG_SOURCE, PAL, (type_id, "Module", {}), ADC], "Module"
@@ -86,13 +93,16 @@ STILL = {
     "signal.ypbpr.cable_length": {},
 }
 # Parameters not rendered: those with the same help and pictures as another's (the ghosts after
-# the first, Digital8's miniDV's, S-Video's composite's, RGB's YPbPr's, Pb's and Pr's Y's, A2A's
+# the first, the other DV decks' miniDV's, S-Video's composite's, RGB's YPbPr's, Pb's and Pr's Y's, A2A's
 # the ADC's).
 DUPLICATE = (
     "signal.rf.ghost2",
     "signal.rf.ghost3",
     "signal.rf.ghost4",
     "format.digital8.",
+    "format.dvcam.",
+    "format.dvcpro.",
+    "format.dvcpro50.",
     "signal.svideo.",
     "signal.rgb.",
     "convert.a2a.",

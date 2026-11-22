@@ -1,7 +1,8 @@
 //! DV tape damage and the deck's concealment (#21): concealed macroblocks are exactly the
 //! previous frame's, scattered by the shuffle; C2 correction's cliff; head clogs and total loss;
 //! errors passed on (grey or as they are); the damaged stream stays a valid DIF stream; and a
-//! checksum of the damage.
+//! checksum of the damage. DVCPRO50's two-channel frames (#31) take the same damage over all
+//! their tracks.
 
 mod common;
 
@@ -16,8 +17,8 @@ use mrvs_digital::dv::dif::{self, BLOCK_BYTES, SEGMENT_MBS, SEGMENTS, VIDEO_BLOC
 use mrvs_digital::dv::shuffle::{MbRect, macroblock};
 use mrvs_digital::dv::tape::{Clog, Damage, FIRST_VIDEO, SECTOR_BLOCKS, Tape, TapeSpec};
 use mrvs_digital::dv::{DvEngine, DvSpec, Played, screens};
-use mrvs_digital::formats::dv25::DvSystem;
-use mrvs_digital::modules::dv25::{DIGITAL8, MINIDV, dv_spec};
+use mrvs_digital::formats::dv25::{DvKind, DvProfile, DvSystem};
+use mrvs_digital::modules::dv25::{DIGITAL8, DVCAM, DVCPRO, DVCPRO50, MINIDV, dv_spec};
 use mrvs_io::{RawDecodeOptions, RawDecoder};
 
 const SYSTEMS: [DvSystem; 2] = [DvSystem::Sys525, DvSystem::Sys625];
@@ -400,13 +401,126 @@ fn the_damage_is_locked() {
 fn every_preset_records() {
     let r = registry();
     let frames = source(DvSystem::Sys525, &ZONE, 2);
-    for id in [MINIDV, DIGITAL8] {
+    for (id, kind) in [
+        (MINIDV, DvKind::Dv25),
+        (DIGITAL8, DvKind::Dv25),
+        (DVCAM, DvKind::Dv25),
+        (DVCPRO, DvKind::Dvcpro25),
+        (DVCPRO50, DvKind::Dvcpro50),
+    ] {
         let d = r.get(id).unwrap();
         assert!(d.presets.len() >= 5);
         for preset in &d.presets {
             let p = r.params_for(id, Some(preset.id), &[]).unwrap();
-            let (_, played) = record(&frames, &dv_spec(&p));
+            let (_, played) = record(&frames, &dv_spec(kind, &p));
             assert_eq!(played.len(), 2, "{id} {}", preset.id);
+        }
+    }
+}
+
+#[test]
+fn dvcpro50_damage_covers_both_channels() {
+    // A DVCPRO50 frame is two channels of 10 or 12 tracks. Its four heads each record every
+    // fourth track, over both channels; C2 corrects each track on its own; a lost frame is
+    // lost in both channels; and the damaged stream is still a valid two-channel DIF stream.
+    for system in SYSTEMS {
+        let profile = DvProfile::new(DvKind::Dvcpro50, system);
+        let tracks = profile.tracks();
+        assert_eq!(tracks, 2 * system.sequences());
+
+        let mut tape = Tape::new(
+            profile,
+            TapeSpec {
+                clog: 0.95,
+                clog_both: 0.0,
+                ..TapeSpec::default()
+            },
+        );
+        let mut heads = [0; 4];
+        for f in 0..100 {
+            let d = tape.damage(f, &seeder());
+            if let Clog::Head(h) = d.clog {
+                heads[usize::from(h)] += 1;
+                assert_eq!(d.bad_segments(), tracks / 4 * SEGMENTS);
+                for q in 0..tracks {
+                    assert_eq!(d.segment_bad(q, 0), q % 4 == usize::from(h), "track {q}");
+                }
+            }
+        }
+        assert!(heads.iter().all(|&n| n > 0), "{system:?}: {heads:?}");
+
+        // C2 on a track of the second channel.
+        let tape = Tape::new(profile, TapeSpec::default());
+        let burst = |n: usize| {
+            let mut erased = vec![[false; SECTOR_BLOCKS]; tracks];
+            erased[tracks - 2][FIRST_VIDEO + 30..FIRST_VIDEO + 30 + n].fill(true);
+            erased
+        };
+        assert!(tape.read(&burst(11), Clog::None).is_clean());
+        let lost = tape.read(&burst(12), Clog::None);
+        assert!((30..42).all(|b| lost.is_bad(tracks - 2, b)));
+        assert_eq!(lost.bits().iter().filter(|&&b| b).count(), 12);
+
+        // A lost frame shows the deck's blue screen in both channels' halves.
+        let spec = DvSpec {
+            kind: DvKind::Dvcpro50,
+            ..DvSpec::default()
+        };
+        let (engine, clean) = record(&source(system, &ZONE, 2), &spec);
+        let mut total = Damage::none(profile);
+        for q in 0..tracks {
+            for b in 0..VIDEO_BLOCKS {
+                total.mark(q, b);
+            }
+        }
+        assert!(total.is_total());
+        let deck = DeckSpec {
+            total_loss: TotalLoss::Blue,
+            ..DeckSpec::default()
+        };
+        let mut c = Concealer::new(profile, deck, screens(&engine.output()).unwrap());
+        c.apply(
+            clean[0].packet.data.clone(),
+            &Damage::none(profile),
+            0,
+            &seeder(),
+        );
+        let out = c.apply(clean[1].packet.data.clone(), &total, 1, &seeder());
+        assert_eq!(dif::check_frame(profile, &out.stream), Ok(()));
+        let picture = decode(&engine, &out.stream, &clean[1].packet);
+        let rows = picture.plane(0).height() as usize;
+        for half in [0..rows / 2, rows / 2..rows] {
+            let (mut sum, mut n) = (0.0, 0);
+            for y in half.clone() {
+                let row = picture.plane(0).row(y);
+                sum += row.iter().map(|&v| f64::from(v)).sum::<f64>();
+                n += row.len();
+            }
+            let y = sum / n as f64;
+            assert!((y - 0.0855).abs() < 0.01, "{system:?} rows {half:?}: Y {y}");
+        }
+
+        // A dying tape: every frame still a valid DIF stream that decodes.
+        let spec = DvSpec {
+            kind: DvKind::Dvcpro50,
+            tape: TapeSpec {
+                errors_per_s: 200.0,
+                burst_blocks: 20.0,
+                clog: 0.3,
+                clog_both: 0.3,
+                ecc: true,
+            },
+            deck: DeckSpec {
+                concealment: Concealment::Grey,
+                total_loss: TotalLoss::Blue,
+            },
+            ..DvSpec::default()
+        };
+        let (_, played) = record(&source(system, &ZONE, 12), &spec);
+        assert_eq!(played.len(), 12);
+        assert!(played.iter().any(|p| !p.damage.is_clean()));
+        for p in &played {
+            assert_eq!(dif::check_frame(profile, &p.packet.data), Ok(()));
         }
     }
 }

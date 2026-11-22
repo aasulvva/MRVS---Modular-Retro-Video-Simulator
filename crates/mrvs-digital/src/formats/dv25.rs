@@ -1,8 +1,11 @@
-//! DV25: the 25 Mbit/s consumer DV bitstream of miniDV, Digital8 and DVCAM (IEC 61834).
+//! The DV family's bitstreams: DV25 (IEC 61834: miniDV, Digital8, DVCAM), DVCPRO (SMPTE 314M,
+//! 25 Mbit/s 4:1:1) and DVCPRO50 (SMPTE 314M, 50 Mbit/s 4:2:2).
 //!
-//! A frame is 10 (525/59.94) or 12 (625/50) DIF sequences, one per helical track, each recorded
-//! by one of two heads in turn. 525 is 720×480 4:1:1, 625 is 720×576 4:2:0 with DV's
-//! line-sequential chroma, both BT.601, interlaced bottom field first.
+//! A frame is one or more *channels* of 10 (525/59.94) or 12 (625/50) DIF sequences each, one
+//! sequence per helical track: DV25 and DVCPRO have one channel, DVCPRO50 two, one after the
+//! other in the DIF frame. DV25 is 720×480 4:1:1 or 720×576 4:2:0 with DV's line-sequential
+//! chroma; DVCPRO is 4:1:1 on both systems; DVCPRO50 is 4:2:2. All are BT.601, interlaced bottom
+//! field first.
 
 use mrvs_core::Rational;
 use mrvs_core::signal::{
@@ -53,36 +56,96 @@ impl DvSystem {
         }
     }
 
-    /// Bytes in one DIF frame.
-    pub const fn frame_bytes(self) -> usize {
-        self.sequences() * crate::dv::dif::SEQUENCE_BYTES
-    }
-
     pub const fn frame_rate(self) -> Rational {
         match self {
             DvSystem::Sys525 => Rational::NTSC_FRAME,
             DvSystem::Sys625 => Rational::integer(25),
         }
     }
+}
+
+/// A DV bitstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DvKind {
+    /// DV25 (IEC 61834): miniDV, Digital8, DVCAM. 4:1:1 on 525, 4:2:0 on 625.
+    #[default]
+    Dv25,
+    /// DVCPRO (SMPTE 314M, D-7): 25 Mbit/s, 4:1:1 on both systems.
+    Dvcpro25,
+    /// DVCPRO50 (SMPTE 314M): 50 Mbit/s, 4:2:2, two channels.
+    Dvcpro50,
+}
+
+/// A DV bitstream on a line system: what a frame looks like and how it's laid out on tape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DvProfile {
+    pub kind: DvKind,
+    pub system: DvSystem,
+}
+
+impl From<DvSystem> for DvProfile {
+    /// DV25 on `system`.
+    fn from(system: DvSystem) -> DvProfile {
+        DvProfile {
+            kind: DvKind::Dv25,
+            system,
+        }
+    }
+}
+
+impl DvProfile {
+    pub const fn new(kind: DvKind, system: DvSystem) -> DvProfile {
+        DvProfile { kind, system }
+    }
+
+    /// Channels per frame: runs of [`DvSystem::sequences`] DIF sequences, one after the other.
+    pub const fn channels(self) -> usize {
+        match self.kind {
+            DvKind::Dv25 | DvKind::Dvcpro25 => 1,
+            DvKind::Dvcpro50 => 2,
+        }
+    }
+
+    /// DIF sequences (tracks) per frame, over all channels.
+    pub const fn tracks(self) -> usize {
+        self.channels() * self.system.sequences()
+    }
+
+    /// Bytes in one DIF frame.
+    pub const fn frame_bytes(self) -> usize {
+        self.tracks() * crate::dv::dif::SEQUENCE_BYTES
+    }
+
+    /// The heads that record the tracks, in turn. The 25 Mbit/s formats have two, of opposite
+    /// azimuth; DVCPRO50's tape runs twice as fast past heads in pairs, each pair writing two
+    /// tracks at once, so we give it four.
+    pub const fn heads(self) -> usize {
+        match self.kind {
+            DvKind::Dv25 | DvKind::Dvcpro25 => 2,
+            DvKind::Dvcpro50 => 4,
+        }
+    }
+
+    pub const fn frame_rate(self) -> Rational {
+        self.system.frame_rate()
+    }
 
     /// The native frame format, 4:3 or (`wide`) 16:9.
     pub fn format(self, wide: bool) -> FrameFormat {
         let aspect = if wide { ASPECT_16_9 } else { ASPECT_4_3 };
-        let (subsampling, siting, colorimetry) = match self {
-            DvSystem::Sys525 => (
-                Subsampling::S411,
-                ChromaSiting::Left,
-                Colorimetry::Bt601_525,
-            ),
-            DvSystem::Sys625 => (
-                Subsampling::S420,
-                ChromaSiting::DvPal420,
-                Colorimetry::Bt601_625,
-            ),
+        let system = self.system;
+        let colorimetry = match system {
+            DvSystem::Sys525 => Colorimetry::Bt601_525,
+            DvSystem::Sys625 => Colorimetry::Bt601_625,
+        };
+        let (subsampling, siting) = match (self.kind, system) {
+            (DvKind::Dv25, DvSystem::Sys625) => (Subsampling::S420, ChromaSiting::DvPal420),
+            (DvKind::Dv25 | DvKind::Dvcpro25, _) => (Subsampling::S411, ChromaSiting::Left),
+            (DvKind::Dvcpro50, _) => (Subsampling::S422, ChromaSiting::Left),
         };
         FrameFormat {
             width: 720,
-            height: self.height(),
+            height: system.height(),
             color_model: ColorModel::YCbCr,
             subsampling,
             siting,
@@ -90,8 +153,8 @@ impl DvSystem {
             range: Range::Limited,
             colorimetry,
             scan: Scan::Interlaced(FieldOrder::Bff),
-            frame_rate: self.frame_rate(),
-            par: par_for(720, self.height(), aspect, ParConvention::Itu),
+            frame_rate: system.frame_rate(),
+            par: par_for(720, system.height(), aspect, ParConvention::Itu),
         }
     }
 }
@@ -100,17 +163,36 @@ impl DvSystem {
 mod tests {
     use super::*;
 
+    const KINDS: [DvKind; 3] = [DvKind::Dv25, DvKind::Dvcpro25, DvKind::Dvcpro50];
+
     #[test]
     fn native_formats_are_valid() {
-        for system in [DvSystem::Sys525, DvSystem::Sys625] {
-            for wide in [false, true] {
-                system.format(wide).validate().unwrap();
+        for kind in KINDS {
+            for system in [DvSystem::Sys525, DvSystem::Sys625] {
+                for wide in [false, true] {
+                    DvProfile::new(kind, system)
+                        .format(wide)
+                        .validate()
+                        .unwrap();
+                }
             }
         }
-        assert_eq!(DvSystem::Sys525.format(false).par, Rational::new(10, 11));
-        assert_eq!(DvSystem::Sys625.format(true).par, Rational::new(16, 11));
-        assert_eq!(DvSystem::Sys525.frame_bytes(), 120_000);
-        assert_eq!(DvSystem::Sys625.frame_bytes(), 144_000);
+        let dv = |system| DvProfile::from(system);
+        assert_eq!(
+            dv(DvSystem::Sys525).format(false).par,
+            Rational::new(10, 11)
+        );
+        assert_eq!(dv(DvSystem::Sys625).format(true).par, Rational::new(16, 11));
+        let bytes = |kind| {
+            [DvSystem::Sys525, DvSystem::Sys625].map(|s| DvProfile::new(kind, s).frame_bytes())
+        };
+        assert_eq!(bytes(DvKind::Dv25), [120_000, 144_000]);
+        assert_eq!(bytes(DvKind::Dvcpro25), [120_000, 144_000]);
+        assert_eq!(bytes(DvKind::Dvcpro50), [240_000, 288_000]);
+        let sub = |kind, system| DvProfile::new(kind, system).format(false).subsampling;
+        assert_eq!(sub(DvKind::Dv25, DvSystem::Sys625), Subsampling::S420);
+        assert_eq!(sub(DvKind::Dvcpro25, DvSystem::Sys625), Subsampling::S411);
+        assert_eq!(sub(DvKind::Dvcpro50, DvSystem::Sys525), Subsampling::S422);
         assert_eq!(DvSystem::for_rate(Rational::integer(50)), DvSystem::Sys625);
         assert_eq!(
             DvSystem::for_rate(Rational::new(24000, 1001)),

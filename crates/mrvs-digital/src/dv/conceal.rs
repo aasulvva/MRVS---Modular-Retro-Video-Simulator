@@ -19,7 +19,7 @@ use rand_core::Rng as _;
 
 use crate::dv::dif::{self, BLOCK_BYTES, SEGMENTS};
 use crate::dv::tape::Damage;
-use crate::formats::dv25::DvSystem;
+use crate::formats::dv25::DvProfile;
 
 /// Seeder stream ("DX") for garbled data.
 pub(crate) const GARBLE_STREAM: u32 = 0x4458;
@@ -75,7 +75,8 @@ pub struct Concealed {
 /// The deck's concealment, with its store of the last good segments.
 #[derive(Debug, Clone)]
 pub struct Concealer {
-    system: DvSystem,
+    /// Tracks (DIF sequences) per frame.
+    tracks: usize,
     spec: DeckSpec,
     screens: Screens,
     /// The last good copy of every segment, and whether it has been read yet.
@@ -92,12 +93,13 @@ fn copy_segment(to: &mut [u8], from: &[u8], seq: usize, seg: usize, sta: u8) {
 }
 
 impl Concealer {
-    pub fn new(system: DvSystem, spec: DeckSpec, screens: Screens) -> Concealer {
+    pub fn new(profile: impl Into<DvProfile>, spec: DeckSpec, screens: Screens) -> Concealer {
+        let tracks = profile.into().tracks();
         Concealer {
-            system,
+            tracks,
             spec,
             store: screens.black.clone(),
-            filled: vec![false; system.sequences() * SEGMENTS],
+            filled: vec![false; tracks * SEGMENTS],
             screens,
         }
     }
@@ -110,7 +112,7 @@ impl Concealer {
         frame: u64,
         seeder: &Seeder,
     ) -> Concealed {
-        let n = self.system.sequences();
+        let n = self.tracks;
         let segments = (0..n).flat_map(|q| (0..SEGMENTS).map(move |s| (q, s)));
         if damage.is_total() {
             let screen = match self.spec.total_loss {
