@@ -69,23 +69,43 @@ impl Rect {
     }
 }
 
+/// The nominal picture's width of an ITU raster, as a fraction: 704 of 720 samples, and of
+/// Super Video CD's 480 (⅔ of 720, sampled at 9 MHz) the same ⅔: 1408/3.
+fn itu_picture(width: u32, height: u32) -> Option<Rational> {
+    if !matches!(height, 480 | 486 | 576) {
+        return None;
+    }
+    match width {
+        720 => Some(Rational::integer(704)),
+        480 => Some(Rational::new(1408, 3)),
+        _ => None,
+    }
+}
+
 /// The nominal picture of a raster.
 pub fn nominal(width: u32, height: u32, convention: ParConvention) -> Rect {
-    if convention == ParConvention::Itu && width == 720 && matches!(height, 480 | 486 | 576) {
-        Rect {
-            x: 8.0,
-            w: 704.0,
-            ..Rect::full(width, height)
+    match itu_picture(width, height).filter(|_| convention == ParConvention::Itu) {
+        Some(w) => {
+            let w = w.to_f64();
+            Rect {
+                x: (f64::from(width) - w) / 2.0,
+                w,
+                ..Rect::full(width, height)
+            }
         }
-    } else {
-        Rect::full(width, height)
+        None => Rect::full(width, height),
     }
 }
 
 /// The pixel aspect ratio that makes a raster's nominal picture `aspect`.
 pub fn par_for(width: u32, height: u32, aspect: Rational, convention: ParConvention) -> Rational {
-    let picture = nominal(width, height, convention).w as i64;
-    Rational::new(aspect.num() * i64::from(height), aspect.den() * picture)
+    let picture = itu_picture(width, height)
+        .filter(|_| convention == ParConvention::Itu)
+        .unwrap_or(Rational::integer(i64::from(width)));
+    Rational::new(
+        aspect.num() * i64::from(height) * picture.den(),
+        aspect.den() * picture.num(),
+    )
 }
 
 /// The display aspect ratio of a raster's nominal picture.
@@ -290,6 +310,14 @@ mod tests {
         }
         assert_eq!(par_for(1920, 1080, ASPECT_16_9, Itu), Rational::ONE);
         assert_eq!(par_for(1440, 1080, ASPECT_16_9, Itu), Rational::new(4, 3));
+        // Super Video CD's 480 samples: ⅔ of 720, so 3/2 of its pixel aspect.
+        assert_eq!(par_for(480, 576, ASPECT_4_3, Itu), Rational::new(18, 11));
+        assert_eq!(par_for(480, 480, ASPECT_4_3, Itu), Rational::new(15, 11));
+        assert_eq!(par_for(480, 576, ASPECT_16_9, Itu), Rational::new(24, 11));
+        assert_eq!(par_for(480, 576, ASPECT_4_3, Mpeg), Rational::new(8, 5));
+        let n = nominal(480, 576, Itu);
+        assert!((n.x - 16.0 / 3.0).abs() < 1e-9 && (n.w - 1408.0 / 3.0).abs() < 1e-9);
+        assert!((aspect_of(480, 576, Rational::new(18, 11), Itu) - 4.0 / 3.0).abs() < 1e-9);
     }
 
     #[test]

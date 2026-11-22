@@ -36,6 +36,14 @@
     "file": "format-minidv-errors.jpg",
     "value": 500.0
   },
+  "format.svcd.scratches": {
+    "also": {
+      "direction": "random",
+      "position": 50.0
+    },
+    "file": "format-svcd-scratches.jpg",
+    "value": 60
+  },
   "format.vcd.scratches": {
     "also": {
       "direction": "random"

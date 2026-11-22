@@ -107,7 +107,7 @@ fn every_preset_is_vcd_compliant() {
             assert_eq!(pics[0].header.coding_type, PictureType::I);
             // In coded order a P-picture follows the I either way: IPBB… or IPPP….
             assert_eq!(pics[1].header.coding_type, PictureType::P, "{what}");
-            if s.b_frames > 0 {
+            if s.cd.b_frames > 0 {
                 assert_eq!(pics[2].header.coding_type, PictureType::B, "{what}");
             } else {
                 assert!(pics.iter().all(|p| p.header.coding_type != PictureType::B));
