@@ -219,10 +219,10 @@ fn bind_outputs(graph: &mut Graph, registry: &Registry, outputs: &[PathBuf]) -> 
             names(&free)
         ));
     }
-    if let ([output], [_]) = (outputs, free.as_slice()) {
-        if label_of(graph, output)?.is_none() {
-            return bind(graph, registry, PathRole::Output, output);
-        }
+    if let ([output], [_]) = (outputs, free.as_slice())
+        && label_of(graph, output)?.is_none()
+    {
+        return bind(graph, registry, PathRole::Output, output);
     }
     let mut plain = Vec::new();
     for output in outputs {

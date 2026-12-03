@@ -40,7 +40,7 @@ fn phase_step(system: ColorSystem, lines: u64) -> Option<f64> {
 /// Whether a neighbour `lines` lines away has its subcarrier inverted and (on PAL) the same V
 /// switch, so a comb can cancel luma against it.
 fn inverts(system: ColorSystem, lines: u64) -> bool {
-    let same_switch = !system.is_pal() || lines % 2 == 0;
+    let same_switch = !system.is_pal() || lines.is_multiple_of(2);
     phase_step(system, lines).is_some_and(|p| (p - 0.5).abs() < INVERTED_TOLERANCE) && same_switch
 }
 

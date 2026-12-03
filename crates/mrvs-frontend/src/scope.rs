@@ -793,7 +793,7 @@ pub fn raster(fields: &[&AnalogField], settings: &RasterSettings) -> Result<Rast
             } else {
                 Vec::new()
             };
-            for (c, px) in out.chunks_exact_mut(4).enumerate() {
+            for (c, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let samples = &x[c * step..((c + 1) * step).min(x.len())];
                 let v = samples.iter().map(|&s| f64::from(s)).sum::<f64>() / samples.len() as f64;
                 let g = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);

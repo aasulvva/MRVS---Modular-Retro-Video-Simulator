@@ -87,7 +87,7 @@ pub struct Concealer {
 fn copy_segment(to: &mut [u8], from: &[u8], seq: usize, seg: usize, sta: u8) {
     let r = dif::segment_bytes(seq, seg);
     to[r.clone()].copy_from_slice(&from[r.clone()]);
-    for block in to[r].chunks_exact_mut(BLOCK_BYTES) {
+    for block in to[r].as_chunks_mut::<BLOCK_BYTES>().0 {
         dif::set_sta(block, sta);
     }
 }
@@ -176,7 +176,12 @@ impl Concealer {
 /// Garbles a bad segment's bad blocks and flags the whole segment as an error.
 fn garble(data: &mut [u8], damage: &Damage, q: usize, s: usize, frame: u64, seeder: &Seeder) {
     let r = dif::segment_bytes(q, s);
-    for (k, block) in data[r].chunks_exact_mut(BLOCK_BYTES).enumerate() {
+    for (k, block) in data[r]
+        .as_chunks_mut::<BLOCK_BYTES>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         dif::set_sta(block, STA_ERROR);
         let b = s * dif::SEGMENT_MBS + k;
         if damage.is_bad(q, b) {

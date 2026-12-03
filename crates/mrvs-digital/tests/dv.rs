@@ -78,7 +78,7 @@ fn every_dif_block_is_where_iec_61834_puts_it() {
             for seq in 0..profile.tracks() {
                 for seg in 0..SEGMENTS {
                     let bytes = &p.packet.data[dif::segment_bytes(seq, seg)];
-                    for block in bytes.chunks_exact(BLOCK_BYTES) {
+                    for block in bytes.as_chunks::<BLOCK_BYTES>().0 {
                         assert_eq!(dif::sta(block), 0, "a clean recording has no errors");
                     }
                 }
@@ -109,7 +109,9 @@ fn the_macroblock_map_matches_ffmpegs_decoder() {
         for seq in 0..system.sequences() {
             for seg in 0..SEGMENTS {
                 let mut packet = clean.packet.clone();
-                for block in packet.data[dif::segment_bytes(seq, seg)].chunks_exact_mut(BLOCK_BYTES)
+                for block in packet.data[dif::segment_bytes(seq, seg)]
+                    .as_chunks_mut::<BLOCK_BYTES>()
+                    .0
                 {
                     block[4..].fill(0);
                 }

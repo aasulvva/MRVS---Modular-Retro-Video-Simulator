@@ -70,7 +70,7 @@ cargo run -p mrvs-gui             # GUI; optionally with a pipeline file to open
 ## GUI
 
 `mrvs-gui` (eframe and egui on wgpu, `egui-snarl` for the node editor) needs Rust 1.95 or newer (its own
-`rust-version`; the rest of the workspace builds with 1.85). It needs no extra build packages. At run time it needs a
+`rust-version`; the rest of the workspace builds with 1.88). It needs no extra build packages. At run time it needs a
 Vulkan, Metal, DX12 or OpenGL driver for wgpu, and on Linux a Wayland or X11 session (it picks Wayland when
 `WAYLAND_DISPLAY` is set; run it with `WAYLAND_DISPLAY=` to try X11) and `xdg-desktop-portal` for the file dialogs.
 

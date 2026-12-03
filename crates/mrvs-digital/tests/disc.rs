@@ -149,7 +149,7 @@ fn rot_is_worse_at_the_rim() {
     let count = |r: f64| {
         let mut d = Damage::new(condition, &SEEDER);
         let gone = lost(&mut d, sectors_at(r, 400.0));
-        assert!(gone.len() as u64 % ECC_SECTORS == 0);
+        assert!((gone.len() as u64).is_multiple_of(ECC_SECTORS));
         gone.len()
     };
     let (inner, outer) = (count(25.0), count(57.0));

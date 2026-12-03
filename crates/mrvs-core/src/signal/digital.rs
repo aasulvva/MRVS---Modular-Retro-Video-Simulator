@@ -232,7 +232,7 @@ impl FrameFormat {
         if self.siting == ChromaSiting::DvPal420 && self.subsampling != Subsampling::S420 {
             return Err(invalid("DV 4:2:0 siting needs 4:2:0 subsampling"));
         }
-        if self.width % h != 0 {
+        if !self.width.is_multiple_of(h) {
             return Err(invalid(format!(
                 "width {} is not a multiple of {h} ({:?})",
                 self.width, self.subsampling
@@ -243,7 +243,7 @@ impl FrameFormat {
             // Each field needs whole chroma rows.
             Scan::Interlaced(_) => 2 * v,
         };
-        if self.height % rows_multiple != 0 {
+        if !self.height.is_multiple_of(rows_multiple) {
             return Err(invalid(format!(
                 "height {} is not a multiple of {rows_multiple} ({:?}, {:?})",
                 self.height, self.subsampling, self.scan

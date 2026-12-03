@@ -113,7 +113,7 @@ fn convert(method: Method, frames: &[Frame]) -> (StandardsConverter, Vec<Frame>)
 /// Output field `n` (in time order) of 480i BFF: its row in the middle of the picture.
 fn field_row(frames: &[Frame], n: usize) -> &[f32] {
     // Bottom field first: field 2m is the odd rows of frame m.
-    let row = if n % 2 == 0 { 241 } else { 240 };
+    let row = if n.is_multiple_of(2) { 241 } else { 240 };
     frames[n / 2].plane(0).row(row)
 }
 

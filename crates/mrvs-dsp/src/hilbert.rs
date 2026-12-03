@@ -19,7 +19,7 @@ impl Hilbert {
         // Length 2M + 1 with M odd, so the outermost taps are non-zero.
         let m = {
             let m = (len - 1) / 2;
-            if m % 2 == 0 { m + 1 } else { m }
+            if m.is_multiple_of(2) { m + 1 } else { m }
         };
         let w = kaiser(2 * m + 1, kaiser_beta(atten_db));
         let taps: Vec<f64> = (0..=2 * m)

@@ -29,13 +29,13 @@ pub fn gaussian_pair<R: Rng + ?Sized>(rng: &mut R) -> (f32, f32) {
 
 /// Fills `out` with white Gaussian noise of standard deviation `sigma`.
 pub fn white_gaussian<R: Rng + ?Sized>(rng: &mut R, sigma: f32, out: &mut [f32]) {
-    let mut pairs = out.chunks_exact_mut(2);
-    for p in &mut pairs {
+    let (pairs, rest) = out.as_chunks_mut::<2>();
+    for p in pairs {
         let (a, b) = gaussian_pair(rng);
         p[0] = a * sigma;
         p[1] = b * sigma;
     }
-    if let [last] = pairs.into_remainder() {
+    if let [last] = rest {
         *last = gaussian_pair(rng).0 * sigma;
     }
 }

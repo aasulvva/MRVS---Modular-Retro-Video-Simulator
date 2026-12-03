@@ -200,10 +200,10 @@ pub fn check(es: &[u8], limits: &Limits) -> Vec<Violation> {
             report(Violation::OpenGop(p.gop));
         }
     }
-    if field_rate > 0.0 {
-        if let Some(v) = peak(&pictures, field_rate, limits) {
-            report(v);
-        }
+    if field_rate > 0.0
+        && let Some(v) = peak(&pictures, field_rate, limits)
+    {
+        report(v);
     }
     out
 }

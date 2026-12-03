@@ -346,10 +346,10 @@ impl Cache {
             return;
         }
         self.bytes += field_bytes(field);
-        if let Some(old) = self.fields.insert(field.field_index(), Arc::clone(&unit)) {
-            if let Signal::Analog(f) = &*old {
-                self.bytes -= field_bytes(f);
-            }
+        if let Some(old) = self.fields.insert(field.field_index(), Arc::clone(&unit))
+            && let Signal::Analog(f) = &*old
+        {
+            self.bytes -= field_bytes(f);
         }
         self.evict();
     }

@@ -142,7 +142,7 @@ pub fn check_frame(profile: impl Into<DvProfile>, data: &[u8]) -> Result<(), Str
         ));
     }
     let sequences = profile.system.sequences();
-    for (i, block) in data.chunks_exact(BLOCK_BYTES).enumerate() {
+    for (i, block) in data.as_chunks::<BLOCK_BYTES>().0.iter().enumerate() {
         let (track, at) = (i / SEQUENCE_BLOCKS, i % SEQUENCE_BLOCKS);
         let (section, number) = layout(at);
         let want = BlockId {

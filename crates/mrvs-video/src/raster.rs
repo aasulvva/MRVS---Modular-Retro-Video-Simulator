@@ -254,7 +254,7 @@ impl Raster {
         let h = h % n;
         let Some(v) = &self.vertical else {
             let l = self.hd_line(h / 2 + 1);
-            return if h % 2 == 0 {
+            return if h.is_multiple_of(2) {
                 Some(if l.broad_full || l.broad_first {
                     Pulse::Broad
                 } else {
@@ -294,7 +294,7 @@ impl Raster {
                 return Some(Pulse::Equalising);
             }
         }
-        (h % 2 == 0).then_some(Pulse::Hsync)
+        h.is_multiple_of(2).then_some(Pulse::Hsync)
     }
 
     /// Whether `line` starts with a normal sync pulse (and so carries burst). On HD: whether it
