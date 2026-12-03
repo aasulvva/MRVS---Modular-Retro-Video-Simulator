@@ -5,7 +5,7 @@
 //!    DVCPRO50 4:2:2; BT.601, bottom field first, with the 16:9 flag carried by the pixel aspect
 //!    ratio. DVCPRO HD is 4:2:2 BT.709, 1080i (top field first) or 720p.
 //!    DVCPRO HD records fewer samples a line than its picture shows: the converter makes the
-//!    square-pixel picture (1920 or 1280 wide), and [`Squeeze`] filters and resamples it to the
+//!    square-pixel picture (1920 or 1280 wide), and `Squeeze` filters and resamples it to the
 //!    recorded width (1280, 1440 or 960), as the camera's or deck's downconverter does.
 //! 2. **Encoding** with FFmpeg's `dvvideo`, one DIF frame per picture.
 //! 3. **The tape** ([`tape`]): error bursts along the tracks, C2 correction and head clogs,

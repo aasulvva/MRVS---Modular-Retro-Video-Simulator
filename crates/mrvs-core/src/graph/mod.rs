@@ -256,7 +256,7 @@ impl Graph {
     /// is how a front end previews any node. Returns the pipeline and each tap's format.
     ///
     /// The taps are extra sink nodes in the pipeline, labelled "Preview", with an empty type id
-    /// in [`RunStats`](exec::RunStats).
+    /// in [`RunStats`].
     pub fn build_tapped(
         &self,
         registry: &Registry,
