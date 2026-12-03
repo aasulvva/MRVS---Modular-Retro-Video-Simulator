@@ -347,7 +347,8 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   the in-phase level falls below the threshold (% of nominal) or when level² / noise (the burst SNR) falls below the
   noise threshold (dB). It comes back only when both are above by the hysteresis (a ratio, applied in dB to the SNR).
   ACC keeps the plain magnitude. The burst SNR runs about 4.5 dB below the video SNR, so the 10 dB default kills
-  colour below about 30 dBµV of RF, where the receiver's AGC holds the burst level and only the noise grows.
+  colour below about 30 dBµV of RF, where the receiver's AGC holds the burst level and only the noise grows. Below
+  the receiver's sensitivity the burst shrinks too, and the level test fires as well.
 - **Demodulation:** the turned chroma is averaged with the previous line on delay-line PAL (so a phase error becomes
   cos θ of saturation; simple PAL shows Hanover bars), scaled by ACC, low-passed by Gaussian filters on U/V or I/Q,
   and matrixed to Pb/Pr. Luma is clamped on the back porch after the burst, and the setup (auto, on or off) is taken
@@ -512,8 +513,13 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
      none of, followed by a 4-line loop; then the in-phase part), or the envelope |z|.
   5. **AGC:** each line's mean over 0.5–1.8 µs from 0H (inside every pulse, equalising ones too), followed with a
      time constant (20 ms), starting from the first field's mean. The gain brings the sync tip back to the system's
-     sync level (on L the 5% residual carrier), down to a floor at −20 dBµV.
-  6. **Composite:** the inverse level map, at the input's composite levels. Sync is as received.
+     sync level (on L the 5% residual carrier), down to a floor: the tip of a signal at the sensitivity (−20 dBµV;
+     the strength × the system's sync level × the Nyquist slope's ½). Below the floor the gain stops at its maximum
+     and the shortfall is the level over the floor (#116).
+  6. **Composite:** the inverse level map, at the input's composite levels, scaled around blanking by the shortfall:
+     `LevelMap::volts_at(a, s)` is s · v(a / s), so sync, picture and burst come out dB for dB down with no DC shift
+     (a set's clamped video stage), and the noise with them. At s = 1 it is the inverse map itself, so a signal above
+     the sensitivity comes out bit for bit as before. Sync is as received.
 - **Filters** are `mrvs_dsp::cfir::ComplexFir`, designed by frequency sampling (a complex inverse FFT of the
   response, Kaiser-windowed) with 40 µs of taps, run over the whole field as one stream.
 - **Expected SNR** (`Receiver::expected_snr_db`), as `measure::snr` reads it (black to white over the noise to the
@@ -641,7 +647,7 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
     - `digital::optical`'s own unit tests: identity with everything off, the gain's mean of 1, and the barrel.
 - **Settings shared between modules** live in `modules::settings`: the parameter-spec helpers, the encoder's
   settings (`signal.composite`, `signal.svideo`, A2A, the DAC), the Y/C separation choice, the decoder's and the
-  receiver's settings (A2A and the ADC) and the RF systems (also `signal.rf`). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
+  receiver's settings and period presets (A2A and the ADC) and the RF systems (also `signal.rf`). `modules::analog` holds the analog output settings (raster to rate conversion), public so that
   `input.analog_video` in mrvs-io uses the same ones as the DAC.
 
 ### Digital conversion (`mrvs_video::digital`)

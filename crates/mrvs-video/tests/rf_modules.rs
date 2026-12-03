@@ -492,3 +492,92 @@ fn receiver_overload_and_selectivity() {
         .unwrap();
     assert_eq!(p.f64("selectivity_db"), 30.0);
 }
+
+/// A field's sync depth, from its tip against blanking (0 V), as a fraction of nominal.
+fn tip_depth(field: &AnalogField) -> f64 {
+    let fs = field.format().sample_rate.hz().to_f64() / 1.0e6;
+    let lines = 40..200u32;
+    let count = lines.len() as f64;
+    let tip = lines
+        .map(|n| Line::new(field.line(0, n).to_vec(), fs, 0.0).mean(0.8, 3.5))
+        .sum::<f64>()
+        / count;
+    tip / field.format().levels.sync_tip_v
+}
+
+/// The receiver's sensitivity reaches the engine (#116): the 70 dBµV source through a receiver
+/// that needs 80 comes out 10 dB down.
+#[test]
+fn receiver_sensitivity() {
+    let r = test_registry();
+    let flat = [("pattern", e("flat"))];
+    let to_cvbs = [("form", e("composite"))];
+    let full = run(&r, RF_525, &flat, A2A, &to_cvbs);
+    let short = run(
+        &r,
+        RF_525,
+        &flat,
+        A2A,
+        &[("form", e("composite")), ("sensitivity_dbuv", f(80.0))],
+    );
+    let (a, b) = (tip_depth(field(&full)), tip_depth(field(&short)));
+    assert!((a - 1.0).abs() < 0.01, "{a}");
+    let down = 20.0 * libm::log10(b / a);
+    assert!((down + 10.0).abs() < 0.3, "{down} dB");
+}
+
+/// The period receivers (#116) on A2A and the ADC: each sets the receiver's sensitivity, noise
+/// figure, detector, overload and selectivity, and a 40 dBµV station comes out as far down as
+/// its sensitivity says: 15 dB on the 1970s portable, 5 on the 1980s set, none on the 1990s one.
+#[test]
+fn receiver_presets() {
+    let r = test_registry();
+    let table = [
+        ("portable_1970s", 55.0, 10.0, "envelope", 85.0, 35.0),
+        ("set_1980s", 45.0, 7.0, "envelope", 90.0, 45.0),
+        ("good_1990s", 30.0, 5.0, "synchronous", 100.0, 60.0),
+    ];
+    for module in [A2A, ADC] {
+        for (id, sensitivity, nf, detector, overload, selectivity) in table {
+            let p = r.params_for(module, Some(id), &[]).unwrap();
+            assert_eq!(p.f64("sensitivity_dbuv"), sensitivity, "{module} {id}");
+            assert_eq!(p.f64("noise_figure_db"), nf, "{module} {id}");
+            assert_eq!(p.enum_id("detector"), detector, "{module} {id}");
+            assert_eq!(p.f64("overload_dbuv"), overload, "{module} {id}");
+            assert_eq!(p.f64("selectivity_db"), selectivity, "{module} {id}");
+            // The tuning and the system are left alone.
+            let d = r.params_for(module, None, &[]).unwrap();
+            assert_eq!(p.f64("fine_tuning_khz"), d.f64("fine_tuning_khz"));
+            assert_eq!(p.enum_id("rf_system"), d.enum_id("rf_system"));
+        }
+    }
+    for (id, sensitivity, ..) in table {
+        let mut g = Graph::new();
+        let source = g.add_node(
+            "input.analog_test_pattern",
+            "Station",
+            rf_source(&r, "flat", 2.0),
+        );
+        let fade = g.add_node(
+            RF,
+            "Fringe",
+            r.params_for(RF, None, &[("level_change_db", f(-30.0))])
+                .unwrap(),
+        );
+        let set = g.add_node(
+            A2A,
+            "Set",
+            r.params_for(A2A, Some(id), &[("form", e("composite"))])
+                .unwrap(),
+        );
+        g.connect(source, 0, fade, 0).unwrap();
+        g.connect(fade, 0, set, 0).unwrap();
+        let out = capture_graph(&r, g, set, SignalKind::Analog, None);
+        let Signal::Analog(last) = &*out.units[1] else {
+            panic!("a field")
+        };
+        let down = 20.0 * libm::log10(tip_depth(last));
+        let want = (40.0 - sensitivity).min(0.0);
+        assert!((down - want).abs() < 1.0, "{id}: {down} dB, not {want}");
+    }
+}

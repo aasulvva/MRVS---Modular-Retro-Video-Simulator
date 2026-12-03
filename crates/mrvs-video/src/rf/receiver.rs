@@ -35,6 +35,9 @@ pub struct ReceiverSpec {
     pub detector: Detector,
     /// The AGC's time constant in ms.
     pub agc_ms: f64,
+    /// The weakest signal the AGC can still bring up to full level, in dBµV: below it the AGC
+    /// runs out of gain and the video (sync, picture and burst) falls dB for dB.
+    pub sensitivity_dbuv: f64,
     /// The tuner's noise figure in dB.
     pub noise_figure_db: f64,
     /// Where the tuner's front end compresses (a Rapp limiter's saturation), in dBµV.
@@ -51,6 +54,7 @@ impl Default for ReceiverSpec {
             fine_tuning_hz: 0.0,
             detector: Detector::Synchronous,
             agc_ms: 20.0,
+            sensitivity_dbuv: -20.0,
             noise_figure_db: 6.0,
             overload_dbuv: 95.0,
             selectivity_db: 50.0,
@@ -73,8 +77,6 @@ const SELECTIVITY_ABOVE_SOUND_HZ: f64 = 0.5e6;
 /// Thermal noise: k·T0 into 75 Ω.
 const KT0: f64 = 1.380_649e-23 * 290.0;
 const OHMS: f64 = 75.0;
-/// Below this envelope (in V) the AGC has no more gain to give: −20 dBµV.
-const AGC_FLOOR_DBUV: f64 = -20.0;
 /// Where the AGC reads the sync tip, in µs from 0H: inside every pulse, equalising ones too.
 const SYNC_WINDOW_US: (f64, f64) = (0.5, 1.8);
 /// The carrier-phase loop's time constant, in lines.
@@ -237,7 +239,9 @@ impl Receiver {
 
         let mut out = AnalogField::new(self.output, index)?;
         out.copy_playback_from(field);
-        let floor = dbuv_to_volts(AGC_FLOOR_DBUV) * self.map.sync() * 0.5;
+        // The sync tip, after the Nyquist slope's ½, of a signal at the sensitivity: below it
+        // the AGC has no more gain to give.
+        let floor = dbuv_to_volts(self.spec.sensitivity_dbuv) * self.map.sync() * 0.5;
         let mut detected = vec![0.0f32; yi.len()];
         let mut tips = Vec::with_capacity(field.line_count() as usize);
         for ((d, li), lq) in detected
@@ -280,8 +284,14 @@ impl Receiver {
         {
             level += self.agc_alpha * (tip - level);
             let gain = self.map.sync() / level.max(floor);
+            // What the AGC could not make up: the video comes out this much down.
+            let scale = if level >= floor {
+                1.0
+            } else {
+                (level / floor).max(0.0)
+            };
             for (o, d) in o.iter_mut().zip(d) {
-                *o = self.map.volts(f64::from(*d) * gain) as f32;
+                *o = self.map.volts_at(f64::from(*d) * gain, scale) as f32;
             }
         }
         self.level = Some(level);

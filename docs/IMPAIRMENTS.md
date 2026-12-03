@@ -2066,6 +2066,25 @@ RF input: the tuner's noise figure, which with the signal strength sets the snow
 ![Noise figure at 12 dB](impairments/convert-adc-noise_figure_db.jpg)
 *Noise figure at 12 dB.*
 
+### Sensitivity (`sensitivity_dbuv`)
+
+RF input: the weakest signal the AGC can still bring up to full level. Below it the AGC runs out of gain: the picture goes dim and flat and the burst shrinks until the colour goes, as well as the snow growing.
+
+**Looks like:** On a signal weaker than this, a dim, flat picture whose colour fades out, besides the snow; a stronger one is unchanged.
+
+**Cause:** How much gain the tuner and IF have for the AGC to add: a good set brings up a weak station to full contrast, an old portable leaves it dim.
+
+*default -20 dBµV · typical 30–55 dBµV · -20 dBµV: no limit*
+
+| Value | What you see |
+|---|---|
+| 30 dBµV | a good 1990s set |
+| 45 dBµV | an ordinary 1970s or 1980s set |
+| 55 dBµV | a 1970s portable: fringe stations come up dim |
+
+![Sensitivity at 55 dBµV](impairments/convert-adc-sensitivity_dbuv.jpg)
+*Sensitivity at 55 dBµV.*
+
 ### Simple mode
 
 Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
@@ -2082,6 +2101,14 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 5 Drifted | A fine pattern over the whole picture. | Noise figure 10 dB, Fine tuning 450 kHz |
 | 6 Badly drifted | A strong pattern from the sound carrier; a weak signal visibly snowier. | Noise figure 12 dB, Fine tuning 500 kHz |
 | 7 Ruined | A heavy pattern across everything, the colour beating; weak signals very snowy. | Noise figure 15 dB, Fine tuning 550 kHz |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 1970s portable (`portable_1970s`) | A small 1970s portable: a noisy tuner with little gain to spare and a diode detector. A weak station comes up dim and flat and loses its colour; a strong neighbour gets through. |
+| Ordinary 1980s set (`set_1980s`) | An ordinary 1980s living-room set: a fringe station is snowy and a little dim, the colour going before the picture. |
+| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
 
 
 <a id="convert-a2a"></a>
@@ -2090,7 +2117,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 Analog to analog: converts any signal form to any other, as a box would. Component to composite or S-Video encodes; composite to S-Video separates Y/C; composite or S-Video to component decodes (with the decoder's settings); between colour systems on the same lines it decodes and encodes again. RF is received first, as a TV's tuner did (with the receiver's settings).
 
-Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
+Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
 
 ### Simple mode
 
@@ -2108,6 +2135,14 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 5 Drifted | A fine pattern over the whole picture. | Noise figure 10 dB, Fine tuning 450 kHz |
 | 6 Badly drifted | A strong pattern from the sound carrier; a weak signal visibly snowier. | Noise figure 12 dB, Fine tuning 500 kHz |
 | 7 Ruined | A heavy pattern across everything, the colour beating; weak signals very snowy. | Noise figure 15 dB, Fine tuning 550 kHz |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| 1970s portable (`portable_1970s`) | A small 1970s portable: a noisy tuner with little gain to spare and a diode detector. A weak station comes up dim and flat and loses its colour; a strong neighbour gets through. |
+| Ordinary 1980s set (`set_1980s`) | An ordinary 1980s living-room set: a fringe station is snowy and a little dim, the colour going before the picture. |
+| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
 
 
 <a id="convert-standards_converter"></a>
@@ -2184,7 +2219,7 @@ Optical method: barrel distortion of the monitor and the lens, how far the corne
 | 3 % | the edges slightly bowed |
 | 10 % | the picture strongly bowed |
 
-Colour killer, Colour killer noise, Noise figure: as on [ADC](#convert-adc).
+Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
 
 ### Simple mode
 

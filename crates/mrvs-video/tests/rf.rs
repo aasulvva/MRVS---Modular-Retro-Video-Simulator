@@ -1,7 +1,7 @@
 //! The RF modulator and receiver (#16): modulation depths, the vestigial sideband and sound
 //! carrier, round trips on every system, SNR against signal strength and the Nyquist slope
-//! against fine tuning (#16's acceptance), the sound beat, the detectors, AGC, the colour killer
-//! on weak signals (#64's acceptance), refusals and a checksum.
+//! against fine tuning (#16's acceptance), the sound beat, the detectors, AGC and its range (#116's
+//! acceptance), the colour killer on weak signals (#64's acceptance), refusals and a checksum.
 
 use std::f64::consts::TAU;
 
@@ -476,6 +476,185 @@ fn agc() {
         assert!(
             (weak - strong).abs() < 0.02,
             "{system:?}: {weak} vs {strong}"
+        );
+    }
+}
+
+/// A receiver for `system` whose AGC runs out of gain below `sensitivity_dbuv`.
+fn sensitive(system: RfSystem, sensitivity_dbuv: f64) -> ReceiverSpec {
+    ReceiverSpec {
+        sensitivity_dbuv,
+        ..tuned(system, 0.0, Detector::Synchronous)
+    }
+}
+
+/// Line `n`'s sync depth (the tip below the back porch, between the burst and the picture)
+/// as a fraction of nominal: what the AGC sets, wherever the DC has gone.
+fn sync_depth(field: &AnalogField, n: u32) -> f64 {
+    let line = raw(field, 0, n);
+    (line.mean(0.8, 3.5) - line.mean(7.9, 8.4)) / field.format().levels.sync_tip_v
+}
+
+/// A settled field's sync tip (as a fraction of nominal), picture level and burst amplitude
+/// (in volts; no burst on SECAM), averaged over picture lines. Blanking is at 0 V.
+fn video_levels(field: &AnalogField, system: RfSystem) -> (f64, f64, Option<f64>) {
+    let lines = 40..200u32;
+    let count = lines.len() as f64;
+    let fsc = colour_of(system).fsc().unwrap().to_f64() / 1.0e6;
+    let (mut depth, mut picture, mut burst) = (0.0, 0.0, 0.0);
+    for n in lines {
+        let line = raw(field, 0, n);
+        depth += line.mean(0.8, 3.5) / field.format().levels.sync_tip_v;
+        picture += line.mean(20.0, 45.0);
+        burst += fit_tone(&line, 5.7, 7.3, fsc).amplitude;
+    }
+    let secam = colour_of(system) == ColorSystem::Secam;
+    (
+        depth / count,
+        picture / count,
+        (!secam).then_some(burst / count),
+    )
+}
+
+/// #116's acceptance: with a sensitivity of 45 dBµV, a 35 dBµV signal comes out 10 dB down in
+/// sync, picture and burst, with the SNR the noise figure predicts for 35 dBµV; one above the
+/// sensitivity keeps its level. On negative and positive modulation.
+#[test]
+fn agc_runs_out_of_gain() {
+    for system in [RfSystem::M, RfSystem::G, RfSystem::L] {
+        let input = composite(colour_of(system), &flat(0.5, 0.0), 2);
+        let spec = sensitive(system, 45.0);
+        let received = |strength: f64| {
+            let rf = modulate(&input, &on(system, strength, true));
+            receive(&rf, &spec)
+        };
+        let (strong, _) = received(70.0);
+        let (weak, receiver) = received(35.0);
+        let (s, w) = (
+            video_levels(&strong[1], system),
+            video_levels(&weak[1], system),
+        );
+        assert!((s.0 - 1.0).abs() < 0.01, "{system:?}: strong sync {}", s.0);
+        let down = |name: &str, weak: f64, strong: f64| {
+            let got = db(weak / strong);
+            println!("{system:?} {name}: {got:.2} dB");
+            assert!((got + 10.0).abs() < 0.5, "{system:?} {name}: {got} dB");
+        };
+        down("sync", w.0, s.0);
+        down("picture", w.1, s.1);
+        if let (Some(weak), Some(strong)) = (w.2, s.2) {
+            down("burst", weak, strong);
+        }
+        // The noise came down with the video: against the nominal picture it reads 10 dB
+        // better; against the picture as it came out it is what the default receiver (with
+        // gain to spare) gives at 35 dBµV, which is what the noise figure predicts. SECAM's
+        // subcarrier, on even a grey picture, reads as noise here, so only the first holds.
+        let bandwidth = system.params().video_hz / 1.0e6;
+        let snr_of = |field: &AnalogField| {
+            let lines: Vec<Line> = (40..200).map(|n| Line::from_field(field, 0, n)).collect();
+            snr(&lines, 10.0, 45.0, bandwidth).unweighted_db
+        };
+        let measured = snr_of(&weak[1]) + db(w.0);
+        let rf = modulate(&input, &on(system, 35.0, true));
+        let (full, _) = receive(&rf, &tuned(system, 0.0, Detector::Synchronous));
+        let reference = snr_of(&full[1]);
+        println!("{system:?} SNR: {measured:.2} dB (default receiver {reference:.2})");
+        assert!(
+            (measured - reference).abs() < 0.5,
+            "{system:?}: SNR {measured} vs {reference}"
+        );
+        if colour_of(system) != ColorSystem::Secam {
+            let expected = receiver.expected_snr_db(35.0);
+            assert!(
+                (measured - expected).abs() < 2.0,
+                "{system:?}: SNR {measured} vs {expected}"
+            );
+        }
+        // The default has gain to spare at 35 dBµV.
+        let depth = video_levels(&full[1], system).0;
+        assert!((depth - 1.0).abs() < 0.02, "{system:?}: default {depth}");
+    }
+}
+
+/// A 20 dB drop across the sensitivity (60 to 40 dBµV, sensitivity 50) follows the AGC's time
+/// constant down to where the gain runs out, then stays 10 dB down.
+#[test]
+fn a_fade_across_the_sensitivity_follows_the_agc() {
+    let input = composite(ColorSystem::NtscM, &flat(0.5, 0.0), 10);
+    let strong = modulate(&input[..2], &on(RfSystem::M, 60.0, true));
+    let weak = modulate(&input[2..], &on(RfSystem::M, 40.0, true));
+    let spec = sensitive(RfSystem::M, 50.0);
+    let mut r = Receiver::new(*strong[0].format(), &spec).unwrap();
+    let out: Vec<AnalogField> = strong
+        .iter()
+        .chain(&weak)
+        .map(|f| r.process(f, &seeder()).unwrap())
+        .collect();
+    assert!((sync_depth(&out[1], 100) - 1.0).abs() < 0.02);
+    // In units of the sensitivity's sync tip, the AGC's level falls from √10 towards 1/√10;
+    // the depth is the signal over the level, or over 1 once the level is below it.
+    let line_us = 1.0e6 / LineStandard::Sd525.line_frequency().to_f64();
+    let lines: Vec<(&AnalogField, u32)> = out[2..]
+        .iter()
+        .flat_map(|f| (0..f.line_count()).map(move |n| (f, n)))
+        .collect();
+    let floor = 1.0 / libm::sqrt(10.0);
+    for tau_count in [0.5, 1.0, 2.0, 3.0, 5.0] {
+        let k = (tau_count * spec.agc_ms * 1.0e3 / line_us) as usize;
+        let (f, n) = lines[k];
+        let t = (k as f64 + 1.0) * line_us / (spec.agc_ms * 1.0e3);
+        let level = floor + (1.0 / floor - floor) * libm::exp(-t);
+        let want = floor / level.max(1.0);
+        let got = sync_depth(f, n);
+        assert!((got - want).abs() < 0.02, "{tau_count} τ: {got} vs {want}");
+    }
+}
+
+/// With the noise killer off, a signal below the sensitivity still loses its colour once the
+/// burst falls under the killer's level (20%); a receiver with gain to spare keeps it, and
+/// with no killer at all the weak burst still decodes.
+#[test]
+fn a_weak_burst_trips_the_level_killer() {
+    for system in [RfSystem::M, RfSystem::G] {
+        let input = composite(colour_of(system), &flat(0.5, 0.2), 4);
+        let rf = modulate(&input, &on(system, 40.0, true));
+        let decoded = |sensitivity: f64, spec: &DecoderSpec| {
+            let (out, _) = receive(&rf, &sensitive(system, sensitivity));
+            let mut d = Decoder::new(*out[0].format(), spec).unwrap();
+            let mut fields: Vec<AnalogField> = out.into_iter().flat_map(|f| d.push(f)).collect();
+            fields.extend(d.finish());
+            fields
+        };
+        let picture = |f: &AnalogField| {
+            let raster = Raster::new(*f.format()).unwrap();
+            let fim = f.field_in_frame();
+            (0..f.line_count())
+                .filter(move |&n| raster.active(raster.frame_line(fim, n)).is_some())
+                .collect::<Vec<u32>>()
+        };
+        let level_only = DecoderSpec {
+            killer_noise_db: 0.0,
+            ..DecoderSpec::default()
+        };
+        // 40 dBµV against 60: the burst at 10%.
+        for f in &decoded(60.0, &level_only)[1..] {
+            for n in picture(f) {
+                assert!(!coloured(f, n), "{system:?}: colour on line {n}");
+            }
+        }
+        let kept = decoded(-20.0, &level_only);
+        assert!(
+            picture(&kept[1]).iter().all(|&n| coloured(&kept[1], n)),
+            "{system:?}: no colour with gain to spare"
+        );
+        let no_killer = DecoderSpec {
+            killer_percent: 0.0,
+            ..level_only
+        };
+        let weak = decoded(60.0, &no_killer);
+        assert!(
+            picture(&weak[1]).iter().all(|&n| coloured(&weak[1], n)),
+            "{system:?}: no colour without a killer"
         );
     }
 }
