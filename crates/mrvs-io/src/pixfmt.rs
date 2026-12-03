@@ -203,7 +203,9 @@ pub(crate) fn import(
             if wide {
                 codes.extend(
                     row[..2 * w]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_le_bytes([b[0], b[1]])),
                 );
             } else {
@@ -236,7 +238,7 @@ pub(crate) fn export(frame: &Frame, p: &Planar, dither: bool) -> ffmpeg::frame::
         for (y, row) in codes.chunks_exact(w).enumerate() {
             let out = &mut data[y * stride..];
             if p.depth > 8 {
-                for (o, c) in out.chunks_exact_mut(2).zip(row) {
+                for (o, c) in out.as_chunks_mut::<2>().0.iter_mut().zip(row) {
                     o.copy_from_slice(&c.to_le_bytes());
                 }
             } else {

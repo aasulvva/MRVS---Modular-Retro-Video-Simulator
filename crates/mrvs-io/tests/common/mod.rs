@@ -82,7 +82,7 @@ pub fn smooth_frame(format: FrameFormat, n: u64) -> Frame {
                 let xf = x as f32 * sx;
                 *v = match (p, format.color_model) {
                     (0, ColorModel::YCbCr) | (_, ColorModel::Rgb) => {
-                        let bar = if ((xf + 3.0 * t) as usize / 16) % 4 == 0 {
+                        let bar = if ((xf + 3.0 * t) as usize / 16).is_multiple_of(4) {
                             0.3
                         } else {
                             0.0

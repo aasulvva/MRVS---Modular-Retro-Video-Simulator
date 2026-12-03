@@ -63,7 +63,7 @@ const BOTTLE_RAMP_US: f64 = 15.0;
 /// Whether the line `absolute_line` lines from the start of the stream carries D'R (or else
 /// D'B).
 pub fn is_dr_line(absolute_line: u64) -> bool {
-    absolute_line % 2 == 0
+    absolute_line.is_multiple_of(2)
 }
 
 /// The subcarrier's phase at 0H, in turns: 0, or ½ on every third line, inverted on every

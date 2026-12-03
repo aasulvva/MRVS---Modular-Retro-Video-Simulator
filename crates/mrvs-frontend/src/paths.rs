@@ -53,10 +53,10 @@ pub fn find_node(graph: &Graph, name: &str) -> Result<NodeId, String> {
             ));
         }
     }
-    if let Ok(n) = name.trim_start_matches('#').parse::<u32>() {
-        if graph.node(NodeId(n)).is_some() {
-            return Ok(NodeId(n));
-        }
+    if let Ok(n) = name.trim_start_matches('#').parse::<u32>()
+        && graph.node(NodeId(n)).is_some()
+    {
+        return Ok(NodeId(n));
     }
     let nodes: Vec<String> = graph
         .nodes()

@@ -130,7 +130,10 @@ fn concealed_macroblocks_are_the_previous_frames() {
                 } else {
                     STA_OK
                 };
-                for block in out.stream[dif::segment_bytes(q, s)].chunks_exact(BLOCK_BYTES) {
+                for block in out.stream[dif::segment_bytes(q, s)]
+                    .as_chunks::<BLOCK_BYTES>()
+                    .0
+                {
                     assert_eq!(dif::sta(block), want, "{system:?} seq {q} seg {s}");
                 }
             }
@@ -330,7 +333,9 @@ fn errors_passed_on_are_flagged_and_shown_grey_or_as_they_are() {
         let mut c = Concealer::new(system, spec, screens(&engine.output()).unwrap());
         let out = c.apply(clean[0].packet.data.clone(), &damage, 0, &seeder());
         for (k, block) in out.stream[dif::segment_bytes(7, 2)]
-            .chunks_exact(BLOCK_BYTES)
+            .as_chunks::<BLOCK_BYTES>()
+            .0
+            .iter()
             .enumerate()
         {
             assert_eq!(dif::sta(block), STA_ERROR);

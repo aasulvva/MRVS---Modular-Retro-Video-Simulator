@@ -224,7 +224,7 @@ impl DigitalRaster {
         match self.scan {
             Scan::Progressive => frame as f64,
             Scan::Interlaced(order) => {
-                let top = row % 2 == 0;
+                let top = row.is_multiple_of(2);
                 let first = matches!(
                     (order, top),
                     (FieldOrder::Tff, true) | (FieldOrder::Bff, false)

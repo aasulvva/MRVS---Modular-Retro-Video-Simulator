@@ -51,7 +51,9 @@ impl Interpolator {
             .flat_map(|r| (0..TAPS).map(move |c| kernel(c * PHASES + r, beta, norm)))
             .collect::<Vec<f32>>();
         let sums = rows
-            .chunks_exact(TAPS)
+            .as_chunks::<TAPS>()
+            .0
+            .iter()
             .map(|r| r.iter().map(|v| f64::from(*v)).sum::<f64>() as f32)
             .collect();
         Interpolator { rows, sums }

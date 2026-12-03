@@ -176,7 +176,7 @@ impl TileFft {
 /// sample rate) for `k` in `0 ..= n/2`, given as `(re, im)`: a filter designed by frequency
 /// sampling. The imaginary parts at DC and Nyquist are taken as zero. `n` must be even.
 pub fn impulse_response(n: usize, response: impl Fn(usize) -> (f64, f64)) -> Vec<f64> {
-    assert!(n > 1 && n % 2 == 0, "an even length, not {n}");
+    assert!(n > 1 && n.is_multiple_of(2), "an even length, not {n}");
     let c2r = RealFftPlanner::<f64>::new().plan_fft_inverse(n);
     let mut spectrum: Vec<Complex<f64>> = (0..=n / 2)
         .map(|k| {

@@ -494,12 +494,12 @@ impl State {
                 let line = self.in_raster.frame_line(fim, n as u32);
                 let active = self.out_raster.active(line)?;
                 let (mut u, mut v) = (s.u.clone(), s.v.clone());
-                if self.delay_line {
-                    if let Some(Some(prev)) = n.checked_sub(1).map(|m| &turned[m]) {
-                        for i in 0..spl {
-                            u[i] = 0.5 * (u[i] + prev.u[i]);
-                            v[i] = 0.5 * (v[i] + prev.v[i]);
-                        }
+                if self.delay_line
+                    && let Some(Some(prev)) = n.checked_sub(1).map(|m| &turned[m])
+                {
+                    for i in 0..spl {
+                        u[i] = 0.5 * (u[i] + prev.u[i]);
+                        v[i] = 0.5 * (v[i] + prev.v[i]);
                     }
                 }
                 let gain = chroma[n].gain as f32;

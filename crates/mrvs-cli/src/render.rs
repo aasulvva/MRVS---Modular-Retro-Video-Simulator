@@ -44,11 +44,11 @@ pub fn render(args: &PipelineArgs, render: &RenderArgs) -> Result<(), String> {
     bar.set_style(spinner_style());
     let progress_bar = bar.clone();
     let progress = Arc::new(move |p: Progress| {
-        if let Some(total) = p.source_total {
-            if progress_bar.length() != Some(total) {
-                progress_bar.set_length(total);
-                progress_bar.set_style(bar_style());
-            }
+        if let Some(total) = p.source_total
+            && progress_bar.length() != Some(total)
+        {
+            progress_bar.set_length(total);
+            progress_bar.set_style(bar_style());
         }
         progress_bar.set_position(p.sink_units);
     });

@@ -106,7 +106,9 @@ impl Spool {
                 let mut bytes = vec![0u8; 2 * n];
                 reader.read_exact(&mut bytes).map_err(io)?;
                 let codes: Vec<u16> = bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect();
                 plane.import_u16(&codes, kind, f.bit_depth, f.range);

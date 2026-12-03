@@ -110,10 +110,10 @@ impl RawEncoder {
     fn drain(&mut self) -> Result<Vec<RawPacket>> {
         let mut out = Vec::new();
         while let Some(packet) = self.encoder.receive()? {
-            if self.first_pass {
-                if let Some(stats) = ffi::stats_out(self.encoder.context()) {
-                    self.stats.push_str(&stats);
-                }
+            if self.first_pass
+                && let Some(stats) = ffi::stats_out(self.encoder.context())
+            {
+                self.stats.push_str(&stats);
             }
             out.push(RawPacket {
                 data: packet.data().unwrap_or_default().to_vec(),

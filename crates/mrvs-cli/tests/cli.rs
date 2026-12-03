@@ -824,7 +824,10 @@ fn the_impairment_guide_is_up_to_date() {
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     let stills = docs.join("impairments");
     let written = ok(&["guide", "--stills", stills.to_str().unwrap()]);
-    let committed = std::fs::read_to_string(docs.join("IMPAIRMENTS.md")).unwrap();
+    // A Windows checkout may have turned the line ends into CRLF.
+    let committed = std::fs::read_to_string(docs.join("IMPAIRMENTS.md"))
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(
         written == committed,
         "docs/IMPAIRMENTS.md is out of date: run \

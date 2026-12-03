@@ -249,12 +249,12 @@ impl Adc {
                 spec.bits
             )));
         }
-        if let Clock::Custom(mhz) = spec.clock {
-            if !(4.0..=100.0).contains(&mhz) {
-                return Err(CoreError::Incompatible(format!(
-                    "an ADC clock of {mhz} MHz is outside 4–100 MHz"
-                )));
-            }
+        if let Clock::Custom(mhz) = spec.clock
+            && !(4.0..=100.0).contains(&mhz)
+        {
+            return Err(CoreError::Incompatible(format!(
+                "an ADC clock of {mhz} MHz is outside 4–100 MHz"
+            )));
         }
         let raster = Raster::new(input)?;
         let standard = input.line_standard;

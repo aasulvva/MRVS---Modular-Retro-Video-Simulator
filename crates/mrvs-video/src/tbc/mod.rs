@@ -201,12 +201,13 @@ impl Tbc {
                 "the TBC needs composite sync (embedded, on green or separate), not separate H and V",
             ));
         }
-        if let Some(bits) = spec.bits {
-            if bits != 8 && bits != 10 {
-                return Err(invalid(format!(
-                    "TBC quantisation is 8 or 10 bits, not {bits}"
-                )));
-            }
+        if let Some(bits) = spec.bits
+            && bits != 8
+            && bits != 10
+        {
+            return Err(invalid(format!(
+                "TBC quantisation is 8 or 10 bits, not {bits}"
+            )));
         }
         let window = spec.window();
         if !(window.is_finite() && window > 0.0) {
