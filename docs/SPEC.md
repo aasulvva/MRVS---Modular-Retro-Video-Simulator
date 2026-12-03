@@ -42,7 +42,7 @@ clog* 0.01 "a snowy burst about once a minute", 0.05 "about every 10 s"). Every 
 recreates. The GUI shows them in the parameter's tooltip, with the guide's values as ticks under the slider (hover
 for the text, click to set it); `mrvs modules [TYPE]` lists them (and `--json`); and `mrvs guide` writes them as
 the impairment guide, [IMPAIRMENTS.md](IMPAIRMENTS.md), with a still of each (#142). A test requires them for the
-damage settings of VHS, the DV decks, DVD, Video CD, RF, the composite, S-Video and component links and the
+damage settings of VHS, the DV decks, DVD, Video CD, Super Video CD, RF, the composite, S-Video and component links and the
 receivers.
 
 **Simple mode** (#142): a module can have a few *scales* with eight levels, 0 (pristine) to 7 (ruined), each
@@ -54,6 +54,7 @@ setting a group of its detailed parameters at once, its levels described in the 
 | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | Tape condition (errors, burst length); Heads (clog, both heads) |
 | DVD | Disc condition (scratches, their width, rot); Compression (bit rate, 9 down to 1.5 Mbit/s; the XP, film-disc, SP and LP presets are levels 0, 1, 3 and 6) |
 | Video CD | Disc condition (scratches, their width, rot: fewer of them for the same words than on DVD, as CIRC gives way sooner) |
+| Super Video CD | Disc condition (as Video CD's); Compression (bit rate, 2.6 down to 0.6 Mbit/s; FFmpeg's target, 2.04, is level 2, and the pressed, burned and two-disc presets are levels 1, 2 and 4) |
 | RF | Reception (signal strength); Ghosting (ghosts, their delays and levels); Electrical noise (impulse rate and level); Modulator (over-modulation, the colour's delay and level, buzz; the VCR and console presets are levels 2 and 4) |
 | Analog Video Source, DAC | Bandwidth (the bandwidth share: the standard's own, then down to a fifth of it, so SD, HD and the DAC's auto raster alike); DAC quality (with the DAC horizontal mode: bits, level error, glitches) |
 | ADC, A2A (receiving RF), Analog Standards Converter | Tuner (noise figure, and drifting off tune up into the sound carrier) |
@@ -381,7 +382,7 @@ and disc rot. Every stream is checked against the DVD-Video rules in the tests.
 **Video CD** (`format.vcd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`, #33): the MPEG engine with MPEG-1
 (ISO/IEC 11172-2, the White Book), FFmpeg's `mpeg1video`. Input is converted to SIF: 352 × 288 at 25 frames/s (625)
 or 352 × 240 at 29.97 (525), progressive, 4:2:0 with MPEG-1's centred chroma, BT.601, 4:3 (wide input letterboxed).
-Output 0 is the player's picture (SIF as decoded), output 1 the MPEG-1 video stream, which the Raw Digital Output
+Output 0 is the player's picture, output 1 the MPEG-1 video stream, which the Raw Digital Output
 writes as the Video CD's own `.mpg`: an MPEG-1 system stream in 2324-byte packs, one a Mode 2 Form 2 sector, at the
 CD's 75 sectors a second (FFmpeg's `vcd` muxer, which fills unused sectors with empty ones).
 - *Recording:* the standard (auto follows the input's rate) and film: 23.976 and 24 frames/s progressive input on
@@ -396,12 +397,39 @@ CD's 75 sectors a second (FFmpeg's `vcd` muxer, which fills unused sectors with 
   17.6 mm its de-interleaving spans (108 frames); more, and every sector the erasure reaches is lost. So a few
   scratches crossing the track close together beat it, on every turn they share, where a DVD's 6.35 mm per 82.5 mm
   block fills them. Rot's spots (median 3 mm) are lost on a CD where a DVD mostly corrects them.
-- *Player:* on read errors, skip or freeze, as on DVD.
+- *Player:* its output: *TV* (the default), as a disc player sends it, at 720 × 576 / 480 interlaced: each SIF line
+  in both fields (so the lines show doubled), 352 samples scaled onto the 704 of the nominal picture, and film
+  through 2:3 to 29.97 frames/s; or *as decoded*, a computer's player's SIF (film at 23.976). On read errors, skip
+  or freeze, as on DVD.
 
 Presets: a pressed Video CD (authoring encoder, two B-pictures) and a burned CD-R (a real-time encoder, no
 B-pictures); and, combining with those, the disc: pristine, played (three fine radial scratches, all corrected; the
 default), rental (scratches every way), badly scratched (wiped round and round) and disc rot. Every stream is
 checked against the Video CD's rules in the tests, as is one coded with FFmpeg's `-target vcd` settings.
+
+**Super Video CD** (`format.svcd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`, #33): the MPEG engine with
+MPEG-2 MP@ML (IEC 62107), FFmpeg's `mpeg2video`, on the same CD as the Video CD. Input is converted to 480 samples
+a line, ⅔ of BT.601's 720: 480 × 576 at 25 frames/s (625) or 480 × 480 at 29.97 (525), interlaced or progressive
+as the input is, 4:2:0, 4:3 or 16:9. Under the ITU convention the nominal picture is ⅔ of 704 too, so the pixels
+are 18:11 (625) or 15:11 (525) for 4:3, and 24:11 or 20:11 for 16:9. Output 0 is the player's picture, output 1
+the MPEG-2 video stream, which the Raw Digital Output writes as the disc's own `.mpg`: an MPEG-2 program stream in
+2324-byte packs, one a Mode 2 Form 2 sector (FFmpeg's `svcd` muxer, which keeps no sector rate).
+- *Recording:* the standard (auto follows the input's rate), the aspect ratio (auto: 16:9 for wide input) and
+  film: 23.976 and 24 frames/s progressive input on 525 is coded at 23.976 with soft 2:3 pulldown flags, as on DVD,
+  or converted to interlaced 29.97 first.
+- *Encoding:* VBR or CBR, at FFmpeg's `-target svcd` rates by default (2.04 Mbit/s average, 2.516 peak; the disc
+  allows 2.6 Mbit/s of video) through DVD's 1.8 Mbit VBV buffer. One or two passes, the GOP length (auto: 18 on
+  525, 15 on 625, 12 for film) and B-pictures; advanced, closed GOPs and the encoder.
+- *Player:* as the Video CD's: *TV* (the default) scales the 480 samples to 720 and sends the pictures interlaced
+  (film through 2:3), *as decoded* gives the disc's 480-sample pictures (film at 23.976); on read errors, skip or
+  freeze.
+- *Disc:* as the Video CD's. Its pictures are about twice as big, so they span more sectors and a lost sector
+  breaks more of them; a title whose first I-picture is lost starts blank until the next.
+
+Presets: a pressed disc (authoring encoder, 2.3 Mbit/s VBR), a burned CD-R (a real-time encoder at a constant
+2.04) and a film on two discs (1.5 Mbit/s, two passes); and, combining with those, the Video CD's disc presets.
+Every stream is checked against the Super Video CD's rules in the tests, as is one coded with FFmpeg's `-target
+svcd` settings.
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
@@ -417,7 +445,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 plus transport-stream damage |
-| | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; Video CD done (#33) |
+| | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; done (#33) |
 | | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |
 | | Betacam SP | Analog tape | Builds the component (CTDM) tape engine |
 | **P2** | Betacam (oxide) | Analog tape | Component engine |
@@ -453,10 +481,10 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **Missing encoders** (`ffmpeg-free` has no x264 or x265) are refused when the pipeline is built, before anything is written, with how to get them; the GUI (#24) disables the codec with that message (`VideoCodec::available`).
   - **Full raster:** to keep blanking and sync for analysis, digitise with the ADC's full-raster area; the output writes whatever raster it is given (a size the coded subsampling can't divide is refused with the reason).
   - Colour metadata (primaries, transfer, matrix, range), field order and pixel aspect ratio are always written.
-- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: the DV decks' `.dv`, DVD's `.vob` or `.m2v`, Video CD's `.mpg`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
-  - **Container:** *native* by default, from the file's extension, else the medium's own (`.dv`, `.vob`, `.m2t`, `.mxf`, the Video CD's sectors; `.m2v` for an elementary stream). A file whose extension is the medium's own container's gets that container: a Video CD's `.mpg` is written in its 2324-byte sectors, not as a plain program stream (choose *MPEG program stream* for that). Any other container the codec allows repackages the packets unchanged into it (DV → `.dv`, MOV, MKV, MXF; MPEG-1 → Video CD, MPG, MKV; MPEG-2 → VOB, MPG, TS, MXF, MKV, M2V); a container the codec can't go in is refused with the ones it can. Repackaging keeps every coded picture byte for byte, so damage stays, but not the medium's own structure: a VOB's 2048-byte packs and navigation packs are gone, so the result is no longer a DVD file. In `.dv`, FFmpeg's muxer writes each frame's subcode and VAUX blocks itself (timecode, date, and the aspect flag from the stream), and its audio blocks when it carries audio; the header and video blocks are as recorded.
+- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: the DV decks' `.dv`, DVD's `.vob` or `.m2v`, (Super) Video CD's `.mpg`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
+  - **Container:** *native* by default, from the file's extension, else the medium's own (`.dv`, `.vob`, `.m2t`, `.mxf`, the (Super) Video CD's sectors; `.m2v` for an elementary stream). A file whose extension is the medium's own container's gets that container: a (Super) Video CD's `.mpg` is written in its 2324-byte sectors, not as a plain program stream (choose *MPEG program stream* for that). Any other container the codec allows repackages the packets unchanged into it (DV → `.dv`, MOV, MKV, MXF; MPEG-1 → Video CD, MPG, MKV; MPEG-2 → VOB, MPG, Super Video CD, TS, MXF, MKV, M2V); a container the codec can't go in is refused with the ones it can. Repackaging keeps every coded picture byte for byte, so damage stays, but not the medium's own structure: a VOB's 2048-byte packs and navigation packs are gone, so the result is no longer a DVD file. In `.dv`, FFmpeg's muxer writes each frame's subcode and VAUX blocks itself (timecode, date, and the aspect flag from the stream), and its audio blocks when it carries audio; the header and video blocks are as recorded.
   - **Audio** (passed through from the source file, timed from its video's start and trimmed by `--range`, as the Video File Output does):
-    - *In the file* (the default): copied when the container takes the codec, otherwise converted to the container's own (VOB → AC-3, `.dv` → 16-bit 48 kHz stereo PCM in the DIF stream, MPG/TS → MP2, Video CD → 224 kbit/s 44.1 kHz stereo MP2, MXF → 24-bit PCM). `.m2v` takes no audio, so it goes to a sidecar there.
+    - *In the file* (the default): copied when the container takes the codec, otherwise converted to the container's own (VOB → AC-3, `.dv` → 16-bit 48 kHz stereo PCM in the DIF stream, MPG/TS → MP2, (Super) Video CD → 224 kbit/s 44.1 kHz stereo MP2, MXF → 24-bit PCM). `.m2v` takes no audio, so it goes to a sidecar there.
     - *Never converted:* copied into the file when the container takes the codec untouched, otherwise copied untouched to a sidecar.
     - *Separate file:* always a sidecar.
     - *None.*

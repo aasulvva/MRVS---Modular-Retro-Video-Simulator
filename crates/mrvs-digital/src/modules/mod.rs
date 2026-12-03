@@ -4,10 +4,13 @@
 //!   `format.dvcpro_hd` ([`dv25`]): DV decks, recording their input as DV25, DVCPRO, DVCPRO50 or
 //!   DVCPRO HD through the DV engine ([`crate::dv`]) and playing it back.
 //! - `format.dvd` ([`dvd`]): DVD-Video, MPEG-2 through the MPEG engine ([`crate::mpeg`]).
-//! - `format.vcd` ([`vcd`]): Video CD, MPEG-1 through the same engine, on a CD.
+//! - `format.vcd` ([`vcd`]) and `format.svcd` ([`svcd`]): Video CD and Super Video CD, MPEG-1
+//!   and MPEG-2 through the same engine, on a CD ([`cd`]).
 
+pub mod cd;
 pub mod dv25;
 pub mod dvd;
+pub mod svcd;
 pub mod vcd;
 
 use mrvs_core::module::{Registry, RegistryError};
@@ -22,5 +25,6 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(dv25::dvcpro_hd())?;
     registry.register(dvd::dvd())?;
     registry.register(vcd::vcd())?;
+    registry.register(svcd::svcd())?;
     Ok(())
 }

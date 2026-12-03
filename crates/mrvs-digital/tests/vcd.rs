@@ -11,7 +11,7 @@ use common::{ZONE, convert, frames, registry, scratch};
 use mrvs_core::Rational;
 use mrvs_core::graph::{Graph, NodeId};
 use mrvs_core::module::{ParamValue, Seeder};
-use mrvs_core::signal::{CodecId, Frame, RawPacket, Scan, Signal, SignalKind};
+use mrvs_core::signal::{CodecId, FieldOrder, Frame, RawPacket, Scan, Signal, SignalKind};
 use mrvs_digital::dvd::disc::{CD, DVD};
 use mrvs_digital::dvd::layout::{self, Layout};
 use mrvs_digital::dvd::{Condition, Damage, DiscMedium, Scratch};
@@ -60,7 +60,7 @@ fn stream(packets: &[RawPacket]) -> Vec<u8> {
 
 /// Acceptance: every preset, on both standards, gives an MPEG-1 stream within the Video CD's
 /// rules (SIF raster, rate, pel aspect, the 1.15 Mbit/s bit_rate field and 40 KiB buffer, GOP
-/// length, peak rate), flagged as constrained parameters, and a progressive SIF picture for
+/// length, peak rate), flagged as constrained parameters, and a TV picture (480i / 576i) for
 /// every input frame.
 #[test]
 fn every_preset_is_vcd_compliant() {
@@ -79,7 +79,8 @@ fn every_preset_is_vcd_compliant() {
             let out = engine.output();
             assert_eq!(
                 (out.width, out.height, out.scan),
-                (352, lines, Scan::Progressive)
+                (720, lines * 2, Scan::Interlaced(FieldOrder::Tff)),
+                "{what}"
             );
             assert!(played.frames.iter().all(|f| f.format() == &out), "{what}");
             let es = stream(&played.packets);
@@ -107,7 +108,7 @@ fn every_preset_is_vcd_compliant() {
             assert_eq!(pics[0].header.coding_type, PictureType::I);
             // In coded order a P-picture follows the I either way: IPBB… or IPPP….
             assert_eq!(pics[1].header.coding_type, PictureType::P, "{what}");
-            if s.b_frames > 0 {
+            if s.cd.b_frames > 0 {
                 assert_eq!(pics[2].header.coding_type, PictureType::B, "{what}");
             } else {
                 assert!(pics.iter().all(|p| p.header.coding_type != PictureType::B));
@@ -208,15 +209,28 @@ fn the_rate_is_constant() {
     }
 }
 
-/// Film on 525 goes on the disc at 23.976 frames/s (frame_rate_code 1), every frame kept, and
-/// plays out at 23.976.
+/// Film on 525 goes on the disc at 23.976 frames/s (frame_rate_code 1), every frame kept; a
+/// player shows it as decoded at 23.976, or sends a TV 2:3 pulldown at 29.97.
 #[test]
 fn film_stays_at_23_976() {
     let source = frames("1080p23.976", &ZONE, 24);
-    let spec = mpeg_spec(&preset(None, &[]), source[0].format()).unwrap();
+    let decoded = ("player", ParamValue::Enum("decoded".into()));
+    let spec = mpeg_spec(&preset(None, &[decoded]), source[0].format()).unwrap();
     let (engine, played) = record(&spec, &source, None);
-    assert_eq!(engine.output().frame_rate, Rational::new(24000, 1001));
+    let out = engine.output();
+    assert_eq!(
+        (out.width, out.height, out.scan, out.frame_rate),
+        (352, 240, Scan::Progressive, Rational::new(24000, 1001))
+    );
     assert_eq!((played.frames.len(), played.packets.len()), (24, 24));
+    let tv = mpeg_spec(&preset(None, &[]), source[0].format()).unwrap();
+    let (engine, on_tv) = record(&tv, &source, None);
+    let out = engine.output();
+    assert_eq!(
+        (out.height, out.scan, out.frame_rate),
+        (480, Scan::Interlaced(FieldOrder::Tff), Rational::NTSC_FRAME)
+    );
+    assert_eq!(on_tv.frames.len(), 30, "24 film frames are 30 video frames");
     let es = stream(&played.packets);
     assert_eq!(check(&es, &vcd::limits(DvdStandard::Ntsc)), vec![]);
     let pics = es::pictures(&es);
@@ -228,6 +242,41 @@ fn film_stays_at_23_976() {
     )
     .unwrap();
     assert_eq!(video.native.frame_rate, Rational::NTSC_FRAME);
+}
+
+/// A TV player sends the full raster: each SIF line in both fields (rows 2k and 2k + 1 the
+/// same), 352 samples scaled onto the 704 of the nominal picture with the 8 either side
+/// blank, and the same picture a player showing it as decoded does, scaled.
+#[test]
+fn a_tv_player_doubles_the_lines() {
+    let source = frames("576i", &ZONE, 15);
+    let tv = mpeg_spec(&preset(None, &[]), source[0].format()).unwrap();
+    let decoded = mpeg_spec(
+        &preset(None, &[("player", ParamValue::Enum("decoded".into()))]),
+        source[0].format(),
+    )
+    .unwrap();
+    let (_, on_tv) = record(&tv, &source, None);
+    let (_, sif) = record(&decoded, &source, None);
+    assert_eq!((on_tv.frames.len(), sif.frames.len()), (15, 15));
+    for (t, d) in on_tv.frames.iter().zip(&sif.frames) {
+        let (y, sif_y) = (t.plane(0), d.plane(0));
+        for k in 0..288 {
+            assert_eq!(y.row(2 * k), y.row(2 * k + 1), "line {k} in both fields");
+        }
+        for k in [40, 144, 250] {
+            let row = y.row(2 * k);
+            let black = row[0];
+            assert!(row[..6].iter().chain(&row[714..]).all(|&v| v == black));
+            // Across: SIF sample x is centred between TV samples 8 + 2x and 8 + 2x + 1.
+            let sif_row = sif_y.row(k);
+            let err: f32 = (40..300)
+                .map(|x| ((row[8 + 2 * x] + row[9 + 2 * x]) / 2.0 - sif_row[x]).abs())
+                .sum::<f32>()
+                / 260.0;
+            assert!(err < 0.05, "row {k}: {err}");
+        }
+    }
 }
 
 /// The `mpg` port, captured through a graph and written natively, is a Video CD's system

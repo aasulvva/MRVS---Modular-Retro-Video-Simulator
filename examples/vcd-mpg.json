@@ -42,6 +42,7 @@
         "film": "auto",
         "gop": 0,
         "on_error": "skip",
+        "player": "tv",
         "position": 0.0,
         "rot": 0.0,
         "scratch_width": 0.2,

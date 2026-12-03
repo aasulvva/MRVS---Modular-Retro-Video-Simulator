@@ -3,4 +3,5 @@
 
 pub mod dv25;
 pub mod dvd;
+pub mod svcd;
 pub mod vcd;

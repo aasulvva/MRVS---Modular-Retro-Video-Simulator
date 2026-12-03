@@ -9,6 +9,9 @@
 //!   it. The disc plays 75 sectors a second: the muxer fills those the video and audio don't
 //!   with empty sectors, so by each picture's start at least that many have gone. A
 //!   system-header pack and the buffer's preload come first.
+//! - **Super Video CD**: the same sectors with a 14-byte MPEG-2 pack header and one PES packet
+//!   each: 10 bytes of header, 20 when a picture starts in it. FFmpeg's `svcd` muxer keeps no
+//!   sector rate, so there are no empty sectors; a system-header pack comes first.
 //!
 //! The audio's packs (a fixed track, AC-3 at 192 kbit/s on a DVD, MP2 at 224 kbit/s on a CD:
 //! the video is all the MRVS graph carries, but a disc's sectors are shared) are interleaved
@@ -89,6 +92,21 @@ pub const VCD: PackFormat = PackFormat {
     audio_bytes_per_s: 28_000.0,
     audio_payload: (CD_SECTOR_BYTES - 12 - 6 - 5 - 20) as f64,
     sectors_per_second: 75.0,
+};
+
+/// A Super Video CD's MPEG-2 program stream, as FFmpeg's `svcd` muxer writes it: the
+/// system-header pack first; MP2 audio at 224 kbit/s in packs with a PTS.
+pub const SVCD: PackFormat = PackFormat {
+    pack: CD_SECTOR_BYTES,
+    pack_header: 14,
+    pes_header: 10,
+    pts_dts: 10,
+    pes_per_picture: false,
+    nav_packs: false,
+    lead_in: 1,
+    audio_bytes_per_s: 28_000.0,
+    audio_payload: (CD_SECTOR_BYTES - 14 - 9 - 5) as f64,
+    sectors_per_second: 0.0,
 };
 
 /// Lays out the stream's packets in sectors, in coded order.

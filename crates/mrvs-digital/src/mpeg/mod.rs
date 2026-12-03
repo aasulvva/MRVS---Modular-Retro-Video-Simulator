@@ -1,5 +1,5 @@
 //! The MPEG engine: an MPEG-1/MPEG-2 recorder and player, shared by the MPEG-family formats
-//! (DVD and Video CD so far; SVCD, HDV, IMX, XDCAM and D-VHS use it too).
+//! (DVD, Video CD and Super Video CD so far; HDV, IMX, XDCAM and D-VHS use it too).
 //!
 //! 1. **Conversion** to the format's coded raster ([`MpegSpec::native`]), with
 //!    `mrvs_video`'s [`Converter`].
@@ -29,7 +29,8 @@ use mrvs_core::signal::{
     CodecId, ContainerHint, FieldOrder, Frame, FrameFormat, RawPacket, RawStreamInfo, Scan,
 };
 use mrvs_io::{Pass, RawDecodeOptions, RawDecoder, RawEncoder};
-use mrvs_video::digital::{Converter, Fit, RateMode, Spec};
+use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9, aspect_of, par_for};
+use mrvs_video::digital::{Converter, Fit, ParConvention, RateMode, Scaling, Spec};
 
 use mrvs_io::Spool;
 
@@ -87,6 +88,11 @@ pub enum PlayerOutput {
     Interlaced,
     /// A progressive-scan player: pictures as decoded (film at 23.976 frames/s).
     Progressive,
+    /// A player sending a TV the full BT.601 raster, as (Super) Video CD players do: as
+    /// [`PlayerOutput::Interlaced`], then SIF's lines doubled (each line in both fields, film
+    /// through 2:3 to 29.97 frames/s) and pictures narrower than 720 samples scaled onto the
+    /// nominal picture of 720 × 480 / 576.
+    Tv,
 }
 
 /// What the player does with pictures the medium damaged.
@@ -247,8 +253,11 @@ pub struct MpegEngine {
     refs: (bool, bool),
     /// Display index → damaged or predicted from damage, for pictures not yet shown.
     tainted: BTreeMap<i64, bool>,
-    /// The interlaced player's 2:3 pulldown, for film.
-    telecine: Option<Converter>,
+    /// The format decoded pictures are labelled with before the player's stages.
+    labelled: FrameFormat,
+    /// The player's conversions, in order: the interlaced player's 2:3 pulldown, for film;
+    /// a TV player's line doubling and scaling.
+    stages: Vec<Converter>,
     output: FrameFormat,
 }
 
@@ -298,32 +307,32 @@ impl MpegEngine {
         }
         let decoder = RawDecoder::new(&info, &RawDecodeOptions::default()).map_err(io)?;
         let coded = info.coded_format;
-        let (telecine, output) = match (spec.player, spec.pulldown, coded.scan) {
-            (PlayerOutput::Interlaced, true, _) => {
+        let interlaced = spec.player != PlayerOutput::Progressive;
+        let (mut stages, labelled) = match (interlaced, spec.pulldown, coded.scan) {
+            (true, true, _) => {
                 let spec = Spec {
                     scan: Scan::Interlaced(FieldOrder::Tff),
                     frame_rate: Rational::NTSC_FRAME,
                     rate: RateMode::PerField,
                     ..Spec::keep(&coded)
                 };
-                let c = Converter::new(coded, &spec)?;
-                let out = c.output();
-                (Some(c), out)
+                (vec![Converter::new(coded, &spec)?], coded)
             }
             // Full-height progressive pictures go out as interlaced frames; SIF stays as is.
-            (PlayerOutput::Interlaced, false, Scan::Progressive)
-                if matches!(coded.height, 480 | 576) =>
-            {
-                (
-                    None,
-                    FrameFormat {
-                        scan: Scan::Interlaced(FieldOrder::Tff),
-                        ..coded
-                    },
-                )
-            }
-            _ => (None, coded),
+            (true, false, Scan::Progressive) if matches!(coded.height, 480 | 576) => (
+                vec![],
+                FrameFormat {
+                    scan: Scan::Interlaced(FieldOrder::Tff),
+                    ..coded
+                },
+            ),
+            _ => (vec![], coded),
         };
+        if spec.player == PlayerOutput::Tv {
+            let shown = stages.last().map_or(labelled, Converter::output);
+            stages.extend(tv_stages(shown)?);
+        }
+        let output = stages.last().map_or(labelled, Converter::output);
         Ok(MpegEngine {
             spec: spec.clone(),
             relabel,
@@ -347,7 +356,8 @@ impl MpegEngine {
             last_good: None,
             refs: (false, false),
             tainted: BTreeMap::new(),
-            telecine,
+            labelled,
+            stages,
             output,
         })
     }
@@ -458,11 +468,14 @@ impl MpegEngine {
             self.next += 1;
             out.frames.extend(self.show(frame)?);
         }
-        if let Some(t) = &mut self.telecine {
-            t.finish();
-            while let Some(f) = t.pop()? {
-                out.frames.push(f);
+        for i in 0..self.stages.len() {
+            self.stages[i].finish();
+            let mut frames = Vec::new();
+            while let Some(f) = self.stages[i].pop()? {
+                frames.push(f);
             }
+            out.frames
+                .extend(through(&mut self.stages[i + 1..], frames)?);
         }
         self.stage = Stage::Done;
         Ok(out)
@@ -581,18 +594,66 @@ impl MpegEngine {
     /// Outputs one decoded picture through the player.
     fn show(&mut self, frame: Frame) -> Result<Vec<Frame>, ModuleError> {
         self.last = Some(frame.clone());
-        match &mut self.telecine {
-            Some(t) => {
-                t.push(frame)?;
-                let mut out = Vec::new();
-                while let Some(f) = t.pop()? {
-                    out.push(f);
-                }
-                Ok(out)
-            }
-            None => Ok(vec![frame.with_format(self.output)?]),
-        }
+        let frame = frame.with_format(self.labelled)?;
+        through(&mut self.stages, vec![frame])
     }
+}
+
+/// Passes `frames` through the player's `stages` in turn.
+fn through(stages: &mut [Converter], mut frames: Vec<Frame>) -> Result<Vec<Frame>, ModuleError> {
+    for stage in stages {
+        let mut out = Vec::new();
+        for f in frames {
+            stage.push(f)?;
+            while let Some(f) = stage.pop()? {
+                out.push(f);
+            }
+        }
+        frames = out;
+    }
+    Ok(frames)
+}
+
+/// A TV player's conversions of what it shows (`shown`) to the full BT.601 raster.
+/// - SIF's lines doubled, each in both fields (nearest-neighbour, so exactly), as the
+///   (Super) Video CD players' decoders send a field's worth of lines to both fields; film at
+///   23.976 goes through 2:3 to 29.97 interlaced on the way.
+/// - Pictures narrower than 720 samples scaled across onto its nominal picture (352 → 704,
+///   480 → 720), line by line.
+fn tv_stages(shown: FrameFormat) -> Result<Vec<Converter>, ModuleError> {
+    let mut stages = Vec::new();
+    let mut at = shown;
+    if at.scan == Scan::Progressive && matches!(at.height, 240 | 288) {
+        let film = at.frame_rate == Rational::new(24000, 1001);
+        let spec = Spec {
+            height: at.height * 2,
+            scan: Scan::Interlaced(FieldOrder::Tff),
+            frame_rate: if film {
+                Rational::NTSC_FRAME
+            } else {
+                at.frame_rate
+            },
+            // Lines half as tall.
+            par: at.par.mul(Rational::integer(2)),
+            scaling: Scaling::Nearest,
+            rate: RateMode::PerField,
+            ..Spec::keep(&at)
+        };
+        let c = Converter::new(at, &spec)?;
+        at = c.output();
+        stages.push(c);
+    }
+    if at.width < 720 && matches!(at.height, 480 | 576) {
+        let wide = aspect_of(at.width, at.height, at.par, ParConvention::Itu) > 1.55;
+        let aspect = if wide { ASPECT_16_9 } else { ASPECT_4_3 };
+        let spec = Spec {
+            width: 720,
+            par: par_for(720, at.height, aspect, ParConvention::Itu),
+            ..Spec::keep(&at)
+        };
+        stages.push(Converter::new(at, &spec)?);
+    }
+    Ok(stages)
 }
 
 /// Removes the byte ranges `lost` (in any order, possibly overlapping) from `data`.

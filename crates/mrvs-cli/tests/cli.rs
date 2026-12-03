@@ -618,6 +618,7 @@ fn modules_lists_every_type() {
             "format.dvcpro50",
             "format.dvd",
             "format.minidv",
+            "format.svcd",
             "format.vhs",
             "format.vcd",
             "output.raw_digital",
