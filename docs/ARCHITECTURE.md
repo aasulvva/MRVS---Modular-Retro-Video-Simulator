@@ -103,6 +103,11 @@ block, TS packet or DVD sector), before decoding.
   (`ctx.seeder.rng(block_index, channel)`).
 - The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at the R68 alignment; the
   ADC clips at full scale and quantises, with TPDF dither seeded per block and channel.
+- The conform (`mrvs_video::modules::audio_conform`) changes the block rate: output sample *n* is from input
+  position *n · out_rate / in_rate*, counted from the stream's start (`RateConverter::starting_at`, or the
+  `Stretcher`), so a ranged run joins the same stream. It emits block *k* once it has its samples (a block or two
+  late: the kernel's and the segments' lookahead) and never more blocks than it was given; `finish` feeds silence
+  for the last ones. The output is rounded to the input's bits.
 
 ### Modules and execution
 - **Modules** (`mrvs_core::module::Module`) are stateful stream processors with typed ports. Each one:
@@ -186,7 +191,8 @@ block, TS packet or DVD sector), before decoding.
   - FFTs use rustfft's scalar path, since its AVX/SSE/NEON paths are chosen at run time and could differ between machines.
   
   A golden checksum test, run on Linux and Windows CI, guards all of this.
-- **Rate conversion for audio** (`resample::RateConverter`): streams from one integer rate to another (44.1 → 48 kHz) on the `Interpolator`'s kernel, band-limited to the lower Nyquist. Output sample *n* is the input at *n · from / to*, the position in exact integers, so the output is exactly ⌈len · to / from⌉ samples however the input is cut into blocks, and never drifts; zeros before and after the input. Equal rates copy.
+- **Rate conversion for audio** (`resample::RateConverter`): streams from one integer rate to another (44.1 → 48 kHz) on the `Interpolator`'s kernel, band-limited to the lower Nyquist. Output sample *n* is the input at *n · from / to*, the position in exact integers, so the output is exactly ⌈len · to / from⌉ samples however the input is cut into blocks, and never drifts; zeros before and after the input. Equal rates copy. `starting_at` joins a stream part-way (a ranged render), the positions still counted from its start; any integer pair in the rates' ratio will do (block rates for the conform's speed).
+- **Time-stretching** (`stretch::Stretcher`): WSOLA. 20 ms periodic-Hann segments at a 10 ms output hop (overlapping halves sum to one); segment *j* starts near input *j·H · from / to* (exact integers, so no drift), moved up to ±5 ms to the start whose first half best matches the natural continuation of the segment before (normalised cross-correlation of the channels' sum, so all channels move together). Ties go to the start nearest the nominal one. It works on what it has been given and needs no more than its lookahead, so the cuts in the input don't change the output.
 - **FM timing:** the modulator holds each sample's frequency until the next sample, so in continuous time it is centred half a sample late (9 ns at 54 MS/s). The quadrature demodulator undoes this exactly. The zero-crossing (pulse-count) demodulator measures continuous time, as an analog detector does.
 
 ### Test patterns (`mrvs-video`)
@@ -1204,7 +1210,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
 - **The graph's audio into a file** (`audio_out.rs`, `GraphAudioTrack`): the Video File Output's audio input, written by `VideoFileWriter::create_with_audio` and `write_audio` after each frame. The codec comes from the same table as re-encoded passthrough audio (below); `check_graph_audio` refuses, before anything is written, a rate the container or codec doesn't take (MXF: 48 kHz) with what to set on the source. PCM is quantised in Rust (`round(x · 2^(bits−1))`, clipped), so 16- and 24-bit blocks come out bit-exact; a lossy codec gets frames of its frame size from a FIFO, the remainder at the end. Timestamps count samples from the first block, so a ranged render starts at 0 and the audio can't drift (a test: clicks over ten minutes at 29.97 land on their samples). The module pairs frames and blocks with `AvPair` and writes each frame and then its block, so the mux order doesn't depend on the executor; two passes spool the blocks to a temporary file beside the frames and interleave them the same way in the second pass. `output.raw_digital` keeps passthrough only (the formats' own audio comes with their issues).
 - **Otherwise audio is passed through, not processed**: unwired, or with `audio = file`, the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
   - `AudioMode::Copy`, for pipelines that keep the running time (including standards conversions that repeat or blend frames): packets are copied when the container takes the codec.
-  - `AudioMode::Conform { speed, pitch }`, for pipelines that keep every frame and change the rate (PAL speed-up): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
+  - `AudioMode::Conform { speed, pitch }` (tests only since the graph has its own conform): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
   - Output timestamps count samples from the video's start, so audio can't drift. Over 10 minutes at 25 → 29.97 the worst offset is 4.7 ms for a resampling conform and 28 ms for a time-stretch; a copy is sample-exact.
   - Audio packets starting after the end of the video are dropped.
   - `AudioSource::codec` picks what a file gets: `AudioCodec::Auto` (copied when the container takes it, else the table below), `Pcm` (MKV, MOV, MXF) or `Aac` (MKV, MP4, MOV, TS). A source already in the chosen codec is copied; a container that can't take the choice is refused before anything is written.

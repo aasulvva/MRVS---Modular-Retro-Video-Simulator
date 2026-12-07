@@ -168,6 +168,12 @@ impl Outputs {
     pub fn push_shared(&mut self, port: usize, signal: Arc<Signal>) {
         self.units.push((port, signal));
     }
+
+    /// Takes what has been emitted so far, with its ports, in order (for driving a module
+    /// outside a graph, as a test does).
+    pub fn take(&mut self) -> Vec<(usize, Arc<Signal>)> {
+        std::mem::take(&mut self.units)
+    }
 }
 
 /// A span of the source material to render, in seconds from the start of the input.

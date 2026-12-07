@@ -20,6 +20,7 @@ use mrvs_io::{
 fn registry() -> Registry {
     let mut r = Registry::new();
     mrvs_io::modules::register(&mut r).unwrap();
+    mrvs_video::modules::register(&mut r).unwrap();
     r
 }
 
@@ -322,4 +323,66 @@ fn sync_holds_over_ten_minutes() {
         .collect();
     assert_eq!(found, clicks);
     assert_eq!(frame_count(&output), frames);
+}
+
+/// Film sped up to 25 frames/s: the source's audio, cut at 24, is refused by the output until a
+/// conform re-cuts it to 25; then the file's audio is exactly as long as its video, the tone
+/// 4 % higher (resampled) or where it was (stretched).
+#[test]
+fn speed_up_through_a_conform() {
+    let dir = scratch("graph-audio-conform");
+    let r = registry();
+    let codes: Vec<i32> = (0..96_000)
+        .flat_map(|n| {
+            let v = (16_000.0 * libm::sin(core::f64::consts::TAU * 1000.0 * n as f64 / 48_000.0))
+                .round() as i32;
+            [v, v]
+        })
+        .collect();
+    let wav = dir.join("tone.wav");
+    write_wav_pcm(&wav, 48_000, 2, 16, &codes);
+    let input = clip(&dir, "film.mkv", Rational::integer(24), 48, &wav);
+    let source = [("raster", e("576i")), ("rate_conversion", e("speed"))];
+    let output = dir.join("direct.mkv");
+    let direct = graph(&r, &input, &output, &source, &[], true);
+    let Err(err) = direct.build(&r) else {
+        panic!("the output took audio at 24 with video at 25")
+    };
+    let err = err.to_string();
+    assert!(err.contains("Audio Conform"), "{err}");
+    for (method, want) in [("resample", 1000.0 * 25.0 / 24.0), ("stretch", 1000.0)] {
+        let output = dir.join(format!("{method}.mkv"));
+        let mut g = graph(&r, &input, &output, &source, &[], false);
+        let conform = g.add_node(
+            "utility.audio_conform",
+            "Conform",
+            r.params_for(
+                "utility.audio_conform",
+                None,
+                &[("rate", e("25")), ("method", e(method))],
+            )
+            .unwrap(),
+        );
+        let ids: Vec<_> = g.nodes().map(|(id, _)| id).collect();
+        let (src, dst) = (ids[0], ids[1]);
+        g.connect(src, 1, conform, 0).unwrap();
+        g.connect(conform, 0, dst, 1).unwrap();
+        render(&g, &r, None);
+        assert_eq!(frame_count(&output), 48, "{method}");
+        let (rate, channels) = read_audio(&output, ChannelLayout::Stereo);
+        assert_eq!(rate, 48_000);
+        // 48 frames at 25/s: 1.92 s.
+        assert_eq!(channels[0].len(), 92_160, "{method}");
+        let x = &channels[0];
+        let crossings: Vec<f64> = (2000..90_000)
+            .filter(|&n| x[n - 1] < 0.0 && x[n] >= 0.0)
+            .map(|n| {
+                let (a, b) = (f64::from(x[n - 1]), f64::from(x[n]));
+                (n - 1) as f64 + a / (a - b)
+            })
+            .collect();
+        let f = (crossings.len() - 1) as f64 * 48_000.0
+            / (crossings[crossings.len() - 1] - crossings[0]);
+        assert!((f - want).abs() < 0.5, "{method}: {f} Hz");
+    }
 }

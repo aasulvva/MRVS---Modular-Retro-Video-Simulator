@@ -225,6 +225,8 @@ fn every_example_renders() {
             // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
             "minidv-worn-x264" => (Some(s420), dir.join("minidv.mkv"), "h264", FRAMES),
             "ntsc-480i-x264" => (Some(s420), dir.join("ntsc.mkv"), "h264", 60),
+            // Every frame kept at 25 (the clip is already 25 fps), the audio conformed to it.
+            "pal-speedup-x264" => (Some(s420), dir.join("speedup.mkv"), "h264", FRAMES),
             // 2 s of 576i converted to 29.97i.
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
             // 0.4 s of PAL composite converted to NTSC-M composite, digitised: 12 frames.
@@ -297,7 +299,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 16);
+    assert_eq!(count, 17);
 }
 
 #[test]
@@ -312,6 +314,7 @@ fn examples_are_saved_canonically() {
         "lossless-x264",
         "minidv-worn-x264",
         "ntsc-480i-x264",
+        "pal-speedup-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
         "vcd-mpg",
@@ -631,6 +634,7 @@ fn modules_lists_every_type() {
             "format.vcd",
             "output.raw_digital",
             "output.video_file",
+            "utility.audio_conform",
             "utility.crop_pad",
             "utility.resize",
             "utility.standards_converter",

@@ -57,6 +57,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/ntsc-480i-x264.json"),
     },
     Example {
+        file: "pal-speedup-x264.json",
+        title: "PAL speed-up: film at 25 frames/s, audio conformed",
+        json: include_str!("../../../examples/pal-speedup-x264.json"),
+    },
+    Example {
         file: "pal-to-ntsc-analog-x264.json",
         title: "PAL to NTSC, analog field-store converter (no input)",
         json: include_str!("../../../examples/pal-to-ntsc-analog-x264.json"),

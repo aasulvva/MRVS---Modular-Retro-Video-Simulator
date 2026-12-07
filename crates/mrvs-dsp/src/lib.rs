@@ -8,6 +8,7 @@
 //!   raised cosine, 2T/T), [`hilbert`].
 //! - [`fft`]: 2D and 3D FFTs over small real tiles.
 //! - [`resample`]: band-limited reads at any position, fractional delays, rate changes.
+//! - [`stretch`]: changing audio's speed and keeping its pitch (WSOLA).
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
 //! - [`emphasis`]: linear and level-dependent pre-/de-emphasis.
 //! - [`clip`], [`noise`], [`delay`], [`pll`] (tracking loops).
@@ -42,6 +43,7 @@ pub mod pll;
 pub mod pulse;
 pub mod resample;
 pub mod response;
+pub mod stretch;
 pub mod window;
 
 pub use cfir::{ComplexFir, ComplexFirScratch};
