@@ -251,6 +251,10 @@ impl Info {
                 r.coded_format.frame_rate,
                 matches!(r.coded_format.scan, Scan::Interlaced(_)),
             ),
+            // A block per video unit; never shown, as a preview of audio is refused.
+            SignalFormat::DigitalAudio(_) | SignalFormat::AnalogAudio(_) => {
+                (format.unit_rate(), false)
+            }
         };
         let frames = seconds.map(|s| (s * frame_rate.to_f64() + 1e-6).floor() as u64);
         Info {
@@ -705,6 +709,11 @@ impl Run {
                      decodes it"
                         .into(),
                 ));
+            }
+            SignalKind::DigitalAudio | SignalKind::AnalogAudio => {
+                return Err(RunFailed::Other(format!(
+                    "an {kind} stream has no picture to show: preview a video output"
+                )));
             }
         }
         let picture_tap = taps.len() - 1;

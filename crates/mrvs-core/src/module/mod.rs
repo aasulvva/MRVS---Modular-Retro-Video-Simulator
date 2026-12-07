@@ -16,11 +16,13 @@
 //! # Determinism
 //! A module's output may depend on the order of units *within* each input port, but never on the
 //! order in which units arrive *across* ports. Under that rule every executor mode produces the
-//! same output.
+//! same output. A module that needs two inputs in lock-step (video and its audio) pairs them in
+//! order with [`pair`].
 
 pub mod hints;
 pub mod history;
 pub mod macros;
+pub mod pair;
 pub mod params;
 pub mod registry;
 pub mod seed;
@@ -37,6 +39,7 @@ use crate::signal::{Signal, SignalFormat, SignalKind};
 pub use hints::{ParamHints, Special, When, hint};
 pub use history::History;
 pub use macros::{LEVELS, Level, Macro, levels, row};
+pub use pair::{AvPair, AvUnits, Lockstep, check_av_formats};
 pub use params::{
     EnumOption, ParamError, ParamKind, ParamSpec, ParamValue, Params, PathRole, Preset, Unit,
 };

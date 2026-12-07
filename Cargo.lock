@@ -2206,6 +2206,7 @@ name = "mrvs-core"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "libm",
  "rand",
  "rand_distr",
  "rand_pcg",

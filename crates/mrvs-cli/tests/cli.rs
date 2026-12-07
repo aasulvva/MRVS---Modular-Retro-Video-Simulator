@@ -582,6 +582,12 @@ fn modules_lists_every_type() {
         text.contains("      crf (float 0…51) = 18  CRF\n"),
         "parameters are listed with their names: {text}"
     );
+    // The audio converters' ports show their kinds (#94).
+    let adc = ok(&["modules", "convert.audio_adc"]);
+    assert!(
+        adc.contains("[ANALOG-AUDIO]") && adc.contains("[DIGITAL-AUDIO]"),
+        "{adc}"
+    );
     // One type alone, and an unknown one.
     let one = ok(&["modules", "format.vhs"]);
     assert!(
@@ -610,6 +616,8 @@ fn modules_lists_every_type() {
             "convert.a2a",
             "convert.adc",
             "convert.standards_converter",
+            "convert.audio_adc",
+            "convert.audio_dac",
             "convert.dac",
             "format.digital8",
             "format.dvcam",

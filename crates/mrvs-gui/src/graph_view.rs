@@ -46,14 +46,18 @@ pub fn kind_colour(kind: SignalKind) -> Color32 {
         SignalKind::Digital => Color32::from_rgb(0x4c, 0x9b, 0xe8),
         SignalKind::Analog => Color32::from_rgb(0xf0, 0x9a, 0x3e),
         SignalKind::RawDigital => Color32::from_rgb(0x5c, 0xc0, 0x7a),
+        SignalKind::DigitalAudio => Color32::from_rgb(0x9b, 0x7b, 0xe0),
+        SignalKind::AnalogAudio => Color32::from_rgb(0xe0, 0x60, 0x7e),
     }
 }
 
-/// The pin shape of a signal kind (so kinds differ by more than colour).
+/// The pin shape of a signal kind (so kinds differ by more than colour): square for digital,
+/// round for analog, video and audio alike (the colour tells them apart), a triangle for a
+/// bitstream.
 fn kind_shape(kind: SignalKind) -> PinShape {
     match kind {
-        SignalKind::Digital => PinShape::Square,
-        SignalKind::Analog => PinShape::Circle,
+        SignalKind::Digital | SignalKind::DigitalAudio => PinShape::Square,
+        SignalKind::Analog | SignalKind::AnalogAudio => PinShape::Circle,
         SignalKind::RawDigital => PinShape::Triangle,
     }
 }

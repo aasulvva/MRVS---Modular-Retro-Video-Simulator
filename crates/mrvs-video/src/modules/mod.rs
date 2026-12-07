@@ -29,6 +29,7 @@ pub mod a2a;
 pub mod adc;
 pub mod analog;
 pub mod analog_standards;
+pub mod audio_convert;
 pub mod component;
 pub mod composite;
 pub mod crop;
@@ -69,6 +70,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(a2a::descriptor())?;
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
+    registry.register(audio_convert::adc_descriptor())?;
+    registry.register(audio_convert::dac_descriptor())?;
     registry.register(analog_standards::descriptor())?;
     registry.register(tbc::descriptor())?;
     registry.register(crop::descriptor())?;

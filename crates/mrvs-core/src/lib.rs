@@ -7,8 +7,9 @@
 //! - [`module`]: the [`module::Module`] trait, parameters, presets and the module registry.
 //! - [`graph`]: pipeline graphs, building (type checking and format negotiation) and running.
 //! - [`file`](mod@file): pipeline files (versioned JSON) and their schema.
-//! - [`signal`]: the three signal types that flow between modules: [`signal::digital`]
-//!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`) and [`signal::raw`] (`[RAW-DIGITAL]`).
+//! - [`signal`]: the signal types that flow between modules: [`signal::digital`]
+//!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`), [`signal::raw`] (`[RAW-DIGITAL]`) and
+//!   [`signal::audio`] (`[DIGITAL-AUDIO]` and `[ANALOG-AUDIO]`).
 
 pub mod error;
 pub mod file;

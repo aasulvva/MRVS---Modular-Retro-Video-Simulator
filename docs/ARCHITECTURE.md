@@ -86,6 +86,24 @@ progressive material.
 Encoded packets, codec parameters and container hints. Damage is applied here, in the format's real unit (DIF
 block, TS packet or DVD sector), before decoding.
 
+### `[DIGITAL-AUDIO]` and `[ANALOG-AUDIO]` (`mrvs_core::signal::audio`)
+- Both are **`AudioBlock`s** of planar `f32` channels (mono or stereo) on an `AudioClock`: the sample rate (8 to
+  192 kHz), the layout and the **block rate**, which is the unit rate of the video the audio goes with (fields per
+  second for `[ANALOG]` and interlaced material, frames per second otherwise), so a format pins its pairing.
+- **`[DIGITAL-AUDIO]`** is PCM: ±1.0 is 0 dBFS (full scale), every sample a whole number of steps of its bit depth
+  (8 to 24), never beyond full scale. **`[ANALOG-AUDIO]`** is volts, with headroom above line-up for analog stages
+  to saturate into. The two are aligned as in EBU R68: line-up is 0 dBu (`DBU_VOLTS` = 0.7746 V r.m.s.) and
+  −18 dBFS (`LINE_UP_DBFS`), so full scale is +18 dBu, 8.72 V peak (`full_scale_peak_volts`).
+- **Cadence:** block *k* starts at sample `first_sample(k) = round(k · sample_rate / block_rate)` (half up, exact in
+  `i128` from the rate's fraction) and is `first_sample(k + 1) − first_sample(k)` long. Being closed-form, it can't
+  drift: 48 kHz at 29.97 is 1602, 1601, 1602, 1601, 1602 (SMPTE 272M), 44.1 kHz at 29.97 is 147 147 samples per
+  100 frames; a test sums 24 hours of blocks at every pairing of audio and video rate.
+- **Blocks carry absolute positions** (`block_index`, `first_sample`), as an `[ANALOG]` field carries its
+  `field_index`: a ranged run's audio starts at the range's first unit, and seeds hang on node, block and channel
+  (`ctx.seeder.rng(block_index, channel)`).
+- The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at the R68 alignment; the
+  ADC clips at full scale and quantises, with TPDF dither seeded per block and channel.
+
 ### Modules and execution
 - **Modules** (`mrvs_core::module::Module`) are stateful stream processors with typed ports. Each one:
   - negotiates its output formats once in `configure`;
@@ -123,6 +141,7 @@ block, TS packet or DVD sector), before decoding.
   Both run module calls in a rayon pool of the configured size, keep memory bounded by queue capacity, check every emitted unit against its negotiated format, turn panics into errors, and support cancellation and progress.
 - **Cost per node:** given `RunOptions::stats` (an `Arc<RunStats>` the caller keeps), the executor times every module call and counts units in and out, per node (`RunStats::snapshot() -> Vec<NodeCost>`, readable while the run goes). A call's wall time includes the rayon work it fans out, so in pipelined mode the node with the most busy time is what limits the run (`graph::bottleneck`, with its share of all the nodes' time). The render window and the preview show it.
 - **Determinism rule:** a module's output may depend on the order of units within each input port, never on arrival order across ports. Under that rule both modes and any thread count give bit-identical output, and a test enforces this.
+- **Pairing inputs** (`mrvs_core::module::pair`): the executor doesn't feed a module's inputs in lock-step, so a module that takes video and its audio (a deck, a disc, an RF modulator) buffers each port and takes them out in pairs. `Lockstep<A, B>` does that for any two ports; `AvPair` does it for video and audio and checks them as they go: `check_av_formats` in `configure` (the block rate is the video's unit rate), consecutive block indices, and an `[ANALOG]` field's index equal to its block's. Both always take what they're given, so a join never holds up the queues feeding it, and the output depends only on the order within each port. A test joins a hoarded audio stream to its video in both modes and at 1 and 4 threads.
 
 ### Pipeline files and seeding
 - **Pipeline files** (`mrvs_core::file`) are versioned JSON:
@@ -1177,7 +1196,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - Two passes (x264, x265): the first pass's encoder runs as frames arrive, its packets dropped and its statistics in a temporary file (`stats`/`x265-stats`, with the PASS1/PASS2 flags), while `Spool` (shared with the DVD's MPEG-2 two-pass) keeps the converted frames' codes on disk. `finish` writes the file in the second pass from the spool. Temporary files (`TempFile`) are removed when the encode ends, `.mbtree`/`.cutree` included.
   - `check_video_file` checks everything without creating anything; `VideoCodec::available` tells the GUI whether an encoder exists (with how to get it).
 - **Raw codecs** (`RawEncoder`, `RawDecoder`): DV, MPEG-1 and MPEG-2 packets as `[RAW-DIGITAL]`, so format modules damage the real bitstream. Sequence headers stay in-band. Decoding conceals damage with FFmpeg's error concealment unless `strict` is set (and lowers that decoder's log level by 16, so its complaint about each damaged slice stays out of the user's terminal); `decode_timed` gives each picture its timestamp, to match pictures to packets when damage drops some. Two-pass encoding: `RawEncoder::with_pass` with `Pass::First` collects FFmpeg's statistics (`stats`), and `Pass::Second` codes with them (`stats_in`, set through `ffi.rs` and freed once the encoder is open). Raw packets can be muxed by the `Writer` too.
-- **Audio is passed through, not processed.** It isn't a graph signal: the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
+- **Audio is passed through, not processed.** Audio is a graph signal now (§3), but no source produces it yet (v0.4), so the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
   - `AudioMode::Copy`, for pipelines that keep the running time (including standards conversions that repeat or blend frames): packets are copied when the container takes the codec.
   - `AudioMode::Conform { speed, pitch }`, for pipelines that keep every frame and change the rate (PAL speed-up): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
   - Output timestamps count samples from the video's start, so audio can't drift. Over 10 minutes at 25 → 29.97 the worst offset is 4.7 ms for a resampling conform and 28 ms for a time-stretch; a copy is sample-exact.

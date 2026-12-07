@@ -631,6 +631,12 @@ fn conversion_hint(from: SignalKind, to: SignalKind) -> &'static str {
             " (a [RAW-DIGITAL] bitstream only feeds a Raw Digital Output; use the format \
              module's decoded output instead)"
         }
+        (SignalKind::AnalogAudio, SignalKind::DigitalAudio) => " (convert with an Audio ADC)",
+        (SignalKind::DigitalAudio, SignalKind::AnalogAudio) => " (convert with an Audio DAC)",
+        (from, to) if from.is_audio() != to.is_audio() => {
+            " (audio and video don't convert into each other: connect it to an input of its own \
+             kind)"
+        }
         _ => "",
     }
 }

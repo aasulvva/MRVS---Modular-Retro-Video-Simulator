@@ -1,6 +1,9 @@
-//! The three signal types that flow between modules (SPEC §1).
+//! The signal types that flow between modules (SPEC §1): video as `[DIGITAL]` frames,
+//! `[ANALOG]` fields or `[RAW-DIGITAL]` packets, and audio as `[ANALOG-AUDIO]` or
+//! `[DIGITAL-AUDIO]` blocks.
 
 pub mod analog;
+pub mod audio;
 pub mod digital;
 pub mod raw;
 
@@ -9,6 +12,9 @@ use std::fmt;
 use crate::Rational;
 
 pub use analog::{AnalogField, AnalogFormat, Dropout, SignalForm, SyncType};
+pub use audio::{
+    AnalogAudioFormat, AudioBlock, AudioClock, AudioFormat, ChannelLayout, DigitalAudioFormat,
+};
 pub use digital::{
     ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame, FrameFormat,
     Parity, Plane, PlaneKind, Range, Scan, Subsampling,
@@ -24,6 +30,25 @@ pub enum SignalKind {
     Analog,
     /// An encoded bitstream.
     RawDigital,
+    /// PCM audio.
+    DigitalAudio,
+    /// An audio waveform, in volts.
+    AnalogAudio,
+}
+
+impl SignalKind {
+    /// Every kind, video first.
+    pub const ALL: [SignalKind; 5] = [
+        SignalKind::Digital,
+        SignalKind::Analog,
+        SignalKind::RawDigital,
+        SignalKind::DigitalAudio,
+        SignalKind::AnalogAudio,
+    ];
+
+    pub fn is_audio(self) -> bool {
+        matches!(self, SignalKind::DigitalAudio | SignalKind::AnalogAudio)
+    }
 }
 
 impl fmt::Display for SignalKind {
@@ -32,16 +57,21 @@ impl fmt::Display for SignalKind {
             SignalKind::Digital => "[DIGITAL]",
             SignalKind::Analog => "[ANALOG]",
             SignalKind::RawDigital => "[RAW-DIGITAL]",
+            SignalKind::DigitalAudio => "[DIGITAL-AUDIO]",
+            SignalKind::AnalogAudio => "[ANALOG-AUDIO]",
         })
     }
 }
 
-/// One unit of a signal: a frame, a field (or progressive analog frame), or a coded packet.
+/// One unit of a signal: a frame, a field (or progressive analog frame), a coded packet, or the
+/// block of audio that goes with one video unit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Signal {
     Digital(Frame),
     Analog(AnalogField),
     RawDigital(RawPacket),
+    DigitalAudio(AudioBlock<DigitalAudioFormat>),
+    AnalogAudio(AudioBlock<AnalogAudioFormat>),
 }
 
 impl Signal {
@@ -50,6 +80,8 @@ impl Signal {
             Signal::Digital(_) => SignalKind::Digital,
             Signal::Analog(_) => SignalKind::Analog,
             Signal::RawDigital(_) => SignalKind::RawDigital,
+            Signal::DigitalAudio(_) => SignalKind::DigitalAudio,
+            Signal::AnalogAudio(_) => SignalKind::AnalogAudio,
         }
     }
 
@@ -60,6 +92,8 @@ impl Signal {
             Signal::Digital(frame) => Some(SignalFormat::Digital(*frame.format())),
             Signal::Analog(field) => Some(SignalFormat::Analog(*field.format())),
             Signal::RawDigital(_) => None,
+            Signal::DigitalAudio(block) => Some(SignalFormat::DigitalAudio(*block.format())),
+            Signal::AnalogAudio(block) => Some(SignalFormat::AnalogAudio(*block.format())),
         }
     }
 }
@@ -70,10 +104,13 @@ pub enum SignalFormat {
     Digital(FrameFormat),
     Analog(AnalogFormat),
     RawDigital(RawStreamInfo),
+    DigitalAudio(DigitalAudioFormat),
+    AnalogAudio(AnalogAudioFormat),
 }
 
 /// A short description: the frame format for `[DIGITAL]`, the standard, system, form and
-/// sample rate for `[ANALOG]`, the codec and coded format for `[RAW-DIGITAL]`.
+/// sample rate for `[ANALOG]`, the codec and coded format for `[RAW-DIGITAL]`, the sample rate,
+/// channels (and bits) and block rate for audio.
 impl fmt::Display for SignalFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -95,6 +132,8 @@ impl fmt::Display for SignalFormat {
                     info.coded_format
                 )
             }
+            SignalFormat::DigitalAudio(format) => write!(f, "{} {format}", self.kind()),
+            SignalFormat::AnalogAudio(format) => write!(f, "{} {format}", self.kind()),
         }
     }
 }
@@ -102,12 +141,15 @@ impl fmt::Display for SignalFormat {
 impl SignalFormat {
     /// Units per second on a port of this format: frames for `[DIGITAL]`, fields for interlaced
     /// `[ANALOG]` (frames on progressive standards), coded frames for `[RAW-DIGITAL]` (DVD film
-    /// is an approximation: its pulldown flags make some frames three fields).
+    /// is an approximation: its pulldown flags make some frames three fields), and blocks for
+    /// audio (the rate of the video units they go with).
     pub fn unit_rate(&self) -> Rational {
         match self {
             SignalFormat::Digital(format) => format.frame_rate,
             SignalFormat::Analog(format) => format.line_standard.field_rate(),
             SignalFormat::RawDigital(info) => info.coded_format.frame_rate,
+            SignalFormat::DigitalAudio(format) => format.clock.block_rate,
+            SignalFormat::AnalogAudio(format) => format.clock.block_rate,
         }
     }
 
@@ -135,6 +177,8 @@ impl SignalFormat {
                 };
                 format!("{codec} {}", short_frame(&info.coded_format))
             }
+            SignalFormat::DigitalAudio(format) => format.short(),
+            SignalFormat::AnalogAudio(format) => format.short(),
         }
     }
 
@@ -143,6 +187,8 @@ impl SignalFormat {
             SignalFormat::Digital(_) => SignalKind::Digital,
             SignalFormat::Analog(_) => SignalKind::Analog,
             SignalFormat::RawDigital(_) => SignalKind::RawDigital,
+            SignalFormat::DigitalAudio(_) => SignalKind::DigitalAudio,
+            SignalFormat::AnalogAudio(_) => SignalKind::AnalogAudio,
         }
     }
 }

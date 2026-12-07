@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | Passed through unchanged (kept in sync if the frame rate changes) |
+| **Audio** | Passed through unchanged from the source file (kept in sync if the frame rate changes), until a pipeline carries it as a signal: the audio signals and their converters exist (§1, §2.2); sources' audio outputs and the formats' audio tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -23,6 +23,15 @@ Modules connect through typed ports. A connection between incompatible ports is 
 | `[DIGITAL]` | Uncompressed frames: R'G'B' or Y'CbCr, a subsampling (4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0, 3:1:1), bit depth, scan (progressive / TFF / BFF), frame rate, pixel aspect ratio and colorimetry (BT.601 / BT.709). |
 | `[ANALOG]` | A sampled analog waveform covering the full raster (active video, blanking and sync), with a line standard, a colour system and a signal form: RF, Composite, S-Video (Y/C), YPbPr or RGB. |
 | `[RAW-DIGITAL]` | An encoded bitstream as stored on the medium, such as DV DIF blocks or an MPEG-2 program stream. |
+| `[DIGITAL-AUDIO]` | PCM audio: a sample rate (32, 44.1 or 48 kHz, or any rate from 8 to 192 kHz), mono or stereo, 8 to 24 bits. Full scale (0 dBFS) is the largest sample; nothing goes beyond it. |
+| `[ANALOG-AUDIO]` | An audio waveform in volts, at a sample rate as above, with headroom above line-up for analog stages to overload into. |
+
+**Audio alignment:** EBU R68: line-up is 0 dBu (0.775 V r.m.s.) and −18 dBFS, so full scale is +18 dBu.
+
+**Audio blocks:** audio travels in blocks, one per unit of the video it goes with (a field, or a frame for
+progressive and `[DIGITAL]` video), so a module that takes both gets them in step. Block *k* starts at sample
+round(*k* · sample rate / unit rate), which gives 29.97 fps at 48 kHz its 1602, 1601, 1602, 1601, 1602 samples
+(SMPTE 272M) and never drifts. A block whose rate doesn't match its video, or a gap in the blocks, is refused.
 
 **Line standards:** 525/59.94 and 625/50 interlaced, 240p and 288p ("15 kHz progressive", as used by game
 consoles), and 720p and 1080i/p HD for component and digital paths only.
@@ -269,6 +278,12 @@ Any video file FFmpeg can decode is a valid input.
   - RF is received first, with the receiver settings (as A2A).
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
 - **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
+- **Audio ADC** (`convert.audio_adc`, `[ANALOG-AUDIO]` → `[DIGITAL-AUDIO]`): an ideal converter at the same sample
+  rate: 0 dBu becomes −18 dBFS, anything above +18 dBu clips at full scale, and samples are quantised to 16, 20 or
+  24 bits, with triangular (TPDF) dither of ±1 step (on by default) or none. A period converter's own faults are
+  added on top of it (v0.4).
+- **Audio DAC** (`convert.audio_dac`, `[DIGITAL-AUDIO]` → `[ANALOG-AUDIO]`): the inverse, ideal: −18 dBFS becomes
+  0 dBu.
 - **TBC / Frame Sync** (`utility.tbc`, `[ANALOG]` → `[ANALOG]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
   - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
   - **Burst timing:** *direct* (time the lines from the burst: broadcast, cameras, direct-colour VTRs), *heterodyne* (from sync, with a colour corrector that keeps the hue steady: VHS, Video8/Hi8, U-matic, Betamax playback, whose colour comes back on a crystal-stable subcarrier) or *auto* (the default: decided per field from whether the bursts move with the lines). Timing a deck's lines from its burst snaps them to whole subcarrier cycles: a jagged picture, as with a real TBC left in direct mode.
@@ -543,8 +558,8 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 ## 4. Out of scope for now
 
-Audio simulation (hi-fi and linear tracks, AFM, PCM), CRT display simulation, and real-time capture or
-playback hardware.
+CRT display simulation, and real-time capture or playback hardware. (Audio simulation, once here, is being built
+for v0.4: the signals and converters first, then the linear and hi-fi tracks, AFM and PCM.)
 
 ## 5. Open questions
 

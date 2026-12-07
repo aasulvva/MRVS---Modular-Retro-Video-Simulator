@@ -346,3 +346,27 @@ fn a_raw_stream_has_no_picture() {
     }
     assert!(preview.error().unwrap().contains("RAW-DIGITAL"));
 }
+
+/// Audio has no picture either (#94).
+#[test]
+fn an_audio_stream_has_no_picture() {
+    let r = Arc::new(registry());
+    let mut g = Graph::new();
+    let dac = add(&mut g, &r, "convert.audio_dac", &[]);
+    let mut preview = Preview::new(r, Arc::new(|| {}));
+    let target = Target { node: dac, port: 0 };
+    let started = Instant::now();
+    while preview.error().is_none() {
+        preview.update(&g, Some(target), Quality::Full, 0);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        preview
+            .error()
+            .unwrap()
+            .contains("[ANALOG-AUDIO] stream has no picture"),
+        "{:?}",
+        preview.error()
+    );
+}
