@@ -89,13 +89,18 @@ impl LevelMap {
         }
     }
 
-    /// The composite volts for carrier amplitude `a`.
-    pub(crate) fn volts(&self, a: f64) -> f64 {
-        let below = (a - self.blanking) / (self.sync - self.blanking) * self.sync_v;
+    /// The composite volts for carrier amplitude `a` (as a fraction of the nominal peak), from
+    /// a signal that reached only `scale` of its nominal level: `scale · v(a / scale)`, where
+    /// `v` inverts [`envelope`](Self::envelope). The whole video (sync, picture, burst) shrinks
+    /// towards blanking, as a set's clamped video stage shows a signal its AGC could not bring
+    /// up. At 1 it is the inverse itself; it stays finite down to 0.
+    pub(crate) fn volts_at(&self, a: f64, scale: f64) -> f64 {
+        let x = a - self.blanking * scale;
+        let below = x / (self.sync - self.blanking) * self.sync_v;
         if below <= 0.0 {
             below
         } else {
-            (a - self.blanking) / (self.white - self.blanking) * self.white_v
+            x / (self.white - self.blanking) * self.white_v
         }
     }
 
@@ -119,7 +124,14 @@ mod tests {
             let levels = Levels::for_system(colour);
             let map = LevelMap::new(&levels, &rf.params());
             for v in [-0.3, -0.1, 0.0, 0.2, 0.7, 0.9] {
-                assert!((map.volts(map.envelope(v)) - v).abs() < 1e-12, "{rf:?} {v}");
+                assert!(
+                    (map.volts_at(map.envelope(v), 1.0) - v).abs() < 1e-12,
+                    "{rf:?} {v}"
+                );
+                // A signal 10 dB short: the same video, a third as large, around blanking.
+                let s = libm::pow(10.0, -0.5);
+                let weak = map.volts_at(map.envelope(v) * s, s);
+                assert!((weak - v * s).abs() < 1e-12, "{rf:?} {v}: {weak}");
             }
             assert!((map.envelope(levels.sync_tip_v) - rf.params().sync).abs() < 1e-12);
         }

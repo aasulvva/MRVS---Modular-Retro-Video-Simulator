@@ -108,7 +108,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       encodes again. RF is received first, as a TV's tuner did (with the \
                       receiver's settings).",
         params: params(),
-        presets: Vec::new(),
+        presets: super::settings::receiver_presets(),
         macros: vec![super::settings::tuner_macro()],
         factory,
     }
@@ -451,6 +451,7 @@ mod tests {
                     ("fine_tuning_khz", f(-250.0)),
                     ("detector", e("envelope")),
                     ("agc_ms", f(100.0)),
+                    ("sensitivity_dbuv", f(50.0)),
                     ("noise_figure_db", f(9.0)),
                     ("overload_dbuv", f(85.0)),
                     ("selectivity_db", f(40.0)),
@@ -493,6 +494,7 @@ mod tests {
             fine_tuning_hz: -250.0e3,
             detector: crate::rf::Detector::Envelope,
             agc_ms: 100.0,
+            sensitivity_dbuv: 50.0,
             noise_figure_db: 9.0,
             overload_dbuv: 85.0,
             selectivity_db: 40.0,

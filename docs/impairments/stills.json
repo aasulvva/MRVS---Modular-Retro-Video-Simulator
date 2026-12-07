@@ -9,6 +9,11 @@
     "file": "convert-adc-noise_figure_db.jpg",
     "value": 12.0
   },
+  "convert.adc.sensitivity_dbuv": {
+    "also": {},
+    "file": "convert-adc-sensitivity_dbuv.jpg",
+    "value": 55.0
+  },
   "format.dvd.scratches": {
     "also": {},
     "file": "format-dvd-scratches.jpg",

@@ -154,7 +154,7 @@ pub fn descriptor() -> ModuleDescriptor {
             hints(&mut p);
             p
         },
-        presets: Vec::new(),
+        presets: super::settings::receiver_presets(),
         macros: vec![super::settings::tuner_macro()],
         factory,
     }

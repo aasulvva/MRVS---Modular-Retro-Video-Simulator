@@ -69,6 +69,7 @@
         "secam_deviation": 100.0,
         "secam_ident": "horizontal",
         "selectivity_db": 50.0,
+        "sensitivity_dbuv": -20.0,
         "separation": "comb_2h",
         "setup": "auto",
         "store_bits": "8",
@@ -114,6 +115,7 @@
         "secam_cloche_q": 16.0,
         "secam_ident": "horizontal",
         "selectivity_db": 50.0,
+        "sensitivity_dbuv": -20.0,
         "separation": "comb_2h",
         "transform_threshold": 0.4,
         "v_integrator": 20.0

@@ -4,8 +4,8 @@
 //! build parameter specs (public, so the other crates' modules build theirs the same way).
 
 use mrvs_core::module::{
-    EnumOption, Macro, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Unit,
-    When, hint, levels, row,
+    EnumOption, Macro, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params, Preset,
+    Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::SignalForm;
 
@@ -735,6 +735,16 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
             d.noise_figure_db,
         )),
         advanced(float(
+            "sensitivity_dbuv",
+            "Sensitivity",
+            "RF input: the weakest signal the AGC can still bring up to full level. Below it the \
+             AGC runs out of gain: the picture goes dim and flat and the burst shrinks until the \
+             colour goes, as well as the snow growing.",
+            group,
+            (-20.0, 80.0, Unit::DbMicrovolts),
+            d.sensitivity_dbuv,
+        )),
+        advanced(float(
             "overload_dbuv",
             "Overload",
             "RF input: where the tuner's front end saturates. Near it, the sync tips compress, \
@@ -770,7 +780,64 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
                 (12.0, "an old or cheap tuner: visibly more snow"),
             ])
     });
+    hint(&mut params, &["sensitivity_dbuv"], |s| {
+        s.special(-20.0, "no limit")
+            .typical(30.0, 55.0)
+            .looks_like(
+                "On a signal weaker than this, a dim, flat picture whose colour fades out, \
+                 besides the snow; a stronger one is unchanged.",
+            )
+            .cause(
+                "How much gain the tuner and IF have for the AGC to add: a good set brings up a \
+                 weak station to full contrast, an old portable leaves it dim.",
+            )
+            .guide(&[
+                (30.0, "a good 1990s set"),
+                (45.0, "an ordinary 1970s or 1980s set"),
+                (55.0, "a 1970s portable: fringe stations come up dim"),
+            ])
+    });
     params
+}
+
+/// Period receivers (#116), on the modules with an RF input. Approximate: each sets the
+/// receiver's sensitivity, noise figure, detector, overload and selectivity, never its tuning.
+pub(crate) fn receiver_presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let e = |id: &str| ParamValue::Enum(id.into());
+    let set = |sensitivity, nf, detector, overload, selectivity| {
+        vec![
+            ("sensitivity_dbuv", f(sensitivity)),
+            ("noise_figure_db", f(nf)),
+            ("detector", e(detector)),
+            ("overload_dbuv", f(overload)),
+            ("selectivity_db", f(selectivity)),
+        ]
+    };
+    vec![
+        Preset {
+            id: "portable_1970s",
+            name: "1970s portable",
+            description: "A small 1970s portable: a noisy tuner with little gain to spare and a \
+                          diode detector. A weak station comes up dim and flat and loses its \
+                          colour; a strong neighbour gets through.",
+            values: set(55.0, 10.0, "envelope", 85.0, 35.0),
+        },
+        Preset {
+            id: "set_1980s",
+            name: "Ordinary 1980s set",
+            description: "An ordinary 1980s living-room set: a fringe station is snowy and a \
+                          little dim, the colour going before the picture.",
+            values: set(45.0, 7.0, "envelope", 90.0, 45.0),
+        },
+        Preset {
+            id: "good_1990s",
+            name: "Good 1990s set",
+            description: "A good 1990s set with a synchronous detector: a weak station keeps its \
+                          contrast down to about 30 dBµV and only gets snowier.",
+            values: set(30.0, 5.0, "synchronous", 100.0, 60.0),
+        },
+    ]
 }
 
 /// What [`receiver_params`] describe.
@@ -835,6 +902,7 @@ pub(crate) fn receiver_spec(params: &Params) -> ReceiverSpec {
             Detector::Synchronous
         },
         agc_ms: params.f64("agc_ms"),
+        sensitivity_dbuv: params.f64("sensitivity_dbuv"),
         noise_figure_db: params.f64("noise_figure_db"),
         overload_dbuv: params.f64("overload_dbuv"),
         selectivity_db: params.f64("selectivity_db"),
