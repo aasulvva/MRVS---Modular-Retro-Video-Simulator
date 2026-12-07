@@ -1,4 +1,4 @@
-//! `[DIGITAL]` → `[ANALOG]` component output: the Analog Video Source's engine, which the DAC
+//! `[DIGITAL-VIDEO]` → `[ANALOG-VIDEO]` component output: the Analog Video Source's engine, which the DAC
 //! module (#14) reuses.
 //!
 //! - [`filter`]: the output low-pass (Gaussian or sharp), as an FIR and as a step response.

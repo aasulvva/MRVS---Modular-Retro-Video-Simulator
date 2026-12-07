@@ -643,9 +643,9 @@ impl RfModule {
             out.push_shared(0, wanted);
             return Ok(());
         }
-        let Signal::Analog(field) = &*wanted else {
+        let Signal::AnalogVideo(field) = &*wanted else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         let modulated = match &self.modulator {
@@ -653,10 +653,10 @@ impl RfModule {
             None => None,
         };
         let other = match interferer {
-            Some(Signal::Analog(f)) => Some(f),
+            Some(Signal::AnalogVideo(f)) => Some(f),
             Some(_) => {
                 return Err(ModuleError::InvalidInput(
-                    "expected an [ANALOG] interferer field".into(),
+                    "expected an [ANALOG-VIDEO] interferer field".into(),
                 ));
             }
             None => None,
@@ -669,35 +669,41 @@ impl RfModule {
             (None, Some(modulated)) => modulated,
             (None, None) => unreachable!("passed through above"),
         };
-        out.push(0, Signal::Analog(result));
+        out.push(0, Signal::AnalogVideo(result));
         Ok(())
     }
 }
 
 impl Module for RfModule {
     fn ports(&self) -> Ports {
-        let mut inputs = vec![PortSpec::new("in", SignalKind::Analog)];
+        let mut inputs = vec![PortSpec::new("in", SignalKind::AnalogVideo)];
         if self.channel_spec.interference.is_some() {
-            inputs.push(PortSpec::new("interferer", SignalKind::Analog));
+            inputs.push(PortSpec::new("interferer", SignalKind::AnalogVideo));
         }
         Ports {
             inputs,
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let with_interferer = self.channel_spec.interference.is_some();
         let input = match (inputs, with_interferer) {
-            ([SignalFormat::Analog(input)], false)
-            | ([SignalFormat::Analog(input), SignalFormat::Analog(_)], true) => *input,
+            ([SignalFormat::AnalogVideo(input)], false)
+            | (
+                [
+                    SignalFormat::AnalogVideo(input),
+                    SignalFormat::AnalogVideo(_),
+                ],
+                true,
+            ) => *input,
             _ => {
                 return Err(ModuleError::InvalidInput(if with_interferer {
-                    "two [ANALOG] inputs: the signal (composite, S-Video or RF) and the \
+                    "two [ANALOG-VIDEO] inputs: the signal (composite, S-Video or RF) and the \
                      interferer (RF)"
                         .into()
                 } else {
-                    "one [ANALOG] input (composite, S-Video or RF)".into()
+                    "one [ANALOG-VIDEO] input (composite, S-Video or RF)".into()
                 }));
             }
         };
@@ -708,11 +714,11 @@ impl Module for RfModule {
         };
         let out = self.modulator.as_ref().map_or(input, Modulator::format);
         let channel = Channel::new(out, &self.channel_spec)?;
-        if let [_, SignalFormat::Analog(other)] = inputs {
+        if let [_, SignalFormat::AnalogVideo(other)] = inputs {
             channel.check_interferer(other)?;
         }
         self.channel = (!channel.is_neutral()).then_some(channel);
-        Ok(vec![SignalFormat::Analog(out)])
+        Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
     fn process(

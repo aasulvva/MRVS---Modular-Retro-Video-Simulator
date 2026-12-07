@@ -83,7 +83,7 @@ pub fn check_av_formats(video: &SignalFormat, audio: &SignalFormat) -> Result<()
 pub type AvUnits = (Arc<Signal>, Arc<Signal>);
 
 /// Video units and audio blocks, paired in order, checked as they go: the blocks follow on from
-/// each other, and an `[ANALOG]` field's index is its block's.
+/// each other, and an `[ANALOG-VIDEO]` field's index is its block's.
 #[derive(Debug, Default)]
 pub struct AvPair {
     pairs: Lockstep<Arc<Signal>, Arc<Signal>>,
@@ -129,7 +129,7 @@ impl AvPair {
         let Some((video, audio)) = self.pairs.next_pair() else {
             return Ok(None);
         };
-        if let (Signal::Analog(field), Some(block)) = (&*video, block_index(&audio))
+        if let (Signal::AnalogVideo(field), Some(block)) = (&*video, block_index(&audio))
             && field.field_index() != block
         {
             return Err(ModuleError::InvalidInput(format!(

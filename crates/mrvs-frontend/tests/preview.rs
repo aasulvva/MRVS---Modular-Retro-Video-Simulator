@@ -81,7 +81,7 @@ fn tapped(
 
 fn field(unit: &Signal) -> &AnalogField {
     match unit {
-        Signal::Analog(f) => f,
+        Signal::AnalogVideo(f) => f,
         other => panic!("{other:?}"),
     }
 }
@@ -156,7 +156,7 @@ fn fast_quality_halves_the_analog_rate() {
             ..BuildOptions::default()
         };
         let (formats, units) = tapped(&g, &r, &[(vhs, 0)], &options);
-        let SignalFormat::Analog(f) = &formats[0] else {
+        let SignalFormat::AnalogVideo(f) = &formats[0] else {
             panic!("analog")
         };
         assert_eq!(f.samples_per_line().unwrap(), spl, "{quality:?}");
@@ -329,7 +329,7 @@ fn a_raw_stream_has_no_picture() {
     let Some(raw) = ports
         .outputs
         .iter()
-        .position(|p| p.kind == mrvs_core::signal::SignalKind::RawDigital)
+        .position(|p| p.kind == mrvs_core::signal::SignalKind::RawVideo)
     else {
         return;
     };
@@ -344,7 +344,7 @@ fn a_raw_stream_has_no_picture() {
         assert!(started.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(preview.error().unwrap().contains("RAW-DIGITAL"));
+    assert!(preview.error().unwrap().contains("RAW-VIDEO"));
 }
 
 /// Audio has no picture either (#94).

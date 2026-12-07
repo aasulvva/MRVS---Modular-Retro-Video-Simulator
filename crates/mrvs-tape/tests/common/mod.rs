@@ -99,11 +99,11 @@ pub fn chain(
         g.connect(last, 0, node, 0).unwrap();
         last = node;
     }
-    capture_graph(r, g, last, SignalKind::Analog, None)
+    capture_graph(r, g, last, SignalKind::AnalogVideo, None)
         .units
         .iter()
         .map(|u| match &**u {
-            Signal::Analog(f) => f.clone(),
+            Signal::AnalogVideo(f) => f.clone(),
             _ => panic!("an analog field"),
         })
         .collect()

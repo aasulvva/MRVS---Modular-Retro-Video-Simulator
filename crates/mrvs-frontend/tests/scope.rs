@@ -32,7 +32,7 @@ fn pattern(set: &[(&str, &str)]) -> Vec<AnalogField> {
     let units: Arc<Mutex<Vec<AnalogField>>> = Arc::default();
     let into = Arc::clone(&units);
     let tap: TapFn = Arc::new(move |_, u| {
-        if let Signal::Analog(f) = &*u {
+        if let Signal::AnalogVideo(f) = &*u {
             into.lock().unwrap().push(f.clone());
         }
     });

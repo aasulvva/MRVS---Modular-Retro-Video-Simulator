@@ -625,10 +625,10 @@ fn check_ports(
 
 fn conversion_hint(from: SignalKind, to: SignalKind) -> &'static str {
     match (from, to) {
-        (SignalKind::Analog, SignalKind::Digital) => " (convert with an ADC)",
-        (SignalKind::Digital, SignalKind::Analog) => " (convert with a DAC)",
-        (SignalKind::RawDigital, _) => {
-            " (a [RAW-DIGITAL] bitstream only feeds a Raw Digital Output; use the format \
+        (SignalKind::AnalogVideo, SignalKind::DigitalVideo) => " (convert with an ADC)",
+        (SignalKind::DigitalVideo, SignalKind::AnalogVideo) => " (convert with a DAC)",
+        (SignalKind::RawVideo, _) => {
+            " (a [RAW-VIDEO] bitstream only feeds a Raw Digital Output; use the format \
              module's decoded output instead)"
         }
         (SignalKind::AnalogAudio, SignalKind::DigitalAudio) => " (convert with an Audio ADC)",

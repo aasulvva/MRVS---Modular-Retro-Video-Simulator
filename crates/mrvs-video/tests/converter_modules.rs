@@ -317,7 +317,7 @@ fn configure(
     let p = r.params_for(A2A, None, params).map_err(|e| e.to_string())?;
     let mut m = r.instantiate(A2A, &p).map_err(|e| e.to_string())?;
     let out = m
-        .configure(&[SignalFormat::Analog(input)])
+        .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     Ok(out[0].clone())
 }
@@ -334,12 +334,12 @@ fn refusals() {
     let to_ntsc = [("form", e("composite")), ("system", e("ntsc_m"))];
     assert!(configure(&r, &to_ntsc, secam).is_err());
     let out = configure(&r, &[("form", e("composite"))], secam).unwrap();
-    assert_eq!(out, SignalFormat::Analog(secam));
+    assert_eq!(out, SignalFormat::AnalogVideo(secam));
     let ypbpr = AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, 4);
     let params = [("form", e("composite")), ("system", e("secam"))];
     assert_eq!(
         configure(&r, &params, ypbpr).unwrap(),
-        SignalFormat::Analog(secam)
+        SignalFormat::AnalogVideo(secam)
     );
     let hd = AnalogFormat::component(
         LineStandard::Hd1080 {
@@ -366,7 +366,7 @@ fn refusals() {
     // RF is received first; the receiver's system must have the signal's lines.
     assert_eq!(
         configure(&r, &[("form", e("composite"))], rf).unwrap(),
-        SignalFormat::Analog(pal)
+        SignalFormat::AnalogVideo(pal)
     );
     let err = configure(&r, &[("rf_system", e("m"))], rf).unwrap_err();
     assert!(err.contains("525-line"), "{err}");
@@ -472,13 +472,14 @@ fn dac_refusals() {
             .unwrap()
             .format(false, 10);
         let out = m
-            .configure(&[SignalFormat::Digital(input)])
+            .configure(&[SignalFormat::DigitalVideo(input)])
             .map_err(|e| e.to_string())?;
         Ok(out[0].clone())
     };
     assert!(configure("1080i50", &[]).is_ok());
     assert!(configure("1080i50", &[("form", e("composite"))]).is_err());
-    let SignalFormat::Analog(out) = configure("576i", &[("raster", e("480i"))]).unwrap() else {
+    let SignalFormat::AnalogVideo(out) = configure("576i", &[("raster", e("480i"))]).unwrap()
+    else {
         panic!("analog out");
     };
     assert_eq!(out.line_standard, LineStandard::Sd525);
@@ -585,8 +586,8 @@ fn dac_then_adc_round_trips() {
     let c = g.add_node(ADC, "ADC", r.params_for(ADC, None, &[]).unwrap());
     g.connect(a, 0, b, 0).unwrap();
     g.connect(b, 0, c, 0).unwrap();
-    let got = capture_graph(&r, g, c, SignalKind::Digital, None);
-    let Signal::Digital(frame) = &*got.units[0] else {
+    let got = capture_graph(&r, g, c, SignalKind::DigitalVideo, None);
+    let Signal::DigitalVideo(frame) = &*got.units[0] else {
         panic!("a frame");
     };
     assert_eq!(
@@ -670,7 +671,7 @@ fn adc_refusals() {
     let configure = |input: AnalogFormat, params: &[(&str, ParamValue)]| {
         let p = r.params_for(ADC, None, params).unwrap();
         let mut m = r.instantiate(ADC, &p).unwrap();
-        m.configure(&[SignalFormat::Analog(input)])
+        m.configure(&[SignalFormat::AnalogVideo(input)])
             .map_err(|e| e.to_string())
     };
     let rf = AnalogFormat {
@@ -795,8 +796,8 @@ fn secam_through_the_converters() {
     let c = g.add_node(A2A, "To YPbPr", r.params_for(A2A, None, &[]).unwrap());
     g.connect(a, 0, b, 0).unwrap();
     g.connect(b, 0, c, 0).unwrap();
-    let out = capture_graph(&r, g, c, SignalKind::Analog, None);
-    let Signal::Analog(field) = &*out.units[0] else {
+    let out = capture_graph(&r, g, c, SignalKind::AnalogVideo, None);
+    let Signal::AnalogVideo(field) = &*out.units[0] else {
         panic!("a field");
     };
     check(field, "PAL → SECAM → YPbPr");

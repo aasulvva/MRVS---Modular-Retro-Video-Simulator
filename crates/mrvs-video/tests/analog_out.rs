@@ -1,4 +1,4 @@
-//! `[DIGITAL]` → `[ANALOG]` component output, measured: DAC pixels at high and low bandwidth,
+//! `[DIGITAL-VIDEO]` → `[ANALOG-VIDEO]` component output, measured: DAC pixels at high and low bandwidth,
 //! 240p timing, pure-analog bandwidths, field order, levels and sync, aspect on the line, and the
 //! DAC's non-idealities, and B/W rendering (#64).
 

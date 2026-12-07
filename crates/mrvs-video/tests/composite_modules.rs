@@ -85,7 +85,7 @@ fn configure(
         .map_err(|e| e.to_string())?;
     let mut m = r.instantiate(module, &p).map_err(|e| e.to_string())?;
     let out = m
-        .configure(&[SignalFormat::Analog(input)])
+        .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     Ok(out[0].clone())
 }
@@ -109,7 +109,7 @@ fn presets_and_refusals() {
         assert!(configure(&r, module, Some("broadcast_ntsc"), &[], sd625).is_err());
         // Hybrids on their raster.
         let out = configure(&r, module, None, &[("system", e("pal_60"))], sd525).unwrap();
-        let SignalFormat::Analog(out) = out else {
+        let SignalFormat::AnalogVideo(out) = out else {
             panic!()
         };
         assert_eq!(out.color_system, Some(ColorSystem::Pal60));
@@ -132,7 +132,7 @@ fn presets_and_refusals() {
     let cvbs = AnalogFormat::composite(ColorSystem::Pal, 4);
     assert!(configure(&r, "signal.composite", None, &[], cvbs).is_ok());
     let out = configure(&r, "signal.svideo", None, &[], cvbs).unwrap();
-    let SignalFormat::Analog(out) = out else {
+    let SignalFormat::AnalogVideo(out) = out else {
         panic!()
     };
     assert_eq!(
@@ -155,7 +155,7 @@ fn presets_and_refusals() {
     let out = configure(&r, "signal.svideo", None, &[], secam).unwrap();
     assert_eq!(
         out,
-        SignalFormat::Analog(AnalogFormat {
+        SignalFormat::AnalogVideo(AnalogFormat {
             form: SignalForm::SVideo,
             ..secam
         })

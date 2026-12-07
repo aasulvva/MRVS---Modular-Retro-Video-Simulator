@@ -1,5 +1,5 @@
 //! The MPEG engine and `format.dvd` (#22): every preset within the DVD-Video Book's rules, the
-//! checker catching what isn't, the `[RAW-DIGITAL]` output as `.vob` and `.m2v`, film's soft
+//! checker catching what isn't, the `[RAW-VIDEO]` output as `.vob` and `.m2v`, film's soft
 //! pulldown, two passes, the rasters, and MPEG-2's artefacts growing as the rate falls.
 
 mod common;
@@ -203,16 +203,17 @@ fn the_raw_output_is_a_vob_and_an_m2v() {
             (g, dvd)
         };
         let (g, dvd) = build();
-        let units = mrvs_measure::capture_port(&r, g, dvd, 1, SignalKind::RawDigital, None).units;
+        let units = mrvs_measure::capture_port(&r, g, dvd, 1, SignalKind::RawVideo, None).units;
         let packets: Vec<RawPacket> = units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.clone(),
+                Signal::RawVideo(p) => p.clone(),
                 _ => panic!("a coded picture"),
             })
             .collect();
         let (g, dvd) = build();
-        let pictures = mrvs_measure::capture_port(&r, g, dvd, 0, SignalKind::Digital, None).units;
+        let pictures =
+            mrvs_measure::capture_port(&r, g, dvd, 0, SignalKind::DigitalVideo, None).units;
         assert_eq!(pictures.len(), packets.len(), "{raster}");
         assert!(packets.len() >= 14, "{raster}: {}", packets.len());
 
@@ -570,14 +571,14 @@ fn two_passes_stream_through_a_graph() {
         (g, dvd)
     };
     let (g, dvd) = build();
-    let pictures = mrvs_measure::capture_port(&r, g, dvd, 0, SignalKind::Digital, None).units;
+    let pictures = mrvs_measure::capture_port(&r, g, dvd, 0, SignalKind::DigitalVideo, None).units;
     assert_eq!(pictures.len(), 25);
     let (g, dvd) = build();
-    let coded = mrvs_measure::capture_port(&r, g, dvd, 1, SignalKind::RawDigital, None).units;
+    let coded = mrvs_measure::capture_port(&r, g, dvd, 1, SignalKind::RawVideo, None).units;
     let packets: Vec<RawPacket> = coded
         .iter()
         .map(|u| match &**u {
-            Signal::RawDigital(p) => p.clone(),
+            Signal::RawVideo(p) => p.clone(),
             _ => panic!("a coded picture"),
         })
         .collect();

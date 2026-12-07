@@ -1,4 +1,4 @@
-//! `utility.standards_converter`: 50 ↔ 59.94 Hz standards conversion of `[DIGITAL]` frames
+//! `utility.standards_converter`: 50 ↔ 59.94 Hz standards conversion of `[DIGITAL-VIDEO]` frames
 //! (SPEC §2.6), around [`StandardsConverter`]. Frames go in in order; the output keeps the
 //! running time, so it has about 6/5 (or 5/6) as many.
 
@@ -202,7 +202,7 @@ impl StandardsModule {
     fn drain(&mut self, out: &mut Outputs) -> Result<(), ModuleError> {
         let c = self.converter.as_mut().expect("configured");
         while let Some(frame) = c.pop()? {
-            out.push(0, Signal::Digital(frame));
+            out.push(0, Signal::DigitalVideo(frame));
         }
         Ok(())
     }
@@ -211,19 +211,21 @@ impl StandardsModule {
 impl Module for StandardsModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "one [DIGITAL-VIDEO] input".into(),
+            ));
         };
         let c = StandardsConverter::new(*input, &self.spec)?;
         let output = c.output();
         self.converter = Some(c);
-        Ok(vec![SignalFormat::Digital(output)])
+        Ok(vec![SignalFormat::DigitalVideo(output)])
     }
 
     fn process(
@@ -233,9 +235,9 @@ impl Module for StandardsModule {
         out: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         self.converter.as_mut().expect("configured").push(frame)?;

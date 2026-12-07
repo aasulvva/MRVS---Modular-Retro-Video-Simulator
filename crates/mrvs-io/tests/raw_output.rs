@@ -26,7 +26,7 @@ use mrvs_io::{
 const ENCODE: &str = "test.mpeg2_encode";
 const RATE: u32 = 16_000;
 
-/// `[DIGITAL]` → MPEG-2 `[RAW-DIGITAL]`, as a DVD's encoder would (GOPs of 12, B-frames).
+/// `[DIGITAL-VIDEO]` → MPEG-2 `[RAW-VIDEO]`, as a DVD's encoder would (GOPs of 12, B-frames).
 struct Mpeg2Encode {
     encoder: Option<RawEncoder>,
 }
@@ -49,7 +49,7 @@ fn encode_descriptor() -> ModuleDescriptor {
 impl Mpeg2Encode {
     fn emit(packets: Vec<mrvs_core::signal::RawPacket>, out: &mut Outputs) {
         for p in packets {
-            out.push(0, Signal::RawDigital(p));
+            out.push(0, Signal::RawVideo(p));
         }
     }
 }
@@ -57,14 +57,16 @@ impl Mpeg2Encode {
 impl Module for Mpeg2Encode {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("stream", SignalKind::RawDigital)],
+            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("stream", SignalKind::RawVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(format)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
+        let [SignalFormat::DigitalVideo(format)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "one [DIGITAL-VIDEO] input".into(),
+            ));
         };
         let options: Vec<(String, String)> = [("b", "4000000"), ("g", "12"), ("bf", "2")]
             .iter()
@@ -73,7 +75,7 @@ impl Module for Mpeg2Encode {
         let encoder = RawEncoder::new(CodecId::Mpeg2Video, format, &options)?;
         let info = encoder.info().clone();
         self.encoder = Some(encoder);
-        Ok(vec![SignalFormat::RawDigital(info)])
+        Ok(vec![SignalFormat::RawVideo(info)])
     }
 
     fn process(
@@ -83,7 +85,7 @@ impl Module for Mpeg2Encode {
         out: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(frame) = &*input else {
+        let Signal::DigitalVideo(frame) = &*input else {
             return Err(ModuleError::InvalidInput("a frame".into()));
         };
         let packets = self.encoder.as_mut().expect("configured").encode(frame)?;

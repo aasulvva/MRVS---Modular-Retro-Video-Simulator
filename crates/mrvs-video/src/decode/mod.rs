@@ -1,4 +1,4 @@
-//! The composite and S-Video decoder: `[ANALOG]` CVBS or Y/C to component YPbPr, the way real
+//! The composite and S-Video decoder: `[ANALOG-VIDEO]` CVBS or Y/C to component YPbPr, the way real
 //! TVs, VCRs and capture cards decoded it, and the Y/C separator alone (composite to S-Video).
 //!
 //! Like the encoder, [`Decoder`] works on whole fields on the line-locked grid, and time-base

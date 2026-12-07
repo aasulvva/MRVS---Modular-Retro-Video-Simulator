@@ -57,15 +57,15 @@ static NEXT_SLOT: AtomicI64 = AtomicI64::new(1);
 const KINDS: &[EnumOption] = &[
     EnumOption {
         id: "digital",
-        label: "[DIGITAL]",
+        label: "[DIGITAL-VIDEO]",
     },
     EnumOption {
         id: "analog",
-        label: "[ANALOG]",
+        label: "[ANALOG-VIDEO]",
     },
     EnumOption {
         id: "raw",
-        label: "[RAW-DIGITAL]",
+        label: "[RAW-VIDEO]",
     },
     EnumOption {
         id: "digital_audio",
@@ -80,9 +80,9 @@ const KINDS: &[EnumOption] = &[
 /// The `kind` option of `test.capture` for a signal kind.
 fn kind_id(kind: SignalKind) -> &'static str {
     match kind {
-        SignalKind::Digital => "digital",
-        SignalKind::Analog => "analog",
-        SignalKind::RawDigital => "raw",
+        SignalKind::DigitalVideo => "digital",
+        SignalKind::AnalogVideo => "analog",
+        SignalKind::RawVideo => "raw",
         SignalKind::DigitalAudio => "digital_audio",
         SignalKind::AnalogAudio => "analog_audio",
     }
@@ -266,7 +266,7 @@ impl Captured {
         self.units
             .iter()
             .filter_map(|u| match &**u {
-                Signal::Digital(f) => Some(f),
+                Signal::DigitalVideo(f) => Some(f),
                 _ => None,
             })
             .collect()
@@ -276,7 +276,7 @@ impl Captured {
         self.units
             .iter()
             .filter_map(|u| match &**u {
-                Signal::Analog(f) => Some(f),
+                Signal::AnalogVideo(f) => Some(f),
                 _ => None,
             })
             .collect()
@@ -292,14 +292,14 @@ impl Captured {
         let mut lines = Vec::new();
         for unit in &self.units {
             match &**unit {
-                Signal::Digital(frame) => {
+                Signal::DigitalVideo(frame) => {
                     let h = frame.plane(index).height() as usize;
                     for k in 0..8 {
                         let row = h / 3 + k * h / 24;
                         lines.push(Line::from_frame(frame, index, row, self.geometry.width_us));
                     }
                 }
-                Signal::Analog(field) => {
+                Signal::AnalogVideo(field) => {
                     let raster = Raster::new(*field.format()).expect("valid format");
                     let n = field.line_count();
                     for k in 0..8 {
@@ -307,7 +307,7 @@ impl Captured {
                         lines.push(Line::from_field_with(&raster, field, index, line));
                     }
                 }
-                Signal::RawDigital(_) => panic!("cannot measure a [RAW-DIGITAL] stream"),
+                Signal::RawVideo(_) => panic!("cannot measure a [RAW-VIDEO] stream"),
                 Signal::DigitalAudio(_) | Signal::AnalogAudio(_) => {
                     panic!("audio has no picture lines: measure its blocks")
                 }
@@ -376,17 +376,17 @@ pub fn capture(
     }
     assert!(!units.is_empty(), "the module produced nothing");
     let geometry = match (&*units[0], source) {
-        (Signal::Analog(field), _) => {
+        (Signal::AnalogVideo(field), _) => {
             analog_geometry(&Raster::new(*field.format()).expect("valid format"))
         }
         (_, Source::Digital { raster }) => DigitalRaster::find(raster)
             .expect("a known raster")
             .geometry(),
-        (Signal::Digital(frame), Source::Analog { .. }) => {
+        (Signal::DigitalVideo(frame), Source::Analog { .. }) => {
             mrvs_video::adc::geometry(frame.format())
         }
-        (Signal::RawDigital(_), Source::Analog { .. }) => {
-            panic!("cannot measure a [RAW-DIGITAL] stream")
+        (Signal::RawVideo(_), Source::Analog { .. }) => {
+            panic!("cannot measure a [RAW-VIDEO] stream")
         }
         (Signal::DigitalAudio(_) | Signal::AnalogAudio(_), Source::Analog { .. }) => {
             panic!("capture measures pictures: capture audio with capture_graph or capture_port")
@@ -440,7 +440,7 @@ pub fn capture_graph(
     capture_port(registry, graph, node, 0, kind, range)
 }
 
-/// [`capture_graph`] from output `port` of `node` (a format module's `[RAW-DIGITAL]` output,
+/// [`capture_graph`] from output `port` of `node` (a format module's `[RAW-VIDEO]` output,
 /// say).
 pub fn capture_port(
     registry: &Registry,

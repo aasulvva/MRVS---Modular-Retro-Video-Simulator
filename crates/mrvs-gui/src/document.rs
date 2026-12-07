@@ -494,7 +494,7 @@ mod tests {
         let before = doc.graph().clone();
         let err = doc.connect(&r, bars, 0, vhs, 0).unwrap_err();
         assert!(
-            err.contains("[DIGITAL]") && err.contains("[ANALOG]"),
+            err.contains("[DIGITAL-VIDEO]") && err.contains("[ANALOG-VIDEO]"),
             "{err}"
         );
         assert_eq!(*doc.graph(), before, "a refused connection changes nothing");

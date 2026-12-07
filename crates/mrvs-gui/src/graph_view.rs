@@ -43,9 +43,9 @@ const SNARL_ID: &str = "mrvs-pipeline";
 /// The colour of a signal kind's pins and wires.
 pub fn kind_colour(kind: SignalKind) -> Color32 {
     match kind {
-        SignalKind::Digital => Color32::from_rgb(0x4c, 0x9b, 0xe8),
-        SignalKind::Analog => Color32::from_rgb(0xf0, 0x9a, 0x3e),
-        SignalKind::RawDigital => Color32::from_rgb(0x5c, 0xc0, 0x7a),
+        SignalKind::DigitalVideo => Color32::from_rgb(0x4c, 0x9b, 0xe8),
+        SignalKind::AnalogVideo => Color32::from_rgb(0xf0, 0x9a, 0x3e),
+        SignalKind::RawVideo => Color32::from_rgb(0x5c, 0xc0, 0x7a),
         SignalKind::DigitalAudio => Color32::from_rgb(0x9b, 0x7b, 0xe0),
         SignalKind::AnalogAudio => Color32::from_rgb(0xe0, 0x60, 0x7e),
     }
@@ -56,9 +56,9 @@ pub fn kind_colour(kind: SignalKind) -> Color32 {
 /// bitstream.
 fn kind_shape(kind: SignalKind) -> PinShape {
     match kind {
-        SignalKind::Digital | SignalKind::DigitalAudio => PinShape::Square,
-        SignalKind::Analog | SignalKind::AnalogAudio => PinShape::Circle,
-        SignalKind::RawDigital => PinShape::Triangle,
+        SignalKind::DigitalVideo | SignalKind::DigitalAudio => PinShape::Square,
+        SignalKind::AnalogVideo | SignalKind::AnalogAudio => PinShape::Circle,
+        SignalKind::RawVideo => PinShape::Triangle,
     }
 }
 
@@ -901,9 +901,9 @@ fn form_labels(ui: &Ui, viewer: &Viewer<'_>, area: egui::Rect) {
         .layer_painter(layer)
         .with_clip_rect(to_global.inverse() * area);
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let colour = kind_colour(SignalKind::Analog);
+    let colour = kind_colour(SignalKind::AnalogVideo);
     for f in &viewer.checked.formats {
-        let SignalFormat::Analog(format) = &f.format else {
+        let SignalFormat::AnalogVideo(format) = &f.format else {
             continue;
         };
         let e = f.edge;

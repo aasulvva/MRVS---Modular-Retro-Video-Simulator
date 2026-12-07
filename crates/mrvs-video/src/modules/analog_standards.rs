@@ -1,5 +1,5 @@
-//! `convert.standards_converter`: the analog standards converter (SPEC §2.2), `[ANALOG]` →
-//! `[ANALOG]` between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's box did.
+//! `convert.standards_converter`: the analog standards converter (SPEC §2.2), `[ANALOG-VIDEO]` →
+//! `[ANALOG-VIDEO]` between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's box did.
 //!
 //! The path follows the input's lines and the target colour system's:
 //! - **the same lines** (PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): a colour transcode, run by
@@ -526,7 +526,7 @@ impl Conversion {
             } else {
                 self.stage.process(&field, ctx)?
             };
-            out.push(0, Signal::Analog(field));
+            out.push(0, Signal::AnalogVideo(field));
         }
         Ok(())
     }
@@ -546,14 +546,14 @@ struct ConverterModule {
 impl Module for ConverterModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
         };
         let s = &self.settings;
         let target = target_system(s.a2a.encoder.system, input);
@@ -572,7 +572,7 @@ impl Module for ConverterModule {
         let c = Conversion::new(*input, target, s)?;
         let out = c.stage.format();
         self.path = Some(Path::Convert(Box::new(c)));
-        Ok(vec![SignalFormat::Analog(out)])
+        Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
     fn process(
@@ -585,9 +585,9 @@ impl Module for ConverterModule {
         match self.path.as_mut().expect("configured") {
             Path::Transcode(a2a) => a2a.process(port, input, out, ctx),
             Path::Convert(c) => {
-                let Signal::Analog(field) = &*input else {
+                let Signal::AnalogVideo(field) = &*input else {
                     return Err(ModuleError::InvalidInput(
-                        "expected an [ANALOG] field".into(),
+                        "expected an [ANALOG-VIDEO] field".into(),
                     ));
                 };
                 c.push(field, out, ctx)

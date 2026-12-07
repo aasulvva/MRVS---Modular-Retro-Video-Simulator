@@ -560,26 +560,26 @@ struct DvModule {
 
 fn emit(played: Vec<Played>, out: &mut Outputs) {
     for p in played {
-        out.push(0, Signal::Digital(p.frame));
-        out.push(1, Signal::RawDigital(p.packet));
+        out.push(0, Signal::DigitalVideo(p.frame));
+        out.push(1, Signal::RawVideo(p.packet));
     }
 }
 
 impl Module for DvModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
             outputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
-                PortSpec::new("dv", SignalKind::RawDigital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("dv", SignalKind::RawVideo),
             ],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(format!(
-                "{} records one [DIGITAL] input",
+                "{} records one [DIGITAL-VIDEO] input",
                 self.name
             )));
         };
@@ -588,8 +588,8 @@ impl Module for DvModule {
         }
         let engine = DvEngine::new(*input, &self.spec)?;
         let outputs = vec![
-            SignalFormat::Digital(engine.output()),
-            SignalFormat::RawDigital(engine.stream().clone()),
+            SignalFormat::DigitalVideo(engine.output()),
+            SignalFormat::RawVideo(engine.stream().clone()),
         ];
         self.engine = Some(engine);
         Ok(outputs)
@@ -603,9 +603,9 @@ impl Module for DvModule {
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         let engine = self.engine.as_mut().expect("configured");
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         emit(engine.push(frame, &ctx.seeder)?, out);

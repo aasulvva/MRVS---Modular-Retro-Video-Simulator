@@ -1,4 +1,4 @@
-//! [`VideoFileWriter`]: the Video File Output's encode. It takes `[DIGITAL]` frames of any
+//! [`VideoFileWriter`]: the Video File Output's encode. It takes `[DIGITAL-VIDEO]` frames of any
 //! format, converts what the profile can't store (subsampling, per field for interlaced
 //! material; R'G'B' to Y'CbCr) and encodes them in one or two passes with
 //! [`VideoSettings`], passing the source's audio through.

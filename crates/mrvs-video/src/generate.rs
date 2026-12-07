@@ -1,4 +1,4 @@
-//! Rendering patterns: `[DIGITAL]` frames on a digital raster, and complete `[ANALOG]` fields
+//! Rendering patterns: `[DIGITAL-VIDEO]` frames on a digital raster, and complete `[ANALOG-VIDEO]` fields
 //! (sync, blanking, burst and picture) on an SD analog raster.
 
 use mrvs_core::CoreError;
@@ -19,7 +19,7 @@ use crate::pattern::{Family, Geometry, LineBuf, Pattern, Point};
 use crate::raster::Raster;
 use crate::rf::{Modulator, ModulatorSpec};
 
-/// A digital picture raster: the frame format a `[DIGITAL]` pattern is drawn in, and the sample
+/// A digital picture raster: the frame format a `[DIGITAL-VIDEO]` pattern is drawn in, and the sample
 /// clock that maps its pixels to time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DigitalRaster {
@@ -69,7 +69,7 @@ const BFF: Scan = Scan::Interlaced(FieldOrder::Bff);
 const HD: f64 = 74.25;
 const HD1001: f64 = 74.25 / 1.001;
 
-/// The digital rasters the `[DIGITAL]` pattern source offers.
+/// The digital rasters the `[DIGITAL-VIDEO]` pattern source offers.
 pub const DIGITAL_RASTERS: &[DigitalRaster] = &[
     raster(
         "480i",

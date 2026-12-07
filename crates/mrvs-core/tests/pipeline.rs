@@ -85,7 +85,7 @@ fn kind_mismatch_is_a_readable_error() {
     assert!(matches!(err, GraphError::KindMismatch { .. }));
     assert_eq!(
         err.to_string(),
-        "cannot connect \"VHS deck\" output 0 [ANALOG] to \"DVD recorder\" input 0 [DIGITAL]: \
+        "cannot connect \"VHS deck\" output 0 [ANALOG-VIDEO] to \"DVD recorder\" input 0 [DIGITAL-VIDEO]: \
          the signal kinds differ (convert with an ADC)"
     );
     // The same check is available per edge, for editors.
@@ -163,7 +163,7 @@ fn negotiated_formats_are_reported() {
     assert_eq!(pipeline.order(), vec![gen_, sink]);
     let formats = pipeline.edge_formats();
     assert_eq!(formats.len(), 1);
-    assert_eq!(formats[0].format, SignalFormat::Digital(format()));
+    assert_eq!(formats[0].format, SignalFormat::DigitalVideo(format()));
 }
 
 /// A module that emits everything at the end through `drain` gives the same output as one
@@ -421,7 +421,7 @@ fn taps_run_only_what_they_need() {
         let seen: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
         let into = Arc::clone(&seen);
         let tap: TapFn = Arc::new(move |tap: usize, unit: Arc<Signal>| {
-            let Signal::Digital(frame) = &*unit else {
+            let Signal::DigitalVideo(frame) = &*unit else {
                 panic!("a digital unit")
             };
             into.lock()
@@ -432,7 +432,7 @@ fn taps_run_only_what_they_need() {
             .build_tapped(&r, &BuildOptions::default(), &[(dbl, 0), (gen_, 0)], tap)
             .unwrap();
         assert_eq!(formats.len(), 2);
-        assert!(matches!(formats[0], SignalFormat::Digital(_)));
+        assert!(matches!(formats[0], SignalFormat::DigitalVideo(_)));
         let order = pipeline.order();
         assert!(!order.contains(&faulty) && !order.contains(&sink));
         assert_eq!(pipeline.source_seconds().map(|s| s > 0.0), Some(true));

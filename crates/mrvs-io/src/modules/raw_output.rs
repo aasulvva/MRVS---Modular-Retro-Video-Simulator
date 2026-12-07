@@ -1,4 +1,4 @@
-//! `output.raw_digital`: writes a digital format's `[RAW-DIGITAL]` bitstream to a file as it
+//! `output.raw_digital`: writes a digital format's `[RAW-VIDEO]` bitstream to a file as it
 //! is (damage included): miniDV's `.dv`, DVD's `.vob` or `.m2v`, (Super) Video CD's `.mpg`, or
 //! the same packets in another container, with the source's audio passed through or beside it in a sidecar.
 
@@ -121,7 +121,7 @@ pub fn descriptor() -> ModuleDescriptor {
         type_id: TYPE_ID,
         name: "Raw Digital Output",
         category: Category::Output,
-        description: "Writes a digital format's [RAW-DIGITAL] bitstream to a file as it is, damage \
+        description: "Writes a digital format's [RAW-VIDEO] bitstream to a file as it is, damage \
                       and all (miniDV's .dv, DVD's .vob or .m2v, (Super) Video CD's .mpg), with nothing \
                       re-encoded or re-timed, and the source's audio in the file or in a .mka sidecar.",
         params: vec![
@@ -331,7 +331,7 @@ impl RawDigitalOutput {
 impl Module for RawDigitalOutput {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("stream", SignalKind::RawDigital)],
+            inputs: vec![PortSpec::new("stream", SignalKind::RawVideo)],
             outputs: vec![],
         }
     }
@@ -343,9 +343,9 @@ impl Module for RawDigitalOutput {
     /// Checks the container and plans the audio without creating any file; they are written
     /// from the first packet on.
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::RawDigital(info)] = inputs else {
+        let [SignalFormat::RawVideo(info)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "expected one [RAW-DIGITAL] input".into(),
+                "expected one [RAW-VIDEO] input".into(),
             ));
         };
         let path = self.path.clone().ok_or_else(|| {
@@ -375,9 +375,9 @@ impl Module for RawDigitalOutput {
         _: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::RawDigital(packet) = &*input else {
+        let Signal::RawVideo(packet) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected a [RAW-DIGITAL] packet".into(),
+                "expected a [RAW-VIDEO] packet".into(),
             ));
         };
         if self.writer.is_none() {

@@ -1,4 +1,4 @@
-//! `[DIGITAL]` frame conversion: chroma subsampling, scaling, colour model and colorimetry,
+//! `[DIGITAL-VIDEO]` frame conversion: chroma subsampling, scaling, colour model and colorimetry,
 //! aspect ratio, frame rate and interlacing.
 //!
 //! [`Converter`] chains them for a stream of frames; the parts are usable on their own (the

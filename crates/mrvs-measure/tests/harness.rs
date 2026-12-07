@@ -26,11 +26,11 @@ const LOWPASS: &str = "test.lowpass";
 const KINDS: &[EnumOption] = &[
     EnumOption {
         id: "digital",
-        label: "[DIGITAL]",
+        label: "[DIGITAL-VIDEO]",
     },
     EnumOption {
         id: "analog",
-        label: "[ANALOG]",
+        label: "[ANALOG-VIDEO]",
     },
 ];
 
@@ -77,7 +77,7 @@ impl Module for Lowpass {
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let fs = match &inputs[0] {
-            SignalFormat::Analog(f) => f.sample_rate.hz().to_f64() / 1e6,
+            SignalFormat::AnalogVideo(f) => f.sample_rate.hz().to_f64() / 1e6,
             _ => self.fs_mhz,
         };
         self.fir = Some(Lowpass::design(self.cutoff_mhz, self.transition_mhz, fs));
@@ -93,7 +93,7 @@ impl Module for Lowpass {
     ) -> Result<(), ModuleError> {
         let fir = self.fir.as_ref().expect("configured");
         let signal = match Arc::unwrap_or_clone(input) {
-            Signal::Digital(mut frame) => {
+            Signal::DigitalVideo(mut frame) => {
                 for p in 0..3 {
                     let plane = frame.plane_mut(p);
                     for r in 0..plane.height() as usize {
@@ -101,16 +101,16 @@ impl Module for Lowpass {
                         plane.row_mut(r).copy_from_slice(&row);
                     }
                 }
-                Signal::Digital(frame)
+                Signal::DigitalVideo(frame)
             }
-            Signal::Analog(mut field) => {
+            Signal::AnalogVideo(mut field) => {
                 for ch in 0..field.format().channel_count() {
                     for n in 0..field.line_count() {
                         let line = fir.apply_vec(field.line(ch, n));
                         field.line_mut(ch, n).copy_from_slice(&line);
                     }
                 }
-                Signal::Analog(field)
+                Signal::AnalogVideo(field)
             }
             other => other,
         };
@@ -147,9 +147,9 @@ fn registry() -> Registry {
             factory: |p: &Params| {
                 Ok(Box::new(Lowpass {
                     kind: if p.enum_id("kind") == "analog" {
-                        SignalKind::Analog
+                        SignalKind::AnalogVideo
                     } else {
-                        SignalKind::Digital
+                        SignalKind::DigitalVideo
                     },
                     cutoff_mhz: p.f64("cutoff_mhz"),
                     transition_mhz: p.f64("transition_mhz"),

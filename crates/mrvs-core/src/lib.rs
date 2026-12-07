@@ -8,7 +8,7 @@
 //! - [`graph`]: pipeline graphs, building (type checking and format negotiation) and running.
 //! - [`file`](mod@file): pipeline files (versioned JSON) and their schema.
 //! - [`signal`]: the signal types that flow between modules: [`signal::digital`]
-//!   (`[DIGITAL]`), [`signal::analog`] (`[ANALOG]`), [`signal::raw`] (`[RAW-DIGITAL]`) and
+//!   (`[DIGITAL-VIDEO]`), [`signal::analog`] (`[ANALOG-VIDEO]`), [`signal::raw`] (`[RAW-VIDEO]`) and
 //!   [`signal::audio`] (`[DIGITAL-AUDIO]` and `[ANALOG-AUDIO]`).
 
 pub mod error;

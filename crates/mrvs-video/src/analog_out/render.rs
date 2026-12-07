@@ -1,4 +1,4 @@
-//! [`AnalogRenderer`]: `[DIGITAL]` frames to complete component `[ANALOG]` fields.
+//! [`AnalogRenderer`]: `[DIGITAL-VIDEO]` frames to complete component `[ANALOG-VIDEO]` fields.
 //!
 //! Frames are first converted (by [`Converter`]) to a **picture raster** whose rows are the
 //! analog raster's active rows:
@@ -158,7 +158,7 @@ enum Line {
     },
 }
 
-/// Converts `[DIGITAL]` frames to `[ANALOG]` fields. Push frames in order, call
+/// Converts `[DIGITAL-VIDEO]` frames to `[ANALOG-VIDEO]` fields. Push frames in order, call
 /// [`AnalogRenderer::finish`] after the last, and pop fields as they become ready.
 #[derive(Debug)]
 pub struct AnalogRenderer {

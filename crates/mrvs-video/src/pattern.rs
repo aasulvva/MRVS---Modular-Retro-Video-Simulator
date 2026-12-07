@@ -1,4 +1,4 @@
-//! Test patterns, defined in continuous time so that the `[DIGITAL]` and `[ANALOG]` generators
+//! Test patterns, defined in continuous time so that the `[DIGITAL-VIDEO]` and `[ANALOG-VIDEO]` generators
 //! (and the measurements) share one definition.
 //!
 //! A pattern is evaluated on one picture row at a time, at sample times in µs from the start of

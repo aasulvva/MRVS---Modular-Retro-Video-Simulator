@@ -69,11 +69,11 @@ impl Module for Generator {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        Ok(vec![SignalFormat::Digital(format())])
+        Ok(vec![SignalFormat::DigitalVideo(format())])
     }
     fn generate(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
         if self.next == self.frames {
@@ -91,7 +91,7 @@ impl Module for Generator {
                 *v = t * t * (3.0 - 2.0 * t);
             }
         }
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         self.next += 1;
         Ok(Flow::Continue)
     }
@@ -107,18 +107,18 @@ impl Module for AnalogSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        Ok(vec![SignalFormat::Analog(AnalogFormat::composite(
+        Ok(vec![SignalFormat::AnalogVideo(AnalogFormat::composite(
             ColorSystem::NtscM,
             1,
         ))])
     }
     fn generate(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
         let field = AnalogField::new(AnalogFormat::composite(ColorSystem::NtscM, 1), 0)?;
-        out.push(0, Signal::Analog(field));
+        out.push(0, Signal::AnalogVideo(field));
         Ok(Flow::Done)
     }
 }
@@ -129,8 +129,8 @@ pub struct Gain;
 impl Module for Gain {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
@@ -143,7 +143,7 @@ impl Module for Gain {
         out: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(mut frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(mut frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput("expected a frame".into()));
         };
         for p in 0..3 {
@@ -155,7 +155,7 @@ impl Module for Gain {
                 }
             });
         }
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         Ok(())
     }
 }
@@ -178,7 +178,7 @@ impl Module for Doubler {
         _: &Context,
     ) -> Result<(), ModuleError> {
         let mut copy = (*input).clone();
-        if let Signal::Digital(frame) = &mut copy {
+        if let Signal::DigitalVideo(frame) = &mut copy {
             frame
                 .plane_mut(0)
                 .data_mut()
@@ -276,7 +276,7 @@ impl Module for Faulty {
                         width: 704,
                         ..format()
                     })?;
-                    out.push(0, Signal::Digital(wrong));
+                    out.push(0, Signal::DigitalVideo(wrong));
                     return Ok(());
                 }
             }
@@ -361,7 +361,7 @@ impl Module for Noise {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Digital(mut frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(mut frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput("expected a frame".into()));
         };
         let seeder = ctx.seeder.stream(self.variation as u32);
@@ -383,7 +383,7 @@ impl Module for Noise {
                     };
                 }
             });
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         Ok(())
     }
 }
@@ -408,7 +408,7 @@ impl Module for HashSink {
 
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
             outputs: vec![],
         }
     }
@@ -422,7 +422,7 @@ impl Module for HashSink {
         _: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        if let Signal::Digital(frame) = &*input {
+        if let Signal::DigitalVideo(frame) = &*input {
             for plane in frame.planes() {
                 for v in plane.data() {
                     for b in v.to_bits().to_le_bytes() {
@@ -520,7 +520,7 @@ impl Module for AvSource {
         Ports {
             inputs: vec![],
             outputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
                 PortSpec::new("audio", SignalKind::DigitalAudio),
             ],
         }
@@ -534,7 +534,7 @@ impl Module for AvSource {
     }
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         Ok(vec![
-            SignalFormat::Digital(format()),
+            SignalFormat::DigitalVideo(format()),
             SignalFormat::DigitalAudio(self.audio),
         ])
     }
@@ -572,11 +572,11 @@ impl Module for AvJoin {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
                 PortSpec::new("audio", SignalKind::DigitalAudio),
             ],
             outputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
                 PortSpec::new("audio", SignalKind::DigitalAudio),
             ],
         }
@@ -600,12 +600,13 @@ impl Module for AvJoin {
             _ => self.pairs.push_audio(input)?,
         }
         while let Some((video, audio)) = self.pairs.next_pair()? {
-            let (Signal::Digital(frame), Signal::DigitalAudio(block)) = (&*video, &*audio) else {
+            let (Signal::DigitalVideo(frame), Signal::DigitalAudio(block)) = (&*video, &*audio)
+            else {
                 unreachable!("checked by AvPair and the ports");
             };
             let mut frame = frame.clone();
             frame.plane_mut(0).data_mut()[0] += block.channel(0)[0];
-            out.push(0, Signal::Digital(frame));
+            out.push(0, Signal::DigitalVideo(frame));
             out.push_shared(1, audio);
         }
         Ok(())

@@ -1,4 +1,4 @@
-//! `input.digital_video`: a video file as `[DIGITAL]` frames, optionally converted to a preset
+//! `input.digital_video`: a video file as `[DIGITAL-VIDEO]` frames, optionally converted to a preset
 //! or custom raster, format, aspect ratio and frame rate.
 //!
 //! Every conversion parameter defaults to keeping the file's own format, so a pipeline that only
@@ -232,7 +232,7 @@ pub fn descriptor() -> ModuleDescriptor {
         type_id: TYPE_ID,
         name: "Digital Video Source",
         category: Category::Input,
-        description: "Reads a video file (anything FFmpeg decodes) as [DIGITAL] frames: in the \
+        description: "Reads a video file (anything FFmpeg decodes) as [DIGITAL-VIDEO] frames: in the \
                       file's own format, or converted to an SD or HD raster with a chosen \
                       subsampling, colorimetry, aspect ratio, frame rate and field order.",
         params: {
@@ -414,7 +414,7 @@ impl Module for DigitalVideoSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            outputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
         }
     }
 
@@ -430,7 +430,7 @@ impl Module for DigitalVideoSource {
         let output = converter.output();
         self.reader = Some(reader);
         self.converter = Some(converter);
-        Ok(vec![SignalFormat::Digital(output)])
+        Ok(vec![SignalFormat::DigitalVideo(output)])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -440,7 +440,7 @@ impl Module for DigitalVideoSource {
         };
         loop {
             if let Some(frame) = converter.pop()? {
-                out.push(0, Signal::Digital(frame));
+                out.push(0, Signal::DigitalVideo(frame));
                 return Ok(Flow::Continue);
             }
             if self.drained {

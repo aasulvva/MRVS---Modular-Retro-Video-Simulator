@@ -1,4 +1,4 @@
-//! `output.video_file`: encodes `[DIGITAL]` frames into a video file, as they are (no scaling,
+//! `output.video_file`: encodes `[DIGITAL-VIDEO]` frames into a video file, as they are (no scaling,
 //! rate change or deinterlacing), with x264, x265 or ProRes, passing the source's audio
 //! through. What the chosen profile can't store is converted, and reported as notices.
 
@@ -206,7 +206,7 @@ pub fn descriptor() -> ModuleDescriptor {
         type_id: TYPE_ID,
         name: "Video File Output",
         category: Category::Output,
-        description: "Encodes [DIGITAL] frames into a video file as they are (no scaling, rate \
+        description: "Encodes [DIGITAL-VIDEO] frames into a video file as they are (no scaling, rate \
                       change or deinterlacing; interlaced material stays interlaced with its \
                       field order flagged), with x264, x265 or ProRes, and the source's audio \
                       passed through. Subsampling the profile can't store is converted, per \
@@ -603,7 +603,7 @@ struct VideoFileOutput {
 impl Module for VideoFileOutput {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
             outputs: vec![],
         }
     }
@@ -615,9 +615,9 @@ impl Module for VideoFileOutput {
     /// Checks everything the encode needs without creating the file, which is written from the
     /// first frame on (with two passes, at the end).
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(format)] = inputs else {
+        let [SignalFormat::DigitalVideo(format)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "expected one [DIGITAL] input".into(),
+                "expected one [DIGITAL-VIDEO] input".into(),
             ));
         };
         let path = self.path.clone().ok_or_else(|| {
@@ -666,9 +666,9 @@ impl Module for VideoFileOutput {
         _: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(frame) = &*input else {
+        let Signal::DigitalVideo(frame) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         let writer = match &mut self.writer {

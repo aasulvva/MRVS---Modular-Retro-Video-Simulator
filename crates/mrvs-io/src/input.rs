@@ -1,4 +1,4 @@
-//! Reading video files into `[DIGITAL]` frames.
+//! Reading video files into `[DIGITAL-VIDEO]` frames.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub struct AudioStreamInfo {
     pub channels: u32,
 }
 
-/// A video file being decoded into `[DIGITAL]` frames.
+/// A video file being decoded into `[DIGITAL-VIDEO]` frames.
 ///
 /// The frame rate is assumed constant. Metadata comes from the stream's codec parameters and
 /// the first decoded frame (whose interlace flags win over the stream's field order); missing

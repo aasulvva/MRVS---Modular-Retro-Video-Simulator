@@ -740,35 +740,35 @@ impl DvdModule {
 
 pub(crate) fn emit(played: Played, out: &mut Outputs) {
     for f in played.frames {
-        out.push(0, Signal::Digital(f));
+        out.push(0, Signal::DigitalVideo(f));
     }
     for p in played.packets {
-        out.push(1, Signal::RawDigital(p));
+        out.push(1, Signal::RawVideo(p));
     }
 }
 
 impl Module for DvdModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
             outputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
-                PortSpec::new("vob", SignalKind::RawDigital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("vob", SignalKind::RawVideo),
             ],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "DVD records one [DIGITAL] input".into(),
+                "DVD records one [DIGITAL-VIDEO] input".into(),
             ));
         };
         let spec = mpeg_spec(&self.settings, input)?;
         let engine = MpegEngine::new(*input, &spec, None)?;
         let outputs = vec![
-            SignalFormat::Digital(engine.output()),
-            SignalFormat::RawDigital(engine.stream().clone()),
+            SignalFormat::DigitalVideo(engine.output()),
+            SignalFormat::RawVideo(engine.stream().clone()),
         ];
         self.engine = Some(engine);
         Ok(outputs)
@@ -782,9 +782,9 @@ impl Module for DvdModule {
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         let engine = self.engine(ctx);
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         emit(engine.push(frame)?, out);

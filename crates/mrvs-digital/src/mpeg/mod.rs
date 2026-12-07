@@ -13,7 +13,7 @@
 //!    timestamp so a lost picture repeats the one before. The player decodes damaged pictures
 //!    or holds the last good one ([`OnError`]); then the **player's output** ([`PlayerOutput`]).
 //!
-//! The coded pictures (after the medium) are the `[RAW-DIGITAL]` output; [`es`] reads their
+//! The coded pictures (after the medium) are the `[RAW-VIDEO]` output; [`es`] reads their
 //! headers and [`check`] checks them against a format's rules.
 
 pub mod check;
@@ -125,7 +125,7 @@ pub struct MpegSpec {
     pub video_format: Option<u8>,
     /// How input of another shape fits the coded raster.
     pub fit: Fit,
-    /// The medium's container, for the `[RAW-DIGITAL]` stream.
+    /// The medium's container, for the `[RAW-VIDEO]` stream.
     pub container: ContainerHint,
 }
 

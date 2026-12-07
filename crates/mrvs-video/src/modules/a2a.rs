@@ -1,4 +1,4 @@
-//! `convert.a2a`: the A2A converter (SPEC §2.2), `[ANALOG]` → `[ANALOG]` of any other form, as
+//! `convert.a2a`: the A2A converter (SPEC §2.2), `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]` of any other form, as
 //! an encoder, decoder, comb-filter or transcoder box did.
 //!
 //! The path follows the input's and output's forms:
@@ -327,12 +327,12 @@ impl A2a {
             out.push_shared(0, field);
             return Ok(());
         }
-        let Signal::Analog(field) = &*field else {
+        let Signal::AnalogVideo(field) = &*field else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
-        out.push(0, Signal::Analog(stage.process(field, ctx)?));
+        out.push(0, Signal::AnalogVideo(stage.process(field, ctx)?));
         Ok(())
     }
 }
@@ -340,20 +340,20 @@ impl A2a {
 impl Module for A2a {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
         };
         let (front, stage) = self.route(*input)?;
         let out = stage.format();
         self.front = front;
         self.stage = Some(stage);
-        Ok(vec![SignalFormat::Analog(out)])
+        Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
     fn process(
@@ -366,20 +366,20 @@ impl Module for A2a {
         if matches!(self.front, Front::None) {
             return self.emit(input, out, ctx);
         }
-        let Signal::Analog(field) = &*input else {
+        let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         for f in self.front.push(field.clone(), &ctx.seeder)? {
-            self.emit(Arc::new(Signal::Analog(f)), out, ctx)?;
+            self.emit(Arc::new(Signal::AnalogVideo(f)), out, ctx)?;
         }
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         for f in self.front.finish() {
-            self.emit(Arc::new(Signal::Analog(f)), out, ctx)?;
+            self.emit(Arc::new(Signal::AnalogVideo(f)), out, ctx)?;
         }
         Ok(())
     }

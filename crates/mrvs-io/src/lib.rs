@@ -1,4 +1,4 @@
-//! FFmpeg-based media I/O: decoding files into `[DIGITAL]` frames, encoding and muxing them,
+//! FFmpeg-based media I/O: decoding files into `[DIGITAL-VIDEO]` frames, encoding and muxing them,
 //! raw DV/MPEG packet access, and audio pass-through.
 //!
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md` ("Media I/O").

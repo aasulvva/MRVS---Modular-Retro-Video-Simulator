@@ -1,4 +1,4 @@
-//! `[DIGITAL]`: uncompressed frames.
+//! `[DIGITAL-VIDEO]`: uncompressed frames.
 //!
 //! Samples are signal-normalised `f32`: Y' and R'G'B' are 0.0 at black and 1.0 at nominal
 //! white, and Cb/Cr run from −0.5 to +0.5. Values outside those ranges (below black, above
@@ -139,7 +139,7 @@ pub enum PlaneKind {
     Rgb,
 }
 
-/// The format of a `[DIGITAL]` frame.
+/// The format of a `[DIGITAL-VIDEO]` frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FrameFormat {
     pub width: u32,
@@ -440,7 +440,7 @@ impl CodeMap {
     }
 }
 
-/// A `[DIGITAL]` frame: a format and its three planes.
+/// A `[DIGITAL-VIDEO]` frame: a format and its three planes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     format: FrameFormat,
@@ -634,7 +634,7 @@ mod tests {
         };
         assert_eq!(film.rate_text(), "23.976");
         assert_eq!(
-            crate::signal::SignalFormat::Digital(pal).short(),
+            crate::signal::SignalFormat::DigitalVideo(pal).short(),
             "720×576 50i 4:1:1 8-bit"
         );
     }
@@ -670,8 +670,8 @@ mod tests {
             ..dv_ntsc()
         };
         assert_eq!(
-            crate::signal::SignalFormat::Digital(pal).to_string(),
-            "[DIGITAL] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 50i TFF \
+            crate::signal::SignalFormat::DigitalVideo(pal).to_string(),
+            "[DIGITAL-VIDEO] 720×480 Y'CbCr 4:2:0 (DV 625 chroma) 8-bit limited BT.601-525 50i TFF \
              PAR 10:11"
         );
     }

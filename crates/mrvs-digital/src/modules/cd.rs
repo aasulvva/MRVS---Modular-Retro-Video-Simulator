@@ -398,26 +398,26 @@ impl CdModule {
 impl Module for CdModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
             outputs: vec![
-                PortSpec::new("video", SignalKind::Digital),
-                PortSpec::new("mpg", SignalKind::RawDigital),
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("mpg", SignalKind::RawVideo),
             ],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(format!(
-                "{} records one [DIGITAL] input",
+                "{} records one [DIGITAL-VIDEO] input",
                 self.name
             )));
         };
         let spec = (self.spec)(input)?;
         let engine = MpegEngine::new(*input, &spec, None)?;
         let outputs = vec![
-            SignalFormat::Digital(engine.output()),
-            SignalFormat::RawDigital(engine.stream().clone()),
+            SignalFormat::DigitalVideo(engine.output()),
+            SignalFormat::RawVideo(engine.stream().clone()),
         ];
         self.engine = Some(engine);
         Ok(outputs)
@@ -431,9 +431,9 @@ impl Module for CdModule {
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         let engine = self.engine(ctx);
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         emit(engine.push(frame)?, out);

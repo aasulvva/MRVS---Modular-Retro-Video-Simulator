@@ -4,7 +4,7 @@
 //!
 //! # Conventions
 //! - Times are in µs from **0H**, the 50% point of the line's sync leading edge. Sample 0 of
-//!   every `[ANALOG]` line is at 0H, which is also where [`ColorSystem::subcarrier_phase`]
+//!   every `[ANALOG-VIDEO]` line is at 0H, which is also where [`ColorSystem::subcarrier_phase`]
 //!   is defined.
 //! - Frame lines are numbered from 1 as the standards do. The vertical interval is a sequence of
 //!   half-line pulses (equalising, broad, normal sync) indexed from line 1's 0H.

@@ -1,4 +1,4 @@
-//! `[ANALOG]`: sampled analog video waveforms.
+//! `[ANALOG-VIDEO]`: sampled analog video waveforms.
 //!
 //! A field holds the **whole raster**: active video, blanking and sync, in volts, sampled
 //! line-locked (every line has exactly the same number of samples). Interlaced standards are split
@@ -88,7 +88,7 @@ impl SyncType {
     }
 }
 
-/// The format of an `[ANALOG]` signal.
+/// The format of an `[ANALOG-VIDEO]` signal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnalogFormat {
     pub line_standard: LineStandard,
@@ -186,7 +186,7 @@ pub struct Dropout {
     pub end: u32,
 }
 
-/// One field (interlaced) or frame (progressive) of an `[ANALOG]` signal.
+/// One field (interlaced) or frame (progressive) of an `[ANALOG-VIDEO]` signal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalogField {
     format: AnalogFormat,
