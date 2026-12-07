@@ -2,8 +2,8 @@
 
 Pipelines as the GUI saves them, with empty file paths so `-i` and `-o` fill them in. Most are a
 Digital Video Source feeding a Video File Output and differ in its codec settings; `bars-x264.json`
-renders a Test Pattern instead and needs no input, and `dvd-sp-vob.json` and `vcd-mpg.json` have
-two outputs.
+renders a Test Pattern instead and needs no input, `dvd-sp-vob.json` and `vcd-mpg.json` have
+two outputs, and `pal-speedup-x264.json` takes its audio through the graph.
 
 | File | Output | Input it needs |
 |---|---|---|
@@ -16,6 +16,7 @@ two outputs.
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
 | `minidv-worn-x264.json` | The source recorded on miniDV (DV25, 625 or 525 by its rate) from a worn tape: error bursts past the deck's correction concealed with the previous frame's macroblocks, scattered by DV's shuffling, and a rarely clogging head; decoded, lossless H.264 in MKV | anything |
 | `ntsc-480i-x264.json` | The source converted to 720×480 59.94i (NTSC) Y'CbCr 4:4:4, lossless H.264 in MKV | anything |
+| `pal-speedup-x264.json` | The source on 576i with every frame kept and played at 25 frames/s (film's PAL speed-up: 24 fps runs 4 % fast), its audio conformed to match by the Audio Conform (resampled, so the pitch rises with it, as a telecine's did; its presets keep the pitch instead), lossless H.264 in MKV with the conformed audio | anything (film rate shows the speed-up) |
 | `pal-to-ntsc-analog-x264.json` | 0.4 s of moving edges as PAL composite, converted to NTSC-M composite by a 1970s-style field-store converter (8-bit store, field blend), digitised by the ADC, lossless H.264 in MKV | none |
 | `pal-to-ntsc-x264.json` | 2 s of moving edges on 576i converted to 480i 29.97 by a field-blending standards converter (the double image on motion), lossless H.264 in MKV | none |
 | `vcd-mpg.json` | Two outputs: the source on a Video CD (MPEG-1 SIF at a constant 1.15 Mbit/s, 352 × 288 or 352 × 240 by its rate), played back from a handled disc (three fine scratches, which CIRC corrects) by a player sending a TV 576i or 480i (each SIF line in both fields), as lossless H.264 in MKV (`Output`); and the disc's own MPEG-1 system stream in the Video CD's 2324-byte sectors, written by the Raw Digital Output as a `.mpg` with the source's audio (as 224 kbit/s MP2 at 44.1 kHz, unless it already is) (`MPG`) | anything |

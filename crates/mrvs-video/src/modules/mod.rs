@@ -21,6 +21,8 @@
 //!   padding, and scaling, of `[DIGITAL-VIDEO]` frames.
 //! - `utility.standards_converter` ([`standards`]): 50 ↔ 59.94 Hz standards conversion
 //!   ([`crate::digital::standards`]).
+//! - `utility.audio_conform` ([`audio_conform`]): audio re-cut to another video rate, played
+//!   faster or slower (the PAL speed-up).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
 //! deterministic and know how many units they will produce.
@@ -29,6 +31,7 @@ pub mod a2a;
 pub mod adc;
 pub mod analog;
 pub mod analog_standards;
+pub mod audio_conform;
 pub mod audio_convert;
 pub mod component;
 pub mod composite;
@@ -77,6 +80,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(crop::descriptor())?;
     registry.register(resize::descriptor())?;
     registry.register(standards::descriptor())?;
+    registry.register(audio_conform::descriptor())?;
     Ok(())
 }
 

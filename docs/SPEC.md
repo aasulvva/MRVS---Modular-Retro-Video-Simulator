@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The formats' own audio tracks follow (v0.4) |
+| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2) and a conform to another video rate for sped-up film (§2.6); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The formats' own audio tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -111,7 +111,7 @@ Any video file FFmpeg can decode is a valid input.
 - 16- and 24-bit PCM at the working rate come through bit for bit; anything converted is rounded to 24 bits (16 for
   16-bit sources).
 - With **speed** rate conversion the audio keeps the source's timing (a block per source frame, at the source's rate),
-  so it no longer goes with the video until it is conformed.
+  so it no longer goes with the video until it is conformed (the Audio Conform, §2.6).
 - Decoded only when the output is connected. A file without audio gives silence, with a notice.
 
 **Analog Video Source → `[ANALOG-VIDEO]`** (YPbPr or RGB)
@@ -531,7 +531,9 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **Full raster** (`[ANALOG-VIDEO]`): every sample of every line as volts, the sync tip black and peak white white, woven as a frame, the fields stacked or one field, any channel; the deck's dropouts tinted red. The pointer reads line, µs, volts and dropout.
   - **A/B:** keeps the previewed node as B; selecting another (A) shows both at the same frame and quality, split by a line you drag, or side by side. The graph marks B.
 
-### 2.6 Utility modules (`[DIGITAL-VIDEO]`)
+### 2.6 Utility modules
+
+**Video** (`[DIGITAL-VIDEO]`):
 
 - **Crop / Pad** (`utility.crop_pad`): pixel-exact. Samples are copied, never rescaled, and the pixel aspect ratio is
   kept.
@@ -562,6 +564,19 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
     range (±32 samples across, half that down).
   - **Presets:** early field drop/repeat converter, 1980s electronic converter, late-1990s motion-compensated
     converter (approximate).
+
+**Audio** (`[DIGITAL-AUDIO]`):
+
+- **Audio Conform** (`utility.audio_conform`): re-cuts audio to another video rate by playing it faster or slower,
+  block for block (block *k* out holds block *k* in), for a source whose rate conversion is **speed**: film's PAL
+  speed-up (24 → 25, 4 % fast) and slow-down (25 → 24 or 23.976). Same sample rate and bits.
+  - **Block rate:** the picture's unit rate, 23.976 to 60 (film fields at 47.952 and 48 included); the speed is it
+    over the input's, from ½× to 2×.
+  - **Method:** resample (the pitch moves with the speed, as a telecine's did: two thirds of a semitone up at 25
+    from 24) or time-stretch (the pitch kept, by WSOLA, within ±10 ms of the nominal position).
+  - Output sample *n* comes from input position *n* × speed in exact integers, so the audio stays with the picture
+    over any length (resampled: to the sample over ten minutes at 25 → 29.97).
+  - **Presets:** PAL speed-up, PAL speed-up pitch corrected, PAL slow-down to 24, PAL slow-down to 23.976.
 
 ## 3. Pipelines
 

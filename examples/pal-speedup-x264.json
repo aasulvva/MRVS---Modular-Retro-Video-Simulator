@@ -1,0 +1,120 @@
+{
+  "mrvs_pipeline": 2,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.digital_video",
+      "label": "Source",
+      "params": {
+        "anti_flicker": 0.5,
+        "aspect": "auto",
+        "audio_channels": "stereo",
+        "audio_rate": "48000",
+        "audio_stream": 0,
+        "bit_depth": "source",
+        "colorimetry": "auto",
+        "custom_rate": "source",
+        "custom_scan": "source",
+        "field_order": "raster",
+        "fit": "pad",
+        "format": "source",
+        "height": 576,
+        "pan": 0.0,
+        "par_convention": "itu",
+        "path": "",
+        "raster": "576i",
+        "rate_conversion": "speed",
+        "scaling": "bicubic",
+        "source_aspect": "auto",
+        "source_colorimetry": "auto",
+        "source_scan": "auto",
+        "width": 720
+      }
+    },
+    {
+      "id": 1,
+      "type": "utility.audio_conform",
+      "label": "Conform",
+      "params": {
+        "method": "resample",
+        "rate": "25"
+      }
+    },
+    {
+      "id": 2,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "bit_depth": "auto",
+        "bitrate": 8.0,
+        "codec": "x264",
+        "container": "auto",
+        "crf": 18.0,
+        "dither": true,
+        "interlace": "auto",
+        "keyframe_interval": 2.0,
+        "level": "auto",
+        "maxrate": 0.0,
+        "path": "",
+        "profile": "auto",
+        "prores_qscale": 0,
+        "prores_quant_matrix": "auto",
+        "rate_control": "lossless",
+        "speed": "slow",
+        "tune": "none",
+        "two_pass": false,
+        "vbv_buffer": 1.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 0,
+        "port": 1
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 1
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 400.0,
+        "y": 200.0
+      },
+      "2": {
+        "x": 760.0,
+        "y": 80.0
+      }
+    }
+  }
+}

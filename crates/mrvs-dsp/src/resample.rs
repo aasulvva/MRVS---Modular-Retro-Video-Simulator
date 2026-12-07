@@ -171,9 +171,10 @@ pub struct RateConverter {
     bandwidth: f64,
     /// How far the kernel reaches each side, in input samples.
     reach: i64,
-    /// Input history, `buf[0]` being input sample `base` (negative: the zeros before the start).
+    /// Input history, `buf[0]` being input sample `base` (before the first sample: zeros).
     buf: Vec<f32>,
     base: i64,
+    /// The end of the input so far, as an absolute sample index.
     received: u64,
     /// The next output sample.
     next: u64,
@@ -182,9 +183,18 @@ pub struct RateConverter {
 impl RateConverter {
     /// From `from` Hz to `to` Hz (both above 0).
     pub fn new(from: u32, to: u32) -> Self {
+        Self::starting_at(u64::from(from), u64::from(to), 0, 0)
+    }
+
+    /// A stream joined part-way (a ranged render): output sample `n` is still the input at
+    /// `n · from / to`, counted from the start of the whole stream, but the first input sample
+    /// given is `first_input` and the first output wanted is `first_output`. Input before
+    /// `first_input` reads as zeros. `from` and `to` are any positive integers in the rates'
+    /// ratio (block rates' numerators and denominators, say).
+    pub fn starting_at(from: u64, to: u64, first_input: u64, first_output: u64) -> Self {
         assert!(from > 0 && to > 0, "rates must be above 0");
-        let g = gcd(u64::from(from), u64::from(to));
-        let (from, to) = (u64::from(from) / g, u64::from(to) / g);
+        let g = gcd(from, to);
+        let (from, to) = (from / g, to / g);
         let bandwidth = (to as f64 / from as f64).min(1.0);
         let reach = libm::ceil(HALF as f64 / bandwidth) as i64 + 1;
         RateConverter {
@@ -194,9 +204,9 @@ impl RateConverter {
             bandwidth,
             reach,
             buf: vec![0.0; reach as usize],
-            base: -reach,
-            received: 0,
-            next: 0,
+            base: first_input as i64 - reach,
+            received: first_input,
+            next: first_output,
         }
     }
 
@@ -369,6 +379,28 @@ mod tests {
         // A day's worth comes out at exactly a day's length.
         assert_eq!(c.output_len(44_100 * 86_400), 48_000 * 86_400);
         assert_eq!(c.output_len(1), 2);
+    }
+
+    /// A stream joined part-way (ratios given as block rates, 25 → 24000/1001) matches the
+    /// whole stream once the kernel has passed the join.
+    #[test]
+    fn rate_converter_joins_part_way() {
+        let input: Vec<f32> = (0..20_000)
+            .map(|n| libm::sin(0.01 * n as f64) as f32)
+            .collect();
+        let (from, to) = (24_000, 25_025);
+        let mut whole = Vec::new();
+        let mut c = RateConverter::starting_at(from, to, 0, 0);
+        c.process(&input, &mut whole);
+        let (first_in, first_out) = (9_600, 10_010);
+        let mut part = Vec::new();
+        let mut c = RateConverter::starting_at(from, to, first_in, first_out);
+        for chunk in input[first_in as usize..].chunks(333) {
+            c.process(chunk, &mut part);
+        }
+        let skip = 2 * HALF;
+        let at = first_out as usize + skip;
+        assert_eq!(part[skip..], whole[at..at + part.len() - skip]);
     }
 
     /// 48 → 32 kHz keeps what fits and suppresses what doesn't; equal rates copy.
