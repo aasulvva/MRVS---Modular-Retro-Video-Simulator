@@ -1,15 +1,18 @@
 //! What the file sources (`input.digital_video`, `input.analog_video`) share: the parameters
-//! that describe the file and how it is scaled and retimed, and the reader that decodes the
-//! frames of a render range.
+//! that describe the file and how it is scaled and retimed, the reader that decodes the frames of
+//! a render range, and the audio output ([`SourceAudio`]: a block for each unit of video).
 
 use std::path::{Path, PathBuf};
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Context, EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue, Params,
-    PathRole, TimeRange,
+    Connections, Context, EnumOption, ModuleError, ParamHints, ParamKind, ParamSpec, ParamValue,
+    Params, PathRole, TimeRange, Unit,
 };
-use mrvs_core::signal::{Colorimetry, FieldOrder, Frame, FrameFormat, Scan};
+use mrvs_core::signal::{
+    AudioBlock, AudioClock, AudioFormat, ChannelLayout, Colorimetry, DigitalAudioFormat,
+    FieldOrder, Frame, FrameFormat, Scan, Signal, SignalFormat,
+};
 use mrvs_video::digital::aspect::par_for;
 use mrvs_video::digital::{ParConvention, RateMode, Scaling};
 pub(super) use mrvs_video::modules::analog::{
@@ -18,7 +21,7 @@ pub(super) use mrvs_video::modules::analog::{
 use mrvs_video::modules::analog::{convention_of, rate_of, scaling_of};
 
 use super::frame_span;
-use crate::{Input, InputOverrides};
+use crate::{AudioReader, AudioSettings, Input, InputOverrides};
 
 pub(super) const fn opt(id: &'static str, label: &'static str) -> EnumOption {
     EnumOption { id, label }
@@ -137,6 +140,7 @@ pub(super) struct Common {
     pub convention: ParConvention,
     pub rate: RateMode,
     pub anti_flicker: f64,
+    pub audio: AudioSettings,
 }
 
 impl Common {
@@ -152,6 +156,15 @@ impl Common {
             convention: convention_of(e("par_convention")),
             rate: rate_of(e("rate_conversion")),
             anti_flicker: params.f64("anti_flicker"),
+            audio: AudioSettings {
+                stream: params.i64("audio_stream").max(0) as usize,
+                layout: if e("audio_channels") == "mono" {
+                    ChannelLayout::Mono
+                } else {
+                    ChannelLayout::Stereo
+                },
+                rate: e("audio_rate").parse().ok(),
+            },
         }
     }
 
@@ -175,13 +188,167 @@ impl Common {
     }
 }
 
+const AUDIO_CHANNELS: &[EnumOption] = &[opt("stereo", "Stereo"), opt("mono", "Mono")];
+
+const AUDIO_RATES: &[EnumOption] = &[
+    opt("48000", "48 kHz"),
+    opt("44100", "44.1 kHz"),
+    opt("32000", "32 kHz"),
+    opt("source", "As the file"),
+];
+
+/// The audio output's parameters.
+pub(super) fn audio_params() -> Vec<ParamSpec> {
+    const GROUP: &str = "Audio";
+    vec![
+        ParamSpec {
+            id: "audio_stream",
+            name: "Audio stream",
+            description: "Which of the file's audio streams the audio output carries: 0 for the \
+                          main one, or 1, 2, … for the first, second, … in the file.",
+            group: GROUP,
+            advanced: true,
+            kind: ParamKind::Int {
+                min: 0,
+                max: 64,
+                unit: Unit::None,
+            },
+            default: ParamValue::Int(0),
+            hints: ParamHints::default(),
+        }
+        .special(0.0, "the main one"),
+        choice(
+            "audio_channels",
+            "Audio channels",
+            "Stereo, or mono (left and right mixed). Surround is folded down to stereo first, \
+             the centre and surrounds at −3 dB.",
+            GROUP,
+            false,
+            AUDIO_CHANNELS,
+            "stereo",
+        ),
+        choice(
+            "audio_rate",
+            "Audio rate",
+            "The sample rate the audio is converted to (48 kHz is video's; 44.1 kHz CD's; 32 kHz \
+             DAT's long play and NICAM's), or the file's own.",
+            GROUP,
+            false,
+            AUDIO_RATES,
+            "48000",
+        ),
+    ]
+}
+
+/// A file source's audio output: a block of the file's audio for each unit of video, decoded
+/// only when the output is connected.
+pub(super) struct SourceAudio {
+    settings: AudioSettings,
+    /// Whether anything takes the audio.
+    wanted: bool,
+    reader: Option<AudioReader>,
+    format: Option<DigitalAudioFormat>,
+    /// The next block's index.
+    next: u64,
+    notice: Option<String>,
+}
+
+impl SourceAudio {
+    pub fn new(settings: AudioSettings) -> SourceAudio {
+        SourceAudio {
+            settings,
+            wanted: false,
+            reader: None,
+            format: None,
+            next: 0,
+            notice: None,
+        }
+    }
+
+    /// Output `port` is the audio.
+    pub fn connect(&mut self, connections: &Connections, port: usize) {
+        self.wanted = connections.output(port);
+    }
+
+    /// Opens the audio of `path` if it is wanted, cut in blocks at `block_rate`, the first
+    /// being block `first`. The output's format.
+    pub fn configure(
+        &mut self,
+        path: &std::path::Path,
+        block_rate: Rational,
+        first: u64,
+    ) -> Result<SignalFormat, ModuleError> {
+        self.next = first;
+        self.reader = if self.wanted {
+            AudioReader::open(path, &self.settings)?
+        } else {
+            None
+        };
+        if self.wanted && self.reader.is_none() {
+            self.notice = Some(format!(
+                "{} has no audio: the audio output is silent",
+                path.display()
+            ));
+        }
+        let (rate, bits) = match &self.reader {
+            Some(r) => (r.rate(), r.bits()),
+            None => (self.settings.rate.unwrap_or(48_000), 16),
+        };
+        let format = DigitalAudioFormat::new(
+            AudioClock::new(rate, self.settings.layout, block_rate),
+            bits,
+        );
+        format.validate()?;
+        self.format = Some(format);
+        Ok(SignalFormat::DigitalAudio(format))
+    }
+
+    /// Block `k`, if anything takes the audio. Blocks must be asked for in order.
+    pub fn block(&mut self, k: u64) -> Result<Option<Signal>, ModuleError> {
+        if !self.wanted {
+            return Ok(None);
+        }
+        let format = self.format.expect("configured");
+        let mut block = AudioBlock::new(format, k)?;
+        if let Some(reader) = self.reader.as_mut() {
+            let start = block.first_sample();
+            let mut channels: Vec<&mut [f32]> = block
+                .channels_mut()
+                .iter_mut()
+                .map(Vec::as_mut_slice)
+                .collect();
+            reader.read(start, &mut channels)?;
+        }
+        self.next = k + 1;
+        Ok(Some(Signal::DigitalAudio(block)))
+    }
+
+    /// The block after the last one given.
+    pub fn next_block(&mut self) -> Result<Option<Signal>, ModuleError> {
+        self.block(self.next)
+    }
+
+    pub fn notices(&self) -> Vec<String> {
+        self.notice.iter().cloned().collect()
+    }
+}
+
+/// The index of the first output unit when the first source frame read is `first`, timed at
+/// `timeline` units/s, and the output runs at `rate`: `round(first · rate / timeline)`, so a
+/// ranged run's units (and their audio blocks) are numbered as in the whole run.
+pub(super) fn block_start(first: u64, rate: Rational, timeline: Rational) -> u64 {
+    let num = i128::from(first) * i128::from(rate.num()) * i128::from(timeline.den());
+    let den = i128::from(rate.den()) * i128::from(timeline.num());
+    ((2 * num + den) / (2 * den)) as u64
+}
+
 /// Seek rather than decode the frames before a range that starts at least this many frames in.
 const SEEK_AFTER: u64 = 48;
 
 /// Decodes the frames of a render range.
 pub(super) struct Reader {
     input: Input,
-    path: PathBuf,
+    pub path: PathBuf,
     overrides: InputOverrides,
     format: FrameFormat,
     /// Index of the first source frame to use.
@@ -193,40 +360,52 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    /// Opens the file and checks the range against it.
-    pub fn open(common: &Common, range: Option<TimeRange>) -> Result<Reader, ModuleError> {
+    /// Opens the file, to read all of it until [`Reader::set_range`].
+    pub fn open(common: &Common) -> Result<Reader, ModuleError> {
         let path: &Path = common.path.as_deref().ok_or_else(|| {
             ModuleError::Other("no input file: pass -i or set the `path` parameter".into())
         })?;
         let input = Input::open(path, &common.overrides())?;
         let format = common.source(*input.format());
-        let (first, end) = frame_span(range, format.frame_rate);
+        Ok(Reader {
+            input,
+            path: path.to_path_buf(),
+            overrides: common.overrides(),
+            format,
+            first: 0,
+            end: None,
+            next: 0,
+        })
+    }
+
+    /// Reads only `range`, with the source's frames timed at `rate` (the file's own, or the
+    /// output's when the frames are sped up), and checks it against the file. The index of the
+    /// first frame read.
+    pub fn set_range(
+        &mut self,
+        range: Option<TimeRange>,
+        rate: Rational,
+    ) -> Result<u64, ModuleError> {
+        let (first, end) = frame_span(range, rate);
         if let Some(range) = range {
-            let fps = format.frame_rate.to_f64();
+            let fps = rate.to_f64();
             if end.is_some_and(|end| end <= first) {
                 return Err(ModuleError::Other(format!(
                     "the range {} contains no frames at {fps:.3} fps",
                     describe(range)
                 )));
             }
-            if let Some(total) = input.expected_frames().filter(|&t| t <= first) {
+            if let Some(total) = self.input.expected_frames().filter(|&t| t <= first) {
                 return Err(ModuleError::Other(format!(
                     "the range starts at {} s, after the end of {} ({:.3} s)",
                     range.start,
-                    path.display(),
+                    self.path.display(),
                     total as f64 / fps
                 )));
             }
         }
-        Ok(Reader {
-            input,
-            path: path.to_path_buf(),
-            overrides: common.overrides(),
-            format,
-            first,
-            end,
-            next: 0,
-        })
+        (self.first, self.end) = (first, end);
+        Ok(first)
     }
 
     /// The source format, with any forced aspect ratio.

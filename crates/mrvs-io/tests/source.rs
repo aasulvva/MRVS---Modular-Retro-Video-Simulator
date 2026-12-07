@@ -127,7 +127,7 @@ fn negotiated(clip: &Path, params: &[(&str, ParamValue)]) -> FrameFormat {
     let p = r.params_for("input.digital_video", None, &values).unwrap();
     let mut module = (r.get("input.digital_video").unwrap().factory)(&p).unwrap();
     match module.configure(&[]).unwrap().as_slice() {
-        [SignalFormat::DigitalVideo(f)] => *f,
+        [SignalFormat::DigitalVideo(f), SignalFormat::DigitalAudio(_)] => *f,
         other => panic!("{other:?}"),
     }
 }

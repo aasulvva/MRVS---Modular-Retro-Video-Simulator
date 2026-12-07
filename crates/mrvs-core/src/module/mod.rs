@@ -3,6 +3,8 @@
 //!
 //! # How a module runs
 //! A module is a stateful stream processor. The executor calls:
+//! 0. [`Module::setup`] and [`Module::connect`] once, with the render's settings and which of its
+//!    ports are connected (an output may be left unconnected, its units dropped).
 //! 1. [`Module::configure`] once, with the negotiated formats of its inputs; it returns the
 //!    formats of its outputs.
 //! 2. [`Module::generate`] repeatedly (sources only) until it returns [`Flow::Done`], or
@@ -218,6 +220,21 @@ pub struct Setup {
     pub inputs: Vec<PathBuf>,
 }
 
+/// Which of a node's ports have connections, in port order ([`Module::connect`]). An output may
+/// have none (its units go nowhere); a preview's tap counts as a connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Connections {
+    pub inputs: Vec<bool>,
+    pub outputs: Vec<bool>,
+}
+
+impl Connections {
+    /// Whether output `port` goes anywhere.
+    pub fn output(&self, port: usize) -> bool {
+        self.outputs.get(port).copied().unwrap_or(false)
+    }
+}
+
 /// A processing node. See the [module-level docs](self) for the calling sequence.
 pub trait Module: Send {
     /// The module's input and output ports.
@@ -227,6 +244,13 @@ pub trait Module: Send {
     /// them.
     fn setup(&mut self, setup: &Setup) {
         let _ = setup;
+    }
+
+    /// Called once, after [`Module::setup`] and before [`Module::configure`], with which ports
+    /// are connected, so a module can skip work for an output nobody takes (a source's audio).
+    /// The default ignores it.
+    fn connect(&mut self, connections: &Connections) {
+        let _ = connections;
     }
 
     /// Called once before running with the negotiated input formats (one per input port, in

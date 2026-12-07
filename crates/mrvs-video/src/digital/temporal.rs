@@ -30,6 +30,22 @@ pub enum RateMode {
     /// interpolation of 1980s electronic standards converters, which leaves a double image on
     /// motion. A neighbour of the other parity is interpolated onto the output's rows.
     FieldBlend,
+    /// Every source frame is kept and played at the output's rate, faster or slower (PAL
+    /// speed-up of film, 24 → 25): output frame `m` is source frame `m`. The converter treats
+    /// the source as if it ran at the output's rate, so the parts are drop/repeat's at equal
+    /// rates.
+    Speed,
+}
+
+impl RateMode {
+    /// The rate the source's frames are timed at: their own, or the output's when sped.
+    pub fn source_rate(self, source: Rational, output: Rational) -> Rational {
+        if self == RateMode::Speed {
+            output
+        } else {
+            source
+        }
+    }
 }
 
 /// A source picture.
@@ -149,13 +165,13 @@ impl Timing {
         let in_interlaced = matches!(self.in_scan, Scan::Interlaced(_));
         let single = |pic| vec![(pic, 1.0)];
         match self.mode {
-            RateMode::DropDup | RateMode::Blend => {
+            RateMode::DropDup | RateMode::Blend | RateMode::Speed => {
                 let sources = |field: Option<u8>| -> Vec<(Pic, f64)> {
                     let pic = |k| match field {
                         Some(f) if in_interlaced => Pic::Field { frame: k, field: f },
                         _ => Pic::Frame(k),
                     };
-                    if self.mode == RateMode::DropDup {
+                    if self.mode != RateMode::Blend {
                         return single(pic(self.frame_at(m, 1)));
                     }
                     let (k, frac) = bracket(self, m, 1, 1);
@@ -483,5 +499,26 @@ mod tests {
         );
         assert_eq!(frames_of(&t.parts(7)), [7, 7]);
         assert_eq!(t.parts(7)[0].sources[0].0, Pic::Frame(7));
+    }
+
+    /// Speed keeps every frame, whatever the rates: 24 → 25 and 25 → 23.976.
+    #[test]
+    fn speed_keeps_every_frame() {
+        for (from, to) in [
+            (Rational::integer(24), Rational::integer(25)),
+            (Rational::integer(25), Rational::new(24_000, 1001)),
+        ] {
+            let t = Timing {
+                in_rate: RateMode::Speed.source_rate(from, to),
+                in_scan: P,
+                out_rate: to,
+                out_scan: TFF,
+                mode: RateMode::Speed,
+            };
+            assert_eq!(t.output_count(1000), 1000);
+            for m in [0, 1, 7, 999] {
+                assert_eq!(frames_of(&t.parts(m)), [m, m]);
+            }
+        }
     }
 }

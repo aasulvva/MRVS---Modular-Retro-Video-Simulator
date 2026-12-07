@@ -128,7 +128,7 @@ impl Converter {
         };
         output.validate()?;
         let timing = Timing {
-            in_rate: source.frame_rate,
+            in_rate: spec.rate.source_rate(source.frame_rate, output.frame_rate),
             in_scan: source.scan,
             out_rate: output.frame_rate,
             out_scan: output.scan,

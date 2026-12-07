@@ -7,8 +7,8 @@
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup,
+    Category, Connections, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError,
+    Outputs, ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup,
     TimeRange, Unit, When, hint,
 };
 use mrvs_core::signal::{
@@ -20,8 +20,9 @@ use mrvs_video::digital::{Converter, Fit, Spec};
 use mrvs_video::generate::{DIGITAL_RASTERS, DigitalRaster};
 
 use super::file_source::{
-    ASPECTS, COLORIMETRIES, Common, Reader, aspect_of, choice, colorimetry_of, convention_param,
-    fit_of, opt, pan_param, scaling_param, scan_of, source_params, timing_params,
+    ASPECTS, COLORIMETRIES, Common, Reader, SourceAudio, aspect_of, audio_params, block_start,
+    choice, colorimetry_of, convention_param, fit_of, opt, pan_param, scaling_param, scan_of,
+    source_params, timing_params,
 };
 
 pub const TYPE_ID: &str = "input.digital_video";
@@ -216,6 +217,7 @@ pub fn descriptor() -> ModuleDescriptor {
         convention_param(),
     ]);
     params.extend(timing_params());
+    params.extend(audio_params());
     let presets = DIGITAL_RASTERS
         .iter()
         .map(|r| Preset {
@@ -392,8 +394,10 @@ impl Settings {
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+    let settings = Settings::from_params(params);
     Ok(Box::new(DigitalVideoSource {
-        settings: Settings::from_params(params),
+        audio: SourceAudio::new(settings.common.audio.clone()),
+        settings,
         range: None,
         reader: None,
         converter: None,
@@ -408,13 +412,17 @@ struct DigitalVideoSource {
     converter: Option<Converter>,
     /// Whether every source frame has gone into the converter.
     drained: bool,
+    audio: SourceAudio,
 }
 
 impl Module for DigitalVideoSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
         }
     }
 
@@ -422,15 +430,29 @@ impl Module for DigitalVideoSource {
         self.range = setup.range;
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio.connect(connections, 1);
+    }
+
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let reader = Reader::open(&self.settings.common, self.range)?;
+        let mut reader = Reader::open(&self.settings.common)?;
         let source = reader.format();
         let spec = self.settings.spec(&source)?;
         let converter = Converter::new(source, &spec)?;
         let output = converter.output();
+        // The range is in the output's time when the frames are sped up.
+        let timeline = spec.rate.source_rate(source.frame_rate, output.frame_rate);
+        let first = reader.set_range(self.range, timeline)?;
+        // A block per frame, cut at the source's own timing (which a speed-up changes).
+        let block_rate = output.frame_rate.mul(source.frame_rate).div(timeline);
+        let audio = self.audio.configure(
+            &reader.path,
+            block_rate,
+            block_start(first, output.frame_rate, timeline),
+        )?;
         self.reader = Some(reader);
         self.converter = Some(converter);
-        Ok(vec![SignalFormat::DigitalVideo(output)])
+        Ok(vec![SignalFormat::DigitalVideo(output), audio])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -441,6 +463,9 @@ impl Module for DigitalVideoSource {
         loop {
             if let Some(frame) = converter.pop()? {
                 out.push(0, Signal::DigitalVideo(frame));
+                if let Some(block) = self.audio.next_block()? {
+                    out.push(1, block);
+                }
                 return Ok(Flow::Continue);
             }
             if self.drained {
@@ -459,6 +484,10 @@ impl Module for DigitalVideoSource {
     fn expected_units(&self) -> Option<u64> {
         let frames = self.reader.as_ref()?.expected_frames()?;
         Some(self.converter.as_ref()?.output_count(frames))
+    }
+
+    fn notices(&self) -> Vec<String> {
+        self.audio.notices()
     }
 }
 

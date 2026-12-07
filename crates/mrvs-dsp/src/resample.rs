@@ -4,6 +4,9 @@
 //! The kernel is a Kaiser-windowed sinc (40 taps, ~90 dB), tabulated at 512 phases per sample
 //! with linear interpolation between phases. Each output is normalised by the sum of its weights,
 //! so DC passes exactly. Positions outside the input read the edge samples.
+//!
+//! [`RateConverter`] streams a signal from one integer rate to another (audio's 44.1 → 48 kHz),
+//! with the positions in exact integers so the output never drifts.
 
 use crate::fir::dot;
 use crate::math::{bessel_i0, sinc};
@@ -155,6 +158,113 @@ impl Interpolator {
     }
 }
 
+/// Streams a signal from one integer sample rate to another, as audio is converted: output
+/// sample `n` is the input at `n · from / to`, a position kept in exact integers, so the output
+/// has exactly `⌈len · to / from⌉` samples whatever the blocks it comes in, and never drifts.
+/// The input is zero before its first sample and after its last (audio, not a held level).
+/// Decimating band-limits to the output's Nyquist frequency. Equal rates copy the samples.
+#[derive(Debug, Clone)]
+pub struct RateConverter {
+    interp: Interpolator,
+    from: u64,
+    to: u64,
+    bandwidth: f64,
+    /// How far the kernel reaches each side, in input samples.
+    reach: i64,
+    /// Input history, `buf[0]` being input sample `base` (negative: the zeros before the start).
+    buf: Vec<f32>,
+    base: i64,
+    received: u64,
+    /// The next output sample.
+    next: u64,
+}
+
+impl RateConverter {
+    /// From `from` Hz to `to` Hz (both above 0).
+    pub fn new(from: u32, to: u32) -> Self {
+        assert!(from > 0 && to > 0, "rates must be above 0");
+        let g = gcd(u64::from(from), u64::from(to));
+        let (from, to) = (u64::from(from) / g, u64::from(to) / g);
+        let bandwidth = (to as f64 / from as f64).min(1.0);
+        let reach = libm::ceil(HALF as f64 / bandwidth) as i64 + 1;
+        RateConverter {
+            interp: Interpolator::new(),
+            from,
+            to,
+            bandwidth,
+            reach,
+            buf: vec![0.0; reach as usize],
+            base: -reach,
+            received: 0,
+            next: 0,
+        }
+    }
+
+    /// Whether the rates are equal (the samples are copied).
+    pub fn is_identity(&self) -> bool {
+        self.from == self.to
+    }
+
+    /// The output length for `len` input samples.
+    pub fn output_len(&self, len: u64) -> u64 {
+        ((u128::from(len) * u128::from(self.to)).div_ceil(u128::from(self.from))) as u64
+    }
+
+    /// Takes the next input samples and appends every output sample they complete.
+    pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        self.received += input.len() as u64;
+        if self.is_identity() {
+            output.extend_from_slice(input);
+            self.next += input.len() as u64;
+            return;
+        }
+        self.buf.extend_from_slice(input);
+        self.emit(output, self.received as i64, u64::MAX);
+    }
+
+    /// Appends the rest of the output, the input being over.
+    pub fn finish(&mut self, output: &mut Vec<f32>) {
+        let total = self.output_len(self.received);
+        if self.is_identity() {
+            return;
+        }
+        let end = self.received as i64 + self.reach + 1;
+        self.buf.resize((end - self.base) as usize, 0.0);
+        self.emit(output, end, total);
+    }
+
+    /// Input sample position of output `n`: its whole part and fraction.
+    fn position(&self, n: u64) -> (i64, f64) {
+        let p = u128::from(n) * u128::from(self.from);
+        let to = u128::from(self.to);
+        ((p / to) as i64, (p % to) as f64 / self.to as f64)
+    }
+
+    /// Outputs while their kernels lie before `available` (input samples) and below `limit`,
+    /// then drops history no later output needs.
+    fn emit(&mut self, output: &mut Vec<f32>, available: i64, limit: u64) {
+        while self.next < limit {
+            let (q, f) = self.position(self.next);
+            if q + self.reach >= available {
+                break;
+            }
+            let t = (q - self.base) as f64 + f;
+            output.push(self.interp.sample_at_bw(&self.buf, t, self.bandwidth));
+            self.next += 1;
+        }
+        let (q, _) = self.position(self.next);
+        let keep = q - self.reach - 1;
+        if keep - self.base > 4096 {
+            self.buf.drain(..(keep - self.base) as usize);
+            self.base = keep;
+        }
+    }
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +341,56 @@ mod tests {
         let ip = Interpolator::new();
         let v = ip.sample_at(&[0.5; 10], -3.3);
         assert!((v - 0.5).abs() < 1e-6);
+    }
+
+    /// 44.1 → 48 kHz: a tone comes through clean, and the length is exact however the input is
+    /// cut up.
+    #[test]
+    fn rate_converter_streams_exactly() {
+        let input: Vec<f32> = (0..44_100)
+            .map(|n| (0.5 * libm::sin(2.0 * PI * 1000.0 * n as f64 / 44_100.0)) as f32)
+            .collect();
+        let mut whole = Vec::new();
+        let mut c = RateConverter::new(44_100, 48_000);
+        c.process(&input, &mut whole);
+        c.finish(&mut whole);
+        assert_eq!(whole.len(), 48_000);
+        let mut parts = Vec::new();
+        let mut c = RateConverter::new(44_100, 48_000);
+        for chunk in input.chunks(1001) {
+            c.process(chunk, &mut parts);
+        }
+        c.finish(&mut parts);
+        assert_eq!(parts, whole);
+        let want: Vec<f32> = (0..48_000)
+            .map(|n| (0.5 * libm::sin(2.0 * PI * 1000.0 * n as f64 / 48_000.0)) as f32)
+            .collect();
+        assert!(snr_db(&want, &whole, 100..47_900) > 80.0);
+        // A day's worth comes out at exactly a day's length.
+        assert_eq!(c.output_len(44_100 * 86_400), 48_000 * 86_400);
+        assert_eq!(c.output_len(1), 2);
+    }
+
+    /// 48 → 32 kHz keeps what fits and suppresses what doesn't; equal rates copy.
+    #[test]
+    fn rate_converter_decimates_and_copies() {
+        let tone = |f: f64| -> Vec<f32> {
+            (0..48_000)
+                .map(|n| libm::sin(2.0 * PI * f * n as f64 / 48_000.0) as f32)
+                .collect()
+        };
+        let mut out = Vec::new();
+        let mut c = RateConverter::new(48_000, 32_000);
+        c.process(&tone(20_000.0), &mut out);
+        c.finish(&mut out);
+        assert_eq!(out.len(), 32_000);
+        let peak = out[200..31_800].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(peak < 1e-3, "{peak}");
+        let input = tone(997.0);
+        let mut same = Vec::new();
+        let mut c = RateConverter::new(48_000, 48_000);
+        c.process(&input, &mut same);
+        c.finish(&mut same);
+        assert_eq!(same, input);
     }
 }

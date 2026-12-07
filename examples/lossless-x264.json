@@ -9,6 +9,9 @@
       "params": {
         "anti_flicker": 0.5,
         "aspect": "auto",
+        "audio_channels": "stereo",
+        "audio_rate": "48000",
+        "audio_stream": 0,
         "bit_depth": "source",
         "colorimetry": "auto",
         "custom_rate": "source",

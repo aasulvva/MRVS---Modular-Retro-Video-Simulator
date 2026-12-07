@@ -248,3 +248,17 @@ pub(crate) struct Scaler(pub(crate) ffmpeg::software::scaling::Context);
 // context from two threads at once, which `&mut` access already rules out. The binding lacks
 // `Send` only because it holds a raw pointer.
 unsafe impl Send for Scaler {}
+
+/// The bytes of plane `index` of an audio frame: `bytes` per sample, `samples × bytes` of them.
+/// The safe `data` sizes a plane by its `linesize`, which FFmpeg sets for the first plane only.
+pub(crate) fn audio_plane(frame: &ffmpeg::frame::Audio, index: usize, len: usize) -> &[u8] {
+    assert!(index < frame.planes(), "no audio plane {index}");
+    let first = frame.data(0).len();
+    assert!(
+        len <= first,
+        "an audio plane holds {first} bytes, not {len}"
+    );
+    // SAFETY: every plane of an audio frame is `linesize[0]` bytes long (FFmpeg allocates them
+    // alike), and `index` is one of the frame's planes; the frame outlives the slice.
+    unsafe { std::slice::from_raw_parts((*frame.as_ptr()).data[index], len) }
+}

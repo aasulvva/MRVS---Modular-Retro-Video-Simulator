@@ -129,6 +129,7 @@ const RATE_MODES: &[EnumOption] = &[
     opt("drop_dup", "Drop or repeat frames"),
     opt("blend", "Blend neighbouring frames"),
     opt("pulldown", "Per field (2:3 pulldown, bob)"),
+    opt("speed", "Keep every frame (speed up or slow down)"),
 ];
 
 fn choice(
@@ -252,8 +253,9 @@ pub fn timing_params() -> Vec<ParamSpec> {
             "rate_conversion",
             "Rate conversion",
             "How frames are made at another frame rate or scan: drop or repeat whole frames, \
-             blend neighbours, or per field (2:3 pulldown for 23.976 → 59.94i; one field per \
-             frame for interlaced → progressive).",
+             blend neighbours, per field (2:3 pulldown for 23.976 → 59.94i; one field per \
+             frame for interlaced → progressive), or keep every frame and play it at the new \
+             rate (PAL speed-up: 24 → 25 runs 4% fast).",
             "Timing",
             false,
             RATE_MODES,
@@ -311,6 +313,7 @@ pub fn rate_of(id: &str) -> RateMode {
     match id {
         "blend" => RateMode::Blend,
         "pulldown" => RateMode::PerField,
+        "speed" => RateMode::Speed,
         _ => RateMode::DropDup,
     }
 }
