@@ -58,11 +58,12 @@ fn graph(r: &Registry, input: &Path, preset: Option<&str>, set: &[(&str, ParamVa
 
 fn run(r: &Registry, g: Graph, range: Option<TimeRange>) -> (Vec<AnalogField>, Option<u64>) {
     let node = g.nodes().next().unwrap().0;
-    let GraphCapture { units, expected } = capture_graph(r, g, node, SignalKind::Analog, range);
+    let GraphCapture { units, expected } =
+        capture_graph(r, g, node, SignalKind::AnalogVideo, range);
     let fields = units
         .iter()
         .map(|u| match &**u {
-            Signal::Analog(f) => f.clone(),
+            Signal::AnalogVideo(f) => f.clone(),
             other => panic!("{other:?}"),
         })
         .collect();

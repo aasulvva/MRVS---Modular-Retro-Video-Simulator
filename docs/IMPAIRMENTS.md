@@ -2008,7 +2008,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## ADC (`convert.adc`)
 
-Analog to digital: samples an [ANALOG] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings.
+Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings.
 
 ### Colour killer (`killer`)
 
@@ -2265,7 +2265,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Analog Video Source (`input.analog_video`)
 
-Reads a video file (anything FFmpeg decodes) as a complete component [ANALOG] signal: YPbPr or RGB with blanking and sync, on 525/625 lines, 240p/288p or HD. Horizontal detail comes from a bandwidth (pure analog) or from a DAC's pixels and dot clock.
+Reads a video file (anything FFmpeg decodes) as a complete component [ANALOG-VIDEO] signal: YPbPr or RGB with blanking and sync, on 525/625 lines, 240p/288p or HD. Horizontal detail comes from a bandwidth (pure analog) or from a DAC's pixels and dot clock.
 
 ### Bandwidth share (`bandwidth_share`)
 
@@ -2381,7 +2381,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## DAC (`convert.dac`)
 
-Digital to analog: renders [DIGITAL] frames as a complete [ANALOG] signal with blanking and sync, with the Analog Video Source's options (pure analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, composite or S-Video.
+Digital to analog: renders [DIGITAL-VIDEO] frames as a complete [ANALOG-VIDEO] signal with blanking and sync, with the Analog Video Source's options (pure analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, composite or S-Video.
 
 Bandwidth share, Bit depth, Level error, Glitch energy (pV·s): as on [Analog Video Source](#input-analog_video).
 

@@ -3,8 +3,8 @@
 //! turns its histograms into textures (remade only when the frame or a setting changes) and
 //! paints the graticules, targets and readouts over them.
 //!
-//! What they read: an `[ANALOG]` target's raw fields (the volts, sync and burst included), or a
-//! `[DIGITAL]` frame. A selected line (clicked on the picture or the raster) narrows both scopes
+//! What they read: an `[ANALOG-VIDEO]` target's raw fields (the volts, sync and burst included), or a
+//! `[DIGITAL-VIDEO]` frame. A selected line (clicked on the picture or the raster) narrows both scopes
 //! to it: a picture row for a frame, a frame line for an analog signal.
 
 use std::sync::Arc;
@@ -21,12 +21,12 @@ use mrvs_frontend::scope::{
     waveform,
 };
 
-/// What the scopes look at: the shown frame and, for an `[ANALOG]` target, its fields (one in
+/// What the scopes look at: the shown frame and, for an `[ANALOG-VIDEO]` target, its fields (one in
 /// field mode).
 pub struct Input {
     pub entry: Option<Arc<Entry>>,
     pub fields: Vec<Arc<Signal>>,
-    /// The target's analog format, if it is `[ANALOG]`.
+    /// The target's analog format, if it is `[ANALOG-VIDEO]`.
     pub analog: Option<AnalogFormat>,
     /// Which frame and field these are, so a texture is remade only when they change.
     pub position: (u64, Option<usize>),
@@ -37,7 +37,7 @@ impl Input {
         self.fields
             .iter()
             .filter_map(|s| match &**s {
-                Signal::Analog(f) => Some(f),
+                Signal::AnalogVideo(f) => Some(f),
                 _ => None,
             })
             .collect()
@@ -116,7 +116,7 @@ pub struct Scopes {
     pub wave: WaveformSettings,
     pub vector: VectorSettings,
     pub raster: RasterSettings,
-    /// The selected line: a picture row (`[DIGITAL]`) or a frame line (`[ANALOG]`).
+    /// The selected line: a picture row (`[DIGITAL-VIDEO]`) or a frame line (`[ANALOG-VIDEO]`).
     pub line: Option<u32>,
     wave_memo: Memo<Waveform>,
     vector_memo: Memo<(Vectors, Option<&'static str>)>,

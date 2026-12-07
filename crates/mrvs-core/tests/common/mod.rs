@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 use mrvs_core::Rational;
 use mrvs_core::graph::{ExecMode, Graph, NodeId, RunOptions};
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
+    AvPair, Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
     ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Registry,
-    Setup, Unit,
+    Setup, Unit, check_av_formats,
 };
 use mrvs_core::signal::{
-    AnalogField, AnalogFormat, ChromaSiting, ColorModel, Colorimetry, FieldOrder, Frame,
-    FrameFormat, Range, Scan, Signal, SignalFormat, SignalKind, Subsampling,
+    AnalogField, AnalogFormat, AudioBlock, AudioClock, ChannelLayout, ChromaSiting, ColorModel,
+    Colorimetry, DigitalAudioFormat, FieldOrder, Frame, FrameFormat, Range, Scan, Signal,
+    SignalFormat, SignalKind, Subsampling,
 };
 use mrvs_core::standards::ColorSystem;
 use rand::RngExt;
@@ -68,11 +69,11 @@ impl Module for Generator {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        Ok(vec![SignalFormat::Digital(format())])
+        Ok(vec![SignalFormat::DigitalVideo(format())])
     }
     fn generate(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
         if self.next == self.frames {
@@ -90,7 +91,7 @@ impl Module for Generator {
                 *v = t * t * (3.0 - 2.0 * t);
             }
         }
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         self.next += 1;
         Ok(Flow::Continue)
     }
@@ -106,18 +107,18 @@ impl Module for AnalogSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        Ok(vec![SignalFormat::Analog(AnalogFormat::composite(
+        Ok(vec![SignalFormat::AnalogVideo(AnalogFormat::composite(
             ColorSystem::NtscM,
             1,
         ))])
     }
     fn generate(&mut self, out: &mut Outputs, _: &Context) -> Result<Flow, ModuleError> {
         let field = AnalogField::new(AnalogFormat::composite(ColorSystem::NtscM, 1), 0)?;
-        out.push(0, Signal::Analog(field));
+        out.push(0, Signal::AnalogVideo(field));
         Ok(Flow::Done)
     }
 }
@@ -128,8 +129,8 @@ pub struct Gain;
 impl Module for Gain {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
@@ -142,7 +143,7 @@ impl Module for Gain {
         out: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(mut frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(mut frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput("expected a frame".into()));
         };
         for p in 0..3 {
@@ -154,7 +155,7 @@ impl Module for Gain {
                 }
             });
         }
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         Ok(())
     }
 }
@@ -177,7 +178,7 @@ impl Module for Doubler {
         _: &Context,
     ) -> Result<(), ModuleError> {
         let mut copy = (*input).clone();
-        if let Signal::Digital(frame) = &mut copy {
+        if let Signal::DigitalVideo(frame) = &mut copy {
             frame
                 .plane_mut(0)
                 .data_mut()
@@ -275,7 +276,7 @@ impl Module for Faulty {
                         width: 704,
                         ..format()
                     })?;
-                    out.push(0, Signal::Digital(wrong));
+                    out.push(0, Signal::DigitalVideo(wrong));
                     return Ok(());
                 }
             }
@@ -360,7 +361,7 @@ impl Module for Noise {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Digital(mut frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(mut frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput("expected a frame".into()));
         };
         let seeder = ctx.seeder.stream(self.variation as u32);
@@ -382,7 +383,7 @@ impl Module for Noise {
                     };
                 }
             });
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         Ok(())
     }
 }
@@ -407,7 +408,7 @@ impl Module for HashSink {
 
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
             outputs: vec![],
         }
     }
@@ -421,7 +422,7 @@ impl Module for HashSink {
         _: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        if let Signal::Digital(frame) = &*input {
+        if let Signal::DigitalVideo(frame) = &*input {
             for plane in frame.planes() {
                 for v in plane.data() {
                     for b in v.to_bits().to_le_bytes() {
@@ -496,6 +497,224 @@ impl Module for FileSource {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Audio (#94)
+
+/// The test A/V source's audio: 48 kHz stereo, 16-bit, in blocks at `rate`.
+pub fn audio_format(rate: Rational) -> DigitalAudioFormat {
+    DigitalAudioFormat::new(AudioClock::new(48_000, ChannelLayout::Stereo, rate), 16)
+}
+
+/// Frames as [`Generator`]'s on output 0, and on output 1 a block of seeded noise for each:
+/// blocks at the frames' rate (or 25/s with `wrong_rate`), skipping block `skip`. Honours a
+/// range, numbering its units from the range's first.
+pub struct AvSource {
+    video: Generator,
+    audio: DigitalAudioFormat,
+    skip: u64,
+    first: u64,
+}
+
+impl Module for AvSource {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
+        }
+    }
+    fn setup(&mut self, setup: &Setup) {
+        if let Some(range) = setup.range {
+            self.first = range.first_unit(format().frame_rate);
+            self.video.frames += self.first;
+            self.video.next = self.first;
+        }
+    }
+    fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(vec![
+            SignalFormat::DigitalVideo(format()),
+            SignalFormat::DigitalAudio(self.audio),
+        ])
+    }
+    fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        let k = self.video.next;
+        let flow = self.video.generate(out, ctx)?;
+        if flow == Flow::Done {
+            return Ok(flow);
+        }
+        let k = if k >= self.skip { k + 1 } else { k };
+        let mut block = AudioBlock::new(self.audio, k)?;
+        let lsb = self.audio.lsb() as f32;
+        for c in 0..block.channel_count() {
+            let mut rng = ctx.seeder.rng(k, c as u32);
+            for v in block.channel_mut(c) {
+                *v = f32::from(rng.random_range(-1000i16..1000)) * lsb;
+            }
+        }
+        out.push(1, Signal::DigitalAudio(block));
+        Ok(flow)
+    }
+    fn expected_units(&self) -> Option<u64> {
+        Some(self.video.frames - self.first)
+    }
+}
+
+/// Video and audio in lock-step through [`AvPair`]: each frame gets its block's first sample
+/// added to its first value (so the output shows the pairing), and both go out. Frames left
+/// without audio go out alone; spare audio is dropped.
+pub struct AvJoin {
+    pairs: AvPair,
+}
+
+impl Module for AvJoin {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
+        }
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        let [video, audio] = inputs else {
+            return Err(ModuleError::InvalidInput("video and audio".into()));
+        };
+        check_av_formats(video, audio)?;
+        Ok(inputs.to_vec())
+    }
+    fn process(
+        &mut self,
+        port: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        match port {
+            0 => self.pairs.push_video(input)?,
+            _ => self.pairs.push_audio(input)?,
+        }
+        while let Some((video, audio)) = self.pairs.next_pair()? {
+            let (Signal::DigitalVideo(frame), Signal::DigitalAudio(block)) = (&*video, &*audio)
+            else {
+                unreachable!("checked by AvPair and the ports");
+            };
+            let mut frame = frame.clone();
+            frame.plane_mut(0).data_mut()[0] += block.channel(0)[0];
+            out.push(0, Signal::DigitalVideo(frame));
+            out.push_shared(1, audio);
+        }
+        Ok(())
+    }
+    fn finish(&mut self, out: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        let (video, _) = self.pairs.take_leftovers();
+        for v in video {
+            out.push_shared(0, v);
+        }
+        Ok(())
+    }
+}
+
+/// Holds every audio block back until its input ends, so a join downstream must buffer the
+/// other side.
+pub struct AudioHoarder {
+    held: Vec<Arc<Signal>>,
+}
+
+impl Module for AudioHoarder {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalAudio)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalAudio)],
+        }
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(inputs.to_vec())
+    }
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        _: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        self.held.push(input);
+        Ok(())
+    }
+    fn finish(&mut self, out: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        for b in self.held.drain(..) {
+            out.push_shared(0, b);
+        }
+        Ok(())
+    }
+}
+
+/// The first audio block's index and first sample, by sink slot.
+pub static AUDIO_FIRST: Mutex<BTreeMap<i64, (u64, u64)>> = Mutex::new(BTreeMap::new());
+
+/// FNV-1a over every block's index, first sample and samples, in arrival order, into
+/// [`RESULTS`]; the first block's position into [`AUDIO_FIRST`].
+pub struct AudioHashSink {
+    slot: i64,
+    hash: u64,
+    count: u64,
+}
+
+impl Module for AudioHashSink {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalAudio)],
+            outputs: vec![],
+        }
+    }
+    fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(vec![])
+    }
+    fn process(
+        &mut self,
+        _: usize,
+        input: Arc<Signal>,
+        _: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        let Signal::DigitalAudio(block) = &*input else {
+            return Err(ModuleError::InvalidInput("audio".into()));
+        };
+        if self.count == 0 {
+            AUDIO_FIRST
+                .lock()
+                .unwrap()
+                .insert(self.slot, (block.block_index(), block.first_sample()));
+        }
+        let mut eat = |bytes: &[u8]| {
+            for b in bytes {
+                self.hash = (self.hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        eat(&block.block_index().to_le_bytes());
+        eat(&block.first_sample().to_le_bytes());
+        for c in block.channels() {
+            for v in c {
+                eat(&v.to_bits().to_le_bytes());
+            }
+        }
+        self.count += 1;
+        Ok(())
+    }
+    fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        RESULTS
+            .lock()
+            .unwrap()
+            .insert(self.slot, (self.hash, self.count));
+        Ok(())
+    }
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     let mut add = |type_id, category, params, factory| {
@@ -557,6 +776,51 @@ pub fn registry() -> Registry {
     add("test.analog-source", Category::Input, vec![], |_| {
         Ok(Box::new(AnalogSource))
     });
+    add(
+        "test.av-source",
+        Category::Input,
+        vec![
+            int_param("frames", 100_000, 12),
+            int_param("skip", i64::MAX, i64::MAX),
+            int_param("wrong_rate", 1, 0),
+        ],
+        |p| {
+            let rate = if p.i64("wrong_rate") == 1 {
+                Rational::integer(25)
+            } else {
+                format().frame_rate
+            };
+            Ok(Box::new(AvSource {
+                video: Generator {
+                    frames: p.i64("frames") as u64,
+                    next: 0,
+                },
+                audio: audio_format(rate),
+                skip: p.i64("skip") as u64,
+                first: 0,
+            }))
+        },
+    );
+    add("test.av-join", Category::Utility, vec![], |_| {
+        Ok(Box::new(AvJoin {
+            pairs: AvPair::new(),
+        }))
+    });
+    add("test.audio-hoarder", Category::Utility, vec![], |_| {
+        Ok(Box::new(AudioHoarder { held: Vec::new() }))
+    });
+    add(
+        "test.audio-sink",
+        Category::Output,
+        vec![int_param("slot", i64::MAX, 0)],
+        |p| {
+            Ok(Box::new(AudioHashSink {
+                slot: p.i64("slot"),
+                hash: 0xcbf2_9ce4_8422_2325,
+                count: 0,
+            }))
+        },
+    );
     add("test.gain", Category::Utility, vec![], |_| {
         Ok(Box::new(Gain))
     });

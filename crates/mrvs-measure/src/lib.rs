@@ -5,7 +5,7 @@
 //! Part of MRVS, the Modular Retro Video Simulator. See `docs/ARCHITECTURE.md` ("Validation").
 //!
 //! - [`waveform`]: [`Line`], one line of a signal on the pattern time axis (µs from the start of
-//!   active video), from a `[DIGITAL]` frame row or an `[ANALOG]` field line.
+//!   active video), from a `[DIGITAL-VIDEO]` frame row or an `[ANALOG-VIDEO]` field line.
 //! - [`measure`]: frequency response (multiburst, sweep), chroma bandwidth, SNR (unweighted and
 //!   unified-weighted), chroma/luma delay and gain, differential gain and phase, K-factor, timing
 //!   jitter and vectors.

@@ -1,4 +1,4 @@
-//! `utility.resize`: scales `[DIGITAL]` frames to another size (SPEC §2.6), with the
+//! `utility.resize`: scales `[DIGITAL-VIDEO]` frames to another size (SPEC §2.6), with the
 //! [`Converter`]'s kernels. Interlaced material is scaled field by field unless that is turned
 //! off. One frame in gives one frame out.
 
@@ -269,19 +269,21 @@ struct ResizeModule {
 impl Module for ResizeModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "one [DIGITAL-VIDEO] input".into(),
+            ));
         };
         let resizer = Resizer::new(*input, &self.spec)?;
         let output = resizer.output();
         self.resizer = Some(resizer);
-        Ok(vec![SignalFormat::Digital(output)])
+        Ok(vec![SignalFormat::DigitalVideo(output)])
     }
 
     fn process(
@@ -296,12 +298,12 @@ impl Module for ResizeModule {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
-        out.push(0, Signal::Digital(resizer.run(frame)?));
+        out.push(0, Signal::DigitalVideo(resizer.run(frame)?));
         Ok(())
     }
 }

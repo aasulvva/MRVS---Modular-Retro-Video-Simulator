@@ -362,12 +362,12 @@ impl SignalModule {
             out.push_shared(0, field);
             return Ok(());
         }
-        let Signal::Analog(field) = &*field else {
+        let Signal::AnalogVideo(field) = &*field else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
-        out.push(0, Signal::Analog(encoder.process(field, &ctx.seeder)?));
+        out.push(0, Signal::AnalogVideo(encoder.process(field, &ctx.seeder)?));
         Ok(())
     }
 }
@@ -375,15 +375,15 @@ impl SignalModule {
 impl Module for SignalModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "one [ANALOG] input (YPbPr, RGB, composite or S-Video)".into(),
+                "one [ANALOG-VIDEO] input (YPbPr, RGB, composite or S-Video)".into(),
             ));
         };
         let mut input = *input;
@@ -406,7 +406,7 @@ impl Module for SignalModule {
         let encoder = Encoder::new(input, &self.spec)?;
         let out = encoder.format();
         self.encoder = Some(encoder);
-        Ok(vec![SignalFormat::Analog(out)])
+        Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
     fn process(
@@ -419,13 +419,13 @@ impl Module for SignalModule {
         let Some(splitter) = self.splitter.as_mut() else {
             return self.emit(input, out, ctx);
         };
-        let Signal::Analog(field) = &*input else {
+        let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         for split in splitter.push(field.clone()) {
-            self.emit(Arc::new(Signal::Analog(split)), out, ctx)?;
+            self.emit(Arc::new(Signal::AnalogVideo(split)), out, ctx)?;
         }
         Ok(())
     }
@@ -435,7 +435,7 @@ impl Module for SignalModule {
             return Ok(());
         };
         for split in splitter.finish() {
-            self.emit(Arc::new(Signal::Analog(split)), out, ctx)?;
+            self.emit(Arc::new(Signal::AnalogVideo(split)), out, ctx)?;
         }
         Ok(())
     }

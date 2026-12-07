@@ -414,5 +414,5 @@ fn source_negotiates_the_files_format() {
     let r = registry();
     let g = graph(&r, &clip, &dir.join("out.mkv"), "lossless");
     let formats = g.build(&r).unwrap().edge_formats();
-    assert_eq!(formats[0].format, SignalFormat::Digital(format));
+    assert_eq!(formats[0].format, SignalFormat::DigitalVideo(format));
 }

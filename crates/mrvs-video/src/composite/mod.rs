@@ -1,4 +1,4 @@
-//! The composite and S-Video encoder: component `[ANALOG]` (YPbPr or RGB) to CVBS or Y/C as
+//! The composite and S-Video encoder: component `[ANALOG-VIDEO]` (YPbPr or RGB) to CVBS or Y/C as
 //! real encoders made it, and the errors of a composite or S-Video link.
 //!
 //! [`Encoder`] works on whole fields at the input's sample rate, on the same line-locked grid,

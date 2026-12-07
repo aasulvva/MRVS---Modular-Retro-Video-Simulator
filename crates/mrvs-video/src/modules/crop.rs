@@ -1,4 +1,4 @@
-//! `utility.crop_pad`: pixel-exact cropping and padding of `[DIGITAL]` frames (SPEC §2.6),
+//! `utility.crop_pad`: pixel-exact cropping and padding of `[DIGITAL-VIDEO]` frames (SPEC §2.6),
 //! around [`crate::digital::crop::CropPad`]. One frame in gives one frame out.
 
 use std::sync::Arc;
@@ -239,19 +239,21 @@ struct CropPadModule {
 impl Module for CropPadModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "one [DIGITAL-VIDEO] input".into(),
+            ));
         };
         let c = self.spec.resolve(input);
         let output = c.output(input)?;
         self.resolved = Some((c, output));
-        Ok(vec![SignalFormat::Digital(output)])
+        Ok(vec![SignalFormat::DigitalVideo(output)])
     }
 
     fn process(
@@ -266,12 +268,12 @@ impl Module for CropPadModule {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Digital(frame) = &*input else {
+        let Signal::DigitalVideo(frame) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
-        out.push(0, Signal::Digital(c.apply(frame, *output)?));
+        out.push(0, Signal::DigitalVideo(c.apply(frame, *output)?));
         Ok(())
     }
 }

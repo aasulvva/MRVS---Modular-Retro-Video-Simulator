@@ -29,7 +29,7 @@ crates/
   mrvs-dsp       FIR (real and complex)/IIR, resampling, FM mod/demod, Hilbert transform, noise generators, delay lines,
                  tracking loops (PLLs), 2D/3D tile FFTs, frequency-sampled impulse responses and FIR designs,
                  linear and level-dependent emphasis
-  mrvs-video     colour maths (BT.601/709), `[DIGITAL]` conversion (chroma, scaling, aspect, frame rate,
+  mrvs-video     colour maths (BT.601/709), `[DIGITAL-VIDEO]` conversion (chroma, scaling, aspect, frame rate,
                  crop and pad, motion-compensated standards conversion), the SD
                  and HD raster and sync generator, analog component output (pure analog and DAC), the ideal
                  and the realistic composite/S-Video encoders and their modules, the composite/S-Video
@@ -58,7 +58,7 @@ crates/
 
 ## 3. Signal model
 
-### `[DIGITAL]`
+### `[DIGITAL-VIDEO]`
 Planar `f32` frames carrying their plane layout, subsampling, chroma siting, bit depth, range, scan type, frame
 rate, pixel aspect ratio and colorimetry. The work unit is a **field** for interlaced material and a **frame** for
 progressive material.
@@ -69,7 +69,7 @@ progressive material.
   in 8-bit, 4–1019 in 10-bit), since the extremes are reserved for timing references.
 - A frame of zeros is black in every colour model.
 
-### `[ANALOG]`
+### `[ANALOG-VIDEO]`
 - The waveform is stored as **`f32` volts**, one buffer per channel: 1 for CVBS, 2 for RF (I and Q) or Y/C, 3 for YPbPr or RGB, plus 1 for separate composite sync (RGBS) or 2 for separate H and V sync (RGBHV: H, then V).
 - Each buffer holds the **whole raster**, including H and V blanking and sync. Sync must be present so that timebase errors, head switching, sync loss and the TBC can all be simulated.
 - **Fields are whole lines**, split the way ld-decode does: 525 lines become 263 + 262, 625 become 313 + 312. The half lines are part of the waveform content. Progressive standards (240p, 288p, 720p, 1080p) use the whole frame as one unit.
@@ -82,9 +82,27 @@ progressive material.
 - **Dropouts** are a map of spans (line, first sample, end) on the field, sorted and merged: what a deck's dropout detector would flag, for a TBC's dropout compensator. Modules that make a field from an input with the same lines carry it with the timing offsets (`AnalogField::copy_playback_from`; rescaled to another sample rate), the decoder moves it with its vertical sync, and the ADC drops it. It is carried through RF too, a simplification (a real flag needed its own cable).
 - **RF** is simulated as a complex baseband envelope (I and Q), in volts at a 75 Ω input, with the vision carrier at 0 Hz, on the composite signal's grid. The real carriers (VHF/UHF) are never sampled; a tuning offset moves the receiver's IF response along the envelope's spectrum. See "RF" below.
 
-### `[RAW-DIGITAL]`
+### `[RAW-VIDEO]`
 Encoded packets, codec parameters and container hints. Damage is applied here, in the format's real unit (DIF
 block, TS packet or DVD sector), before decoding.
+
+### `[DIGITAL-AUDIO]` and `[ANALOG-AUDIO]` (`mrvs_core::signal::audio`)
+- Both are **`AudioBlock`s** of planar `f32` channels (mono or stereo) on an `AudioClock`: the sample rate (8 to
+  192 kHz), the layout and the **block rate**, which is the unit rate of the video the audio goes with (fields per
+  second for `[ANALOG-VIDEO]` and interlaced material, frames per second otherwise), so a format pins its pairing.
+- **`[DIGITAL-AUDIO]`** is PCM: ±1.0 is 0 dBFS (full scale), every sample a whole number of steps of its bit depth
+  (8 to 24), never beyond full scale. **`[ANALOG-AUDIO]`** is volts, with headroom above line-up for analog stages
+  to saturate into. The two are aligned as in EBU R68: line-up is 0 dBu (`DBU_VOLTS` = 0.7746 V r.m.s.) and
+  −18 dBFS (`LINE_UP_DBFS`), so full scale is +18 dBu, 8.72 V peak (`full_scale_peak_volts`).
+- **Cadence:** block *k* starts at sample `first_sample(k) = round(k · sample_rate / block_rate)` (half up, exact in
+  `i128` from the rate's fraction) and is `first_sample(k + 1) − first_sample(k)` long. Being closed-form, it can't
+  drift: 48 kHz at 29.97 is 1602, 1601, 1602, 1601, 1602 (SMPTE 272M), 44.1 kHz at 29.97 is 147 147 samples per
+  100 frames; a test sums 24 hours of blocks at every pairing of audio and video rate.
+- **Blocks carry absolute positions** (`block_index`, `first_sample`), as an `[ANALOG-VIDEO]` field carries its
+  `field_index`: a ranged run's audio starts at the range's first unit, and seeds hang on node, block and channel
+  (`ctx.seeder.rng(block_index, channel)`).
+- The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at the R68 alignment; the
+  ADC clips at full scale and quantises, with TPDF dither seeded per block and channel.
 
 ### Modules and execution
 - **Modules** (`mrvs_core::module::Module`) are stateful stream processors with typed ports. Each one:
@@ -123,6 +141,7 @@ block, TS packet or DVD sector), before decoding.
   Both run module calls in a rayon pool of the configured size, keep memory bounded by queue capacity, check every emitted unit against its negotiated format, turn panics into errors, and support cancellation and progress.
 - **Cost per node:** given `RunOptions::stats` (an `Arc<RunStats>` the caller keeps), the executor times every module call and counts units in and out, per node (`RunStats::snapshot() -> Vec<NodeCost>`, readable while the run goes). A call's wall time includes the rayon work it fans out, so in pipelined mode the node with the most busy time is what limits the run (`graph::bottleneck`, with its share of all the nodes' time). The render window and the preview show it.
 - **Determinism rule:** a module's output may depend on the order of units within each input port, never on arrival order across ports. Under that rule both modes and any thread count give bit-identical output, and a test enforces this.
+- **Pairing inputs** (`mrvs_core::module::pair`): the executor doesn't feed a module's inputs in lock-step, so a module that takes video and its audio (a deck, a disc, an RF modulator) buffers each port and takes them out in pairs. `Lockstep<A, B>` does that for any two ports; `AvPair` does it for video and audio and checks them as they go: `check_av_formats` in `configure` (the block rate is the video's unit rate), consecutive block indices, and an `[ANALOG-VIDEO]` field's index equal to its block's. Both always take what they're given, so a join never holds up the queues feeding it, and the output depends only on the order within each port. A test joins a hoarded audio stream to its video in both modes and at 1 and 4 threads.
 
 ### Pipeline files and seeding
 - **Pipeline files** (`mrvs_core::file`) are versioned JSON:
@@ -170,8 +189,8 @@ block, TS packet or DVD sector), before decoding.
 
 ### Test patterns (`mrvs-video`)
 - **One definition, two generators.** Each pattern is a continuous function of time (µs from the start of active video) and of the active row. Horizontal positions are fractions of the active line and frequencies are absolute, so a 2 MHz packet is 2 MHz whether the pattern is drawn on 720 digital samples or on the analog active line.
-  - `render_frame` samples a pattern on a `[DIGITAL]` raster (480i to 1080p).
-  - `render_field` samples it into a complete `[ANALOG]` field, with sync and burst from the raster generator (`raster`), at N × 13.5 MHz.
+  - `render_frame` samples a pattern on a `[DIGITAL-VIDEO]` raster (480i to 1080p).
+  - `render_field` samples it into a complete `[ANALOG-VIDEO]` field, with sync and burst from the raster generator (`raster`), at N × 13.5 MHz.
   - Measurements read the same `Geometry`, so they know where every packet, pulse and step is.
 - **Patterns:** SMPTE (EG 1) and EBU 75% bars; luma and chroma multiburst (525: 0.5, 1.25, 2.0, 3.0, 3.58, 4.2 MHz; 625: 0.5, 1.0, 2.0, 3.0, 4.0, 4.8 MHz); luma and chroma sweeps; pulse and bar (2T pulse, 12.5T/20T modulated pulse, bar); staircase, optionally modulated; ramp; zone plate; flat field; moving edges for comb-filter tests.
 - **Band-limited by construction:** edges are sin² steps with stated rise times (2T bars: 250 ns at 525, 200 ns at 625), and packets have sin² envelopes, so nothing aliases at 13.5 MHz.
@@ -181,7 +200,7 @@ block, TS packet or DVD sector), before decoding.
   - 240p/288p use the field-1 vertical structure without the half line.
   - SECAM patterns are the YPbPr pattern through the SECAM encoder (`composite::Encoder`, default settings), so the subcarrier-locked content the QAM systems draw directly isn't there.
   - RF patterns are the composite pattern through the modulator at its defaults (`rf::Modulator`). HD analog test patterns aren't generated: an HD digital pattern goes through the DAC (`convert.dac`). The source modules refuse them with a pointer to the issue.
-- **Modules:** `input.test_pattern` (`[DIGITAL]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG]` composite, S-Video, YPbPr, RGB or RF on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
+- **Modules:** `input.test_pattern` (`[DIGITAL-VIDEO]`, Y'CbCr 4:4:4 or R'G'B') and `input.analog_test_pattern` (`[ANALOG-VIDEO]` composite, S-Video, YPbPr, RGB or RF on 525/625 or 240p/288p, with embedded, sync-on-green, separate or separate H and V sync). Both are deterministic. A checksum test in `mrvs-video/tests/analog.rs` locks their output across platforms.
 
 ### HD analog raster (`mrvs_video::raster`)
 `Raster` describes every line of a field: its sync, blanking and which picture row it carries. SD follows BT.470 and
@@ -206,7 +225,7 @@ patterns and the analog output.
 - The timing was checked against the text of ST 274-2008 and ST 296-2001.
 
 ### Composite and S-Video encoding (`mrvs_video::composite`)
-`Encoder` turns component `[ANALOG]` fields into composite or S-Video, or applies a link's errors to encoded ones. It
+`Encoder` turns component `[ANALOG-VIDEO]` fields into composite or S-Video, or applies a link's errors to encoded ones. It
 works at the input's sample rate on the same line-locked grid, so the subcarrier comes from the exact phase and the
 colour field sequences hold. A2A and the DAC reuse it.
 - **Encoding** (YPbPr or RGB in), line by line in parallel:
@@ -271,7 +290,7 @@ SECAM goes through the same `Encoder` (`Mode::Secam`), line by line in parallel,
   `QuadratureDemod`, the bell's amplitude per bar, the phase pattern, the line sequence and the bottles.
 
 ### Composite and S-Video decoding (`mrvs_video::decode`)
-`Decoder` turns composite or S-Video `[ANALOG]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
+`Decoder` turns composite or S-Video `[ANALOG-VIDEO]` fields into YPbPr, the way TVs, VCRs and capture cards decoded them;
 A2A and the ADC expose it. `YcSplitter` is its Y/C separator alone (composite → S-Video, Y + C = the input).
 Both work on the line-locked grid at the input's sample rate and are stateful: fields go in in order (the PLLs run
 across them) and the adaptive comb and Transform PAL 3D hold a few back (`latency`; `finish` drains them).
@@ -397,7 +416,7 @@ separation always resolves to the notch.
   - identification, the killer, fire, the splitter, refusals and a checksum.
 
 ### Analog output (`mrvs_video::analog_out`)
-`AnalogRenderer` turns `[DIGITAL]` frames into complete YPbPr or RGB `[ANALOG]` fields. The Analog Video Source and
+`AnalogRenderer` turns `[DIGITAL-VIDEO]` frames into complete YPbPr or RGB `[ANALOG-VIDEO]` fields. The Analog Video Source and
 the DAC use it, with the same settings (`modules::analog`).
 - **Picture raster.** Frames first go through `digital::Converter` to a picture whose rows are the analog raster's
   active rows, at the raster's frame rate and scan, matrixed to BT.601 (SD) or BT.709 (HD), 4:4:4.
@@ -430,7 +449,7 @@ the DAC use it, with the same settings (`modules::analog`).
   anyway, at the 1080p timing.
 
 ### Component signals (`mrvs_video::component`)
-`ComponentLink` converts YPbPr and RGB `[ANALOG]` fields between forms, levels and sync types, and applies a component
+`ComponentLink` converts YPbPr and RGB `[ANALOG-VIDEO]` fields between forms, levels and sync types, and applies a component
 link's errors. `signal.ypbpr` and `signal.rgb` are its modules.
 - **Conversion** happens only when the form, the levels or the sync differ. The input's active window is read at its
   own levels (normalised as in §3), matrixed with BT.601 on SD or BT.709 on HD, written at the output's levels under
@@ -651,7 +670,7 @@ Modules in `Category::Converter` (ids `convert.*`) change the signal type or for
   `input.analog_video` in mrvs-io uses the same ones as the DAC.
 
 ### Digital conversion (`mrvs_video::digital`)
-`Converter` turns a stream of `[DIGITAL]` frames into another raster, rate, scan, colour model, subsampling and
+`Converter` turns a stream of `[DIGITAL-VIDEO]` frames into another raster, rate, scan, colour model, subsampling and
 colorimetry. The Digital Video Source uses it, and the utility modules, the Video File Output and the digital
 formats will reuse its parts. `Spec::keep(format)` is the identity, and a converter whose target differs only in
 labels passes the samples through untouched.
@@ -843,7 +862,7 @@ hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generati
 noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.
 
 ### DV engine (`mrvs_digital::dv`)
-`DvEngine` is a DV deck: it records `[DIGITAL]` frames as DIF frames and plays them back. A `DvSpec` sets the
+`DvEngine` is a DV deck: it records `[DIGITAL-VIDEO]` frames as DIF frames and plays them back. A `DvSpec` sets the
 bitstream (`DvKind`: DV25, DVCPRO, DVCPRO50 or DVCPRO HD with its `HdRaster`), the system (525 or 625, or `None` to follow the input's rate: 25 and
 50 Hz → 625) and the aspect ratio (4:3, 16:9, or auto: 16:9 when the input is wider than 1.55:1). A `DvProfile` is a
 kind on a system: its channels, tracks, heads, frame size and native format.
@@ -895,8 +914,8 @@ kind on a system: its channels, tracks, heads, frame size and native format.
     the DC of a segment it finds damaged).
   - *Total loss* (every segment bad): freeze (the store, i.e. the last picture), or the deck's blue or black
     screen, DIF frames encoded once when the engine is built.
-- **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL]` output; the DIF frames the deck
-  outputs are the `[RAW-DIGITAL]` output (`.dv` through the `Writer`, `Container::Dv`, which the Raw Digital Output
+- **Playback:** FFmpeg decodes each DIF frame (`RawDecoder`) for the `[DIGITAL-VIDEO]` output; the DIF frames the deck
+  outputs are the `[RAW-VIDEO]` output (`.dv` through the `Writer`, `Container::Dv`, which the Raw Digital Output
   writes from a pipeline). A render that starts mid-stream (`--range`) starts with an empty concealment store, so its
   first damaged blocks are black.
 
@@ -916,7 +935,7 @@ or auto from the input, in place of the aspect ratio, and a 59.94 or 50 Hz stand
 `mrvs-digital/tests/dv.rs` checks every DIF block's ID in a recording of each bitstream (DVCPRO50's channels too), the macroblock map against FFmpeg's decoder
 (wiping each segment of a frame in turn changes exactly its five macroblocks, in every plane), the acceptance (a clean
 recording within ±0.5 dB of `dvvideo` alone, per plane, on a zone plate and bars, for every bitstream and system, and
-the same DIF frames whether the input arrives at 4:4:4 or already native), the `[RAW-DIGITAL]` output of every DV
+the same DIF frames whether the input arrives at 4:4:4 or already native), the `[RAW-VIDEO]` output of every DV
 module captured through a graph and muxed to `.dv` (read back with the system, field order, subsampling, siting and
 16:9 flag intact), conversion of HD input, and DVCPRO HD: every raster from its own HD input (valid four- or
 two-channel DIF frames, within ±0.5 dB of `dvvideo` alone), the module's `.dv` read back at its raster, field order
@@ -931,10 +950,10 @@ and DVCPRO HD's frames over all their channels (four heads' clogs, C2 per track,
 still valid).
 
 ### MPEG engine (`mrvs_digital::mpeg`)
-`MpegEngine` records `[DIGITAL]` frames as MPEG-1 or MPEG-2 and plays them back, for every MPEG-family format (DVD,
+`MpegEngine` records `[DIGITAL-VIDEO]` frames as MPEG-1 or MPEG-2 and plays them back, for every MPEG-family format (DVD,
 Video CD and Super Video CD so far). An `MpegSpec` sets the codec, the coded format, the rate control (`RateControl`: VBR or CBR, average
 and peak rate, VBV buffer), the GOP (`Gop`: N, B-pictures, closed), one or two passes, the encoder's effort, soft
-pulldown, the player's output and the medium's container (`ContainerHint`, on the `[RAW-DIGITAL]` stream).
+pulldown, the player's output and the medium's container (`ContainerHint`, on the `[RAW-VIDEO]` stream).
 - **Conversion:** the `Converter` to the coded format, per field (`RateMode::PerField`), so 59.94p input becomes real
   fields and 23.976p a hard 2:3 when pulldown is off. 24 frames/s film coded at 23.976 (pulldown, or a Video CD's
   film) is relabelled 23.976, every frame kept.
@@ -978,7 +997,7 @@ pulldown, the player's output and the medium's container (`ContainerHint`, on th
   them as decoded; *TV*, a (Super) Video CD player's, is *interlaced* followed by the full BT.601 raster: SIF's
   lines doubled into both fields by a nearest-neighbour `Converter` (film through 2:3 on the way), then pictures
   narrower than 720 scaled across onto its nominal picture (352 → 704, 480 → 720). The player's conversions are
-  `Converter` stages, flushed in turn at the end. The coded pictures, after the medium, are the `[RAW-DIGITAL]` output.
+  `Converter` stages, flushed in turn at the end. The coded pictures, after the medium, are the `[RAW-VIDEO]` output.
 
 `formats::dvd` holds the DVD-Video Book's numbers: `DvdStandard` (525 or 625 by rate; 36 or 30 fields a GOP, 15 or
 12 usually, `video_format`), `Resolution` (720, 704, 352 half D1, 352 SIF), `native` (4:2:0 MPEG-2 siting, BT.601,
@@ -1136,18 +1155,18 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   | Chroma/luma delay and gain | Modulated pulse | Component: Pb/Pr pulse peak against the Y pulse peak. Composite: luma through a 1.5 MHz low-pass against the chroma envelope. Peaks are fitted parabolas |
   | Differential gain and phase | Modulated staircase | Subcarrier amplitude and raw phase per step, relative to the blanking-level step |
   | K-factor | Pulse and bar | 2T pulse over bar amplitude, pulse half-amplitude duration, bar tilt |
-  | Timing jitter | Any `[ANALOG]` field | 0H of every normal line from the interpolated 50% sync crossing, plus its timing offset. Line-to-line r.m.s., r.m.s. and peak-to-peak, in ns |
+  | Timing jitter | Any `[ANALOG-VIDEO]` field | 0H of every normal line from the interpolated 50% sync crossing, plus its timing offset. Line-to-line r.m.s., r.m.s. and peak-to-peak, in ns |
   | Vectors | Colour bars | Bar amplitude and phase |
   | SC/H | Any composite or S-Video field | The burst fitted at fsc on a time axis from the line's measured 0H, turned back by its nominal angle: the +U reference phase at 0H, without the phase table |
   | Component vectors | Colour bars on YPbPr | Mean Y, Pb and Pr over the middle of each bar, Pb/Pr turned into U/V, so a decoder's output compares with the encoded bars |
-  | PSNR | Any `[ANALOG]` field against a reference | Over given lines and a window of the active line, in normalised units (peak 1) |
-  | Blocking (`coding::blockiness`) | Any `[DIGITAL]` frame against its reference | The coding error's mean step across 8-sample block boundaries over its mean step inside blocks: about 1 for noise-like error, more when blocks are off by their own amounts |
-  | Ringing (`coding::ringing`) | Any `[DIGITAL]` frame against its reference | Mosquito noise: the r.m.s. coding error over the flat samples of the 8 × 8 blocks that hold an edge |
+  | PSNR | Any `[ANALOG-VIDEO]` field against a reference | Over given lines and a window of the active line, in normalised units (peak 1) |
+  | Blocking (`coding::blockiness`) | Any `[DIGITAL-VIDEO]` frame against its reference | The coding error's mean step across 8-sample block boundaries over its mean step inside blocks: about 1 for noise-like error, more when blocks are off by their own amounts |
+  | Ringing (`coding::ringing`) | Any `[DIGITAL-VIDEO]` frame against its reference | Mosquito noise: the r.m.s. coding error over the flat samples of the 8 × 8 blocks that hold an edge |
 
   Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (`chroma_bandwidths` in `mrvs-video/tests/decode.rs`).
 - **Harness** (`harness`):
   - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
-  - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files). `capture_port` does the same from another output port, and the sink also takes `[RAW-DIGITAL]` (a format module's bitstream output).
+  - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files). `capture_port` does the same from another output port, and the sink also takes `[RAW-VIDEO]` (a format module's bitstream output).
   - `measure_response` and `assert_response(registry, &ResponseTest { stage, source, stimulus, channel, expected, tolerance_db })` check a luma or chroma response at given frequencies. On failure, `assert_response` panics with a measured-vs-expected table.
   - The `test.capture` sink is registered only by `register_test_modules` (or `test_registry`), so it never appears in user registries.
 - **Golden snapshots** (`golden`):
@@ -1156,7 +1175,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - On a mismatch, `<name>.actual.png` and an amplified difference are written to `target/golden/`. `MRVS_UPDATE_GOLDEN=1` rewrites the references. They live in each crate's `tests/golden/`.
 
 ### Media I/O (`mrvs-io`)
-- **Reading** (`Input`): any video FFmpeg decodes becomes `[DIGITAL]` frames.
+- **Reading** (`Input`): any video FFmpeg decodes becomes `[DIGITAL-VIDEO]` frames.
   - Planar Y'CbCr 4:2:0/4:2:2/4:4:4/4:1:1/4:1:0 and planar GBR, at 8–16 bits, are copied code for code. Anything else (NV12, P010, packed YUV or RGB, grey) goes through swscale to the planar format with the same layout and the next depth up.
   - Metadata comes from the stream, with the first decoded frame's interlace flags taking precedence over the stream's field order (a parser's guess for H.264 in MP4). Missing values are guessed: colorimetry from the height (480 → BT.601 525, 576 → 625, else BT.709), siting from the codec (DV 625 4:2:0 → DV PAL siting, MPEG-1 → centred, else left). DV 625 4:2:0 is always read as DV PAL siting, since FFmpeg reports it as top-left, and top-left siting without vertical subsampling (DV 525's 4:1:1) reads as left. `InputOverrides` replace anything.
   - **The frame rate is assumed constant.**
@@ -1176,8 +1195,8 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - `VideoFileWriter` converts each frame with `mrvs_video::digital::Converter` (`Spec::keep` with the coded colour model, subsampling and depth; chroma is resampled per field for interlaced material), then encodes. When the coded depth is below the input's, `pixfmt::export` quantises with an ordered 8×8 Bayer dither (`Plane::export_u16_dithered`; whole codes stay whole, so it never touches material already at the depth).
   - Two passes (x264, x265): the first pass's encoder runs as frames arrive, its packets dropped and its statistics in a temporary file (`stats`/`x265-stats`, with the PASS1/PASS2 flags), while `Spool` (shared with the DVD's MPEG-2 two-pass) keeps the converted frames' codes on disk. `finish` writes the file in the second pass from the spool. Temporary files (`TempFile`) are removed when the encode ends, `.mbtree`/`.cutree` included.
   - `check_video_file` checks everything without creating anything; `VideoCodec::available` tells the GUI whether an encoder exists (with how to get it).
-- **Raw codecs** (`RawEncoder`, `RawDecoder`): DV, MPEG-1 and MPEG-2 packets as `[RAW-DIGITAL]`, so format modules damage the real bitstream. Sequence headers stay in-band. Decoding conceals damage with FFmpeg's error concealment unless `strict` is set (and lowers that decoder's log level by 16, so its complaint about each damaged slice stays out of the user's terminal); `decode_timed` gives each picture its timestamp, to match pictures to packets when damage drops some. Two-pass encoding: `RawEncoder::with_pass` with `Pass::First` collects FFmpeg's statistics (`stats`), and `Pass::Second` codes with them (`stats_in`, set through `ffi.rs` and freed once the encoder is open). Raw packets can be muxed by the `Writer` too.
-- **Audio is passed through, not processed.** It isn't a graph signal: the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
+- **Raw codecs** (`RawEncoder`, `RawDecoder`): DV, MPEG-1 and MPEG-2 packets as `[RAW-VIDEO]`, so format modules damage the real bitstream. Sequence headers stay in-band. Decoding conceals damage with FFmpeg's error concealment unless `strict` is set (and lowers that decoder's log level by 16, so its complaint about each damaged slice stays out of the user's terminal); `decode_timed` gives each picture its timestamp, to match pictures to packets when damage drops some. Two-pass encoding: `RawEncoder::with_pass` with `Pass::First` collects FFmpeg's statistics (`stats`), and `Pass::Second` codes with them (`stats_in`, set through `ffi.rs` and freed once the encoder is open). Raw packets can be muxed by the `Writer` too.
+- **Audio is passed through, not processed.** Audio is a graph signal now (§3), but no source produces it yet (v0.4), so the `Writer` re-reads the source file's audio and times it from the source video's start, so it stays in sync whatever the pipeline did to the frames.
   - `AudioMode::Copy`, for pipelines that keep the running time (including standards conversions that repeat or blend frames): packets are copied when the container takes the codec.
   - `AudioMode::Conform { speed, pitch }`, for pipelines that keep every frame and change the rate (PAL speed-up): an FFmpeg filter graph resamples (`asetrate`, pitch rises) or time-stretches (`atempo`, pitch kept).
   - Output timestamps count samples from the video's start, so audio can't drift. Over 10 minutes at 25 → 29.97 the worst offset is 4.7 ms for a resampling conform and 28 ms for a time-stretch; a copy is sample-exact.
@@ -1205,7 +1224,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   - Reaching the start: from frame 48 on, the reader seeks (`Input::seek_to_frame`: to the keyframe before, half a frame early, then decodes and drops frames until the timestamp's frame number is the one wanted); before that, or if the container can't land exactly, it decodes from the start and skips. A test checks that both give the same frames from MKV and MP4 with long GOPs.
   - `check_encode` validates container, encoder, field coding and pixel format without creating anything; the output's `configure` uses it.
   - Path parameters list the extensions they take (`ParamKind::Path { extensions }`, empty for any; `mrvs modules` shows them), so `-o` can match files to outputs: the Video File Output's four containers, and the Raw Digital Output's `EXTENSIONS`, every extension `Container::from_path` maps to a container a raw codec goes in.
-  - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-DIGITAL]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension (the medium's own container when it has that extension: a (Super) Video CD's `.mpg`), else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
+  - `output.raw_digital` (the Raw Digital Output, SPEC §2.5) muxes a format's `[RAW-VIDEO]` packets with `VideoTrack::Raw`: the container from its parameter, else the file's extension (the medium's own container when it has that extension: a (Super) Video CD's `.mpg`), else `Container::for_raw` (`check_raw` refuses one the codec can't go in). `configure` plans the audio (in the file, or a sidecar from `AudioWriter` at `sidecar_path`, the output with `.mka`), probing the source with `audio_copies` for "never converted"; the files open on the first packet. FFmpeg's `dv` muxer rebuilds each DIF frame's subcode and VAUX blocks (blocks 1–5 of each 150-block DIF sequence) and, with audio, its audio blocks; everything else, and every VOB/M2V/MKV payload, is the format's bytes. Tests: `mrvs-digital/tests/raw_output.rs` (the formats' files, damage, repackaging) and `mrvs-io/tests/raw_output.rs` (audio, through a test MPEG-2 encoder module).
 - **Missing encoders** are reported as `IoError::MissingEncoder`, with how to get a GPL FFmpeg build. `mrvs info` lists them.
 - **`unsafe`:** `ffmpeg-the-third` has no safe access to a few fields: frame interlace flags, chroma location, pixel-format depth, extradata and raw stream parameters. `mrvs-io/src/ffi.rs` sets them with small, commented `unsafe` functions. It also marks the owned swscale context `Send`, so a source module can move between threads. It is the only place in MRVS that allows `unsafe`; the workspace denies it everywhere else.
 
@@ -1236,7 +1255,7 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   in line with it (nodes added or removed, positions and connections changed by undo, open or the panels), shown,
   and node moves are copied back into `Node::position` (stored under `gui` in the file). Ports come from
   instantiating each node's module (factories are cheap), cached until its parameters change. Pins are coloured
-  and shaped by kind: `[DIGITAL]` blue squares, `[ANALOG]` orange circles, `[RAW-DIGITAL]` green triangles. The
+  and shaped by kind: `[DIGITAL-VIDEO]` blue squares, `[ANALOG-VIDEO]` orange circles, `[RAW-VIDEO]` green triangles. The
   background menu adds modules by category; dropping a wire on the background offers the types with a matching
   port and connects the new node. Opening a pipeline fits the view to it, and until the view is panned or zoomed it
   is fitted again whenever the editor's area changes (window or panel resized). The parameter panel is capped at
@@ -1298,8 +1317,8 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   editor (View → *Preview*). It shows the selected node (📌 pins it; the node gets a 👁), a sink at its input, an
   output port of the node's choosing. Each frame the panel calls `Preview::update(graph, target, quality, frame)`:
   - *What runs:* the graph as a render sees it, through `Graph::build_tapped`, so only what the target depends on
-    runs and no output writes. An `[ANALOG]` target gets a default ADC ("Preview ADC") for its picture, and its
-    raw fields are kept for the scopes. `[RAW-DIGITAL]` has no picture and says to preview the node that decodes it.
+    runs and no output writes. An `[ANALOG-VIDEO]` target gets a default ADC ("Preview ADC") for its picture, and its
+    raw fields are kept for the scopes. `[RAW-VIDEO]` has no picture and says to preview the node that decodes it.
   - *Where:* a run starts a frame before the one wanted (`PREROLL_FRAMES`), as a render range, so the frame is the
     whole render's (ranges keep absolute numbers); it stops four frames past it (`LOOKAHEAD_FRAMES`) and carries on
     when the playhead moves into that, so stepping forward doesn't restart it. The frame rate for the range comes

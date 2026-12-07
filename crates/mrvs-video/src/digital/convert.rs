@@ -1,4 +1,4 @@
-//! [`Converter`]: a stream of `[DIGITAL]` frames in one format to another.
+//! [`Converter`]: a stream of `[DIGITAL-VIDEO]` frames in one format to another.
 //!
 //! Each source frame is brought to a working form (4:4:4 in the target colour model and
 //! colorimetry); each output frame is then assembled from source pictures ([`Timing`]), scaled

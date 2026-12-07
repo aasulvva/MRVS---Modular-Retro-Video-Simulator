@@ -1,4 +1,4 @@
-//! `convert.dac`: the DAC (SPEC §2.2), `[DIGITAL]` frames → `[ANALOG]` fields in any form.
+//! `convert.dac`: the DAC (SPEC §2.2), `[DIGITAL-VIDEO]` frames → `[ANALOG-VIDEO]` fields in any form.
 //!
 //! The picture is rendered as the Analog Video Source renders a file
 //! ([`AnalogRenderer`], with the same options: [`super::analog`]); composite and S-Video are then
@@ -75,7 +75,7 @@ pub fn descriptor() -> ModuleDescriptor {
         type_id: TYPE_ID,
         name: "DAC",
         category: Category::Converter,
-        description: "Digital to analog: renders [DIGITAL] frames as a complete [ANALOG] signal \
+        description: "Digital to analog: renders [DIGITAL-VIDEO] frames as a complete [ANALOG-VIDEO] signal \
                       with blanking and sync, with the Analog Video Source's options (pure \
                       analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, \
                       composite or S-Video.",
@@ -192,7 +192,7 @@ impl DacModule {
                 Some(e) => e.process(&field, &ctx.seeder)?,
                 None => field,
             };
-            out.push(0, Signal::Analog(field));
+            out.push(0, Signal::AnalogVideo(field));
         }
         Ok(())
     }
@@ -201,8 +201,8 @@ impl DacModule {
 impl Module for DacModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Digital)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
@@ -212,8 +212,10 @@ impl Module for DacModule {
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Digital(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [DIGITAL] input".into()));
+        let [SignalFormat::DigitalVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput(
+                "one [DIGITAL-VIDEO] input".into(),
+            ));
         };
         let standard = match analog::standard(&self.params) {
             Some(s) => s,
@@ -238,7 +240,7 @@ impl Module for DacModule {
             self.encode = Some(e);
         }
         self.renderer = Some(renderer);
-        Ok(vec![SignalFormat::Analog(format)])
+        Ok(vec![SignalFormat::AnalogVideo(format)])
     }
 
     fn process(
@@ -248,9 +250,9 @@ impl Module for DacModule {
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Digital(frame) = Arc::unwrap_or_clone(input) else {
+        let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL] frame".into(),
+                "expected a [DIGITAL-VIDEO] frame".into(),
             ));
         };
         self.renderer.as_mut().expect("configured").push(frame)?;

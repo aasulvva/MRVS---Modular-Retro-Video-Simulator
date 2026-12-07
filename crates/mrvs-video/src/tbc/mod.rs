@@ -1,4 +1,4 @@
-//! The time-base corrector: `[ANALOG]` in, `[ANALOG]` out, with the time-base errors in
+//! The time-base corrector: `[ANALOG-VIDEO]` in, `[ANALOG-VIDEO]` out, with the time-base errors in
 //! `timing_offsets` corrected as far as the TBC can, and what it can't fix left in.
 //!
 //! A TBC writes each line into memory on a clock that follows the incoming sync (and, in a full

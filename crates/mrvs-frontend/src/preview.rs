@@ -2,7 +2,7 @@
 //! the node's output, filling a cache of frames that the GUI shows and scrubs through.
 //!
 //! - **What runs:** [`Graph::build_tapped`] keeps only the nodes upstream of the target, so the
-//!   outputs downstream never open their files. An `[ANALOG]` target gets a default ADC after
+//!   outputs downstream never open their files. An `[ANALOG-VIDEO]` target gets a default ADC after
 //!   it (labelled "Preview ADC") for its picture; its raw fields are tapped too.
 //! - **Where it starts:** a run starts a frame ([`PREROLL_FRAMES`]) before the frame
 //!   wanted, as a render range, so loops and filters have settled by then; sources number their
@@ -203,10 +203,10 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The `[DIGITAL]` frame: the target's own, or the preview ADC's for an `[ANALOG]` target.
+    /// The `[DIGITAL-VIDEO]` frame: the target's own, or the preview ADC's for an `[ANALOG-VIDEO]` target.
     pub fn frame(&self) -> &Frame {
         match &*self.unit {
-            Signal::Digital(frame) => frame,
+            Signal::DigitalVideo(frame) => frame,
             _ => unreachable!("entries hold digital frames"),
         }
     }
@@ -231,7 +231,7 @@ impl Entry {
 pub struct Info {
     /// The target port's format.
     pub format: SignalFormat,
-    /// Frames per second (on `[ANALOG]`, a frame is two fields when interlaced).
+    /// Frames per second (on `[ANALOG-VIDEO]`, a frame is two fields when interlaced).
     pub frame_rate: Rational,
     /// 2 for interlaced material, else 1.
     pub fields_per_frame: u32,
@@ -242,15 +242,19 @@ pub struct Info {
 impl Info {
     fn of(format: SignalFormat, seconds: Option<f64>) -> Info {
         let (frame_rate, interlaced) = match &format {
-            SignalFormat::Digital(f) => (f.frame_rate, matches!(f.scan, Scan::Interlaced(_))),
-            SignalFormat::Analog(f) => (
+            SignalFormat::DigitalVideo(f) => (f.frame_rate, matches!(f.scan, Scan::Interlaced(_))),
+            SignalFormat::AnalogVideo(f) => (
                 f.line_standard.frame_rate(),
                 f.line_standard.is_interlaced(),
             ),
-            SignalFormat::RawDigital(r) => (
+            SignalFormat::RawVideo(r) => (
                 r.coded_format.frame_rate,
                 matches!(r.coded_format.scan, Scan::Interlaced(_)),
             ),
+            // A block per video unit; never shown, as a preview of audio is refused.
+            SignalFormat::DigitalAudio(_) | SignalFormat::AnalogAudio(_) => {
+                (format.unit_rate(), false)
+            }
         };
         let frames = seconds.map(|s| (s * frame_rate.to_f64() + 1e-6).floor() as u64);
         Info {
@@ -311,7 +315,7 @@ struct Cache {
     /// Bumped whenever the key changes, so a cancelled run's late units are dropped.
     generation: u64,
     entries: BTreeMap<u64, Arc<Entry>>,
-    /// An `[ANALOG]` target's raw fields, by field index.
+    /// An `[ANALOG-VIDEO]` target's raw fields, by field index.
     fields: BTreeMap<u64, Arc<Signal>>,
     bytes: usize,
     /// The frame wanted last: what is furthest from it goes first.
@@ -339,7 +343,7 @@ impl Cache {
     }
 
     fn insert_field(&mut self, generation: u64, unit: Arc<Signal>) {
-        let Signal::Analog(field) = &*unit else {
+        let Signal::AnalogVideo(field) = &*unit else {
             return;
         };
         if generation != self.generation {
@@ -347,7 +351,7 @@ impl Cache {
         }
         self.bytes += field_bytes(field);
         if let Some(old) = self.fields.insert(field.field_index(), Arc::clone(&unit))
-            && let Signal::Analog(f) = &*old
+            && let Signal::AnalogVideo(f) = &*old
         {
             self.bytes -= field_bytes(f);
         }
@@ -378,7 +382,7 @@ impl Cache {
 
     fn drop_field(&mut self, index: u64) {
         if let Some(old) = self.fields.remove(&index)
-            && let Signal::Analog(f) = &*old
+            && let Signal::AnalogVideo(f) = &*old
         {
             self.bytes -= field_bytes(f);
         }
@@ -520,7 +524,7 @@ impl Preview {
         lock(&self.cache).entries.get(&n).cloned()
     }
 
-    /// The raw fields of frame `n` of an `[ANALOG]` target that are in the cache, in order.
+    /// The raw fields of frame `n` of an `[ANALOG-VIDEO]` target that are in the cache, in order.
     pub fn fields(&self, n: u64) -> Vec<Arc<Signal>> {
         let cache = lock(&self.cache);
         let per = cache.fields_per_frame.max(1);
@@ -687,8 +691,8 @@ impl Run {
         let mut graph = self.graph.clone();
         let mut taps = vec![(self.target.node, self.target.port)];
         match kind {
-            SignalKind::Digital => {}
-            SignalKind::Analog => {
+            SignalKind::DigitalVideo => {}
+            SignalKind::AnalogVideo => {
                 let params = self
                     .registry
                     .params_for(ADC, None, &[])
@@ -699,12 +703,17 @@ impl Run {
                     .map_err(|e| other(&e))?;
                 taps.push((adc, 0));
             }
-            SignalKind::RawDigital => {
+            SignalKind::RawVideo => {
                 return Err(RunFailed::Other(
-                    "a [RAW-DIGITAL] stream has no picture to show: preview the node that \
+                    "a [RAW-VIDEO] stream has no picture to show: preview the node that \
                      decodes it"
                         .into(),
                 ));
+            }
+            SignalKind::DigitalAudio | SignalKind::AnalogAudio => {
+                return Err(RunFailed::Other(format!(
+                    "an {kind} stream has no picture to show: preview a video output"
+                )));
             }
         }
         let picture_tap = taps.len() - 1;
@@ -763,7 +772,7 @@ impl Run {
 
 impl Run {
     /// The tap that files each unit in the cache: frames on `picture_tap`, counted from
-    /// `count`; the raw fields of an `[ANALOG]` target on the other.
+    /// `count`; the raw fields of an `[ANALOG-VIDEO]` target on the other.
     fn tap(&self, picture_tap: usize, count: Arc<AtomicU64>, started: Instant) -> TapFn {
         let cache = Arc::clone(&self.cache);
         let state = Arc::clone(&self.state);
@@ -776,7 +785,7 @@ impl Run {
                 lock(&cache).insert_field(generation, unit);
                 return;
             }
-            let Signal::Digital(frame) = &*unit else {
+            let Signal::DigitalVideo(frame) = &*unit else {
                 return;
             };
             let n = count.fetch_add(1, Ordering::SeqCst);
@@ -855,7 +864,7 @@ mod tests {
         }
         let entry = Entry {
             picture: Arc::new(Picture::of(&frame)),
-            unit: Arc::new(Signal::Digital(frame)),
+            unit: Arc::new(Signal::DigitalVideo(frame)),
         };
         // Bottom field first: field 0 is the odd rows (black), field 1 the even rows.
         let row = |p: &Picture, y: usize| p.rgba[y * p.width * 4];

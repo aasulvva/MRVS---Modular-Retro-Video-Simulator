@@ -1,4 +1,4 @@
-//! The ADC: a component `[ANALOG]` signal sampled on a line-locked clock into `[DIGITAL]`
+//! The ADC: a component `[ANALOG-VIDEO]` signal sampled on a line-locked clock into `[DIGITAL-VIDEO]`
 //! Y'CbCr 4:4:4 frames, as a BT.601 (or 4fsc, or HD) digitiser does.
 //!
 //! The input is YPbPr at standard levels with sync on Y (`convert.adc` puts the decoder or a

@@ -1,7 +1,7 @@
 //! The modules of this crate, for the pipeline graph:
 //!
-//! - `input.test_pattern`: a pattern as `[DIGITAL]` frames on a digital raster.
-//! - `input.analog_test_pattern`: a pattern as complete `[ANALOG]` fields (sync, blanking,
+//! - `input.test_pattern`: a pattern as `[DIGITAL-VIDEO]` frames on a digital raster.
+//! - `input.analog_test_pattern`: a pattern as complete `[ANALOG-VIDEO]` fields (sync, blanking,
 //!   burst and picture) in composite, S-Video, YPbPr or RGB.
 //! - `signal.composite` and `signal.svideo` ([`composite`]): the composite and S-Video encoder
 //!   and link.
@@ -10,15 +10,15 @@
 //! - `signal.rf` ([`rf`]): the RF modulator ([`crate::rf`]) and the channel's level.
 //! - `convert.a2a` ([`a2a`]): any signal form to any other (RF receiver, encoder, Y/C
 //!   separator, decoder, transcoder).
-//! - `convert.adc` ([`adc`]): `[ANALOG]` to `[DIGITAL]` Y'CbCr 4:4:4 ([`crate::adc`]), receiving
+//! - `convert.adc` ([`adc`]): `[ANALOG-VIDEO]` to `[DIGITAL-VIDEO]` Y'CbCr 4:4:4 ([`crate::adc`]), receiving
 //!   RF and decoding composite and S-Video first.
 //! - `convert.standards_converter` ([`analog_standards`]): NTSC ↔ PAL ↔ SECAM, transcoding
 //!   on the same lines or converting between 525/59.94 and 625/50 through a field store.
-//! - `convert.dac` ([`dac`]): `[DIGITAL]` frames as an `[ANALOG]` signal in any form, with the
+//! - `convert.dac` ([`dac`]): `[DIGITAL-VIDEO]` frames as an `[ANALOG-VIDEO]` signal in any form, with the
 //!   Analog Video Source's settings ([`analog`]).
 //! - `utility.tbc` ([`tbc`]): the time-base corrector and frame synchroniser ([`crate::tbc`]).
 //! - `utility.crop_pad` ([`crop`]) and `utility.resize` ([`resize`]): pixel-exact cropping and
-//!   padding, and scaling, of `[DIGITAL]` frames.
+//!   padding, and scaling, of `[DIGITAL-VIDEO]` frames.
 //! - `utility.standards_converter` ([`standards`]): 50 ↔ 59.94 Hz standards conversion
 //!   ([`crate::digital::standards`]).
 //!
@@ -29,6 +29,7 @@ pub mod a2a;
 pub mod adc;
 pub mod analog;
 pub mod analog_standards;
+pub mod audio_convert;
 pub mod component;
 pub mod composite;
 pub mod crop;
@@ -69,6 +70,8 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(a2a::descriptor())?;
     registry.register(adc::descriptor())?;
     registry.register(dac::descriptor())?;
+    registry.register(audio_convert::adc_descriptor())?;
+    registry.register(audio_convert::dac_descriptor())?;
     registry.register(analog_standards::descriptor())?;
     registry.register(tbc::descriptor())?;
     registry.register(crop::descriptor())?;
@@ -446,7 +449,7 @@ impl Run {
     }
 }
 
-// --- [DIGITAL] -------------------------------------------------------------------------------
+// --- [DIGITAL-VIDEO] -------------------------------------------------------------------------------
 
 pub fn digital_descriptor() -> ModuleDescriptor {
     let mut params = pattern_params();
@@ -488,7 +491,7 @@ pub fn digital_descriptor() -> ModuleDescriptor {
         name: "Test Pattern",
         category: Category::Input,
         description: "Generates test patterns (bars, multiburst, sweep, pulse and bar, \
-                      staircase, zone plate, …) as [DIGITAL] frames, band-limited so nothing \
+                      staircase, zone plate, …) as [DIGITAL-VIDEO] frames, band-limited so nothing \
                       aliases.",
         params: {
             hint(&mut params, &["raster", "model"], |s| s.key());
@@ -526,7 +529,7 @@ impl Module for DigitalPatternSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::Digital)],
+            outputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
         }
     }
 
@@ -538,7 +541,7 @@ impl Module for DigitalPatternSource {
         let format = self.raster.format(self.rgb, self.bit_depth);
         format.validate()?;
         self.run.start(self.duration_s, format.frame_rate)?;
-        Ok(vec![SignalFormat::Digital(format)])
+        Ok(vec![SignalFormat::DigitalVideo(format)])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -546,7 +549,7 @@ impl Module for DigitalPatternSource {
             return Ok(Flow::Done);
         };
         let frame = render_frame(&self.pattern, &self.raster, self.rgb, self.bit_depth, k)?;
-        out.push(0, Signal::Digital(frame));
+        out.push(0, Signal::DigitalVideo(frame));
         Ok(Flow::Continue)
     }
 
@@ -555,7 +558,7 @@ impl Module for DigitalPatternSource {
     }
 }
 
-// --- [ANALOG] --------------------------------------------------------------------------------
+// --- [ANALOG-VIDEO] --------------------------------------------------------------------------------
 
 pub fn analog_descriptor() -> ModuleDescriptor {
     let mut params = pattern_params();
@@ -616,7 +619,7 @@ pub fn analog_descriptor() -> ModuleDescriptor {
         type_id: ANALOG_TYPE_ID,
         name: "Analog Test Pattern",
         category: Category::Input,
-        description: "Generates test patterns as complete [ANALOG] signals (sync, blanking, \
+        description: "Generates test patterns as complete [ANALOG-VIDEO] signals (sync, blanking, \
                       burst and picture) from an ideal encoder: composite, S-Video, YPbPr, RGB \
                       or RF, 525/625 lines or 240p/288p.",
         params: {
@@ -738,7 +741,7 @@ impl Module for AnalogPatternSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("video", SignalKind::AnalogVideo)],
         }
     }
 
@@ -757,7 +760,7 @@ impl Module for AnalogPatternSource {
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         self.run
             .start(self.duration_s, self.format.line_standard.field_rate())?;
-        Ok(vec![SignalFormat::Analog(self.format)])
+        Ok(vec![SignalFormat::AnalogVideo(self.format)])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -766,7 +769,7 @@ impl Module for AnalogPatternSource {
         };
         out.push(
             0,
-            Signal::Analog(render_field(&self.pattern, &self.format, k)?),
+            Signal::AnalogVideo(render_field(&self.pattern, &self.format, k)?),
         );
         Ok(Flow::Continue)
     }

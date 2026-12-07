@@ -136,7 +136,7 @@ pub struct RawDecodeOptions {
     pub strict: bool,
 }
 
-/// Decodes a format codec's packets back into `[DIGITAL]` frames of the stream's coded format.
+/// Decodes a format codec's packets back into `[DIGITAL-VIDEO]` frames of the stream's coded format.
 pub struct RawDecoder {
     decoder: ffmpeg::decoder::Video,
     info: RawStreamInfo,

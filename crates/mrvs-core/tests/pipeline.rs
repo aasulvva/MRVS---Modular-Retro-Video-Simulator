@@ -85,7 +85,7 @@ fn kind_mismatch_is_a_readable_error() {
     assert!(matches!(err, GraphError::KindMismatch { .. }));
     assert_eq!(
         err.to_string(),
-        "cannot connect \"VHS deck\" output 0 [ANALOG] to \"DVD recorder\" input 0 [DIGITAL]: \
+        "cannot connect \"VHS deck\" output 0 [ANALOG-VIDEO] to \"DVD recorder\" input 0 [DIGITAL-VIDEO]: \
          the signal kinds differ (convert with an ADC)"
     );
     // The same check is available per edge, for editors.
@@ -163,7 +163,7 @@ fn negotiated_formats_are_reported() {
     assert_eq!(pipeline.order(), vec![gen_, sink]);
     let formats = pipeline.edge_formats();
     assert_eq!(formats.len(), 1);
-    assert_eq!(formats[0].format, SignalFormat::Digital(format()));
+    assert_eq!(formats[0].format, SignalFormat::DigitalVideo(format()));
 }
 
 /// A module that emits everything at the end through `drain` gives the same output as one
@@ -421,7 +421,7 @@ fn taps_run_only_what_they_need() {
         let seen: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
         let into = Arc::clone(&seen);
         let tap: TapFn = Arc::new(move |tap: usize, unit: Arc<Signal>| {
-            let Signal::Digital(frame) = &*unit else {
+            let Signal::DigitalVideo(frame) = &*unit else {
                 panic!("a digital unit")
             };
             into.lock()
@@ -432,7 +432,7 @@ fn taps_run_only_what_they_need() {
             .build_tapped(&r, &BuildOptions::default(), &[(dbl, 0), (gen_, 0)], tap)
             .unwrap();
         assert_eq!(formats.len(), 2);
-        assert!(matches!(formats[0], SignalFormat::Digital(_)));
+        assert!(matches!(formats[0], SignalFormat::DigitalVideo(_)));
         let order = pipeline.order();
         assert!(!order.contains(&faulty) && !order.contains(&sink));
         assert_eq!(pipeline.source_seconds().map(|s| s > 0.0), Some(true));
@@ -452,4 +452,131 @@ fn taps_run_only_what_they_need() {
         g.build_tapped(&r, &BuildOptions::default(), &[(NodeId(99), 0)], tap),
         Err(GraphError::UnknownNode(_))
     ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audio (#94)
+
+/// A source with video and audio, a join that takes them in lock-step, the audio held back on
+/// its way to the join (so the join must buffer the video), and both outputs fanned out.
+fn av_graph(r: &Registry, slots: [i64; 4], set: &[(&str, i64)]) -> Graph {
+    let mut g = Graph::new();
+    let source = node(&mut g, r, "test.av-source", "Source", set);
+    let gain = node(&mut g, r, "test.gain", "Gain", &[]);
+    let hoard = node(&mut g, r, "test.audio-hoarder", "Hoarder", &[]);
+    let join = node(&mut g, r, "test.av-join", "Join", &[]);
+    g.connect(source, 0, gain, 0).unwrap();
+    g.connect(source, 1, hoard, 0).unwrap();
+    g.connect(gain, 0, join, 0).unwrap();
+    g.connect(hoard, 0, join, 1).unwrap();
+    for (k, slot) in slots.into_iter().enumerate() {
+        let (kind, port) = if k < 2 {
+            ("test.sink", 0)
+        } else {
+            ("test.audio-sink", 1)
+        };
+        let sink = node(&mut g, r, kind, "Sink", &[("slot", slot)]);
+        g.connect(join, port, sink, 0).unwrap();
+    }
+    g
+}
+
+/// #94's acceptance: video and its audio, joined in lock-step and fanned out, are bit-identical
+/// in both executor modes at any thread count, on both branches.
+#[test]
+fn audio_is_identical_across_modes_and_thread_counts() {
+    let r = registry();
+    let mut hashes = Vec::new();
+    for mode in MODES {
+        for threads in [1, 4] {
+            let slots = [new_slot(), new_slot(), new_slot(), new_slot()];
+            let g = av_graph(&r, slots, &[]);
+            g.build(&r).unwrap().run(&options(mode, threads)).unwrap();
+            let [v1, v2, a1, a2] = slots.map(result);
+            assert_eq!(v1, v2, "video fan-out ({mode:?}/{threads})");
+            assert_eq!(a1, a2, "audio fan-out ({mode:?}/{threads})");
+            assert_eq!((v1.1, a1.1), (12, 12), "{mode:?}/{threads}");
+            hashes.push((v1.0, a1.0));
+        }
+    }
+    assert!(
+        hashes.windows(2).all(|w| w[0] == w[1]),
+        "hashes differ: {hashes:x?}"
+    );
+    // The join changed the video by its audio: not the source's frames.
+    let plain = new_slot();
+    let mut g = Graph::new();
+    let source = node(&mut g, &r, "test.generator", "Generator", &[]);
+    let gain = node(&mut g, &r, "test.gain", "Gain", &[]);
+    let sink = node(&mut g, &r, "test.sink", "Sink", &[("slot", plain)]);
+    g.connect(source, 0, gain, 0).unwrap();
+    g.connect(gain, 0, sink, 0).unwrap();
+    g.build(&r)
+        .unwrap()
+        .run(&options(ExecMode::Sequential, 1))
+        .unwrap();
+    assert_ne!(result(plain).0, hashes[0].0);
+}
+
+/// Audio that doesn't go with the video is refused: blocks at another rate when the pipeline is
+/// built, a skipped block when it runs.
+#[test]
+fn misaligned_audio_is_refused() {
+    let r = registry();
+    let slots = [new_slot(), new_slot(), new_slot(), new_slot()];
+    let Err(err) = av_graph(&r, slots, &[("wrong_rate", 1)]).build(&r) else {
+        panic!("built with audio at the wrong rate");
+    };
+    let err = err.to_string();
+    assert!(err.contains("blocks come at 25/s"), "{err}");
+    for mode in MODES {
+        let slots = [new_slot(), new_slot(), new_slot(), new_slot()];
+        let err = av_graph(&r, slots, &[("skip", 5)])
+            .build(&r)
+            .unwrap()
+            .run(&options(mode, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("skips or repeats"), "{mode:?}: {err}");
+    }
+}
+
+/// A ranged run numbers its audio blocks from the whole run's start, as it does fields.
+#[test]
+fn ranged_audio_keeps_its_place() {
+    let r = registry();
+    let slots = [new_slot(), new_slot(), new_slot(), new_slot()];
+    let options = BuildOptions {
+        range: Some(TimeRange {
+            start: 1.0,
+            end: None,
+        }),
+        ..BuildOptions::default()
+    };
+    av_graph(&r, slots, &[("frames", 4)])
+        .build_with(&r, &options)
+        .unwrap()
+        .run(&common::options(ExecMode::Pipelined, 2))
+        .unwrap();
+    // 1 s at 29.97 is unit 30 (⌈29.97⌉), whose block starts at round(30 · 1601.6) = 48048.
+    assert_eq!(AUDIO_FIRST.lock().unwrap()[&slots[2]], (30, 48_048));
+    assert_eq!(result(slots[2]).1, 4);
+}
+
+/// Audio and video don't connect, nor analog and digital audio, and the error says so.
+#[test]
+fn audio_kinds_are_checked() {
+    let r = registry();
+    let mut g = Graph::new();
+    let source = node(&mut g, &r, "test.av-source", "Source", &[]);
+    let video_sink = node(&mut g, &r, "test.sink", "Video", &[]);
+    let audio_sink = node(&mut g, &r, "test.audio-sink", "Audio", &[]);
+    g.connect(source, 1, video_sink, 0).unwrap();
+    g.connect(source, 0, audio_sink, 0).unwrap();
+    match g.build(&r) {
+        Err(GraphError::KindMismatch { hint, .. }) => {
+            assert!(hint.contains("audio and video"), "{hint}");
+        }
+        other => panic!("{:?}", other.err()),
+    }
 }

@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | Passed through unchanged (kept in sync if the frame rate changes) |
+| **Audio** | Passed through unchanged from the source file (kept in sync if the frame rate changes), until a pipeline carries it as a signal: the audio signals and their converters exist (§1, §2.2); sources' audio outputs and the formats' audio tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -20,9 +20,18 @@ Modules connect through typed ports. A connection between incompatible ports is 
 
 | Type | What it carries |
 |---|---|
-| `[DIGITAL]` | Uncompressed frames: R'G'B' or Y'CbCr, a subsampling (4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0, 3:1:1), bit depth, scan (progressive / TFF / BFF), frame rate, pixel aspect ratio and colorimetry (BT.601 / BT.709). |
-| `[ANALOG]` | A sampled analog waveform covering the full raster (active video, blanking and sync), with a line standard, a colour system and a signal form: RF, Composite, S-Video (Y/C), YPbPr or RGB. |
-| `[RAW-DIGITAL]` | An encoded bitstream as stored on the medium, such as DV DIF blocks or an MPEG-2 program stream. |
+| `[DIGITAL-VIDEO]` | Uncompressed frames: R'G'B' or Y'CbCr, a subsampling (4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0, 3:1:1), bit depth, scan (progressive / TFF / BFF), frame rate, pixel aspect ratio and colorimetry (BT.601 / BT.709). |
+| `[ANALOG-VIDEO]` | A sampled analog waveform covering the full raster (active video, blanking and sync), with a line standard, a colour system and a signal form: RF, Composite, S-Video (Y/C), YPbPr or RGB. |
+| `[RAW-VIDEO]` | An encoded bitstream as stored on the medium, such as DV DIF blocks or an MPEG-2 program stream. |
+| `[DIGITAL-AUDIO]` | PCM audio: a sample rate (32, 44.1 or 48 kHz, or any rate from 8 to 192 kHz), mono or stereo, 8 to 24 bits. Full scale (0 dBFS) is the largest sample; nothing goes beyond it. |
+| `[ANALOG-AUDIO]` | An audio waveform in volts, at a sample rate as above, with headroom above line-up for analog stages to overload into. |
+
+**Audio alignment:** EBU R68: line-up is 0 dBu (0.775 V r.m.s.) and −18 dBFS, so full scale is +18 dBu.
+
+**Audio blocks:** audio travels in blocks, one per unit of the video it goes with (a field, or a frame for
+progressive and `[DIGITAL-VIDEO]` video), so a module that takes both gets them in step. Block *k* starts at sample
+round(*k* · sample rate / unit rate), which gives 29.97 fps at 48 kHz its 1602, 1601, 1602, 1601, 1602 samples
+(SMPTE 272M) and never drifts. A block whose rate doesn't match its video, or a gap in the blocks, is refused.
 
 **Line standards:** 525/59.94 and 625/50 interlaced, 240p and 288p ("15 kHz progressive", as used by game
 consoles), and 720p and 1080i/p HD for component and digital paths only.
@@ -73,7 +82,7 @@ detailed parameters: they, renders and their reproducibility are unchanged.
 
 Any video file FFmpeg can decode is a valid input.
 
-**Digital Video Source → `[DIGITAL]`**
+**Digital Video Source → `[DIGITAL-VIDEO]`**
 - Format: RGB 8-bit, or Y'CbCr 4:4:4 (the presets' default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0, with real chroma filtering.
 - Scaling: Nearest, Bilinear, Bicubic or Lanczos. Frame-rate conversion: drop/duplicate, blend, or per-field (2:3 pulldown from film rates). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
 - Colorimetry follows the raster (BT.601 for SD, BT.709 for HD) unless set; the conversion is matrix only, as broadcast up/down converters did.
@@ -92,7 +101,7 @@ Any video file FFmpeg can decode is a valid input.
 | 1280×720 | 50p, 59.94p |
 | 1920×1080 | 23.976p, 25p, 29.97p, 50i, 50p, 59.94i, 59.94p |
 
-**Analog Video Source → `[ANALOG]`** (YPbPr or RGB)
+**Analog Video Source → `[ANALOG-VIDEO]`** (YPbPr or RGB)
 - Outputs a complete signal: active video, blanking and sync, field by field.
 - Rasters: 480i (525/59.94), 576i (625/50), 240p and 288p (262 and 312 lines by default; 250–270 and 300–320 can be
   set), 720p50/59.94, 1080i50/59.94 and 1080p23.976/25/29.97/50/59.94. 480p and 576p aren't offered yet. There is one
@@ -146,7 +155,7 @@ Any video file FFmpeg can decode is a valid input.
 | YPbPr | — | SD and HD | Levels (N10, Betacam, MII), sync, bandwidth, delay (skew) and gain per channel, cable loss, noise |
 | RGB | — | SD and HD | 700 mV; sync (embedded, sync-on-green, RGBS or RGBHV), bandwidth, delay (skew) and gain per channel, cable loss, noise |
 
-**RF** (`signal.rf`, `[ANALOG]` → `[ANALOG]`)
+**RF** (`signal.rf`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`)
 - A composite or S-Video input is **modulated** onto a vision carrier, as a transmitter or a VCR's or console's RF
   modulator did. The signal is the carrier's complex envelope, in volts at a 75 Ω receiver input.
   - **System:** M (525 lines), N, B, G, I, D/K or L (625), per ITU-R BT.1701-1. It sets the sidebands (the main one
@@ -175,7 +184,7 @@ Any video file FFmpeg can decode is a valid input.
 - Component inputs are refused (encode them first). RF goes on to a **receiver** in A2A or the ADC (below).
 - The pattern source makes RF directly, as composite through `signal.rf`'s defaults.
 
-**Composite and S-Video** (`[ANALOG]` → `[ANALOG]`)
+**Composite and S-Video** (`[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`)
 - A YPbPr or RGB input is **encoded** as real encoders did it:
   - U/V filtered equiband (1.3 MHz by default), or NTSC's I and Q at 1.3 and 0.5 MHz;
   - quadrature modulation on the exact, continuous subcarrier;
@@ -209,7 +218,7 @@ Any video file FFmpeg can decode is a valid input.
 - The sample rate is kept from the input. It must be at least four times the top of the chroma band (×2, 27 MHz, is
   enough), SECAM's band included (up to 4.756 MHz plus at most 0.5 MHz of chroma bandwidth).
 
-**YPbPr and RGB** (`[ANALOG]` → `[ANALOG]`)
+**YPbPr and RGB** (`[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`)
 - A YPbPr or RGB input is **converted** to the module's form, levels and sync where they differ: Y'PbPr ↔ R'G'B' with
   BT.601 on SD and BT.709 on HD; sync rewritten for the chosen type. Without a change, the waveform is used as it is
   (and with no errors either, passed through untouched).
@@ -233,7 +242,7 @@ Any video file FFmpeg can decode is a valid input.
   are refused, as everywhere.
 
 **Converters**
-- **A2A** (`convert.a2a`, `[ANALOG]` → `[ANALOG]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder, decoder or comb-filter box, and adds no errors (the signal modules do that):
+- **A2A** (`convert.a2a`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): converts between any two signal forms, for example RGB → Composite PAL. It works like a real encoder, decoder or comb-filter box, and adds no errors (the signal modules do that):
   - component → component: form, levels and sync (as `signal.ypbpr` / `signal.rgb` without their errors);
   - component → composite or S-Video: the encoder, with its settings (system, U/V or I/Q, bandwidths, luma filter and notch, setup);
   - composite → S-Video: the Y/C separator; S-Video → composite: Y + C;
@@ -241,7 +250,7 @@ Any video file FFmpeg can decode is a valid input.
   - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the Analog Standards Converter (below).
   - SECAM works both ways, so PAL ↔ SECAM transcodes too. The decoder and the 3D separators hold a few fields back and send them at the end.
   - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms), the sensitivity (−20 dBµV: the weakest signal the AGC can still bring up to full level; below it the AGC runs out of gain and sync, picture and burst fall dB for dB, following the AGC's time constant, while the SNR stays the noise figure's, so the picture goes dim and flat and the colour killer's level test fires as well as its noise test; the default leaves practically every signal its level), the noise figure (6 dB), the tuner's overload point (95 dBµV: near it the sync tips compress, the picture loses contrast and a strong signal cross-modulates) and the IF's selectivity (50 dB: how far it holds down the neighbouring channels). **Receiver presets** (A2A and the ADC; approximate, the tuning left alone): 1970s portable (sensitivity 55 dBµV, noise figure 10 dB, envelope detector, overload 85 dBµV, selectivity 35 dB), ordinary 1980s set (45, 7, envelope, 90, 45) and good 1990s set (30, 5, synchronous, 100, 60).
-- **Analog Standards Converter** (`convert.standards_converter`, `[ANALOG]` → `[ANALOG]`): converts between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's converter did. It is built from the other converters and #18's methods rather than duplicating them.
+- **Analog Standards Converter** (`convert.standards_converter`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): converts between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's converter did. It is built from the other converters and #18's methods rather than duplicating them.
   - **Target system:** any colour system, or auto, which picks the other line standard (PAL from 525 lines, NTSC-M from 625; B/W 525 ↔ B/W 625).
   - **Colour transcoding** (the target is on the input's lines: PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): decoded and encoded again, as A2A does, with no temporal change. Every field keeps its index, timing and dropouts. The losses are the decode's and the re-encode's: the chroma bandwidth, cross-colour baked in by the first decode, and SECAM's line-sequential colour. PAL → SECAM → PAL loses about 7 dB of chroma at 0.75 MHz.
   - **Standards conversion** (525/59.94 ↔ 625/50): the input is received (RF), decoded with the decoder settings and digitised (13.5 MHz, 720 × 480 or 576) into a field store of 8 or 10 bits. It is converted with the Standards Converter's methods and vertical interpolation (§2.6: drop/repeat, field blend, motion-compensated) and rendered on the target's lines. Then it is encoded with the encoder settings. The output has new sync from the converter's own reference, so the input's timing errors and dropouts don't come through. Its fields count from 0 at the target rate, and the running time is kept (about 6/5 or 5/6 as many fields).
@@ -259,7 +268,7 @@ Any video file FFmpeg can decode is a valid input.
     - 1970s electronic field-store converter (field blend, 2-line, 8-bit: the double image on motion);
     - late-1990s motion-compensated converter (6-line, 10-bit).
   - Refused: HD and 240p/288p inputs to another line standard (a transcode on their own lines works).
-- **ADC** (`convert.adc`, `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
+- **ADC** (`convert.adc`, `[ANALOG-VIDEO]` → `[DIGITAL-VIDEO]` Y'CbCr 4:4:4): samples the signal on a line-locked clock, as a digitiser does.
   - **Sample rate:** 13.5 MHz (720 active samples, the SD default), 4×fsc (768 active on NTSC, 948 on PAL; the pixel aspect ratio follows the clock), or a custom clock (the width follows it). HD samples at its own clock (74.25 MHz, or 148.5 for 1080p50/60).
   - **Area:** the digital active line (720), its nominal 704, or the full raster with blanking and sync (sync and anything below black clip at the lowest code). 525 lines keep 480 rows (lines 23–262 and 285–524, as DV and DVD) or all 486.
   - **Anti-alias filter:** on or off, with a strength: 1 cuts at half the sample rate, lower opens it up to twice that; off, detail above half the sample rate folds back.
@@ -268,8 +277,14 @@ Any video file FFmpeg can decode is a valid input.
   - **SECAM decoding:** the chroma band goes through the cloche (the bell's inverse) and an FM demodulator, which limits (the chroma level doesn't matter) and ignores phase (a hue error does nothing). Then come the low-frequency de-emphasis, the chroma low-pass and a 1H delay line: every line takes the other colour difference from the line before. That halves vertical colour resolution and puts one line of mixed colour on a horizontal colour edge. Luma goes through a trap around the subcarrier. **Settings:** the line identification (horizontal, from the back porch's rest frequency; vertical, from the identification lines, without which there is no colour; or a switch locked the wrong way, which swaps D'R and D'B and turns every colour wrong, white included) and the cloche Q (16). The colour killer acts on the back porch's subcarrier. **The look:** below about 24 dB SNR, noise makes FM clicks, sparkles of wrong colour that multiply fast as the signal weakens. Composite luma detail inside the chroma band (3.3–5.4 MHz) comes out as coloured streaks, the "fire". A big step between saturated colours is clipped at the deviation limits and arrives slowly. 4fsc sampling on SECAM uses PAL's clock (17.73 MHz), and on B/W NTSC-M's (525) or PAL's (625).
   - RF is received first, with the receiver settings (as A2A).
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
-- **DAC** (`convert.dac`, `[DIGITAL]` → `[ANALOG]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
-- **TBC / Frame Sync** (`utility.tbc`, `[ANALOG]` → `[ANALOG]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
+- **DAC** (`convert.dac`, `[DIGITAL-VIDEO]` → `[ANALOG-VIDEO]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
+- **Audio ADC** (`convert.audio_adc`, `[ANALOG-AUDIO]` → `[DIGITAL-AUDIO]`): an ideal converter at the same sample
+  rate: 0 dBu becomes −18 dBFS, anything above +18 dBu clips at full scale, and samples are quantised to 16, 20 or
+  24 bits, with triangular (TPDF) dither of ±1 step (on by default) or none. A period converter's own faults are
+  added on top of it (v0.4).
+- **Audio DAC** (`convert.audio_dac`, `[DIGITAL-AUDIO]` → `[ANALOG-AUDIO]`): the inverse, ideal: −18 dBFS becomes
+  0 dBu.
+- **TBC / Frame Sync** (`utility.tbc`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
   - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
   - **Burst timing:** *direct* (time the lines from the burst: broadcast, cameras, direct-colour VTRs), *heterodyne* (from sync, with a colour corrector that keeps the hue steady: VHS, Video8/Hi8, U-matic, Betamax playback, whose colour comes back on a crystal-stable subcarrier) or *auto* (the default: decided per field from whether the bursts move with the lines). Timing a deck's lines from its burst snaps them to whole subcarrier cycles: a jagged picture, as with a real TBC left in direct mode.
   - **What it can't fix:** a correction window (±1 line for a line TBC, ±16 for a full one, settable); errors beyond it stay. **Velocity compensation** (on by default): off, the timing change along each line stays as hue banding, as on decks that only corrected at the line's start.
@@ -278,7 +293,7 @@ Any video file FFmpeg can decode is a valid input.
   - **Output:** the reference's clean sync replaces the input's (the burst and the VBI stay); quantisation at 8 bits (the 1980s TBCs) or 10, on the 4fsc composite codes.
   - **Presets:** in-deck line TBC (S-VHS), 1980s broadcast TBC, frame synchroniser (approximate values).
 
-### 2.3 Camera modules → `[ANALOG]` or `[DIGITAL]`
+### 2.3 Camera modules → `[ANALOG-VIDEO]` or `[DIGITAL-VIDEO]`
 
 Each camera module simulates a typical camera or camcorder of its period and tier. The goal is the look, not a specific model.
 
@@ -291,13 +306,13 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 ### 2.4 Format modules
 
 **Shared rules**
-- Analog formats take `[ANALOG]` and output `[ANALOG]` (playback). Digital formats take `[DIGITAL]` and output both `[DIGITAL]` and `[RAW-DIGITAL]`.
+- Analog formats take `[ANALOG-VIDEO]` and output `[ANALOG-VIDEO]` (playback). Digital formats take `[DIGITAL-VIDEO]` and output both `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`.
 - Digital formats convert their input automatically to the format's native raster, subsampling and colour space.
 - Each format implements the real system: its modulation and carriers, colour-under or component recording, its codec and bitrates, and its line standards. Where a real format did not exist in a standard (for example a PAL-only format), the module refuses that standard unless a "hypothetical" override is set.
 - **Analog tape settings:** tape speed where the format had several (for example VHS SP/LP/EP), generations (dubbing), tape wear and dropouts, head wear and clogging, tracking error, and the deck's tier, which sets its TBC, comb filter and noise reduction.
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
-**VHS** (`format.vhs`, `[ANALOG]` → `[ANALOG]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
+**VHS** (`format.vhs`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
 It takes composite (split by the deck's Y/C separator) or S-Video, NTSC, PAL, PAL-M, PAL-N, SECAM (recorded as
 MESECAM) or B/W, and plays back composite.
 - *Tape:* speed (SP, LP, EP; EP on PAL is hypothetical), dropouts (per second, median length, edge damage), and,
@@ -315,7 +330,7 @@ Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, 
 clogging head, bad tracking, stretched tape, played to death, camcorder tape. Other
 colour systems need *hypothetical*; component, RF and HD are refused.
 
-**miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the
+**miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
 converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequential chroma (625/50), BT.601, bottom
 field first. Output 0 is the decoded picture, output 1 the DIF stream (a `.dv` file).
@@ -329,7 +344,7 @@ field first. Output 0 is the decoded picture, output 1 the DIF stream (a `.dv` f
   shown as grey blocks or decoded as they are); what a lost frame shows (freeze, blue or black screen); and,
   advanced, the error correction.
 
-Lost blocks are scattered over the picture by DV's macroblock shuffling, never a band. The `[RAW-DIGITAL]` stream is
+Lost blocks are scattered over the picture by DV's macroblock shuffling, never a band. The `[RAW-VIDEO]` stream is
 what the deck outputs: concealed blocks are the previous frame's data, flagged as such (STA), so it stays a valid
 `.dv` file. Presets: fresh tape, used tape (the default), worn tape, clogging head, dying tape; Digital8 adds an old
 Video8 tape.
@@ -350,7 +365,7 @@ burst every few seconds, mostly corrected.
   and the standard is 59.94 or 50 Hz. The squeeze is a proper anti-alias filter (a 60 dB Kaiser-windowed sinc at the
   recorded width's Nyquist frequency), so detail beyond it is lost, not folded back. Four heads, as DVCPRO50.
 
-**DVD-Video** (`format.dvd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`): the MPEG engine with MPEG-2 Main
+**DVD-Video** (`format.dvd`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the MPEG engine with MPEG-2 Main
 Profile at Main Level (ISO/IEC 13818-2, the DVD-Video Book), FFmpeg's `mpeg2video`. Input is converted to 4:2:0
 (MPEG-2 siting), BT.601, at 720, 704 or 352 × 480 (525/60) or 576 (625/50), or 352 × 240/288 progressive (SIF),
 keeping an interlaced input's field order. Output 0 is the player's picture, output 1 the MPEG-2 video stream (a
@@ -379,7 +394,7 @@ SLP (1, SIF), and a budget disc (3 Mbit/s CBR); and, combining with those, the d
 radial scratches, all corrected; the default), rental (scratches every way), badly scratched (wiped round and round)
 and disc rot. Every stream is checked against the DVD-Video rules in the tests.
 
-**Video CD** (`format.vcd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`, #33): the MPEG engine with MPEG-1
+**Video CD** (`format.vcd`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`, #33): the MPEG engine with MPEG-1
 (ISO/IEC 11172-2, the White Book), FFmpeg's `mpeg1video`. Input is converted to SIF: 352 × 288 at 25 frames/s (625)
 or 352 × 240 at 29.97 (525), progressive, 4:2:0 with MPEG-1's centred chroma, BT.601, 4:3 (wide input letterboxed).
 Output 0 is the player's picture, output 1 the MPEG-1 video stream, which the Raw Digital Output
@@ -407,7 +422,7 @@ B-pictures); and, combining with those, the disc: pristine, played (three fine r
 default), rental (scratches every way), badly scratched (wiped round and round) and disc rot. Every stream is
 checked against the Video CD's rules in the tests, as is one coded with FFmpeg's `-target vcd` settings.
 
-**Super Video CD** (`format.svcd`, `[DIGITAL]` → `[DIGITAL]` and `[RAW-DIGITAL]`, #33): the MPEG engine with
+**Super Video CD** (`format.svcd`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`, #33): the MPEG engine with
 MPEG-2 MP@ML (IEC 62107), FFmpeg's `mpeg2video`, on the same CD as the Video CD. Input is converted to 480 samples
 a line, ⅔ of BT.601's 720: 480 × 576 at 25 frames/s (625) or 480 × 480 at 29.97 (525), interlaced or progressive
 as the input is, 4:2:0, 4:3 or 16:9. Under the ITU convention the nominal picture is ⅔ of 704 too, so the pixels
@@ -463,7 +478,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 ### 2.5 Output modules
 
-- **Video File Output** (`[DIGITAL]`): writes the `[DIGITAL]` video **as-is**. It does not scale, change the frame rate or deinterlace, and interlaced material stays interlaced with its field order flagged. The source audio is passed through. Each codec has profile, quality and bitrate settings:
+- **Video File Output** (`[DIGITAL-VIDEO]`): writes the `[DIGITAL-VIDEO]` video **as-is**. It does not scale, change the frame rate or deinterlace, and interlaced material stays interlaced with its field order flagged. The source audio is passed through. Each codec has profile, quality and bitrate settings:
 
 | Codec | Profiles | Rate control and quality | Interlacing | Containers |
 |---|---|---|---|---|
@@ -481,7 +496,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **Missing encoders** (`ffmpeg-free` has no x264 or x265) are refused when the pipeline is built, before anything is written, with how to get them; the GUI (#24) disables the codec with that message (`VideoCodec::available`).
   - **Full raster:** to keep blanking and sync for analysis, digitise with the ADC's full-raster area; the output writes whatever raster it is given (a size the coded subsampling can't divide is refused with the reason).
   - Colour metadata (primaries, transfer, matrix, range), field order and pixel aspect ratio are always written.
-- **Raw Digital Output** (`output.raw_digital`, `[RAW-DIGITAL]`): writes a digital format's stored bitstream **as-is**, damage and all: the DV decks' `.dv`, DVD's `.vob` or `.m2v`, (Super) Video CD's `.mpg`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
+- **Raw Digital Output** (`output.raw_digital`, `[RAW-VIDEO]`): writes a digital format's stored bitstream **as-is**, damage and all: the DV decks' `.dv`, DVD's `.vob` or `.m2v`, (Super) Video CD's `.mpg`, and later the other MPEG-family formats. Nothing is re-encoded or re-timed; packets keep their timestamps (DVD film keeps its field time base and pulldown flags). No file is created until the first packet.
   - **Container:** *native* by default, from the file's extension, else the medium's own (`.dv`, `.vob`, `.m2t`, `.mxf`, the (Super) Video CD's sectors; `.m2v` for an elementary stream). A file whose extension is the medium's own container's gets that container: a (Super) Video CD's `.mpg` is written in its 2324-byte sectors, not as a plain program stream (choose *MPEG program stream* for that). Any other container the codec allows repackages the packets unchanged into it (DV → `.dv`, MOV, MKV, MXF; MPEG-1 → Video CD, MPG, MKV; MPEG-2 → VOB, MPG, Super Video CD, TS, MXF, MKV, M2V); a container the codec can't go in is refused with the ones it can. Repackaging keeps every coded picture byte for byte, so damage stays, but not the medium's own structure: a VOB's 2048-byte packs and navigation packs are gone, so the result is no longer a DVD file. In `.dv`, FFmpeg's muxer writes each frame's subcode and VAUX blocks itself (timecode, date, and the aspect flag from the stream), and its audio blocks when it carries audio; the header and video blocks are as recorded.
   - **Audio** (passed through from the source file, timed from its video's start and trimmed by `--range`, as the Video File Output does):
     - *In the file* (the default): copied when the container takes the codec, otherwise converted to the container's own (VOB → AC-3, `.dv` → 16-bit 48 kHz stereo PCM in the DIF stream, MPG/TS → MP2, (Super) Video CD → 224 kbit/s 44.1 kHz stereo MP2, MXF → 24-bit PCM). `.m2v` takes no audio, so it goes to a sidecar there.
@@ -491,19 +506,19 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
     - The sidecar has the output's name with a `.mka` extension. Matroska takes any audio codec, so it holds the source's packets unchanged over the rendered range, cut where the video ends, and lines up with the video file when the two are played together. A source without audio writes no sidecar.
     - DV's own audio (damage, 12-bit modes) isn't simulated here: it is passed through (#106).
 - **Preview** (GUI only): picture, waveform monitor and vectorscope, with an option to show the full raster including blanking and sync.
-  - Any node's output can be previewed (a sink at its input); an `[ANALOG]` signal through a default ADC.
+  - Any node's output can be previewed (a sink at its input); an `[ANALOG-VIDEO]` signal through a default ADC.
   - The timeline scrubs the pipeline's length; frames and fields can be stepped one at a time.
   - Frames are cached, and the cache is dropped when anything the previewed node depends on changes (not when a node moves or something downstream changes). A changed parameter shows on a 480i VHS pipeline in under a second in Fast quality.
   - Quality: *Full* is the render's; *Fast* halves the analog sample rates that are `auto` (×2 instead of ×4, the tape's RF too): close to the render, not identical.
   - A frame is the render's frame: the run starts a frame early so the modules with memory have settled.
   - The cost of each module (time, share, time per unit) is shown for the preview's runs and in the render window, to find the bottleneck.
-  - **Waveform monitor:** a digital frame as luma, R'G'B' parade or Y'CbCr parade, 0–100 % graticule. An `[ANALOG]` signal as volts over the whole line (sync, burst and blanking included), each channel or a parade, graticule in IRE (525 lines, with the setup marked) or mV.
+  - **Waveform monitor:** a digital frame as luma, R'G'B' parade or Y'CbCr parade, 0–100 % graticule. An `[ANALOG-VIDEO]` signal as volts over the whole line (sync, burst and blanking included), each channel or a parade, graticule in IRE (525 lines, with the setup marked) or mV.
   - **Vectorscope:** 75 % or 100 % bar targets and the burst. A composite or S-Video signal is demodulated line by line, locked to each line's burst (as a TV's decoder is, so tape timing errors don't smear it); lines without burst are skipped. PAL as received (±V, both sets of targets) or with the V switch undone (+V). YPbPr and RGB from their channels; SECAM and monochrome have no vector display, so the scope reads the decoded picture. Gain ×1, ×2 or ×5.
   - **Line select:** a click on the picture (or raster) narrows both scopes to that line; Esc shows them all again.
-  - **Full raster** (`[ANALOG]`): every sample of every line as volts, the sync tip black and peak white white, woven as a frame, the fields stacked or one field, any channel; the deck's dropouts tinted red. The pointer reads line, µs, volts and dropout.
+  - **Full raster** (`[ANALOG-VIDEO]`): every sample of every line as volts, the sync tip black and peak white white, woven as a frame, the fields stacked or one field, any channel; the deck's dropouts tinted red. The pointer reads line, µs, volts and dropout.
   - **A/B:** keeps the previewed node as B; selecting another (A) shows both at the same frame and quality, split by a line you drag, or side by side. The graph marks B.
 
-### 2.6 Utility modules (`[DIGITAL]`)
+### 2.6 Utility modules (`[DIGITAL-VIDEO]`)
 
 - **Crop / Pad** (`utility.crop_pad`): pixel-exact. Samples are copied, never rescaled, and the pixel aspect ratio is
   kept.
@@ -543,8 +558,8 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 ## 4. Out of scope for now
 
-Audio simulation (hi-fi and linear tracks, AFM, PCM), CRT display simulation, and real-time capture or
-playback hardware.
+CRT display simulation, and real-time capture or playback hardware. (Audio simulation, once here, is being built
+for v0.4: the signals and converters first, then the linear and hi-fi tracks, AFM and PCM.)
 
 ## 5. Open questions
 

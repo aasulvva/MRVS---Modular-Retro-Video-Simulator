@@ -1,4 +1,4 @@
-//! `[RAW-DIGITAL]`: encoded bitstreams as stored on a medium.
+//! `[RAW-VIDEO]`: encoded bitstreams as stored on a medium.
 //!
 //! Damage is applied to these packets, in the medium's real unit (DIF block, TS packet, DVD
 //! sector), before decoding. `mrvs-core` does not depend on FFmpeg, so codecs have their own ids.

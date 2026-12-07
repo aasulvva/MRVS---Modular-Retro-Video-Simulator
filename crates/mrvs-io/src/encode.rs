@@ -1,4 +1,4 @@
-//! Encoding `[DIGITAL]` frames with the delivery codecs (x264, x265, ProRes).
+//! Encoding `[DIGITAL-VIDEO]` frames with the delivery codecs (x264, x265, ProRes).
 
 use std::path::{Path, PathBuf};
 
@@ -168,7 +168,7 @@ pub(crate) struct OpenExtra<'a> {
     pub stats_file: Option<&'a Path>,
 }
 
-/// An open video encoder fed `[DIGITAL]` frames. Packets come out in the encoder's time base
+/// An open video encoder fed `[DIGITAL-VIDEO]` frames. Packets come out in the encoder's time base
 /// (one tick per picture: a frame, or a field when fields are coded as pictures).
 pub(crate) struct VideoEncoder {
     encoder: ffmpeg::encoder::video::Encoder,

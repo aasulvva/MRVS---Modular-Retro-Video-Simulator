@@ -55,11 +55,11 @@ fn chain(
         g.connect(last, 0, node, 0).unwrap();
         last = node;
     }
-    capture_graph(r, g, last, SignalKind::Analog, None)
+    capture_graph(r, g, last, SignalKind::AnalogVideo, None)
         .units
         .iter()
         .map(|u| match &**u {
-            Signal::Analog(f) => f.clone(),
+            Signal::AnalogVideo(f) => f.clone(),
             _ => panic!("an analog field"),
         })
         .collect()
@@ -299,7 +299,7 @@ fn configure(
         .map_err(|e| e.to_string())?;
     let mut m = r.instantiate(CONVERTER, &p).map_err(|e| e.to_string())?;
     let out = m
-        .configure(&[SignalFormat::Analog(input)])
+        .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     Ok(out[0].clone())
 }
@@ -310,20 +310,26 @@ fn routes_and_refusals() {
     let pal = AnalogFormat::composite(ColorSystem::Pal, 4);
     let ntsc = AnalogFormat::composite(ColorSystem::NtscM, 4);
     // Auto: the other lines.
-    assert_eq!(configure(&r, &[], pal).unwrap(), SignalFormat::Analog(ntsc));
-    assert_eq!(configure(&r, &[], ntsc).unwrap(), SignalFormat::Analog(pal));
+    assert_eq!(
+        configure(&r, &[], pal).unwrap(),
+        SignalFormat::AnalogVideo(ntsc)
+    );
+    assert_eq!(
+        configure(&r, &[], ntsc).unwrap(),
+        SignalFormat::AnalogVideo(pal)
+    );
     // The same system on the same lines passes through.
     let same = [("system", e("pal"))];
     assert_eq!(
         configure(&r, &same, pal).unwrap(),
-        SignalFormat::Analog(pal)
+        SignalFormat::AnalogVideo(pal)
     );
     // A transcode has nothing to film: the optical method transcodes as the others do.
     let secam = AnalogFormat::composite(ColorSystem::Secam, 4);
     let optical = [("method", e("optical")), ("system", e("secam"))];
     assert_eq!(
         configure(&r, &optical, pal).unwrap(),
-        SignalFormat::Analog(secam)
+        SignalFormat::AnalogVideo(secam)
     );
     // HD and progressive inputs have no other standard to go to.
     let hd = AnalogFormat::component(

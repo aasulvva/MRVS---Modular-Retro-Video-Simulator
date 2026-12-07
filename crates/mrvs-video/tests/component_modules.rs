@@ -189,7 +189,7 @@ fn configure(
         .map_err(|e| e.to_string())?;
     let mut m = r.instantiate(module, &p).map_err(|e| e.to_string())?;
     let out = m
-        .configure(&[SignalFormat::Analog(input)])
+        .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     Ok(out[0].clone())
 }
@@ -212,7 +212,7 @@ fn presets_and_refusals() {
                 .unwrap_or_else(|err| panic!("{module} {}: {err}", preset.id));
         }
         // HD works, with tri-level sync.
-        let SignalFormat::Analog(out) =
+        let SignalFormat::AnalogVideo(out) =
             configure(&r, module, None, &[("sync", e("embedded"))], hd).unwrap()
         else {
             panic!("analog out");

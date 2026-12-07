@@ -1,9 +1,9 @@
 //! The preview's scopes (#25): a waveform monitor, a vectorscope and a full-raster view, worked
-//! out from a previewed frame or from an `[ANALOG]` target's raw fields. Nothing here draws: the
+//! out from a previewed frame or from an `[ANALOG-VIDEO]` target's raw fields. Nothing here draws: the
 //! results are histograms, images and the lines to put over them, in their own coordinates.
 //!
-//! - **Waveform:** a `[DIGITAL]` frame's luma, or an R'G'B' or Y'CbCr parade, 0–100%; an
-//!   `[ANALOG]` signal's volts over the whole line (sync, burst and blanking included), as stored
+//! - **Waveform:** a `[DIGITAL-VIDEO]` frame's luma, or an R'G'B' or Y'CbCr parade, 0–100%; an
+//!   `[ANALOG-VIDEO]` signal's volts over the whole line (sync, burst and blanking included), as stored
 //!   (line-locked, sample 0 at 0H), on an IRE (525) or mV (625, HD) graticule.
 //! - **Vectorscope:** on the U/V plane, in units of the black-to-white span (so a 75% bar sits
 //!   where a studio scope puts it), whatever the source:
@@ -96,9 +96,9 @@ impl Trace {
 /// What a scope is looking at.
 #[derive(Debug, Clone, Copy)]
 pub enum Source<'a> {
-    /// A `[DIGITAL]` frame.
+    /// A `[DIGITAL-VIDEO]` frame.
     Frame(&'a Frame),
-    /// An `[ANALOG]` frame's fields (one, or both in order).
+    /// An `[ANALOG-VIDEO]` frame's fields (one, or both in order).
     Fields(&'a [&'a AnalogField]),
 }
 

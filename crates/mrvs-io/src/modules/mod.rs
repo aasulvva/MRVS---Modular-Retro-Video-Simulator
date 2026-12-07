@@ -1,9 +1,9 @@
 //! The module types backed by FFmpeg, for the pipeline graph:
 //!
-//! - `input.digital_video` ([`source`]): reads a video file as `[DIGITAL]` frames.
-//! - `output.video_file` ([`output`]): encodes `[DIGITAL]` frames into a file with x264, x265
+//! - `input.digital_video` ([`source`]): reads a video file as `[DIGITAL-VIDEO]` frames.
+//! - `output.video_file` ([`output`]): encodes `[DIGITAL-VIDEO]` frames into a file with x264, x265
 //!   or ProRes, passing the source's audio through.
-//! - `output.raw_digital` ([`raw_output`]): writes a digital format's `[RAW-DIGITAL]`
+//! - `output.raw_digital` ([`raw_output`]): writes a digital format's `[RAW-VIDEO]`
 //!   bitstream as it is (`.dv`, `.vob`, `.m2v`, …), with the source's audio in the file or in a
 //!   `.mka` sidecar.
 //!

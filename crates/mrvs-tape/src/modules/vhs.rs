@@ -918,8 +918,8 @@ struct VhsModule {
 impl Module for VhsModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
@@ -928,15 +928,15 @@ impl Module for VhsModule {
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "one [ANALOG] input (composite or S-Video)".into(),
+                "one [ANALOG-VIDEO] input (composite or S-Video)".into(),
             ));
         };
         let m = machine(*input, &self.spec)?;
         let output = m.format();
         self.machine = Some(m);
-        Ok(vec![SignalFormat::Analog(output)])
+        Ok(vec![SignalFormat::AnalogVideo(output)])
     }
 
     fn process(
@@ -947,13 +947,13 @@ impl Module for VhsModule {
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         let machine = self.machine.as_mut().expect("configured");
-        let Signal::Analog(field) = Arc::unwrap_or_clone(input) else {
+        let Signal::AnalogVideo(field) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         for f in machine.push(field, &ctx.seeder)? {
-            out.push(0, Signal::Analog(f));
+            out.push(0, Signal::AnalogVideo(f));
         }
         Ok(())
     }
@@ -961,7 +961,7 @@ impl Module for VhsModule {
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         let machine = self.machine.as_mut().expect("configured");
         for f in machine.finish(&ctx.seeder)? {
-            out.push(0, Signal::Analog(f));
+            out.push(0, Signal::AnalogVideo(f));
         }
         Ok(())
     }

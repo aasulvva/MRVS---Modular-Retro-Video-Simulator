@@ -77,11 +77,11 @@ fn write(r: &Registry, (mut g, node): (Graph, NodeId), files: &[&Path]) {
 
 /// The format's raw packets, captured from the same recording.
 fn packets(r: &Registry, (g, node): (Graph, NodeId)) -> Vec<RawPacket> {
-    mrvs_measure::capture_port(r, g, node, 1, SignalKind::RawDigital, None)
+    mrvs_measure::capture_port(r, g, node, 1, SignalKind::RawVideo, None)
         .units
         .iter()
         .map(|u| match &**u {
-            Signal::RawDigital(p) => p.clone(),
+            Signal::RawVideo(p) => p.clone(),
             _ => panic!("a packet"),
         })
         .collect()

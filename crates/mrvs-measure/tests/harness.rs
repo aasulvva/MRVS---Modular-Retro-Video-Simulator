@@ -3,16 +3,20 @@
 
 use std::sync::Arc;
 
+use mrvs_core::graph::Graph;
 use mrvs_core::module::{
     Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
     ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, Unit,
 };
-use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
+use mrvs_core::signal::audio::dbu_to_volts;
+use mrvs_core::signal::{
+    AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout, Signal, SignalFormat, SignalKind,
+};
 use mrvs_dsp::fir::Fir;
 use mrvs_dsp::response::FrequencyResponse;
 use mrvs_measure::harness::{ResponsePoint, measure_response};
 use mrvs_measure::{
-    ResponseTest, Source, Stage, Stimulus, assert_response, capture, test_registry,
+    ResponseTest, Source, Stage, Stimulus, assert_response, capture, capture_graph, test_registry,
 };
 use mrvs_video::generate::{DigitalRaster, render_frame};
 use mrvs_video::pattern::{Channel, Pattern};
@@ -22,11 +26,11 @@ const LOWPASS: &str = "test.lowpass";
 const KINDS: &[EnumOption] = &[
     EnumOption {
         id: "digital",
-        label: "[DIGITAL]",
+        label: "[DIGITAL-VIDEO]",
     },
     EnumOption {
         id: "analog",
-        label: "[ANALOG]",
+        label: "[ANALOG-VIDEO]",
     },
 ];
 
@@ -73,7 +77,7 @@ impl Module for Lowpass {
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let fs = match &inputs[0] {
-            SignalFormat::Analog(f) => f.sample_rate.hz().to_f64() / 1e6,
+            SignalFormat::AnalogVideo(f) => f.sample_rate.hz().to_f64() / 1e6,
             _ => self.fs_mhz,
         };
         self.fir = Some(Lowpass::design(self.cutoff_mhz, self.transition_mhz, fs));
@@ -89,7 +93,7 @@ impl Module for Lowpass {
     ) -> Result<(), ModuleError> {
         let fir = self.fir.as_ref().expect("configured");
         let signal = match Arc::unwrap_or_clone(input) {
-            Signal::Digital(mut frame) => {
+            Signal::DigitalVideo(mut frame) => {
                 for p in 0..3 {
                     let plane = frame.plane_mut(p);
                     for r in 0..plane.height() as usize {
@@ -97,16 +101,16 @@ impl Module for Lowpass {
                         plane.row_mut(r).copy_from_slice(&row);
                     }
                 }
-                Signal::Digital(frame)
+                Signal::DigitalVideo(frame)
             }
-            Signal::Analog(mut field) => {
+            Signal::AnalogVideo(mut field) => {
                 for ch in 0..field.format().channel_count() {
                     for n in 0..field.line_count() {
                         let line = fir.apply_vec(field.line(ch, n));
                         field.line_mut(ch, n).copy_from_slice(&line);
                     }
                 }
-                Signal::Analog(field)
+                Signal::AnalogVideo(field)
             }
             other => other,
         };
@@ -143,9 +147,9 @@ fn registry() -> Registry {
             factory: |p: &Params| {
                 Ok(Box::new(Lowpass {
                     kind: if p.enum_id("kind") == "analog" {
-                        SignalKind::Analog
+                        SignalKind::AnalogVideo
                     } else {
-                        SignalKind::Digital
+                        SignalKind::DigitalVideo
                     },
                     cutoff_mhz: p.f64("cutoff_mhz"),
                     transition_mhz: p.f64("transition_mhz"),
@@ -300,4 +304,99 @@ fn capture_without_a_module_returns_the_pattern() {
     let analog = capture(&registry, Source::PAL, &[], None);
     assert_eq!(analog.fields().len(), 1);
     assert_eq!(analog.fields()[0].format().line_standard.total_lines(), 625);
+}
+
+// --- Audio (#94) -----------------------------------------------------------------------------
+
+const TONE: &str = "test.tone";
+
+/// Three blocks of a 0 dBu, 1 kHz tone at 48 kHz, 25 blocks a second.
+struct Tone {
+    next: u64,
+}
+
+impl Module for Tone {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogAudio)],
+        }
+    }
+    fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        Ok(vec![SignalFormat::AnalogAudio(tone_format())])
+    }
+    fn generate(
+        &mut self,
+        out: &mut Outputs,
+        _: &Context,
+    ) -> Result<mrvs_core::module::Flow, ModuleError> {
+        if self.next == 3 {
+            return Ok(mrvs_core::module::Flow::Done);
+        }
+        let mut block = AudioBlock::new(tone_format(), self.next)?;
+        let (first, peak) = (block.first_sample(), dbu_to_volts(0.0) * 2f64.sqrt());
+        for c in 0..block.channel_count() {
+            for (i, v) in block.channel_mut(c).iter_mut().enumerate() {
+                let t = (first + i as u64) as f64 / 48_000.0;
+                *v = (peak * libm::sin(std::f64::consts::TAU * 1000.0 * t)) as f32;
+            }
+        }
+        out.push(0, Signal::AnalogAudio(block));
+        self.next += 1;
+        Ok(mrvs_core::module::Flow::Continue)
+    }
+}
+
+fn tone_format() -> AnalogAudioFormat {
+    AnalogAudioFormat::new(AudioClock::new(
+        48_000,
+        ChannelLayout::Stereo,
+        mrvs_core::Rational::integer(25),
+    ))
+}
+
+/// The harness captures both audio kinds: a tone, and the tone through the Audio ADC at
+/// −18 dBFS.
+#[test]
+fn audio_is_captured() {
+    let mut r = test_registry();
+    r.register(ModuleDescriptor {
+        type_id: TONE,
+        name: "Tone",
+        category: Category::Input,
+        description: "",
+        params: vec![],
+        presets: vec![],
+        macros: Vec::new(),
+        factory: |_| Ok(Box::new(Tone { next: 0 })),
+    })
+    .unwrap();
+    let mut g = Graph::new();
+    let tone = g.add_node(TONE, "Tone", r.params_for(TONE, None, &[]).unwrap());
+    let analog = capture_graph(&r, g.clone(), tone, SignalKind::AnalogAudio, None);
+    let blocks = analog.analog_audio();
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(
+        blocks.iter().map(|b| b.first_sample()).collect::<Vec<_>>(),
+        [0, 1920, 3840]
+    );
+
+    let params = r
+        .params_for(
+            "convert.audio_adc",
+            None,
+            &[("dither", ParamValue::Bool(false))],
+        )
+        .unwrap();
+    let adc = g.add_node("convert.audio_adc", "ADC", params);
+    g.connect(tone, 0, adc, 0).unwrap();
+    let digital = capture_graph(&r, g, adc, SignalKind::DigitalAudio, None);
+    let blocks = digital.digital_audio();
+    assert_eq!(blocks.len(), 3);
+    let peak = blocks
+        .iter()
+        .flat_map(|b| b.channel(1).iter().copied())
+        .fold(0f32, f32::max);
+    let dbfs = 20.0 * f64::from(peak).log10();
+    assert!((dbfs + 18.0).abs() < 0.01, "{dbfs} dBFS");
 }

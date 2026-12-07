@@ -1,4 +1,4 @@
-//! `convert.adc`: the ADC (SPEC §2.2), `[ANALOG]` → `[DIGITAL]` Y'CbCr 4:4:4.
+//! `convert.adc`: the ADC (SPEC §2.2), `[ANALOG-VIDEO]` → `[DIGITAL-VIDEO]` Y'CbCr 4:4:4.
 //!
 //! RF is received first (with the receiver's settings), and composite and S-Video are decoded
 //! (with the decoder's settings, so the Y/C separation shows in the picture); other component
@@ -145,7 +145,7 @@ pub fn descriptor() -> ModuleDescriptor {
         type_id: TYPE_ID,
         name: "ADC",
         category: Category::Converter,
-        description: "Analog to digital: samples an [ANALOG] signal into Y'CbCr 4:4:4 frames at \
+        description: "Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at \
                       13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch \
                       clamp, AGC and 8- or 10-bit quantisation. RF is received and composite \
                       and S-Video decoded first, with the receiver's and decoder's settings.",
@@ -303,19 +303,19 @@ struct AdcModule {
 impl Module for AdcModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Digital)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [ANALOG] input".into()));
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
+            return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
         };
         let d = Digitiser::new(*input, &self.spec, &self.decoder, &self.receiver)?;
         let format = d.format();
         self.digitiser = Some(d);
-        Ok(vec![SignalFormat::Digital(format)])
+        Ok(vec![SignalFormat::DigitalVideo(format)])
     }
 
     fn process(
@@ -325,14 +325,14 @@ impl Module for AdcModule {
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::Analog(field) = &*input else {
+        let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         let d = self.digitiser.as_mut().expect("configured");
         for frame in d.push(field, &ctx.seeder)? {
-            out.push(0, Signal::Digital(frame));
+            out.push(0, Signal::DigitalVideo(frame));
         }
         Ok(())
     }
@@ -340,7 +340,7 @@ impl Module for AdcModule {
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         let d = self.digitiser.as_mut().expect("configured");
         for frame in d.finish(&ctx.seeder)? {
-            out.push(0, Signal::Digital(frame));
+            out.push(0, Signal::DigitalVideo(frame));
         }
         Ok(())
     }

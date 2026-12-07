@@ -1,6 +1,6 @@
 //! `format.svcd` (#33): every preset within the Super Video CD's rules, as FFmpeg's
 //! `-target svcd` streams are; interlace kept and film flagged for pulldown; 16:9; the
-//! `[RAW-DIGITAL]` output in the disc's 2324-byte sectors; and the layout against FFmpeg's `svcd`
+//! `[RAW-VIDEO]` output in the disc's 2324-byte sectors; and the layout against FFmpeg's `svcd`
 //! muxer.
 
 mod common;
@@ -253,11 +253,11 @@ fn the_raw_output_is_in_svcd_sectors() {
         );
         let node = g.add_node(TYPE_ID, "SVCD", r.params_for(TYPE_ID, None, &[]).unwrap());
         g.connect(pattern, 0, node, 0).unwrap();
-        let units = mrvs_measure::capture_port(&r, g, node, 1, SignalKind::RawDigital, None).units;
+        let units = mrvs_measure::capture_port(&r, g, node, 1, SignalKind::RawVideo, None).units;
         let packets: Vec<RawPacket> = units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.clone(),
+                Signal::RawVideo(p) => p.clone(),
                 _ => panic!("a coded picture"),
             })
             .collect();

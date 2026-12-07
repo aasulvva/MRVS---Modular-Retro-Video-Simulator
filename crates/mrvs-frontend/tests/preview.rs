@@ -81,7 +81,7 @@ fn tapped(
 
 fn field(unit: &Signal) -> &AnalogField {
     match unit {
-        Signal::Analog(f) => f,
+        Signal::AnalogVideo(f) => f,
         other => panic!("{other:?}"),
     }
 }
@@ -156,7 +156,7 @@ fn fast_quality_halves_the_analog_rate() {
             ..BuildOptions::default()
         };
         let (formats, units) = tapped(&g, &r, &[(vhs, 0)], &options);
-        let SignalFormat::Analog(f) = &formats[0] else {
+        let SignalFormat::AnalogVideo(f) = &formats[0] else {
             panic!("analog")
         };
         assert_eq!(f.samples_per_line().unwrap(), spl, "{quality:?}");
@@ -329,7 +329,7 @@ fn a_raw_stream_has_no_picture() {
     let Some(raw) = ports
         .outputs
         .iter()
-        .position(|p| p.kind == mrvs_core::signal::SignalKind::RawDigital)
+        .position(|p| p.kind == mrvs_core::signal::SignalKind::RawVideo)
     else {
         return;
     };
@@ -344,5 +344,29 @@ fn a_raw_stream_has_no_picture() {
         assert!(started.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(preview.error().unwrap().contains("RAW-DIGITAL"));
+    assert!(preview.error().unwrap().contains("RAW-VIDEO"));
+}
+
+/// Audio has no picture either (#94).
+#[test]
+fn an_audio_stream_has_no_picture() {
+    let r = Arc::new(registry());
+    let mut g = Graph::new();
+    let dac = add(&mut g, &r, "convert.audio_dac", &[]);
+    let mut preview = Preview::new(r, Arc::new(|| {}));
+    let target = Target { node: dac, port: 0 };
+    let started = Instant::now();
+    while preview.error().is_none() {
+        preview.update(&g, Some(target), Quality::Full, 0);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        preview
+            .error()
+            .unwrap()
+            .contains("[ANALOG-AUDIO] stream has no picture"),
+        "{:?}",
+        preview.error()
+    );
 }

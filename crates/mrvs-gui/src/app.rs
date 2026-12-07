@@ -558,11 +558,7 @@ impl MrvsApp {
 
     fn status_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for kind in [
-                SignalKind::Digital,
-                SignalKind::Analog,
-                SignalKind::RawDigital,
-            ] {
+            for kind in SignalKind::ALL {
                 ui.colored_label(kind_colour(kind), format!("⏺ {kind}"));
             }
             ui.separator();

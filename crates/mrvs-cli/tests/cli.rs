@@ -548,7 +548,7 @@ fn inspect_shows_negotiated_formats() {
         "{text}"
     );
     assert!(
-        text.contains("[DIGITAL] 64×48 Y'CbCr 4:2:0 8-bit limited BT.709 25p PAR 1:1"),
+        text.contains("[DIGITAL-VIDEO] 64×48 Y'CbCr 4:2:0 8-bit limited BT.709 25p PAR 1:1"),
         "{text}"
     );
     let text = ok(&["inspect", s(&web)]);
@@ -582,6 +582,12 @@ fn modules_lists_every_type() {
         text.contains("      crf (float 0…51) = 18  CRF\n"),
         "parameters are listed with their names: {text}"
     );
+    // The audio converters' ports show their kinds (#94).
+    let adc = ok(&["modules", "convert.audio_adc"]);
+    assert!(
+        adc.contains("[ANALOG-AUDIO]") && adc.contains("[DIGITAL-AUDIO]"),
+        "{adc}"
+    );
     // One type alone, and an unknown one.
     let one = ok(&["modules", "format.vhs"]);
     assert!(
@@ -610,6 +616,8 @@ fn modules_lists_every_type() {
             "convert.a2a",
             "convert.adc",
             "convert.standards_converter",
+            "convert.audio_adc",
+            "convert.audio_dac",
             "convert.dac",
             "format.digital8",
             "format.dvcam",
@@ -654,7 +662,7 @@ fn modules_lists_every_type() {
         .iter()
         .find(|m| m["type_id"] == "output.video_file")
         .unwrap();
-    assert_eq!(output["inputs"][0]["kind"], "[DIGITAL]");
+    assert_eq!(output["inputs"][0]["kind"], "[DIGITAL-VIDEO]");
     assert_eq!(output["params"][0]["kind"], "path");
     assert_eq!(output["params"][0]["role"], "output");
     assert_eq!(output["params"][3]["id"], "codec");
@@ -671,7 +679,7 @@ fn modules_lists_every_type() {
         .iter()
         .find(|m| m["type_id"] == "output.raw_digital")
         .unwrap();
-    assert_eq!(raw["inputs"][0]["kind"], "[RAW-DIGITAL]");
+    assert_eq!(raw["inputs"][0]["kind"], "[RAW-VIDEO]");
     assert_eq!(raw["params"][0]["extensions"][1], "vob");
 }
 

@@ -1,5 +1,5 @@
 //! `format.vcd` (#33): every preset within the Video CD's rules, as FFmpeg's `-target vcd`
-//! streams are; the constant 1.15 Mbit/s; film at 23.976; the `[RAW-DIGITAL]` output in the
+//! streams are; the constant 1.15 Mbit/s; film at 23.976; the `[RAW-VIDEO]` output in the
 //! Video CD's 2324-byte sectors; the layout against FFmpeg's `vcd` muxer; and a scratch a DVD
 //! corrects breaking a Video CD up.
 
@@ -305,11 +305,11 @@ fn the_raw_output_is_in_vcd_sectors() {
         );
         let node = g.add_node(TYPE_ID, "VCD", r.params_for(TYPE_ID, None, &[]).unwrap());
         g.connect(pattern, 0, node, 0).unwrap();
-        let units = mrvs_measure::capture_port(&r, g, node, 1, SignalKind::RawDigital, None).units;
+        let units = mrvs_measure::capture_port(&r, g, node, 1, SignalKind::RawVideo, None).units;
         let packets: Vec<RawPacket> = units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.clone(),
+                Signal::RawVideo(p) => p.clone(),
                 _ => panic!("a coded picture"),
             })
             .collect();

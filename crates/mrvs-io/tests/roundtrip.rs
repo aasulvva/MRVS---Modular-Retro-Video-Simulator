@@ -51,7 +51,7 @@ fn h264_profile(path: &std::path::Path) -> i32 {
 
 const HIGH_444_PREDICTIVE: i32 = 244;
 
-/// Acceptance: input → [DIGITAL] → x264 lossless (High 4:4:4 Predictive) → [DIGITAL] is
+/// Acceptance: input → [DIGITAL-VIDEO] → x264 lossless (High 4:4:4 Predictive) → [DIGITAL-VIDEO] is
 /// bit-exact, and the metadata survives.
 #[test]
 fn x264_lossless_round_trip_is_bit_exact() {

@@ -10,16 +10,16 @@
 //! - [`component`]: YPbPr ↔ RGB conversion, component levels and sync, and a component
 //!   link's errors (bandwidth, skew, gain, cable loss, noise).
 //! - [`decode`]: the composite and S-Video decoder (to YPbPr) and the Y/C separator.
-//! - [`analog_out`]: `[DIGITAL]` frames to component `[ANALOG]` fields, pure analog or through a
+//! - [`analog_out`]: `[DIGITAL-VIDEO]` frames to component `[ANALOG-VIDEO]` fields, pure analog or through a
 //!   DAC.
-//! - [`digital`]: `[DIGITAL]` conversion: chroma, scaling, colorimetry, aspect, frame rate and
+//! - [`digital`]: `[DIGITAL-VIDEO]` conversion: chroma, scaling, colorimetry, aspect, frame rate and
 //!   interlacing.
 //! - [`raster`]: SD and HD sync, blanking and burst timing; 0H is sample 0 of every line.
 //! - [`rf`]: the RF modulator (composite to a vestigial-sideband envelope) and receiver.
 //! - [`tbc`]: the time-base corrector and frame synchroniser, with its dropout compensator.
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
-//!   `[DIGITAL]` frames or `[ANALOG]` fields.
+//!   `[DIGITAL-VIDEO]` frames or `[ANALOG-VIDEO]` fields.
 //! - [`modules`]: the `input.test_pattern` and `input.analog_test_pattern` source modules.
 
 pub mod adc;

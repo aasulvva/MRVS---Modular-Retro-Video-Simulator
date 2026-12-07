@@ -1,4 +1,4 @@
-//! `[DIGITAL]` conversion measured end to end: chroma filter responses on the chroma multiburst,
+//! `[DIGITAL-VIDEO]` conversion measured end to end: chroma filter responses on the chroma multiburst,
 //! anti-aliasing when downscaling, and field-accurate frame-rate conversion and interlacing.
 
 use mrvs_core::Rational;

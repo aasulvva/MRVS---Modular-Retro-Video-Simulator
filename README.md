@@ -44,7 +44,7 @@ cargo run -p mrvs-gui [pipeline.json]
 ```
 
 Build a pipeline by adding modules from the palette (or right-clicking the graph) and dragging connections between
-their ports. Ports are coloured and shaped by signal type (`[DIGITAL]`, `[ANALOG]`, `[RAW-DIGITAL]`), and a
+their ports. Ports are coloured and shaped by signal type (`[DIGITAL-VIDEO]`, `[ANALOG-VIDEO]`, `[RAW-VIDEO]`), and a
 connection between different types is refused with the reason. Selecting a node shows its parameters, presets and
 resets: only the ones that apply with the node's other settings (no DAC settings in pure analog mode, no ProRes
 settings with x264), with what a special value means (`0`: as it comes, auto, none), the typical range, and what each

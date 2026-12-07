@@ -2,7 +2,7 @@
 //! `format.dvcpro`, `format.dvcpro50` and `format.dvcpro_hd` (#31): the DIF structure (one
 //! channel, two or four), the
 //! macroblock map against FFmpeg's decoder, a clean recording's quality against `dvvideo`
-//! alone, the `[RAW-DIGITAL]` output as a `.dv` file, and conversion to the native format.
+//! alone, the `[RAW-VIDEO]` output as a `.dv` file, and conversion to the native format.
 
 mod common;
 
@@ -195,7 +195,7 @@ fn a_clean_recording_is_dvvideo_alone() {
 
 #[test]
 fn the_raw_output_is_a_dv_file_ffmpeg_reads() {
-    // Acceptance: the [RAW-DIGITAL] port, captured through a graph, muxes into a .dv file that
+    // Acceptance: the [RAW-VIDEO] port, captured through a graph, muxes into a .dv file that
     // FFmpeg demuxes and decodes, with the system, field order and aspect flag intact.
     let r = registry();
     let dir = scratch("raw");
@@ -292,11 +292,11 @@ fn the_raw_output_is_a_dv_file_ffmpeg_reads() {
                 .unwrap(),
         );
         g.connect(pattern, 0, dv, 0).unwrap();
-        let units = mrvs_measure::capture_port(&r, g, dv, 1, SignalKind::RawDigital, None).units;
+        let units = mrvs_measure::capture_port(&r, g, dv, 1, SignalKind::RawVideo, None).units;
         let packets: Vec<RawPacket> = units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.clone(),
+                Signal::RawVideo(p) => p.clone(),
                 _ => panic!("a DIF frame"),
             })
             .collect();
@@ -431,7 +431,7 @@ fn dvcpro_hd_records_every_raster() {
 
 #[test]
 fn dvcpro_hd_is_a_dv_file_ffmpeg_reads() {
-    // The DVCPRO HD module's [RAW-DIGITAL] output, the raster picked from the input, muxes into
+    // The DVCPRO HD module's [RAW-VIDEO] output, the raster picked from the input, muxes into
     // a .dv file FFmpeg reads back at its raster, field order, 4:2:2 and 16:9 pixel aspect.
     let r = registry();
     let dir = scratch("raw-hd");
@@ -481,11 +481,11 @@ fn dvcpro_hd_is_a_dv_file_ffmpeg_reads() {
             r.params_for("format.dvcpro_hd", None, &[]).unwrap(),
         );
         g.connect(pattern, 0, dv, 0).unwrap();
-        let units = mrvs_measure::capture_port(&r, g, dv, 1, SignalKind::RawDigital, None).units;
+        let units = mrvs_measure::capture_port(&r, g, dv, 1, SignalKind::RawVideo, None).units;
         let packets: Vec<RawPacket> = units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.clone(),
+                Signal::RawVideo(p) => p.clone(),
                 _ => panic!("a DIF frame"),
             })
             .collect();

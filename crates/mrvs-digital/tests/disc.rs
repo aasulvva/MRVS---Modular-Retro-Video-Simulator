@@ -398,9 +398,9 @@ fn a_scratched_disc_through_the_module() {
         );
         g.connect(pattern, 0, dvd, 0).unwrap();
         let kind = if port == 0 {
-            SignalKind::Digital
+            SignalKind::DigitalVideo
         } else {
-            SignalKind::RawDigital
+            SignalKind::RawVideo
         };
         mrvs_measure::capture_port(&r, g, dvd, port, kind, None).units
     };
@@ -408,7 +408,7 @@ fn a_scratched_disc_through_the_module() {
         units
             .iter()
             .map(|u| match &**u {
-                Signal::RawDigital(p) => p.data.len(),
+                Signal::RawVideo(p) => p.data.len(),
                 _ => panic!("a coded picture"),
             })
             .sum()

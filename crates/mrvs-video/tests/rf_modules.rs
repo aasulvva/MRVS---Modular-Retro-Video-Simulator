@@ -308,7 +308,7 @@ fn refusals() {
     let configure = |module: &str, params: &[(&str, ParamValue)], input: AnalogFormat| {
         let p = r.params_for(module, None, params).unwrap();
         let mut m = r.instantiate(module, &p).unwrap();
-        m.configure(&[SignalFormat::Analog(input)])
+        m.configure(&[SignalFormat::AnalogVideo(input)])
             .map_err(|e| e.to_string())
     };
     let ypbpr = AnalogFormat::component(
@@ -330,7 +330,7 @@ fn refusals() {
     // RF passes through signal.rf with its format.
     assert_eq!(
         configure(RF, &[], rf).unwrap(),
-        vec![SignalFormat::Analog(rf)]
+        vec![SignalFormat::AnalogVideo(rf)]
     );
 }
 
@@ -387,13 +387,13 @@ fn interferer_input() {
     g.connect(other, 0, weaker, 0).unwrap();
     g.connect(wanted, 0, mix, 0).unwrap();
     g.connect(weaker, 0, mix, 1).unwrap();
-    let out = capture_graph(&r, g, mix, SignalKind::Analog, None);
+    let out = capture_graph(&r, g, mix, SignalKind::AnalogVideo, None);
     assert_eq!(out.units.len(), 3);
     let fields: Vec<&AnalogField> = out
         .units
         .iter()
         .map(|u| match &**u {
-            Signal::Analog(f) => f,
+            Signal::AnalogVideo(f) => f,
             _ => panic!("a field"),
         })
         .collect();
@@ -436,9 +436,9 @@ fn interferer_input() {
         "Wanted",
         rf_source(&r, "smpte_bars", 3.0),
     );
-    let alone = capture_graph(&r, g, source, SignalKind::Analog, None);
+    let alone = capture_graph(&r, g, source, SignalKind::AnalogVideo, None);
     for (k, unit) in alone.units.iter().enumerate().skip(1) {
-        let Signal::Analog(wanted) = &**unit else {
+        let Signal::AnalogVideo(wanted) = &**unit else {
             panic!("a field")
         };
         let want = channel.process(wanted, None, &seeder).unwrap();
@@ -572,8 +572,8 @@ fn receiver_presets() {
         );
         g.connect(source, 0, fade, 0).unwrap();
         g.connect(fade, 0, set, 0).unwrap();
-        let out = capture_graph(&r, g, set, SignalKind::Analog, None);
-        let Signal::Analog(last) = &*out.units[1] else {
+        let out = capture_graph(&r, g, set, SignalKind::AnalogVideo, None);
+        let Signal::AnalogVideo(last) = &*out.units[1] else {
             panic!("a field")
         };
         let down = 20.0 * libm::log10(tip_depth(last));

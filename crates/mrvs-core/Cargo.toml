@@ -16,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 rand_pcg.workspace = true
+libm.workspace = true
 
 [dev-dependencies]
 rand.workspace = true

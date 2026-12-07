@@ -1,5 +1,5 @@
 //! Pixel formats: the planar FFmpeg formats MRVS reads and writes bit-exactly, the fallback for
-//! everything else, and copying between FFmpeg frames and `[DIGITAL]` frames.
+//! everything else, and copying between FFmpeg frames and `[DIGITAL-VIDEO]` frames.
 
 use ffmpeg::format::Pixel;
 use ffmpeg_the_third as ffmpeg;
@@ -171,7 +171,7 @@ fn ffmpeg_plane(model: ColorModel, i: usize) -> usize {
     }
 }
 
-/// Copies a decoded frame in the planar format `p` into a `[DIGITAL]` frame of `format` (whose
+/// Copies a decoded frame in the planar format `p` into a `[DIGITAL-VIDEO]` frame of `format` (whose
 /// size and layout must match; its range decides the code mapping).
 pub(crate) fn import(
     video: &ffmpeg::frame::Video,
@@ -217,7 +217,7 @@ pub(crate) fn import(
     Ok(frame)
 }
 
-/// Copies a `[DIGITAL]` frame into a new FFmpeg frame of the planar format `p`, quantising to
+/// Copies a `[DIGITAL-VIDEO]` frame into a new FFmpeg frame of the planar format `p`, quantising to
 /// its depth (which may differ from the frame's nominal one), with an ordered dither if
 /// `dither` (see [`mrvs_core::signal::Plane::export_u16_dithered`]).
 pub(crate) fn export(frame: &Frame, p: &Planar, dither: bool) -> ffmpeg::frame::Video {

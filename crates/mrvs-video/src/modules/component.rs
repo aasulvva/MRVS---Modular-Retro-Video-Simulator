@@ -429,21 +429,21 @@ struct ComponentModule {
 impl Module for ComponentModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "one [ANALOG] input (YPbPr or RGB)".into(),
+                "one [ANALOG-VIDEO] input (YPbPr or RGB)".into(),
             ));
         };
         let link = ComponentLink::new(*input, &self.spec)?;
         let out = link.format();
         self.link = Some(link);
-        Ok(vec![SignalFormat::Analog(out)])
+        Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
     fn process(
@@ -458,12 +458,12 @@ impl Module for ComponentModule {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Analog(field) = &*input else {
+        let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
-        out.push(0, Signal::Analog(link.process(field, &ctx.seeder)?));
+        out.push(0, Signal::AnalogVideo(link.process(field, &ctx.seeder)?));
         Ok(())
     }
 }

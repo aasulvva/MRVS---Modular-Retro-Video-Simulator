@@ -1,4 +1,4 @@
-//! `input.analog_video`: a video file as a complete component `[ANALOG]` signal (YPbPr or RGB,
+//! `input.analog_video`: a video file as a complete component `[ANALOG-VIDEO]` signal (YPbPr or RGB,
 //! with blanking and sync), on an SD, 240p/288p or HD raster.
 //!
 //! The horizontal detail is set in one of two ways: **pure analog** (the picture is sampled on
@@ -74,7 +74,7 @@ pub fn descriptor() -> ModuleDescriptor {
         name: "Analog Video Source",
         category: Category::Input,
         description: "Reads a video file (anything FFmpeg decodes) as a complete component \
-                      [ANALOG] signal: YPbPr or RGB with blanking and sync, on 525/625 lines, \
+                      [ANALOG-VIDEO] signal: YPbPr or RGB with blanking and sync, on 525/625 lines, \
                       240p/288p or HD. Horizontal detail comes from a bandwidth (pure analog) \
                       or from a DAC's pixels and dot clock.",
         params,
@@ -121,7 +121,7 @@ impl Module for AnalogVideoSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::Analog)],
+            outputs: vec![PortSpec::new("video", SignalKind::AnalogVideo)],
         }
     }
 
@@ -145,7 +145,7 @@ impl Module for AnalogVideoSource {
         let format = renderer.format();
         self.reader = Some(reader);
         self.renderer = Some(renderer);
-        Ok(vec![SignalFormat::Analog(format)])
+        Ok(vec![SignalFormat::AnalogVideo(format)])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -154,7 +154,7 @@ impl Module for AnalogVideoSource {
         };
         loop {
             if let Some(field) = renderer.pop() {
-                out.push(0, Signal::Analog(field));
+                out.push(0, Signal::AnalogVideo(field));
                 return Ok(Flow::Continue);
             }
             if self.drained {

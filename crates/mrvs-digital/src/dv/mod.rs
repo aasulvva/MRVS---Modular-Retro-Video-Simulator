@@ -1,4 +1,4 @@
-//! The DV engine: a DV deck recording `[DIGITAL]` frames and playing them back.
+//! The DV engine: a DV deck recording `[DIGITAL-VIDEO]` frames and playing them back.
 //!
 //! 1. **Conversion** to the profile's native format ([`DvProfile::format`]): for DV25 720 × 480
 //!    4:1:1 or 720 × 576 4:2:0 with DV's line-sequential chroma, for DVCPRO 4:1:1 and for
@@ -11,8 +11,8 @@
 //! 3. **The tape** ([`tape`]): error bursts along the tracks, C2 correction and head clogs,
 //!    giving the video blocks of the DIF frame ([`dif`]) that don't play back.
 //! 4. **Concealment** ([`conceal`]) on the DIF frame, as the deck does it.
-//! 5. **Decoding** with FFmpeg, for the `[DIGITAL]` output; the DIF frames the deck outputs are
-//!    the `[RAW-DIGITAL]` output.
+//! 5. **Decoding** with FFmpeg, for the `[DIGITAL-VIDEO]` output; the DIF frames the deck outputs are
+//!    the `[RAW-VIDEO]` output.
 
 pub mod conceal;
 pub mod dif;

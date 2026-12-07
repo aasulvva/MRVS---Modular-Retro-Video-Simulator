@@ -265,20 +265,20 @@ struct TbcModule {
 impl Module for TbcModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::Analog)],
-            outputs: vec![PortSpec::new("out", SignalKind::Analog)],
+            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
+            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::Analog(input)] = inputs else {
+        let [SignalFormat::AnalogVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput(
-                "one [ANALOG] input (composite, S-Video or component)".into(),
+                "one [ANALOG-VIDEO] input (composite, S-Video or component)".into(),
             ));
         };
         let tbc = Tbc::new(*input, &self.spec)?;
         self.tbc = Some(tbc);
-        Ok(vec![SignalFormat::Analog(*input)])
+        Ok(vec![SignalFormat::AnalogVideo(*input)])
     }
 
     fn process(
@@ -293,12 +293,12 @@ impl Module for TbcModule {
             out.push_shared(0, input);
             return Ok(());
         }
-        let Signal::Analog(field) = &*input else {
+        let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
-                "expected an [ANALOG] field".into(),
+                "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
-        out.push(0, Signal::Analog(tbc.process(field)));
+        out.push(0, Signal::AnalogVideo(tbc.process(field)));
         Ok(())
     }
 }

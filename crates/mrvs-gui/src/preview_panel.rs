@@ -9,7 +9,7 @@
 //!   arrives.
 //! - **Scopes** (a column on the right): the waveform monitor and the vectorscope
 //!   ([`crate::scopes`]); clicking the picture narrows them to that line.
-//! - **Full raster** (View, for `[ANALOG]` targets): every sample of every line, sync and burst
+//! - **Full raster** (View, for `[ANALOG-VIDEO]` targets): every sample of every line, sync and burst
 //!   included, with the dropouts tinted and the line, time and voltage under the pointer.
 //! - **A/B:** keeps the node being previewed as B; select another (A) and the picture shows the
 //!   two, split by a line you drag, or side by side. Both are the same frame.
@@ -37,7 +37,7 @@ use crate::scopes::{Input, Scopes, describe_probe};
 pub enum View {
     #[default]
     Picture,
-    /// Every sample of an `[ANALOG]` target's lines.
+    /// Every sample of an `[ANALOG-VIDEO]` target's lines.
     Raster,
 }
 
@@ -235,7 +235,7 @@ impl PreviewPanel {
         let frames = info.as_ref().and_then(|i| i.frames);
         let interlaced = info.as_ref().is_some_and(|i| i.fields_per_frame == 2);
         let analog = info.as_ref().and_then(|i| match i.format {
-            SignalFormat::Analog(f) => Some(f),
+            SignalFormat::AnalogVideo(f) => Some(f),
             _ => None,
         });
         if info.is_some() && analog.is_none() {
@@ -588,7 +588,7 @@ impl PreviewPanel {
     }
 
     /// What the scopes read: the frame shown (so they stay with the picture while it updates)
-    /// and, for an `[ANALOG]` target, its fields.
+    /// and, for an `[ANALOG-VIDEO]` target, its fields.
     fn input(&self, analog: Option<mrvs_core::signal::AnalogFormat>) -> Input {
         let position = self.shown.as_ref().map_or(self.position, |s| s.position);
         let mut fields = match analog {

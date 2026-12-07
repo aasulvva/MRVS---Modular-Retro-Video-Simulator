@@ -429,10 +429,10 @@ fn configure(r: &Registry, preset: &str, input: AnalogFormat) -> Result<AnalogFo
         .map_err(|e| e.to_string())?;
     let mut m = r.instantiate(VHS, &p).map_err(|e| e.to_string())?;
     let out = m
-        .configure(&[SignalFormat::Analog(input)])
+        .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     match &out[..] {
-        [SignalFormat::Analog(f)] => Ok(*f),
+        [SignalFormat::AnalogVideo(f)] => Ok(*f),
         other => panic!("{other:?}"),
     }
 }
