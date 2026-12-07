@@ -610,3 +610,45 @@ fn modules_learn_which_ports_are_connected() {
     .unwrap();
     assert_eq!(CONNECTIONS.lock().unwrap()[&slot].outputs, [true, false]);
 }
+
+/// An optional input may be left unconnected: the module is told so, gets no format for it and
+/// sees no unit on it, in both executor modes; connected, it works like any input. Progress
+/// counts the video only.
+#[test]
+fn optional_inputs_may_be_left_unconnected() {
+    let r = registry();
+    for mode in MODES {
+        for wired in [false, true] {
+            let slot = new_slot();
+            let mut g = Graph::new();
+            let source = node(&mut g, &r, "test.av-source", "Source", &[]);
+            let sink = node(&mut g, &r, "test.av-sink", "Sink", &[("slot", slot)]);
+            g.connect(source, 0, sink, 0).unwrap();
+            if wired {
+                g.connect(source, 1, sink, 1).unwrap();
+            }
+            g.check(&r).unwrap();
+            let progress = Arc::new(std::sync::Mutex::new((0, 0)));
+            let most = Arc::clone(&progress);
+            let mut options = options(mode, 2);
+            options.progress = Some(Arc::new(move |p| {
+                let mut most = most.lock().unwrap();
+                *most = (most.0.max(p.source_units), most.1.max(p.sink_units));
+            }));
+            g.build(&r).unwrap().run(&options).unwrap();
+            let (connections, formats, video, audio) = AV_SINKS.lock().unwrap()[&slot].clone();
+            assert_eq!(connections.inputs, [true, wired], "{mode:?}");
+            assert!(connections.input(0) && connections.input(1) == wired);
+            assert_eq!(formats, 1 + usize::from(wired), "{mode:?}");
+            assert_eq!((video, audio), (12, if wired { 12 } else { 0 }), "{mode:?}");
+            assert_eq!(*progress.lock().unwrap(), (12, 12), "{mode:?} {wired}");
+        }
+    }
+    // A required input still has to be connected.
+    let mut g = Graph::new();
+    let source = node(&mut g, &r, "test.av-source", "Source", &[]);
+    let sink = node(&mut g, &r, "test.av-sink", "Sink", &[]);
+    g.connect(source, 1, sink, 1).unwrap();
+    let err = g.build(&r).unwrap_err().to_string();
+    assert!(err.contains("input 0 (\"video\")"), "{err}");
+}

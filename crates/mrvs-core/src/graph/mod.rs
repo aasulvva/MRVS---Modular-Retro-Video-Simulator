@@ -334,7 +334,7 @@ impl Graph {
                     inputs: vec![PortSpec::new("in", kind)],
                     outputs: Vec::new(),
                 },
-                input_edges: vec![e],
+                input_edges: vec![Some(e)],
                 output_edges: Vec::new(),
                 output_formats: Vec::new(),
             });
@@ -384,7 +384,7 @@ impl Graph {
             let mut module = slots[i].take().expect("each node is visited once");
             module.setup(&setup);
             module.connect(&Connections {
-                inputs: input_edge[i].iter().map(|_| true).collect(),
+                inputs: input_edge[i].iter().map(Option::is_some).collect(),
                 outputs: (0..ports[i].outputs.len())
                     .map(|port| {
                         self.edges
@@ -396,6 +396,7 @@ impl Graph {
             });
             let inputs: Vec<SignalFormat> = input_edge[i]
                 .iter()
+                .flatten()
                 .map(|&e| {
                     let edge = &self.edges[e];
                     out_formats[index_of[&edge.from]][edge.from_port].clone()
@@ -481,7 +482,11 @@ impl Graph {
             *slot = Some(e);
         }
         for (i, slots) in input_edge.iter().enumerate() {
-            if let Some(port) = slots.iter().position(Option::is_none) {
+            let missing = slots
+                .iter()
+                .zip(&ports[i].inputs)
+                .position(|(slot, spec)| slot.is_none() && !spec.optional);
+            if let Some(port) = missing {
                 return Err(GraphError::InputNotConnected {
                     label: label(i),
                     port,
@@ -498,7 +503,10 @@ impl Graph {
 
         // Topological order (Kahn), stable by node id.
         let n = ids.len();
-        let mut indegree: Vec<usize> = ports.iter().map(|p| p.inputs.len()).collect();
+        let mut indegree: Vec<usize> = input_edge
+            .iter()
+            .map(|slots| slots.iter().flatten().count())
+            .collect();
         let mut ready: VecDeque<usize> = (0..n).filter(|&i| indegree[i] == 0).collect();
         let mut order = Vec::with_capacity(n);
         while let Some(i) = ready.pop_front() {
@@ -515,15 +523,6 @@ impl Graph {
             let labels = (0..n).filter(|i| indegree[*i] > 0).map(label).collect();
             return Err(GraphError::Cycle { labels });
         }
-        let input_edge = input_edge
-            .into_iter()
-            .map(|slots| {
-                slots
-                    .into_iter()
-                    .map(|e| e.expect("checked above"))
-                    .collect()
-            })
-            .collect();
         Ok(Structure {
             ids,
             index_of,
@@ -585,8 +584,8 @@ struct Structure {
     index_of: BTreeMap<NodeId, usize>,
     modules: Vec<Box<dyn Module>>,
     ports: Vec<Ports>,
-    /// The edge feeding each input port of each node.
-    input_edge: Vec<Vec<usize>>,
+    /// The edge feeding each input port of each node (`None`: an unconnected optional input).
+    input_edge: Vec<Vec<Option<usize>>>,
     /// Topological run order.
     order: Vec<usize>,
 }
@@ -690,8 +689,9 @@ pub(crate) struct PipelineNode {
     pub(crate) type_id: String,
     pub(crate) module: Box<dyn Module>,
     pub(crate) ports: Ports,
-    /// Edge index feeding each input port.
-    pub(crate) input_edges: Vec<usize>,
+    /// Edge index feeding each input port (`None`: an unconnected optional input, closed and
+    /// empty from the start).
+    pub(crate) input_edges: Vec<Option<usize>>,
     /// Edge indices leaving each output port (fan-out; empty if the output is unused).
     pub(crate) output_edges: Vec<Vec<usize>>,
     pub(crate) output_formats: Vec<SignalFormat>,

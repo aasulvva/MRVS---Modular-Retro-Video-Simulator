@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | Passed through unchanged from the source file (kept in sync if the frame rate changes), until a pipeline carries it as a signal: the sources' audio outputs (§2.1), the audio signals and their converters (§1, §2.2) exist; writing graph audio and the formats' audio tracks follow (v0.4) |
+| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The formats' own audio tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -491,7 +491,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 
 ### 2.5 Output modules
 
-- **Video File Output** (`[DIGITAL-VIDEO]`): writes the `[DIGITAL-VIDEO]` video **as-is**. It does not scale, change the frame rate or deinterlace, and interlaced material stays interlaced with its field order flagged. The source audio is passed through. Each codec has profile, quality and bitrate settings:
+- **Video File Output** (`[DIGITAL-VIDEO]`): writes the `[DIGITAL-VIDEO]` video **as-is**. It does not scale, change the frame rate or deinterlace, and interlaced material stays interlaced with its field order flagged. An optional `[DIGITAL-AUDIO]` input takes the graph's audio; unwired, the source file's audio is passed through. Each codec has profile, quality and bitrate settings:
 
 | Codec | Profiles | Rate control and quality | Interlacing | Containers |
 |---|---|---|---|---|
@@ -504,7 +504,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **x264's profile is a ceiling:** the encoder writes the lowest the stream needs, and the `ultrafast` speed turns off the tools that need High (it writes Constrained Baseline).
   - **x265 field coding** codes each field as its own half-height picture at the field rate (`interlace=tff|bff`). FFmpeg 8.1 decodes such files as separate fields and containers report the field size; MRVS's Digital Video Source weaves them back into frames, but other players may show half-height pictures, so x265 codes woven by default.
   - **Two passes** (x264, x265 at a target bitrate) keep the frames in a temporary file between the passes; the file is written at the end.
-  - **Audio:** copied when the container takes it, otherwise PCM (MKV, MOV, MXF) or AAC (MP4); or always PCM, or always AAC (a source already in that codec is copied); or none. A container that can't take the choice is refused before anything is written.
+  - **Audio:** with the audio input wired, the graph's audio, encoded in the container's own codec: PCM in MKV, MOV and MXF (16-bit, or 24-bit from deeper audio and always in MXF), bit for bit; AAC in MP4. It starts with the first frame, a ranged render's included, and holds sync to the sample. Unwired, or with *file*, the source file's audio: copied when the container takes it, otherwise converted the same way. *PCM* and *AAC* force that codec (a source file already in it is copied); *none* writes no audio. Its block rate must be the video's frame rate, and MXF takes 48 kHz only: what a container or codec can't take is refused before anything is written, with what to set on the source.
   - **Presets:** Lossless (x264 QP 0), Archive (ProRes 422 HQ), High quality (x264 CRF 16, auto profile: High 4:2:2 for 4:2:2 material), Web (x264 CRF 20, High, 4:2:0 8-bit), Small (x265 CRF 24, 10-bit: Main 10). Defaults: x264, auto profile, CRF 18, speed slow, keyframes every 2 s. Pipeline files from before format 2 stored the preset's name; they are upgraded to its values (rounding as before, not dithering).
   - **Missing encoders** (`ffmpeg-free` has no x264 or x265) are refused when the pipeline is built, before anything is written, with how to get them; the GUI (#24) disables the codec with that message (`VideoCodec::available`).
   - **Full raster:** to keep blanking and sync for analysis, digitise with the ADC's full-raster area; the output writes whatever raster it is given (a size the coded subsampling can't divide is refused with the reason).

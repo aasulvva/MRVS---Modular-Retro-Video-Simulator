@@ -1,0 +1,325 @@
+//! The video file output's audio input (#95): the graph's audio written with the container's
+//! codec, PCM bit for bit, in sync to the sample over a long run, starting with a ranged
+//! render's first frame; `file` and `none` leave it out, and container limits are refused
+//! before anything is written.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::{decode_audio, scratch, write_wav_pcm, ycbcr};
+use mrvs_core::Rational;
+use mrvs_core::graph::{BuildOptions, Graph, RunOptions};
+use mrvs_core::module::{ParamValue, Registry, TimeRange};
+use mrvs_core::signal::{ChannelLayout, Frame, Scan, Subsampling};
+use mrvs_io::{
+    AudioReader, AudioSettings, AudioSource, Container, EncoderSettings, Input, InputOverrides,
+    VideoTrack, Writer,
+};
+
+fn registry() -> Registry {
+    let mut r = Registry::new();
+    mrvs_io::modules::register(&mut r).unwrap();
+    r
+}
+
+/// Two channels of pseudo-random `bits`-bit codes, interleaved: different on each side.
+fn noise(len: usize, bits: u32) -> Vec<i32> {
+    let mut x = 0x2468_ace1u32;
+    let half = 1i64 << (bits - 1);
+    (0..2 * len)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((i64::from(x) % (2 * half)) - half) as i32
+        })
+        .collect()
+}
+
+/// A clip of `frames` frames at `fps`, with `wav` copied in as its audio.
+fn clip(dir: &Path, name: &str, fps: Rational, frames: u64, wav: &Path) -> PathBuf {
+    let path = dir.join(name);
+    let format = mrvs_core::signal::FrameFormat {
+        frame_rate: fps,
+        ..ycbcr(32, 32, Subsampling::S420, 8, Scan::Progressive)
+    };
+    let video = VideoTrack::Encode {
+        format,
+        settings: EncoderSettings::new(mrvs_io::VideoCodec::X264).option("preset", "ultrafast"),
+    };
+    let mut w = Writer::create(&path, Container::Mkv, video, Some(AudioSource::copy(wav))).unwrap();
+    for _ in 0..frames {
+        w.write_frame(&Frame::new(format).unwrap()).unwrap();
+    }
+    w.finish().unwrap();
+    path
+}
+
+fn e(id: &str) -> ParamValue {
+    ParamValue::Enum(id.into())
+}
+
+fn path(p: &Path) -> ParamValue {
+    ParamValue::Path(p.to_str().unwrap().into())
+}
+
+/// Source → output, the audio wired unless `wired` is false.
+fn graph(
+    r: &Registry,
+    input: &Path,
+    output: &Path,
+    source: &[(&str, ParamValue)],
+    out: &[(&str, ParamValue)],
+    wired: bool,
+) -> Graph {
+    let mut g = Graph::new();
+    let mut values = vec![("path", path(input))];
+    values.extend(source.iter().cloned());
+    let src = g.add_node(
+        "input.digital_video",
+        "Source",
+        r.params_for("input.digital_video", None, &values).unwrap(),
+    );
+    let mut values = vec![("path", path(output)), ("speed", e("ultrafast"))];
+    values.extend(out.iter().cloned());
+    let dst = g.add_node(
+        "output.video_file",
+        "Output",
+        r.params_for("output.video_file", None, &values).unwrap(),
+    );
+    g.connect(src, 0, dst, 0).unwrap();
+    if wired {
+        g.connect(src, 1, dst, 1).unwrap();
+    }
+    g
+}
+
+fn render(g: &Graph, r: &Registry, range: Option<TimeRange>) {
+    let options = BuildOptions {
+        range,
+        ..BuildOptions::default()
+    };
+    g.build_with(r, &options)
+        .unwrap()
+        .run(&RunOptions::default())
+        .unwrap();
+}
+
+/// Every sample of a file's audio, per channel, as MRVS reads it (exact for 16- and 24-bit PCM).
+fn read_audio(file: &Path, layout: ChannelLayout) -> (u32, Vec<Vec<f32>>) {
+    let settings = AudioSettings {
+        layout,
+        rate: None,
+        ..AudioSettings::default()
+    };
+    let n = decode_audio(file).samples.len();
+    let mut reader = AudioReader::open(file, &settings).unwrap().expect("audio");
+    let rate = reader.rate();
+    let mut channels = vec![vec![0.0f32; n]; layout.channels()];
+    let mut out: Vec<&mut [f32]> = channels.iter_mut().map(Vec::as_mut_slice).collect();
+    reader.read(0, &mut out).unwrap();
+    (rate, channels)
+}
+
+fn frame_count(file: &Path) -> u64 {
+    let mut input = Input::open(file, &InputOverrides::default()).unwrap();
+    let mut n = 0;
+    while input.next_frame().unwrap().is_some() {
+        n += 1;
+    }
+    n
+}
+
+/// 16- and 24-bit PCM, source → graph → MKV and MOV, comes out bit for bit, one or two passes.
+#[test]
+fn pcm_through_the_graph_is_bit_exact() {
+    let dir = scratch("graph-audio-pcm");
+    let r = registry();
+    for bits in [16u32, 24] {
+        let codes = noise(48_000 * 2, bits);
+        let wav = dir.join(format!("noise{bits}.wav"));
+        write_wav_pcm(&wav, 48_000, 2, bits as u16, &codes);
+        let input = clip(
+            &dir,
+            &format!("in{bits}.mkv"),
+            Rational::integer(25),
+            50,
+            &wav,
+        );
+        for (ext, two_pass) in [("mkv", false), ("mov", false), ("mkv", true)] {
+            let output = dir.join(format!("out{bits}-{two_pass}.{ext}"));
+            let out = if two_pass {
+                vec![
+                    ("rate_control", e("bitrate")),
+                    ("two_pass", ParamValue::Bool(true)),
+                ]
+            } else {
+                vec![]
+            };
+            render(&graph(&r, &input, &output, &[], &out, true), &r, None);
+            let what = format!("{bits}-bit .{ext} two-pass {two_pass}");
+            let decoded = decode_audio(&output);
+            assert_eq!(decoded.codec, format!("pcm_s{bits}le"), "{what}");
+            assert!(
+                decoded.start.abs() < 1e-9,
+                "{what}: starts at {}",
+                decoded.start
+            );
+            let (rate, channels) = read_audio(&output, ChannelLayout::Stereo);
+            assert_eq!(rate, 48_000);
+            assert_eq!(channels[0].len(), 96_000, "{what}");
+            let scale = (1i64 << (bits - 1)) as f32;
+            for (c, channel) in channels.iter().enumerate() {
+                for (i, v) in channel.iter().enumerate() {
+                    assert_eq!(
+                        *v,
+                        codes[2 * i + c] as f32 / scale,
+                        "{what}: ch {c} sample {i}"
+                    );
+                }
+            }
+            assert_eq!(frame_count(&output), 50, "{what}");
+        }
+    }
+}
+
+/// MP4 gets AAC, as long as the video; MXF takes 48 kHz only, and says what to set.
+#[test]
+fn lossy_and_limited_containers() {
+    let dir = scratch("graph-audio-containers");
+    let r = registry();
+    let wav = dir.join("noise.wav");
+    write_wav_pcm(&wav, 44_100, 2, 16, &noise(44_100 * 2, 8));
+    let input = clip(&dir, "in.mkv", Rational::integer(25), 50, &wav);
+
+    let mp4 = dir.join("out.mp4");
+    render(&graph(&r, &input, &mp4, &[], &[], true), &r, None);
+    let decoded = decode_audio(&mp4);
+    assert_eq!(decoded.codec, "aac");
+    assert_eq!(decoded.rate, 48_000);
+    // AAC's last frame is padded: within one frame (1024 samples) of the video's 2 s.
+    let len = decoded.samples.len() as i64;
+    assert!((len - 96_000).abs() <= 1024, "{len} samples");
+
+    let mxf = dir.join("out.mxf");
+    let prores = [("codec", e("prores"))];
+    let g = graph(
+        &r,
+        &input,
+        &mxf,
+        &[("audio_rate", e("source"))],
+        &prores,
+        true,
+    );
+    let err = g.build(&r).unwrap_err().to_string();
+    assert!(err.contains("48000"), "{err}");
+    assert!(!mxf.exists());
+    render(&graph(&r, &input, &mxf, &[], &prores, true), &r, None);
+    assert_eq!(decode_audio(&mxf).codec, "pcm_s24le");
+}
+
+/// `file` writes the source file's audio even with the input wired, `none` none; unwired, the
+/// output uses the source file's.
+#[test]
+fn file_and_none_leave_the_input_out() {
+    let dir = scratch("graph-audio-file");
+    let r = registry();
+    let wav = dir.join("noise.wav");
+    write_wav_pcm(&wav, 48_000, 2, 16, &noise(48_000, 16));
+    let input = clip(&dir, "in.mkv", Rational::integer(25), 25, &wav);
+    let mono = [("audio_channels", e("mono"))];
+    let channels = |file: &Path| {
+        let ictx = ffmpeg_the_third::format::input(file).unwrap();
+        ictx.streams()
+            .best(ffmpeg_the_third::media::Type::Audio)
+            .map(|s| s.parameters().ch_layout().channels())
+    };
+
+    let wired = dir.join("wired.mkv");
+    render(&graph(&r, &input, &wired, &mono, &[], true), &r, None);
+    assert_eq!(channels(&wired), Some(1));
+
+    let file = dir.join("file.mkv");
+    let g = graph(&r, &input, &file, &mono, &[("audio", e("file"))], true);
+    let pipeline = g.build(&r).unwrap();
+    let notices = pipeline.notices();
+    assert!(
+        notices.iter().any(|n| n.text.contains("isn't written")),
+        "{notices:?}"
+    );
+    pipeline.run(&RunOptions::default()).unwrap();
+    assert_eq!(channels(&file), Some(2));
+
+    let none = dir.join("none.mkv");
+    render(
+        &graph(&r, &input, &none, &mono, &[("audio", e("none"))], true),
+        &r,
+        None,
+    );
+    assert_eq!(channels(&none), None);
+
+    let unwired = dir.join("unwired.mkv");
+    render(&graph(&r, &input, &unwired, &mono, &[], false), &r, None);
+    assert_eq!(channels(&unwired), Some(2));
+}
+
+/// A ranged render's audio starts with its first frame: sample 0 out is the range start's.
+#[test]
+fn ranged_audio_starts_at_the_range() {
+    let dir = scratch("graph-audio-range");
+    let r = registry();
+    let codes = noise(48_000 * 3, 16);
+    let wav = dir.join("noise.wav");
+    write_wav_pcm(&wav, 48_000, 2, 16, &codes);
+    let input = clip(&dir, "in.mkv", Rational::integer(25), 75, &wav);
+    let output = dir.join("out.mkv");
+    let range = TimeRange {
+        start: 1.0,
+        end: Some(2.0),
+    };
+    render(&graph(&r, &input, &output, &[], &[], true), &r, Some(range));
+    let (_, channels) = read_audio(&output, ChannelLayout::Stereo);
+    assert_eq!(channels[0].len(), 48_000);
+    for (i, v) in channels[0].iter().enumerate().step_by(97) {
+        assert_eq!(*v, codes[2 * (48_000 + i)] as f32 / 32768.0, "sample {i}");
+    }
+    assert_eq!(frame_count(&output), 25);
+}
+
+/// #95's acceptance: over ten minutes at 29.97 (frames of 1601 or 1602 samples), clicks at
+/// known samples come out at the same samples, and the audio is exactly as long as the video.
+#[test]
+fn sync_holds_over_ten_minutes() {
+    let dir = scratch("graph-audio-sync");
+    let r = registry();
+    let fps = Rational::NTSC_FRAME;
+    let frames: u64 = 10 * 60 * 30_000 / 1001;
+    let samples = (frames * 48_000 * 1001).div_ceil(30_000) as usize;
+    // A click at the first sample of every 300th frame, one sample later each time.
+    let clicks: Vec<usize> = (0..frames)
+        .step_by(300)
+        .enumerate()
+        .map(|(n, k)| (k * 48_000 * 1001 / 30_000) as usize + n % 7)
+        .collect();
+    let mut codes = vec![0i32; 2 * samples];
+    for &c in &clicks {
+        codes[2 * c] = 20_000;
+        codes[2 * c + 1] = -20_000;
+    }
+    let wav = dir.join("clicks.wav");
+    write_wav_pcm(&wav, 48_000, 2, 16, &codes);
+    let input = clip(&dir, "in.mkv", fps, frames, &wav);
+    let output = dir.join("out.mkv");
+    render(&graph(&r, &input, &output, &[], &[], true), &r, None);
+    let (_, channels) = read_audio(&output, ChannelLayout::Stereo);
+    // The video's length in samples, rounded as the blocks are.
+    let expected = (frames as u128 * 48_000 * 1001 + 15_000) / 30_000;
+    assert_eq!(channels[0].len() as u128, expected);
+    let found: Vec<usize> = channels[0]
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| **v != 0.0)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(found, clicks);
+    assert_eq!(frame_count(&output), frames);
+}

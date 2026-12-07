@@ -3,9 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use ffmpeg_the_third as ffmpeg;
-use mrvs_core::signal::{CodecId, ContainerHint, Frame, FrameFormat, RawPacket, RawStreamInfo};
+use mrvs_core::signal::{
+    CodecId, ContainerHint, DigitalAudioFormat, Frame, FrameFormat, RawPacket, RawStreamInfo,
+};
 
-use crate::audio::{AudioSource, AudioTrack};
+use crate::audio::{AudioCodec, AudioSource, AudioTrack};
+use crate::audio_out::GraphAudioTrack;
 use crate::encode::{EncoderSettings, Pass, VideoCodec, VideoEncoder};
 use crate::error::{Context, Result, unsupported};
 use crate::{ffi, meta, raw};
@@ -260,12 +263,29 @@ enum VideoOut {
     },
 }
 
+/// The audio a [`Writer`] writes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TrackAudio {
+    None,
+    /// Passed through from a source file.
+    File(AudioSource),
+    /// The graph's blocks of this format, given to [`Writer::write_audio`], encoded with the
+    /// codec.
+    Graph(DigitalAudioFormat, AudioCodec),
+}
+
+impl From<Option<AudioSource>> for TrackAudio {
+    fn from(source: Option<AudioSource>) -> Self {
+        source.map_or(TrackAudio::None, TrackAudio::File)
+    }
+}
+
 /// Writes a video file: one video stream and, optionally, audio passed through from a source.
 ///
 /// Video timestamps start at zero. Audio is timed from the source video's start, so it stays
 /// in sync whatever the pipeline did to the frames (see [`crate::AudioMode`]); audio packets
 /// starting after the end of the video are dropped. Call [`Writer::finish`] to complete the
-/// file.
+/// file. (The graph's own audio goes in through [`crate::VideoFileWriter`].)
 pub struct Writer {
     path: PathBuf,
     octx: ffmpeg::format::context::Output,
@@ -276,6 +296,7 @@ pub struct Writer {
     frames: u64,
     frame_rate: f64,
     audio: Option<AudioTrack>,
+    graph_audio: Option<GraphAudioTrack>,
 }
 
 impl Writer {
@@ -285,7 +306,7 @@ impl Writer {
         video: VideoTrack,
         audio: Option<AudioSource>,
     ) -> Result<Writer> {
-        Writer::create_pass(path, container, video, audio, &Pass::One, None)
+        Writer::create_pass(path, container, video, audio.into(), &Pass::One, None)
     }
 
     /// [`Writer::create`] with the encoder opened for `pass`, reading x264/x265 statistics from
@@ -294,7 +315,7 @@ impl Writer {
         path: impl AsRef<Path>,
         container: Container,
         video: VideoTrack,
-        audio: Option<AudioSource>,
+        audio: TrackAudio,
         pass: &Pass,
         stats_file: Option<&Path>,
     ) -> Result<Writer> {
@@ -306,10 +327,12 @@ impl Writer {
             }
             VideoTrack::Raw(info) => check_raw(container, info.codec)?,
         }
-        if let Some(audio) = &audio {
-            audio.codec.check(container)?;
+        match &audio {
+            TrackAudio::None => {}
+            TrackAudio::File(source) => source.codec.check(container)?,
+            TrackAudio::Graph(_, codec) => codec.check(container)?,
         }
-        if container == Container::M2v && audio.is_some() {
+        if container == Container::M2v && audio != TrackAudio::None {
             return Err(unsupported(
                 "an .m2v elementary stream holds video only; write audio-less or use .vob",
             ));
@@ -363,9 +386,16 @@ impl Writer {
                 )
             }
         };
-        let mut audio = match audio {
-            Some(source) => AudioTrack::open(&source, &mut octx, container, false)?,
-            None => None,
+        let (mut audio, mut graph_audio) = match audio {
+            TrackAudio::None => (None, None),
+            TrackAudio::File(source) => (
+                AudioTrack::open(&source, &mut octx, container, false)?,
+                None,
+            ),
+            TrackAudio::Graph(format, codec) => (
+                None,
+                Some(GraphAudioTrack::open(&format, codec, container, &mut octx)?),
+            ),
         };
         let mut options = ffmpeg::Dictionary::new();
         for (k, v) in container.muxer_options() {
@@ -380,6 +410,9 @@ impl Writer {
         if let Some(audio) = &mut audio {
             audio.started(&octx);
         }
+        if let Some(audio) = &mut graph_audio {
+            audio.started(&octx);
+        }
         Ok(Writer {
             path,
             octx,
@@ -390,6 +423,7 @@ impl Writer {
             frames: 0,
             frame_rate: frame_rate.to_f64(),
             audio,
+            graph_audio,
         })
     }
 
@@ -443,6 +477,15 @@ impl Writer {
         self.write_audio()
     }
 
+    /// Encodes and writes the graph's next audio block (one slice per channel), for a writer
+    /// created with [`TrackAudio::Graph`].
+    pub(crate) fn write_audio_block(&mut self, channels: &[&[f32]]) -> Result<()> {
+        match &mut self.graph_audio {
+            Some(track) => track.write(&mut self.octx, channels),
+            None => Err(unsupported("this writer takes no audio blocks")),
+        }
+    }
+
     /// Flushes the encoder, writes the audio up to the end of the video and finishes the file.
     pub fn finish(mut self) -> Result<()> {
         if let VideoOut::Encode(encoder) = &mut self.video {
@@ -450,6 +493,9 @@ impl Writer {
             self.drain_video()?;
         }
         self.write_audio()?;
+        if let Some(track) = &mut self.graph_audio {
+            track.finish(&mut self.octx)?;
+        }
         self.octx
             .write_trailer()
             .context(|| format!("finishing {}", self.path.display()))

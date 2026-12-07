@@ -742,6 +742,62 @@ impl Module for ConnectProbe {
     }
 }
 
+/// What each `test.av-sink` saw, by slot: its connections, how many input formats `configure`
+/// got, and the video and audio units that arrived.
+pub static AV_SINKS: Mutex<BTreeMap<i64, (Connections, usize, u64, u64)>> =
+    Mutex::new(BTreeMap::new());
+
+/// A sink with a video input and an optional audio input, like `output.video_file`.
+pub struct AvSink {
+    slot: i64,
+    seen: (Connections, usize, u64, u64),
+}
+
+impl Module for AvSink {
+    fn ports(&self) -> Ports {
+        Ports {
+            inputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::optional("audio", SignalKind::DigitalAudio),
+            ],
+            outputs: vec![],
+        }
+    }
+    fn connect(&mut self, connections: &Connections) {
+        self.seen.0 = connections.clone();
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        self.seen.1 = inputs.len();
+        if let [_, audio] = inputs
+            && audio.kind() != SignalKind::DigitalAudio
+        {
+            return Err(ModuleError::InvalidInput("audio".into()));
+        }
+        Ok(vec![])
+    }
+    fn process(
+        &mut self,
+        port: usize,
+        input: Arc<Signal>,
+        _: &mut Outputs,
+        _: &Context,
+    ) -> Result<(), ModuleError> {
+        match (port, &*input) {
+            (0, Signal::DigitalVideo(_)) => self.seen.2 += 1,
+            (1, Signal::DigitalAudio(_)) => self.seen.3 += 1,
+            _ => return Err(ModuleError::InvalidInput("wrong port".into())),
+        }
+        Ok(())
+    }
+    fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        AV_SINKS
+            .lock()
+            .unwrap()
+            .insert(self.slot, self.seen.clone());
+        Ok(())
+    }
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     let mut add = |type_id, category, params, factory| {
@@ -861,6 +917,17 @@ pub fn registry() -> Registry {
                 slot: p.i64("slot"),
                 hash: 0xcbf2_9ce4_8422_2325,
                 count: 0,
+            }))
+        },
+    );
+    add(
+        "test.av-sink",
+        Category::Output,
+        vec![int_param("slot", i64::MAX, 0)],
+        |p| {
+            Ok(Box::new(AvSink {
+                slot: p.i64("slot"),
+                seen: Default::default(),
             }))
         },
     );

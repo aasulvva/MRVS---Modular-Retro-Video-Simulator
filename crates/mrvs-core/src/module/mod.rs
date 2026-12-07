@@ -4,7 +4,8 @@
 //! # How a module runs
 //! A module is a stateful stream processor. The executor calls:
 //! 0. [`Module::setup`] and [`Module::connect`] once, with the render's settings and which of its
-//!    ports are connected (an output may be left unconnected, its units dropped).
+//!    ports are connected (an output may be left unconnected, its units dropped; an input only
+//!    if its port is [optional](PortSpec::optional), and it then never delivers a unit).
 //! 1. [`Module::configure`] once, with the negotiated formats of its inputs; it returns the
 //!    formats of its outputs.
 //! 2. [`Module::generate`] repeatedly (sources only) until it returns [`Flow::Done`], or
@@ -66,11 +67,27 @@ pub enum Category {
 pub struct PortSpec {
     pub name: &'static str,
     pub kind: SignalKind,
+    /// An input that may be left unconnected (outputs always may be). The module learns which
+    /// inputs are connected from [`Module::connect`], and gets formats only for those.
+    pub optional: bool,
 }
 
 impl PortSpec {
     pub const fn new(name: &'static str, kind: SignalKind) -> Self {
-        PortSpec { name, kind }
+        PortSpec {
+            name,
+            kind,
+            optional: false,
+        }
+    }
+
+    /// An input port that may be left unconnected.
+    pub const fn optional(name: &'static str, kind: SignalKind) -> Self {
+        PortSpec {
+            name,
+            kind,
+            optional: true,
+        }
     }
 }
 
@@ -229,6 +246,11 @@ pub struct Connections {
 }
 
 impl Connections {
+    /// Whether input `port` has a connection (only an optional input may lack one).
+    pub fn input(&self, port: usize) -> bool {
+        self.inputs.get(port).copied().unwrap_or(false)
+    }
+
     /// Whether output `port` goes anywhere.
     pub fn output(&self, port: usize) -> bool {
         self.outputs.get(port).copied().unwrap_or(false)
@@ -247,14 +269,16 @@ pub trait Module: Send {
     }
 
     /// Called once, after [`Module::setup`] and before [`Module::configure`], with which ports
-    /// are connected, so a module can skip work for an output nobody takes (a source's audio).
+    /// are connected, so a module can skip work for an output nobody takes (a source's audio)
+    /// and knows which optional inputs it will get.
     /// The default ignores it.
     fn connect(&mut self, connections: &Connections) {
         let _ = connections;
     }
 
-    /// Called once before running with the negotiated input formats (one per input port, in
-    /// order). Returns the output formats (one per output port, in order).
+    /// Called once before running with the negotiated input formats (one per connected input
+    /// port, in port order: an unconnected optional input has none). Returns the output formats
+    /// (one per output port, in order).
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError>;
 
     /// Handles one unit arriving on input `port`. Modules that modify the signal in place can
