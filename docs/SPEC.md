@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | Passed through unchanged from the source file (kept in sync if the frame rate changes), until a pipeline carries it as a signal: the audio signals and their converters exist (§1, §2.2); sources' audio outputs and the formats' audio tracks follow (v0.4) |
+| **Audio** | Passed through unchanged from the source file (kept in sync if the frame rate changes), until a pipeline carries it as a signal: the sources' audio outputs (§2.1), the audio signals and their converters (§1, §2.2) exist; writing graph audio and the formats' audio tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -84,7 +84,7 @@ Any video file FFmpeg can decode is a valid input.
 
 **Digital Video Source → `[DIGITAL-VIDEO]`**
 - Format: RGB 8-bit, or Y'CbCr 4:4:4 (the presets' default), 4:2:2, 4:1:1, 4:2:0 or 4:1:0, with real chroma filtering.
-- Scaling: Nearest, Bilinear, Bicubic or Lanczos. Frame-rate conversion: drop/duplicate, blend, or per-field (2:3 pulldown from film rates). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
+- Scaling: Nearest, Bilinear, Bicubic or Lanczos. Frame-rate conversion: drop/duplicate, blend, per-field (2:3 pulldown from film rates), or **speed** (every frame kept and played at the new rate, as PAL's 24 → 25 speed-up of film: 4% fast; a render range is then in the output's time). Interlacing: TFF or BFF, with an adjustable anti-flicker filter.
 - Colorimetry follows the raster (BT.601 for SD, BT.709 for HD) unless set; the conversion is matrix only, as broadcast up/down converters did.
 - Aspect ratio:
   - The input's aspect comes from the file, or is forced to 4:3 or 16:9.
@@ -100,6 +100,19 @@ Any video file FFmpeg can decode is a valid input.
 | 720×576 | 50i, 50p |
 | 1280×720 | 50p, 59.94p |
 | 1920×1080 | 23.976p, 25p, 29.97p, 50i, 50p, 59.94i, 59.94p |
+
+**Audio output → `[DIGITAL-AUDIO]`** (both file sources)
+- The file's audio, in a block for each frame (digital source) or field (analog source), numbered as the video is, so
+  a ranged render's audio is that part of the whole render's. Sample 0 is the video's first frame, as the passthrough
+  times it: audio before it is dropped, a late start is preceded by silence.
+- **Stream:** the main audio stream, or the file's 1st, 2nd, … **Channels:** stereo or mono (left and right mixed);
+  surround is folded down (ITU-R BS.775: centre and surrounds at −3 dB, LFE left out). **Rate:** 48 kHz (default),
+  44.1 or 32 kHz, or the file's.
+- 16- and 24-bit PCM at the working rate come through bit for bit; anything converted is rounded to 24 bits (16 for
+  16-bit sources).
+- With **speed** rate conversion the audio keeps the source's timing (a block per source frame, at the source's rate),
+  so it no longer goes with the video until it is conformed.
+- Decoded only when the output is connected. A file without audio gives silence, with a notice.
 
 **Analog Video Source → `[ANALOG-VIDEO]`** (YPbPr or RGB)
 - Outputs a complete signal: active video, blanking and sync, field by field.

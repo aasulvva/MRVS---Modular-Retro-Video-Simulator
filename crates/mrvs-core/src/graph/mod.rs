@@ -12,8 +12,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::module::{
-    Context, Module, ModuleError, Outputs, Params, PathRole, PortSpec, Ports, Registry,
-    RegistryError, Setup, TimeRange,
+    Connections, Context, Module, ModuleError, Outputs, Params, PathRole, PortSpec, Ports,
+    Registry, RegistryError, Setup, TimeRange,
 };
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
@@ -247,7 +247,7 @@ impl Graph {
         registry: &Registry,
         options: &BuildOptions,
     ) -> Result<Pipeline, GraphError> {
-        self.build_inner(registry, options, true)
+        self.build_inner(registry, options, true, &[])
     }
 
     /// Builds what `taps` (node, output port) depend on, and nothing else, with each tapped
@@ -294,7 +294,7 @@ impl Graph {
             seed: self.seed,
             gui_extra: serde_json::Map::new(),
         };
-        let mut pipeline = pruned.build_inner(registry, options, false)?;
+        let mut pipeline = pruned.build_inner(registry, options, false, taps)?;
         let mut formats = Vec::with_capacity(taps.len());
         for (index, &(node, port)) in taps.iter().enumerate() {
             let from = pipeline
@@ -348,6 +348,7 @@ impl Graph {
         registry: &Registry,
         options: &BuildOptions,
         need_sink: bool,
+        taps: &[(NodeId, usize)],
     ) -> Result<Pipeline, GraphError> {
         let Structure {
             ids,
@@ -382,6 +383,17 @@ impl Graph {
         for &i in &order {
             let mut module = slots[i].take().expect("each node is visited once");
             module.setup(&setup);
+            module.connect(&Connections {
+                inputs: input_edge[i].iter().map(|_| true).collect(),
+                outputs: (0..ports[i].outputs.len())
+                    .map(|port| {
+                        self.edges
+                            .iter()
+                            .any(|e| e.from == ids[i] && e.from_port == port)
+                            || taps.contains(&(ids[i], port))
+                    })
+                    .collect(),
+            });
             let inputs: Vec<SignalFormat> = input_edge[i]
                 .iter()
                 .map(|&e| {

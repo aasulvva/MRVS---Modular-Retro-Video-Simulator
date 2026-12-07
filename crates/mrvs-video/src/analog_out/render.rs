@@ -385,6 +385,11 @@ impl AnalogRenderer {
         self.next_field = frame.max(0.0) as u64 * self.fields_per_frame();
     }
 
+    /// The index of the next field out (the first, before any is pushed).
+    pub fn first_field(&self) -> u64 {
+        self.next_field
+    }
+
     /// The format of every field.
     pub fn format(&self) -> AnalogFormat {
         self.format

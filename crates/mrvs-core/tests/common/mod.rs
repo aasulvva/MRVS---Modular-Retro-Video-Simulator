@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use mrvs_core::Rational;
 use mrvs_core::graph::{ExecMode, Graph, NodeId, RunOptions};
 use mrvs_core::module::{
-    AvPair, Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Registry,
-    Setup, Unit, check_av_formats,
+    AvPair, Category, Connections, Context, EnumOption, Flow, Module, ModuleDescriptor,
+    ModuleError, Outputs, ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec,
+    Ports, Registry, Setup, Unit, check_av_formats,
 };
 use mrvs_core::signal::{
     AnalogField, AnalogFormat, AudioBlock, AudioClock, ChannelLayout, ChromaSiting, ColorModel,
@@ -715,6 +715,33 @@ impl Module for AudioHashSink {
     }
 }
 
+/// What each `test.connect-probe` was told about its ports, by slot.
+pub static CONNECTIONS: Mutex<BTreeMap<i64, Connections>> = Mutex::new(BTreeMap::new());
+
+/// A source with two outputs (video, then audio) that records [`Module::connect`].
+pub struct ConnectProbe {
+    slot: i64,
+    inner: AvSource,
+}
+
+impl Module for ConnectProbe {
+    fn ports(&self) -> Ports {
+        self.inner.ports()
+    }
+    fn connect(&mut self, connections: &Connections) {
+        CONNECTIONS
+            .lock()
+            .unwrap()
+            .insert(self.slot, connections.clone());
+    }
+    fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
+        self.inner.configure(inputs)
+    }
+    fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
+        self.inner.generate(out, ctx)
+    }
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     let mut add = |type_id, category, params, factory| {
@@ -798,6 +825,22 @@ pub fn registry() -> Registry {
                 audio: audio_format(rate),
                 skip: p.i64("skip") as u64,
                 first: 0,
+            }))
+        },
+    );
+    add(
+        "test.connect-probe",
+        Category::Input,
+        vec![int_param("slot", i64::MAX, 0)],
+        |p| {
+            Ok(Box::new(ConnectProbe {
+                slot: p.i64("slot"),
+                inner: AvSource {
+                    video: Generator { frames: 2, next: 0 },
+                    audio: audio_format(format().frame_rate),
+                    skip: u64::MAX,
+                    first: 0,
+                },
             }))
         },
     );

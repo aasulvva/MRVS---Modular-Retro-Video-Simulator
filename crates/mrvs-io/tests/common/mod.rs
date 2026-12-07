@@ -133,6 +133,31 @@ pub fn write_wav(path: &std::path::Path, rate: u32, samples: &[i16]) {
     std::fs::write(path, out).unwrap();
 }
 
+/// Writes a PCM WAV file of `channels` interleaved channels at 16 or 24 bits (`samples` are the
+/// integer codes).
+pub fn write_wav_pcm(path: &std::path::Path, rate: u32, channels: u16, bits: u16, samples: &[i32]) {
+    let bytes = usize::from(bits / 8);
+    let data_len = (samples.len() * bytes) as u32;
+    let block = u32::from(channels) * u32::from(bits / 8);
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * block).to_le_bytes());
+    out.extend_from_slice(&(block as u16).to_le_bytes());
+    out.extend_from_slice(&bits.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes()[..bytes]);
+    }
+    std::fs::write(path, out).unwrap();
+}
+
 /// Decoded audio: the stream's first timestamp in seconds, the rate, and the first channel.
 pub struct Audio {
     pub start: f64,

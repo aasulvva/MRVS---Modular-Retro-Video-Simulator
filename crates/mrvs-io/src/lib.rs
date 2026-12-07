@@ -11,6 +11,7 @@
 //! - [`Writer`] encodes frames with x264, x265 or ProRes ([`EncoderSettings`]), or writes raw
 //!   packets, into a [`Container`], passing audio through from a source ([`AudioSource`]);
 //!   [`AudioWriter`] copies it to a Matroska sidecar instead.
+//! - [`AudioReader`] decodes a file's audio into samples for the graph.
 //! - [`RawEncoder`] and [`RawDecoder`] give packet access to DV, MPEG-1 and MPEG-2, so format
 //!   modules can damage the real bitstream.
 //! - [`info`] reports the linked FFmpeg and checks for the encoders MRVS needs.
@@ -19,6 +20,7 @@
 //! FFmpeg is initialised on first use, or explicitly with [`init`].
 
 mod audio;
+mod audio_in;
 mod codec;
 mod encode;
 mod error;
@@ -38,6 +40,7 @@ use std::sync::OnceLock;
 use ffmpeg_the_third as ffmpeg;
 
 pub use audio::{AudioCodec, AudioMode, AudioSource, Pitch, audio_copies};
+pub use audio_in::{AudioReader, AudioSettings};
 pub use codec::{
     H264_LEVELS, HEVC_LEVELS, Profile, QuantMatrix, RateControl, Resolved, Speed, Tune,
     VideoSettings,

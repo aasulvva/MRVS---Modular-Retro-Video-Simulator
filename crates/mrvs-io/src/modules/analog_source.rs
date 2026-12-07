@@ -7,14 +7,14 @@
 //! outputs it). The rendering is [`mrvs_video::analog_out::AnalogRenderer`].
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamValue, Params, PortSpec, Ports, Preset, Quality, Setup, TimeRange,
+    Category, Connections, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError,
+    Outputs, ParamValue, Params, PortSpec, Ports, Preset, Quality, Setup, TimeRange,
 };
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::analog_out::{AnalogRenderer, AnalogSpec};
 use mrvs_video::modules::analog::{self, RASTERS};
 
-use super::file_source::{Common, Reader, opt, source_params};
+use super::file_source::{Common, Reader, SourceAudio, audio_params, opt, source_params};
 
 pub const TYPE_ID: &str = "input.analog_video";
 
@@ -32,6 +32,7 @@ const VARIANT: analog::Variant = analog::Variant {
 pub fn descriptor() -> ModuleDescriptor {
     let mut params = source_params();
     params.extend(analog::params(&VARIANT));
+    params.extend(audio_params());
     let mut presets: Vec<Preset> = RASTERS
         .iter()
         .map(|r| Preset {
@@ -96,6 +97,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     let common = Common::from_params(params);
     let spec = spec_from(params, Quality::Full)?;
     Ok(Box::new(AnalogVideoSource {
+        audio: SourceAudio::new(common.audio.clone()),
         common,
         params: params.clone(),
         spec,
@@ -115,14 +117,22 @@ struct AnalogVideoSource {
     renderer: Option<AnalogRenderer>,
     /// Whether every source frame has gone into the renderer.
     drained: bool,
+    audio: SourceAudio,
 }
 
 impl Module for AnalogVideoSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::AnalogVideo)],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::AnalogVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
         }
+    }
+
+    fn connect(&mut self, connections: &Connections) {
+        self.audio.connect(connections, 1);
     }
 
     fn setup(&mut self, setup: &Setup) {
@@ -136,16 +146,31 @@ impl Module for AnalogVideoSource {
     }
 
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let reader = Reader::open(&self.common, self.range)?;
+        let mut reader = Reader::open(&self.common)?;
         let mut renderer = AnalogRenderer::new(reader.format(), &self.spec)?;
-        if let Some(range) = self.range {
-            let rate = reader.format().frame_rate;
-            renderer.start_at(range.first_unit(rate) as f64 / rate.to_f64());
+        // The range is in the output's time when the frames are sped up.
+        let source_rate = reader.format().frame_rate;
+        let timeline = self
+            .common
+            .rate
+            .source_rate(source_rate, renderer.picture().frame_rate);
+        let first = reader.set_range(self.range, timeline)?;
+        if self.range.is_some() {
+            renderer.start_at(first as f64 / timeline.to_f64());
         }
         let format = renderer.format();
+        // A block per field, numbered as the field is, cut at the source's own timing.
+        let block_rate = SignalFormat::AnalogVideo(format)
+            .unit_rate()
+            .mul(source_rate)
+            .div(timeline);
+        let first_field = renderer.first_field();
+        let audio = self
+            .audio
+            .configure(&reader.path, block_rate, first_field)?;
         self.reader = Some(reader);
         self.renderer = Some(renderer);
-        Ok(vec![SignalFormat::AnalogVideo(format)])
+        Ok(vec![SignalFormat::AnalogVideo(format), audio])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -154,6 +179,9 @@ impl Module for AnalogVideoSource {
         };
         loop {
             if let Some(field) = renderer.pop() {
+                if let Some(block) = self.audio.block(field.field_index())? {
+                    out.push(1, block);
+                }
                 out.push(0, Signal::AnalogVideo(field));
                 return Ok(Flow::Continue);
             }
@@ -173,6 +201,10 @@ impl Module for AnalogVideoSource {
     fn expected_units(&self) -> Option<u64> {
         let frames = self.reader.as_ref()?.expected_frames()?;
         Some(self.renderer.as_ref()?.output_count(frames))
+    }
+
+    fn notices(&self) -> Vec<String> {
+        self.audio.notices()
     }
 }
 

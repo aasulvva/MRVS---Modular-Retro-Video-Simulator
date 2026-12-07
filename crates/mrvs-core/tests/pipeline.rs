@@ -580,3 +580,33 @@ fn audio_kinds_are_checked() {
         other => panic!("{:?}", other.err()),
     }
 }
+
+/// `Module::connect` says which outputs go anywhere: an edge or a preview's tap.
+#[test]
+fn modules_learn_which_ports_are_connected() {
+    let r = registry();
+    let slot = new_slot();
+    let mut g = Graph::new();
+    let probe = node(&mut g, &r, "test.connect-probe", "Probe", &[("slot", slot)]);
+    let sink = node(&mut g, &r, "test.audio-sink", "Sink", &[]);
+    g.connect(probe, 1, sink, 0).unwrap();
+    g.build(&r).unwrap();
+    let seen = CONNECTIONS.lock().unwrap()[&slot].clone();
+    assert_eq!(seen.outputs, [false, true]);
+    assert!(!seen.output(0) && seen.output(1) && !seen.output(2));
+
+    // Previewing the video: the tap counts, the audio's edge is pruned with its sink.
+    let slot = new_slot();
+    let mut g = Graph::new();
+    let probe = node(&mut g, &r, "test.connect-probe", "Probe", &[("slot", slot)]);
+    let sink = node(&mut g, &r, "test.audio-sink", "Sink", &[]);
+    g.connect(probe, 1, sink, 0).unwrap();
+    g.build_tapped(
+        &r,
+        &BuildOptions::default(),
+        &[(probe, 0)],
+        Arc::new(|_, _| {}),
+    )
+    .unwrap();
+    assert_eq!(CONNECTIONS.lock().unwrap()[&slot].outputs, [true, false]);
+}

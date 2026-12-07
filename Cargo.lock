@@ -2278,7 +2278,9 @@ version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
  "libc",
+ "libm",
  "mrvs-core",
+ "mrvs-dsp",
  "mrvs-measure",
  "mrvs-video",
  "thiserror 2.0.21",
