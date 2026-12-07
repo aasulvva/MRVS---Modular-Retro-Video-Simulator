@@ -35,14 +35,15 @@ pub enum ExecMode {
     Pipelined,
 }
 
-/// Progress of a run.
+/// Progress of a run, counted in video units (frames, fields, packets): audio blocks travel
+/// alongside them and aren't counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
-    /// Units produced by the sources so far.
+    /// Video units produced by the sources so far.
     pub source_units: u64,
     /// Units the sources will produce in total, if every source knows.
     pub source_total: Option<u64>,
-    /// Units consumed by the sinks so far.
+    /// Video units consumed by the sinks so far.
     pub sink_units: u64,
 }
 
@@ -418,18 +419,21 @@ fn run_sequential(
                 if has_room(&queues) {
                     let (units, source_done) =
                         call(&mut nodes[i], &contexts[i], shared, Call::Generate)?;
-                    shared.report(units.len() as u64, 0);
+                    shared.report(video_units(&units), 0);
                     deliver(&nodes[i], units, &mut queues);
                     progressed = true;
                     finished = source_done;
                 }
             } else {
                 for port in 0..nodes[i].input_edges.len() {
-                    let e = nodes[i].input_edges[port];
+                    let Some(e) = nodes[i].input_edges[port] else {
+                        continue;
+                    };
                     if !has_room(&queues) {
                         break;
                     }
                     if let Some(signal) = queues[e].pop_front() {
+                        let video = !signal.kind().is_audio();
                         let (units, _) = call(
                             &mut nodes[i],
                             &contexts[i],
@@ -437,7 +441,7 @@ fn run_sequential(
                             Call::Process(port, signal),
                         )?;
                         deliver(&nodes[i], units, &mut queues);
-                        if nodes[i].ports.outputs.is_empty() {
+                        if nodes[i].ports.outputs.is_empty() && video {
                             shared.report(0, 1);
                         }
                         progressed = true;
@@ -446,6 +450,7 @@ fn run_sequential(
                 finished = nodes[i]
                     .input_edges
                     .iter()
+                    .flatten()
                     .all(|&e| closed[e] && queues[e].is_empty());
             }
             if finished {
@@ -471,6 +476,11 @@ fn run_sequential(
             )));
         }
     }
+}
+
+/// How many of `units` count for [`Progress`].
+fn video_units(units: &Emitted) -> u64 {
+    units.iter().filter(|(_, u)| !u.kind().is_audio()).count() as u64
 }
 
 fn deliver(node: &PipelineNode, units: Emitted, queues: &mut [VecDeque<Arc<Signal>>]) {
@@ -514,10 +524,10 @@ fn run_pipelined(
                         .collect()
                 })
                 .collect();
-            let inputs: Vec<Receiver<Arc<Signal>>> = node
+            let inputs: Vec<Option<Receiver<Arc<Signal>>>> = node
                 .input_edges
                 .iter()
-                .map(|&e| receivers[e].take().expect("one consumer per edge"))
+                .map(|e| e.map(|e| receivers[e].take().expect("one consumer per edge")))
                 .collect();
             let first_error = &first_error;
             std::thread::Builder::new()
@@ -548,7 +558,7 @@ fn drive_node(
     node: &mut PipelineNode,
     ctx: &Context,
     shared: &Shared,
-    inputs: Vec<Receiver<Arc<Signal>>>,
+    inputs: Vec<Option<Receiver<Arc<Signal>>>>,
     outputs: Vec<Vec<Sender<Arc<Signal>>>>,
 ) -> Result<(), RunError> {
     let is_sink = node.ports.outputs.is_empty();
@@ -558,14 +568,14 @@ fn drive_node(
                 return Err(RunError::Cancelled);
             }
             let (units, done) = call(node, ctx, shared, Call::Generate)?;
-            shared.report(units.len() as u64, 0);
+            shared.report(video_units(&units), 0);
             send(&outputs, units, shared)?;
             if done {
                 break;
             }
         }
     } else {
-        let mut open = vec![true; inputs.len()];
+        let mut open: Vec<bool> = inputs.iter().map(Option::is_some).collect();
         while open.iter().any(|o| *o) {
             if shared.stopped() {
                 return Err(RunError::Cancelled);
@@ -573,7 +583,7 @@ fn drive_node(
             let mut select = Select::new();
             let mut ports = Vec::new();
             for (port, rx) in inputs.iter().enumerate() {
-                if open[port] {
+                if let (true, Some(rx)) = (open[port], rx) {
                     select.recv(rx);
                     ports.push(port);
                 }
@@ -582,11 +592,13 @@ fn drive_node(
                 continue;
             };
             let port = ports[op.index()];
-            match op.recv(&inputs[port]) {
+            let rx = inputs[port].as_ref().expect("only open ports are selected");
+            match op.recv(rx) {
                 Ok(signal) => {
+                    let video = !signal.kind().is_audio();
                     let (units, _) = call(node, ctx, shared, Call::Process(port, signal))?;
                     send(&outputs, units, shared)?;
-                    if is_sink {
+                    if is_sink && video {
                         shared.report(0, 1);
                     }
                 }

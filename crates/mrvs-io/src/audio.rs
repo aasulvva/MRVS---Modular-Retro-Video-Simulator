@@ -1,4 +1,4 @@
-//! Audio pass-through. Audio isn't a signal in the MRVS graph: the [`crate::Writer`] re-reads
+//! Audio pass-through, for outputs without the graph's audio: the [`crate::Writer`] re-reads
 //! the source file's audio and copies or conforms it, keeping it in sync with the video by
 //! timing everything from the source video's start.
 
@@ -239,17 +239,22 @@ fn audio_stream<'a>(
 
 /// The codec, rate and channels audio is re-encoded to for a container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Target {
-    codec: &'static str,
+pub(crate) struct Target {
+    pub(crate) codec: &'static str,
     /// `None`: keep the source rate if the codec takes it, else 48 kHz.
-    rate: Option<u32>,
+    pub(crate) rate: Option<u32>,
     /// Channel counts the container takes (the source's is clamped into this range).
-    channels: (u32, u32),
+    pub(crate) channels: (u32, u32),
     /// Bits per second per channel, for lossy codecs.
-    bit_rate_per_channel: usize,
+    pub(crate) bit_rate_per_channel: usize,
 }
 
-fn transcode_target(container: Container, codec: AudioCodec, source_bits: usize) -> Target {
+/// `source_bits` is the source's bytes per sample (2 or less: 16-bit PCM, else 24-bit).
+pub(crate) fn transcode_target(
+    container: Container,
+    codec: AudioCodec,
+    source_bits: usize,
+) -> Target {
     let pcm = if source_bits <= 2 {
         "pcm_s16le"
     } else {

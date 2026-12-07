@@ -21,6 +21,7 @@
 
 mod audio;
 mod audio_in;
+mod audio_out;
 mod codec;
 mod encode;
 mod error;
@@ -41,6 +42,7 @@ use ffmpeg_the_third as ffmpeg;
 
 pub use audio::{AudioCodec, AudioMode, AudioSource, Pitch, audio_copies};
 pub use audio_in::{AudioReader, AudioSettings};
+pub use audio_out::check_graph_audio;
 pub use codec::{
     H264_LEVELS, HEVC_LEVELS, Profile, QuantMatrix, RateControl, Resolved, Speed, Tune,
     VideoSettings,

@@ -46,7 +46,10 @@ pub fn modules(only: Option<&str>, as_json: bool) -> Result<(), String> {
         let list = |ports: &[mrvs_core::module::PortSpec]| {
             ports
                 .iter()
-                .map(|p| format!("{} {}", p.name, p.kind))
+                .map(|p| {
+                    let optional = if p.optional { " (optional)" } else { "" };
+                    format!("{} {}{optional}", p.name, p.kind)
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -280,7 +283,13 @@ fn describe(d: &ModuleDescriptor, ports: &Ports) -> Value {
     let port_list = |ports: &[mrvs_core::module::PortSpec]| {
         ports
             .iter()
-            .map(|p| json!({ "name": p.name, "kind": p.kind.to_string() }))
+            .map(|p| {
+                let mut port = json!({ "name": p.name, "kind": p.kind.to_string() });
+                if p.optional {
+                    port["optional"] = json!(true);
+                }
+                port
+            })
             .collect::<Vec<_>>()
     };
     json!({

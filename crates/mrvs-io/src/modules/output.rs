@@ -1,21 +1,23 @@
 //! `output.video_file`: encodes `[DIGITAL-VIDEO]` frames into a video file, as they are (no scaling,
-//! rate change or deinterlacing), with x264, x265 or ProRes, passing the source's audio
-//! through. What the chosen profile can't store is converted, and reported as notices.
+//! rate change or deinterlacing), with x264, x265 or ProRes, with the graph's audio from its
+//! optional `[DIGITAL-AUDIO]` input or, unwired, the source file's passed through. What the chosen
+//! profile can't store is converted, and reported as notices.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamHints,
-    ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports, Preset, Setup, Unit, When,
-    hint,
+    AvPair, Category, Connections, Context, EnumOption, Module, ModuleDescriptor, ModuleError,
+    Outputs, ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports,
+    Preset, Setup, Unit, When, check_av_formats, hint,
 };
-use mrvs_core::signal::{FrameFormat, Signal, SignalFormat, SignalKind};
+use mrvs_core::signal::{DigitalAudioFormat, FrameFormat, Signal, SignalFormat, SignalKind};
 
 use super::frame_span;
 use crate::{
     AudioCodec, AudioSource, Container, H264_LEVELS, InterlaceCoding, Profile, QuantMatrix,
-    RateControl, Speed, Tune, VideoCodec, VideoFileWriter, VideoSettings, check_video_file,
+    RateControl, Speed, Tune, VideoCodec, VideoFileWriter, VideoSettings, check_graph_audio,
+    check_video_file,
 };
 
 pub const TYPE_ID: &str = "output.video_file";
@@ -38,10 +40,11 @@ const CONTAINERS: &[EnumOption] = &[
 const AUDIO: &[EnumOption] = &[
     opt(
         "source",
-        "From the source file (copied, or the container's own codec)",
+        "The audio input, or unwired the source file's (in the container's own codec)",
     ),
-    opt("pcm", "From the source file, as PCM (MKV, MOV, MXF)"),
-    opt("aac", "From the source file, as AAC (MP4, MOV, MKV)"),
+    opt("file", "The source file's, even with the audio input wired"),
+    opt("pcm", "As PCM (MKV, MOV, MXF)"),
+    opt("aac", "As AAC (MP4, MOV, MKV)"),
     opt("none", "None"),
 ];
 
@@ -235,9 +238,12 @@ pub fn descriptor() -> ModuleDescriptor {
             spec(
                 "audio",
                 "Audio",
-                "The source file's audio, timed from its video's start: copied when the \
-                 container takes it, otherwise PCM (MKV, MOV, MXF) or AAC (MP4); or always PCM, \
-                 or always AAC (a source already in that codec is copied); or none.",
+                "Where the audio comes from and how it's coded. With the audio input wired, the \
+                 graph's audio, encoded in the container's own codec (PCM in MKV, MOV and MXF, \
+                 bit-exact; AAC in MP4). Unwired, or with `file`, the source file's audio, timed \
+                 from its video's start: copied when the container takes it, otherwise \
+                 re-encoded as above. `pcm` and `aac` force that codec (a source file already \
+                 in it is copied); `none` writes no audio.",
                 OUTPUT,
                 enumeration(AUDIO),
                 choice("source"),
@@ -575,17 +581,27 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         settings: settings(params),
         container,
         audio,
+        file_audio: params.enum_id("audio") == "file",
+        audio_wired: false,
         setup: Setup::default(),
         plan: None,
         writer: None,
+        pair: None,
     }))
+}
+
+/// Where the file's audio comes from.
+enum PlannedAudio {
+    None,
+    File(AudioSource),
+    Graph(DigitalAudioFormat, AudioCodec),
 }
 
 struct Plan {
     path: PathBuf,
     container: Container,
     format: FrameFormat,
-    audio: Option<AudioSource>,
+    audio: PlannedAudio,
     notices: Vec<String>,
 }
 
@@ -595,15 +611,23 @@ struct VideoFileOutput {
     container: Option<Container>,
     /// `None`: no audio.
     audio: Option<AudioCodec>,
+    /// `audio = file`: the source file's audio even with the input wired.
+    file_audio: bool,
+    audio_wired: bool,
     setup: Setup,
     plan: Option<Plan>,
     writer: Option<VideoFileWriter>,
+    /// Frames and their audio blocks, written in pairs, when the graph's audio is used.
+    pair: Option<AvPair>,
 }
 
 impl Module for VideoFileOutput {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
+            inputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::optional("audio", SignalKind::DigitalAudio),
+            ],
             outputs: vec![],
         }
     }
@@ -612,12 +636,25 @@ impl Module for VideoFileOutput {
         self.setup = setup.clone();
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_wired = connections.input(1);
+    }
+
     /// Checks everything the encode needs without creating the file, which is written from the
     /// first frame on (with two passes, at the end).
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::DigitalVideo(format)] = inputs else {
+        let (video, wired) = match inputs {
+            [video] => (video, None),
+            [video, audio] => (video, Some(audio)),
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "expected a [DIGITAL-VIDEO] input and an optional [DIGITAL-AUDIO] one".into(),
+                ));
+            }
+        };
+        let SignalFormat::DigitalVideo(format) = video else {
             return Err(ModuleError::InvalidInput(
-                "expected one [DIGITAL-VIDEO] input".into(),
+                "expected a [DIGITAL-VIDEO] input".into(),
             ));
         };
         let path = self.path.clone().ok_or_else(|| {
@@ -640,55 +677,87 @@ impl Module for VideoFileOutput {
                     ))
                 })?,
         };
-        let audio = match (self.audio, self.setup.inputs.first()) {
-            (Some(codec), Some(source)) => {
-                let (first, _) = frame_span(self.setup.range, format.frame_rate);
-                let start = first as f64 / format.frame_rate.to_f64();
-                Some(AudioSource::copy(source).starting_at(start).codec(codec))
+        let mut notices = Vec::new();
+        let audio = match (self.audio, wired) {
+            (Some(codec), Some(audio)) if !self.file_audio => {
+                check_av_formats(video, audio)?;
+                let SignalFormat::DigitalAudio(audio) = audio else {
+                    return Err(ModuleError::InvalidInput(format!(
+                        "the audio input takes [DIGITAL-AUDIO], not {}",
+                        audio.kind()
+                    )));
+                };
+                check_graph_audio(container, codec, audio)?;
+                PlannedAudio::Graph(*audio, codec)
             }
+            (codec, wired) => {
+                if wired.is_some() {
+                    notices.push(format!(
+                        "the audio input isn't written (`audio` is {})",
+                        if codec.is_none() { "none" } else { "file" }
+                    ));
+                }
+                match (codec, self.setup.inputs.first()) {
+                    (Some(codec), Some(source)) => {
+                        let codec = if self.file_audio {
+                            AudioCodec::Auto
+                        } else {
+                            codec
+                        };
+                        let (first, _) = frame_span(self.setup.range, format.frame_rate);
+                        let start = first as f64 / format.frame_rate.to_f64();
+                        PlannedAudio::File(
+                            AudioSource::copy(source).starting_at(start).codec(codec),
+                        )
+                    }
+                    _ => PlannedAudio::None,
+                }
+            }
+        };
+        let file_audio = match &audio {
+            PlannedAudio::File(source) => Some(source),
             _ => None,
         };
-        let resolved = check_video_file(container, format, &self.settings, audio.as_ref())?;
+        let resolved = check_video_file(container, format, &self.settings, file_audio)?;
+        notices.extend(resolved.notices);
+        self.pair = matches!(audio, PlannedAudio::Graph(..)).then(AvPair::new);
         self.plan = Some(Plan {
             path,
             container,
             format: *format,
             audio,
-            notices: resolved.notices,
+            notices,
         });
         Ok(vec![])
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         _: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
-        let Signal::DigitalVideo(frame) = &*input else {
-            return Err(ModuleError::InvalidInput(
-                "expected a [DIGITAL-VIDEO] frame".into(),
-            ));
+        let Some(pair) = &mut self.pair else {
+            // The audio input, wired but not written, is dropped.
+            return match port {
+                0 => self.write(&input, None),
+                _ => Ok(()),
+            };
         };
-        let writer = match &mut self.writer {
-            Some(writer) => writer,
-            None => {
-                let plan = self
-                    .plan
-                    .as_ref()
-                    .ok_or_else(|| ModuleError::Other("not configured".into()))?;
-                let writer = VideoFileWriter::create(
-                    &plan.path,
-                    plan.container,
-                    &plan.format,
-                    &self.settings,
-                    plan.audio.clone(),
-                )?;
-                self.writer.insert(writer)
-            }
-        };
-        writer.write_frame(frame)?;
+        match port {
+            0 => pair.push_video(input)?,
+            _ => pair.push_audio(input)?,
+        }
+        while let Some((video, audio)) = self
+            .pair
+            .as_mut()
+            .map(AvPair::next_pair)
+            .transpose()?
+            .flatten()
+        {
+            self.write(&video, Some(&audio))?;
+        }
         Ok(())
     }
 
@@ -704,12 +773,80 @@ impl Module for VideoFileOutput {
     }
 
     fn finish(&mut self, _: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
+        if let Some(pair) = &mut self.pair {
+            let (video, audio) = pair.take_leftovers();
+            if !video.is_empty() || !audio.is_empty() {
+                return Err(ModuleError::InvalidInput(if video.is_empty() {
+                    format!("the video ended {} blocks before the audio", audio.len())
+                } else {
+                    format!("the audio ended {} frames before the video", video.len())
+                }));
+            }
+        }
         match self.writer.take() {
             Some(writer) => Ok(writer.finish()?),
             None => Err(ModuleError::Other(
                 "no frames to write: the input produced none".into(),
             )),
         }
+    }
+}
+
+impl VideoFileOutput {
+    /// Writes a frame and, with the graph's audio, its block; the file is created with the
+    /// first frame.
+    fn write(&mut self, video: &Signal, audio: Option<&Signal>) -> Result<(), ModuleError> {
+        let Signal::DigitalVideo(frame) = video else {
+            return Err(ModuleError::InvalidInput(
+                "expected a [DIGITAL-VIDEO] frame".into(),
+            ));
+        };
+        let writer = match &mut self.writer {
+            Some(writer) => writer,
+            None => {
+                let plan = self
+                    .plan
+                    .as_ref()
+                    .ok_or_else(|| ModuleError::Other("not configured".into()))?;
+                let writer = match &plan.audio {
+                    PlannedAudio::Graph(format, codec) => VideoFileWriter::create_with_audio(
+                        &plan.path,
+                        plan.container,
+                        &plan.format,
+                        &self.settings,
+                        format,
+                        *codec,
+                    )?,
+                    PlannedAudio::File(source) => VideoFileWriter::create(
+                        &plan.path,
+                        plan.container,
+                        &plan.format,
+                        &self.settings,
+                        Some(source.clone()),
+                    )?,
+                    PlannedAudio::None => VideoFileWriter::create(
+                        &plan.path,
+                        plan.container,
+                        &plan.format,
+                        &self.settings,
+                        None,
+                    )?,
+                };
+                self.writer.insert(writer)
+            }
+        };
+        writer.write_frame(frame)?;
+        match audio {
+            Some(Signal::DigitalAudio(block)) => writer.write_audio(block)?,
+            Some(other) => {
+                return Err(ModuleError::InvalidInput(format!(
+                    "a {} unit on the audio input",
+                    other.kind()
+                )));
+            }
+            None => {}
+        }
+        Ok(())
     }
 }
 

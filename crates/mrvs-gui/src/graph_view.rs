@@ -629,7 +629,12 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             return PinInfo::default();
         };
         let format = self.checked.input(id, pin.id.input);
-        let hover = port_hover("input", port.name, port.kind, format);
+        let what = if port.optional {
+            "optional input"
+        } else {
+            "input"
+        };
+        let hover = port_hover(what, port.name, port.kind, format);
         let rect = ui
             .horizontal(|ui| {
                 ui.add(egui::Label::new(port.name).extend())
@@ -647,10 +652,16 @@ impl SnarlViewer<NodeId> for Viewer<'_> {
             .response
             .rect;
         self.in_pins.insert((id, pin.id.input), rect.center().y);
-        PinInfo::default()
+        let pin = PinInfo::default()
             .with_shape(kind_shape(port.kind))
-            .with_fill(kind_colour(port.kind))
-            .with_wire_color(kind_colour(port.kind))
+            .with_wire_color(kind_colour(port.kind));
+        // An optional input is drawn hollow: it may stay unconnected.
+        if port.optional {
+            pin.with_fill(Color32::TRANSPARENT)
+                .with_stroke(egui::Stroke::new(1.5, kind_colour(port.kind)))
+        } else {
+            pin.with_fill(kind_colour(port.kind))
+        }
     }
 
     fn show_output(
