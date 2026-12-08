@@ -27,6 +27,14 @@
 //! the AFM, costs some detail (−6 dB near 2.8 MHz). PAL Beta I and III and PAL SuperBeta are
 //! hypothetical. PAL-M and SECAM are real systems, but their colour-under values are
 //! approximate: PAL-M takes PAL's, SECAM is recorded as MESECAM is on VHS.
+//!
+//! ED Beta ([`ed_beta`], Sony, 1988) keeps Betamax's drum, chroma and Hi-Fi carriers and raises
+//! the luma to 6.8 MHz at the sync tip and 9.3 MHz at peak white on metal tape, for about 500
+//! lines; its decks had S-Video. Few ED Beta recordings have been measured, so everything past
+//! the carriers is uncertain: the clips, filters, heads and noise are set so the response (−6 dB
+//! near 5.8 MHz, about 460 lines) and the SNR (about 1 dB above S-VHS's) land near the format's
+//! published figures (see `tests/ed_beta.rs`). ED Beta decks were sold on NTSC; ED Beta on 625
+//! lines is hypothetical.
 
 use mrvs_core::standards::ColorSystem;
 
@@ -101,6 +109,12 @@ fn luma(
     }
 }
 
+/// ED Beta's carrier-to-noise at the Beta II speed (1 MHz band), dB, per line count, on metal
+/// tape (uncertain).
+fn cnr_ed_beta2_db(lines: u32) -> f64 {
+    if lines == 525 { 46.0 } else { 45.9 }
+}
+
 /// The heads: Betamax's wavelengths (about 1.5 µm at the white carrier on NTSC, 1.1 µm on PAL)
 /// are close to VHS's, and so are its heads.
 const HEAD: HeadModel = HeadModel {
@@ -109,6 +123,17 @@ const HEAD: HeadModel = HeadModel {
     azimuth_deg: 7.0,
     eq_max_db: 12.0,
     wear_scale: 1.0,
+};
+
+/// ED Beta's heads: its wavelengths at the white carrier (about 0.75 µm) are close to S-VHS's
+/// (0.83 µm), and so are its heads; wear scales with the wavelength against S-VHS's
+/// (uncertain).
+const ED_HEAD: HeadModel = HeadModel {
+    gap_um: 0.25,
+    spacing_um: 0.04,
+    azimuth_deg: 7.0,
+    eq_max_db: 12.0,
+    wear_scale: 0.85,
 };
 
 /// The Betamax parameter set for a recording on `lines` (525 or 625) of `system` (`None`: B/W);
@@ -223,5 +248,41 @@ pub fn betamax(
         speeds,
         svideo_out: false,
         tones,
+    })
+}
+
+/// The ED Beta parameter set for a recording on `lines` (525 or 625) of `system` (`None`: B/W);
+/// `None` for other line counts. The chroma, drum, head switch and Hi-Fi carriers are
+/// Betamax's (every ED Beta deck was a Hi-Fi deck); the speeds are Beta I's and Beta II's.
+pub fn ed_beta(lines: u32, system: Option<ColorSystem>) -> Option<ColourUnderFormat> {
+    let beta = betamax(
+        lines,
+        system,
+        BetaRecording {
+            superbeta: false,
+            hifi: true,
+        },
+    )?;
+    let beta2_um = beta.speeds[1].track_um;
+    let speeds = beta
+        .speeds
+        .into_iter()
+        .filter(|s| s.id != "beta3")
+        .map(|s| Speed {
+            cnr_db: cnr_ed_beta2_db(lines) + 10.0 * libm::log10(s.track_um / beta2_um),
+            ..s
+        })
+        .collect();
+    Some(ColourUnderFormat {
+        name: "ED Beta",
+        luma: LumaFm {
+            white_clip: 2.2,
+            dark_clip: -0.9,
+            ..luma((6.8e6, 9.3e6), 6.4e6, 2.5e6, 5.0e6)
+        },
+        head: ED_HEAD,
+        speeds,
+        svideo_out: true,
+        ..beta
     })
 }

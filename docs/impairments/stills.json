@@ -84,6 +84,69 @@
     "file": "format-dvd-scratches.jpg",
     "value": 150
   },
+  "format.ed_beta.afm": {
+    "also": {},
+    "file": "format-ed_beta-afm.jpg",
+    "value": 4.0
+  },
+  "format.ed_beta.clog": {
+    "also": {},
+    "file": "format-ed_beta-clog.jpg",
+    "value": 0.7
+  },
+  "format.ed_beta.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-ed_beta-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.ed_beta.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-ed_beta-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.ed_beta.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-ed_beta-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.ed_beta.head_wear": {
+    "also": {},
+    "file": "format-ed_beta-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.ed_beta.jitter": {
+    "also": {},
+    "file": "format-ed_beta-jitter.jpg",
+    "value": 300.0
+  },
+  "format.ed_beta.noise": {
+    "also": {},
+    "file": "format-ed_beta-noise.jpg",
+    "value": 8.0
+  },
+  "format.ed_beta.tension": {
+    "also": {},
+    "file": "format-ed_beta-tension.jpg",
+    "value": 20.0
+  },
+  "format.ed_beta.tracking": {
+    "also": {},
+    "file": "format-ed_beta-tracking.jpg",
+    "value": 0.9
+  },
+  "format.ed_beta.tracking_slant": {
+    "also": {},
+    "file": "format-ed_beta-tracking_slant.jpg",
+    "value": 1.0
+  },
   "format.hdv.burst_length": {
     "also": {
       "errors": 20.0

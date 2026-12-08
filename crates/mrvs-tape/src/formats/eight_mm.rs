@@ -78,8 +78,8 @@ fn emphasis(tau_s: f64) -> Emphasis {
     }
 }
 
-/// Video8's luma FM channel. The high-pass clears the AFM audio (1.5 and 1.7 MHz) and the
-/// colour-under below it, and takes most of the lower sideband of fine detail.
+/// Video8's luma FM channel. The high-pass sits above the AFM audio (1.5 and 1.7 MHz) and the
+/// colour-under (they still leak through a little), and takes most of the lower sideband of fine detail.
 fn video8_luma() -> LumaFm {
     LumaFm {
         sync_tip_hz: 4.2e6,

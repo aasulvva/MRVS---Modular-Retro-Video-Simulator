@@ -1,7 +1,7 @@
 //! `format.hi8`: a Hi8 deck or camcorder recording its input and playing it back (SPEC §2.4),
 //! on the shared colour-under deck implementation ([`super::colour_under`]) with the Hi8
 //! parameter set ([`crate::formats::eight_mm`]): Video8's chroma, transport and tape damage
-//! with the luma FM carriers raised, MP or ME tape, Hi8's deck classes and S-Video out.
+//! (with a good deck's transport defaults) with the luma FM carriers raised, MP or ME tape, Hi8's deck classes and S-Video out.
 
 use mrvs_core::module::{Category, ModuleDescriptor, ParamValue, Preset};
 

@@ -43,6 +43,10 @@ def chain_for(type_id):
         return [ANALOG_SOURCE, PAL, (type_id, "Module", {}), ADC], "Module"
     if type_id in ("format.svhs", "format.hi8"):
         return [ANALOG_SOURCE, PAL_Y_C, (type_id, "Module", {}), ADC], "Module"
+    if type_id == "format.ed_beta":
+        # ED Beta was NTSC only: on the PAL picture it's a hypothetical.
+        module = (type_id, "Module", {"hypothetical": True})
+        return [ANALOG_SOURCE, PAL_Y_C, module, ADC], "Module"
     if type_id in (
         "format.minidv",
         "format.digital8",
@@ -107,6 +111,11 @@ STILL = {
     "format.betamax.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
     "format.betamax.tracking_slant": {"value": 1.0},
     "format.betamax.afm": {"also": {"hifi": True}},
+    "format.ed_beta.dropouts": {"also": {"doc": "off"}},
+    "format.ed_beta.clog": {"value": 0.7},
+    "format.ed_beta.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
+    "format.ed_beta.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
+    "format.ed_beta.tracking_slant": {"value": 1.0},
     # Grey concealment, so the lost blocks show on a still picture (the previous frame's hide
     # them there).
     "format.minidv.errors": {"also": {"concealment": "grey"}},
@@ -174,6 +183,9 @@ NO_STILL = (
     "format.betamax.wow",
     "format.betamax.crosstalk",
     "format.betamax.switch_",
+    "format.ed_beta.wow",
+    "format.ed_beta.crosstalk",
+    "format.ed_beta.switch_",
     # A frozen picture looks like any other.
     "format.minidv.clog_both",
     # Over a fraction of a second a scratch's width is all or nothing (the scratches' still

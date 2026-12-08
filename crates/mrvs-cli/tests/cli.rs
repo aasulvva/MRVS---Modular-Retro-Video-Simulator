@@ -249,6 +249,8 @@ fn every_example_renders() {
             "hi8-sp-x264" => (Some(s420), dir.join("hi8.mkv"), "h264", FRAMES),
             // 480i NTSC composite through a Betamax deck at Beta II, digitised: 29.97 fps.
             "betamax-beta2-x264" => (Some(s420), dir.join("betamax.mkv"), "h264", 60),
+            // 480i NTSC S-Video through an ED Beta deck at Beta II, digitised: 29.97 fps.
+            "ed-beta-beta2-x264" => (Some(s420), dir.join("ed-beta.mkv"), "h264", 60),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
             "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
@@ -281,7 +283,8 @@ fn every_example_renders() {
             | "svhs-sp-x264"
             | "video8-sp-x264"
             | "hi8-sp-x264"
-            | "betamax-beta2-x264" => 2 * want,
+            | "betamax-beta2-x264"
+            | "ed-beta-beta2-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -316,7 +319,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 23);
+    assert_eq!(count, 24);
 }
 
 #[test]
@@ -330,6 +333,7 @@ fn examples_are_saved_canonically() {
         "bw-composite-x264",
         "dvd-scratched-x264",
         "dvd-sp-vob",
+        "ed-beta-beta2-x264",
         "hdv-dropout-x264",
         "hi8-sp-x264",
         "lossless-x264",
@@ -652,6 +656,7 @@ fn modules_lists_every_type() {
             "format.dvcpro_hd",
             "format.dvcpro50",
             "format.dvd",
+            "format.ed_beta",
             "format.hdv",
             "format.hi8",
             "format.minidv",

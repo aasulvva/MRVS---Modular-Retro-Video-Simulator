@@ -7,16 +7,16 @@
 pub enum PhaseScheme {
     /// No scheme: the crosstalk stays (the first U-matic decks, and a reference for tests).
     None,
-    /// "PS" on 525 lines (VHS, Video8): one head's tracks advance 90° per line, the other head's
+    /// "PS" on 525 lines (NTSC VHS): one head's tracks advance 90° per line, the other head's
     /// retard 90° per line, so after the playing head's rotation is undone the neighbour's
     /// crosstalk turns 180° per line and a 1H comb cancels it. `advancing_head` is 0 or 1 (see
     /// [`head_of`]).
     Shift90 { advancing_head: u8 },
-    /// "PS" on 625 lines (PAL VHS, US 4,881,134): one head's tracks lag 90° per line, the other
+    /// "PS" on 625 lines (PAL VHS, US 4,881,134; PAL Video8, Hi8 and Betamax too): one head's tracks lag 90° per line, the other
     /// head's are recorded as they are, so the crosstalk turns 180° every two lines and a 2H
     /// comb (two lines apart, with the same PAL V switch) cancels it.
     Lag90 { head: u8 },
-    /// "PI" (Betamax): one head's tracks are inverted on every other line, the other's are not.
+    /// "PI" (NTSC Video8, Hi8, Betamax and ED Beta): one head's tracks are inverted on every other line, the other's are not.
     Invert { head: u8 },
 }
 
@@ -187,7 +187,7 @@ pub struct Speed {
 /// What a tone recorded with the picture is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToneKind {
-    /// The FM audio carrier (8 mm's AFM), here unmodulated.
+    /// An FM audio carrier (8 mm's AFM, Beta Hi-Fi's), here unmodulated.
     Afm,
     /// The tracking pilots (8 mm's ATF).
     Atf,
@@ -227,7 +227,7 @@ pub struct ColourUnderFormat {
     pub speeds: Vec<Speed>,
     /// Whether the decks had an S-Video output.
     pub svideo_out: bool,
-    /// Tones recorded with the picture (8 mm's AFM and ATF; none on VHS).
+    /// Tones recorded with the picture (8 mm's AFM and ATF, Beta Hi-Fi's AFM; none on VHS).
     pub tones: Vec<RecordedTone>,
 }
 
