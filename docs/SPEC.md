@@ -459,6 +459,30 @@ Presets: a pressed disc (authoring encoder, 2.3 Mbit/s VBR), a burned CD-R (a re
 Every stream is checked against the Super Video CD's rules in the tests, as is one coded with FFmpeg's `-target
 svcd` settings.
 
+**HDV** (`format.hdv`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`, #32): the MPEG engine with MPEG-2
+Main Profile, 4:2:0, constant bit rate, BT.709, recorded as an MPEG transport stream on DV tape (IEC 61834-11).
+Two systems: *HDV 1080* (Sony, Canon) at 1440 × 1080 with 4:3 pixels (16:9), High-1440 Level, 25 or 29.97
+frames/s by the input's rate, interlaced top field first; progressive input at that rate (25p, 30p) as progressive
+segmented frames (an interlaced sequence, each picture flagged `progressive_frame`); 23.976 and 24 frames/s film on
+59.94 either as Sony's 24A mode records it (24 pictures a second with soft 2:3 pulldown flags) or as Canon's 24F
+does (the 2:3 recorded into 59.94i fields, no flags); 25 Mbit/s, GOPs of 15 pictures (12 for film), two B-pictures between references, open. *HDV 720* (JVC) at
+1280 × 720 progressive, 23.976 to 59.94 frames/s, High-1440 Level but High at 59.94 (1280 × 720 at 59.94 passes
+High-1440's 47 Msample/s); 18.3 Mbit/s of video (about 19.4 for the whole stream), GOPs of 6 (12 at 50 and 59.94),
+closed. The specification isn't public: HDV 720's rate, the open and closed GOPs and 720's 12 at 50/60p are as
+reported of the cameras; the VBV buffer is High-1440's ceiling (7.3 Mbit). Output 0 is the deck's
+picture, output 1 the video stream, written as a `.m2t` transport stream. The medium sees the stream as 188-byte
+packets: one PES packet per picture, with audio (MPEG-1 Layer II at 384 kbit/s) and the PAT and PMT taking their
+share of packets.
+- *Recording:* the system (auto: HDV 720 for 720-line input, else HDV 1080) and film: *flags* (Sony's 24A, the
+  default) or *in the fields* (Canon's 24F, and Sony's plain 24). Through the deck both are 59.94i; as decoded, 24A
+  gives the film frames, 24F the fields with two pictures in five combed.
+- *Encoding:* advanced, the encoder: a camcorder's real-time chip (the default) or an authoring encoder.
+- *Deck:* *HD output* (the default) scales HDV 1080's 1440 samples to 1920 and sends it interlaced (film through
+  2:3), HDV 720 as it is; *as decoded* gives the tape's raster (film at 23.976). On tape errors, skip or freeze.
+
+Every system and rate is checked against HDV's rules in the tests. The tape and its dropouts, which break the
+picture up until the next I-picture (HDV's half-second break-up), are #32's second part.
+
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
 
@@ -472,7 +496,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
-| | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 plus transport-stream damage |
+| | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream; recording done, tape damage next (#32) |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; done (#33) |
 | | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |
 | | Betacam SP | Analog tape | Builds the component (CTDM) tape engine |

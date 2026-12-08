@@ -696,6 +696,8 @@ pub fn mpeg_spec(s: &DvdSettings, input: &FrameFormat) -> Result<MpegSpec, Modul
         two_pass: s.two_pass,
         effort: s.effort,
         pulldown,
+        psf: false,
+        level: None,
         player: s.player,
         on_error: s.on_error,
         video_format: Some(standard.video_format()),

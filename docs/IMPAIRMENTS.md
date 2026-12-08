@@ -18,6 +18,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [DVD-Video](#format-dvd) (`format.dvd`)
 - [Video CD](#format-vcd) (`format.vcd`)
 - [Super Video CD](#format-svcd) (`format.svcd`)
+- [HDV](#format-hdv) (`format.hdv`)
 - [RF](#signal-rf) (`signal.rf`)
 - [Composite](#signal-composite) (`signal.composite`)
 - [S-Video](#signal-svideo) (`signal.svideo`)
@@ -1100,6 +1101,23 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Rental disc (scratches every way) (`rental`) | A rental disc handled by many: scratches in every direction; on many discs, stretches that break up into blocks or freeze. |
 | Badly scratched (wiped round and round) (`scratched`) | A disc wiped in circles: scratches along the track, which CIRC can't spread out, so whole stretches break up. |
 | Disc rot (`rotting`) | An old disc whose reflective layer is corroding: breakups throughout, growing towards the edge (the end of the disc). |
+
+
+<a id="format-hdv"></a>
+
+## HDV (`format.hdv`)
+
+An HDV camcorder or deck: FFmpeg's mpeg2video encoder under HDV's rules (MPEG-2 MP@H-14, 4:2:0, constant bit rate): HDV 1080 at 1440 × 1080 (16:9), 50i / 60i or 25p / 30p and film flagged for 2:3 pulldown, 25 Mbit/s, GOPs of 15 pictures; or HDV 720 at 1280 × 720, 24p to 60p, 18.3 Mbit/s, GOPs of 6. Recorded as an MPEG transport stream on DV tape. Outputs the deck's picture and the transport stream (.m2t).
+
+### On tape errors (`on_error`)
+
+What the deck does with pictures it couldn't read whole.
+
+**Looks like:** What a damaged picture looks like: decoded through the damage (wrong or stuck blocks smearing with motion until the next I-picture, half a second on HDV 1080), or the last good picture frozen.
+
+**Cause:** Decks differ: most decode through, some hold the last good picture.
+
+*default skip · options: Skip: decode what was read; blocks smear until the next I-picture; Freeze: hold the last good picture until a clean I-picture*
 
 
 <a id="signal-rf"></a>

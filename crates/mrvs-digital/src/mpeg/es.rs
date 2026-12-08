@@ -23,6 +23,10 @@ pub const PICTURE_CODING_EXTENSION: u8 = 8;
 
 /// `profile_and_level_indication` of Main Profile at Main Level.
 pub const MP_AT_ML: u8 = 0x48;
+/// `profile_and_level_indication` of Main Profile at High-1440 Level.
+pub const MP_AT_H14: u8 = 0x46;
+/// `profile_and_level_indication` of Main Profile at High Level.
+pub const MP_AT_HL: u8 = 0x44;
 
 /// A start code: where its `00 00 01` prefix is and its code byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

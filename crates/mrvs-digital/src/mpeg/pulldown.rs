@@ -79,6 +79,30 @@ pub fn patch(packet: &mut RawPacket) {
     packet.duration = if rff { 3 } else { 2 };
 }
 
+/// Patches one packet of a progressive stream to progressive segmented frames (PsF), in place:
+/// an interlaced sequence (`progressive_sequence` 0) whose pictures are each flagged
+/// `progressive_frame`, top field first, with no field repeated. The pictures and timing stay.
+pub fn patch_psf(packet: &mut RawPacket) {
+    let data = &mut packet.data;
+    let mut in_picture = false;
+    for sc in es::start_codes(data) {
+        match sc.code {
+            SEQUENCE_HEADER | es::GROUP => in_picture = false,
+            PICTURE => in_picture = true,
+            EXTENSION => match es::extension_id(data, sc) {
+                SEQUENCE_EXTENSION if !in_picture => {
+                    SequenceExtension::set_progressive_sequence(data, sc, false);
+                }
+                PICTURE_CODING_EXTENSION if in_picture => {
+                    PictureCodingExtension::set_fields(data, sc, true, true, false);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
