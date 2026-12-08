@@ -27,6 +27,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/bars-x264.json"),
     },
     Example {
+        file: "betamax-beta2-x264.json",
+        title: "Betamax Beta II, NTSC composite",
+        json: include_str!("../../../examples/betamax-beta2-x264.json"),
+    },
+    Example {
         file: "bw-composite-x264.json",
         title: "B/W composite, 480i",
         json: include_str!("../../../examples/bw-composite-x264.json"),

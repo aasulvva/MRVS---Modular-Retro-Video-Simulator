@@ -247,6 +247,8 @@ fn every_example_renders() {
             "video8-sp-x264" => (Some(s420), dir.join("video8.mkv"), "h264", FRAMES),
             // 576i PAL S-Video through a Hi8 deck, digitised: 25 fps.
             "hi8-sp-x264" => (Some(s420), dir.join("hi8.mkv"), "h264", FRAMES),
+            // 480i NTSC composite through a Betamax deck at Beta II, digitised: 29.97 fps.
+            "betamax-beta2-x264" => (Some(s420), dir.join("betamax.mkv"), "h264", 60),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
             "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
@@ -278,7 +280,8 @@ fn every_example_renders() {
             | "vhs-sp-x264"
             | "svhs-sp-x264"
             | "video8-sp-x264"
-            | "hi8-sp-x264" => 2 * want,
+            | "hi8-sp-x264"
+            | "betamax-beta2-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -313,7 +316,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 22);
+    assert_eq!(count, 23);
 }
 
 #[test]
@@ -323,6 +326,7 @@ fn examples_are_saved_canonically() {
         "archive-prores",
         "bars-tone-x264",
         "bars-x264",
+        "betamax-beta2-x264",
         "bw-composite-x264",
         "dvd-scratched-x264",
         "dvd-sp-vob",
@@ -616,7 +620,7 @@ fn modules_lists_every_type() {
         one.contains("format.vhs  VHS") && !one.contains("format.dvd"),
         "{one}"
     );
-    assert!(fails(&["modules", "format.betamax"]).contains("no module type `format.betamax`"));
+    assert!(fails(&["modules", "format.umatic"]).contains("no module type `format.umatic`"));
     let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
     let modules = json["modules"].as_array().unwrap();
     let ids: Vec<&str> = modules
@@ -641,6 +645,7 @@ fn modules_lists_every_type() {
             "convert.audio_adc",
             "convert.audio_dac",
             "convert.dac",
+            "format.betamax",
             "format.digital8",
             "format.dvcam",
             "format.dvcpro",

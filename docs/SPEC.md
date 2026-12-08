@@ -378,6 +378,23 @@ and the AFM audio carrier (1.5 MHz, unmodulated), recorded into the RF at about 
 them too hot. At nominal they cost 0.5 dB of SNR at most; the pilots leak into the colour as fine diagonal stripes,
 the AFM beats with the luma carrier. Video8 XR / Hi8 XR are not modelled.
 
+**Betamax** (`format.betamax`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the same module on the Betamax parameters
+(vhs-decode's `betamax.py` for the carriers and the chroma). The luma FM runs 3.6 MHz (sync tip) to 4.8 MHz (white) on
+NTSC, 3.8 to 5.2 MHz on PAL and on an NTSC Beta Hi-Fi deck, and 4.75 to 6.15 MHz on SuperBeta: −6 dB near 3.1 MHz
+(about 250 lines), near 3.55 MHz on SuperBeta, and near 2.8 MHz with the Hi-Fi deck's AFM high-pass. NTSC's chroma
+sits under at 43.75 fH (about 688 kHz) with the PI scheme and a 1H comb. **PAL Betamax is not PI**: track A records
+the chroma under at 43.875 fH and track B at 44.125 fH (vhs-decode, after *Television*, June 1980), so track A falls
+90° a line behind B: VHS PAL's 90° lag, with its 2H comb. Speeds: Beta I, II and III on NTSC (40, 20 and 13.33 mm/s,
+on 58.4, 29.2 and 19.5 µm tracks; Beta II the default), and PAL's one speed, Beta (18.73 mm/s, 32.8 µm; the id
+`beta2`); Beta II's SNR lands about 1 dB above VHS SP, Beta I 3 dB above that, Beta III about 2 dB below. The
+parameters are VHS's less HQ and the deck format, plus *SuperBeta* (NTSC; hypothetical on PAL) and *Beta Hi-Fi deck*,
+which records the sound as four FM carriers under the luma, two per track (1.38 and 1.68 MHz on track A, 1.53 and
+1.83 MHz on B, unmodulated), scaled by *AFM carrier level*. The FIR filters can't be as sharp as a real deck's band
+filters, so the carriers' level (−40 dB) is an effective one: at nominal they cost under 0.5 dB of SNR. Real colour
+systems as VHS's (SECAM as MESECAM, approximate); PAL Beta I and III, PAL SuperBeta and S-Video need *hypothetical*.
+Presets: a Beta II home deck, Beta III, SuperBeta Hi-Fi at Beta I, an old worn tape, a dub. The emphasis, filters,
+heads, clips, noise and the AFM level are approximate. ED Beta is to come (#29).
+
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
 converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequential chroma (625/50), BT.601, bottom
@@ -538,7 +555,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | DVD-Video | Disc | FFmpeg MPEG-2 with real DVD constraints |
 | **P1** | S-VHS | Analog tape | Shared engine, VHS family |
 | | Video8 / Hi8 | Analog tape | Shared engine |
-| | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
+| | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine; Betamax done, ED Beta to come (#29) |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream on DV tape, its dropouts breaking the picture up to the next I-picture; done (#32) |

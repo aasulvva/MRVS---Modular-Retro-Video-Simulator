@@ -83,6 +83,25 @@ const DAMAGE: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "format.betamax",
+        &[
+            "dropouts",
+            "dropout_length",
+            "edge_damage",
+            "noise",
+            "crosstalk",
+            "tracking",
+            "tracking_slant",
+            "jitter",
+            "wow",
+            "switch_skew",
+            "switch_transient",
+            "tension",
+            "head_wear",
+            "clog",
+        ],
+    ),
+    (
         "format.minidv",
         &[
             "errors",

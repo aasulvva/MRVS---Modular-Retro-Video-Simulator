@@ -42,7 +42,7 @@ crates/
   mrvs-io        FFmpeg decode/encode/mux, audio in and out of the graph, and pass-through
   mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
-                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8) and their format
+                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax) and their format
                  modules
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
                  macroblock shuffling; the MPEG engine: FFmpeg `mpeg1video` and `mpeg2video`, rate control, two
@@ -799,7 +799,7 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
 - **Phase schemes:** `Shift90` (VHS NTSC: one head's tracks +90° a line, the other's −90°; the neighbour's crosstalk
   turns 180° a line after the playing head's rotation is undone, and a 1H comb cancels it), `Lag90` (VHS PAL,
   US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
-  two lines, and a 2H comb cancels it), `Invert` ("PI": NTSC Video8 and Hi8, Betamax to come: one head's tracks
+  two lines, and a 2H comb cancels it), `Invert` ("PI": NTSC Video8, Hi8 and Betamax: one head's tracks
   inverted on every other line, so the crosstalk alternates line by line and a 1H comb cancels it) and `None`.
 - **Tape and heads:** one FIR (`Fir::from_response`) for the gap loss sinc(g·f/v) times the spacing loss
   e^(−2π·d·f/v); the neighbour's RF through the same plus the azimuth loss sinc(w·tan 2θ·f/v) of the overlap w, at
@@ -908,6 +908,23 @@ Hi8, NTSC and PAL; chroma −3 dB at 0.4–0.6 MHz on both; SP SNR 42–46 dB on
 better, LP 2 dB worse), the comb, the tones' leaks (SNR 0.5 dB at most at nominal; level 4 raises the luma or chroma
 error over twice), the bars, the refusals and two checksums. The tone levels, the emphasis curves, sub-emphasis,
 filters, heads, noise, ME's figures, Video8's clips, Hi8's dark clip and the head switch are approximate.
+
+`format.betamax` (`modules::betamax`, `Family::Betamax`) runs on `formats::betamax::betamax(lines, system,
+BetaRecording { superbeta, hifi })` (vhs-decode's `format_defs/betamax.py` for the carriers and chroma). The luma runs
+3.6–4.8 MHz on NTSC, 3.8–5.2 MHz on PAL and on an NTSC Hi-Fi deck, 4.75–6.15 MHz on SuperBeta, with VHS's emphasis
+(14 dB at τ 1.3 µs), a +3 dB sub-emphasis, low-passes at 3.6 MHz (3.95 on SuperBeta) and FM high-passes at 1.25
+(NTSC), 1.45 (PAL) and 2.0 MHz (SuperBeta, and the Hi-Fi deck's, against the AFM). NTSC: (175, 4) fH with
+`Invert { head: 0 }` and a 1H comb. PAL is not PI: track A at 43.875 fH, B at 44.125 fH is `Lag90 { head: 0 }` at
+(353, 8) with a 2H comb (PAL-M, a real system, takes it too: approximate values); SECAM goes under from PAL's subcarrier plus 44.125 fH.
+The drum is 74.487 mm, the azimuth ±7°, the heads VHS's (`wear_scale` 1). Speeds `beta1|beta2|beta3`: the CNR is
+Beta II's (45.1 dB on 525, 42.9 on 625) plus 10·log10 of the track width against Beta II's; PAL's Beta I and III are
+`real: false`, and `machine()` refuses SuperBeta on 625 lines without *hypothetical*. A Hi-Fi deck adds two
+`RecordedTone`s (`ToneKind::Afm`, [1.38, 1.53] and [1.68, 1.83] MHz by track, at 0.01). `Family::yc_name()` is `None`
+for Betamax (no `deck` parameter until ED Beta), so the S-Video refusals ask for *hypothetical* alone.
+`tests/betamax.rs` holds the acceptance (the comb cancels the crosstalk to under a tenth on NTSC Beta III and PAL;
+−6 dB between 2.8 and 3.4 MHz, 3.4 and 4.0 on SuperBeta (measured ≈ 3.55), 2.5 and 3.1 on Hi-Fi, NTSC and PAL; chroma −3 dB at
+0.4–0.6 MHz; Beta II SNR 0.3–2.5 dB above VHS SP, Beta I 2 dB above II, Beta III 1 dB below), the AFM leak, the bars,
+the refusals and two checksums.
 
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
