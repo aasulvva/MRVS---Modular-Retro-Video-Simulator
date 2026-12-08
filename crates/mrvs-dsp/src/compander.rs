@@ -1,12 +1,13 @@
-//! Companders: the broadband noise reductions (dbx Type I and II, CX, VHS / Beta Hi-Fi, BTSC
-//! dbx-TV), built from one structure.
+//! Companders: the noise reductions (dbx Type I and II, CX, VHS / Beta Hi-Fi, BTSC dbx-TV, and
+//! Dolby B and C from [`crate::dolby`]), built from one structure.
 //!
 //! The encoder pre-emphasises the signal (a fixed [`LinearEmphasis`] shelf) and passes it through
 //! one or more [`Stage`]s. Each stage has a gain cell driven by a [`LevelDetector`] that reads
 //! the cell's input through a sidechain weighting filter; a [`GainLaw`] turns the level into a
 //! gain (2:1 around a reference, within limits). The cell is either wideband (the signal times
 //! the gain) or spectral (a first-order shelf whose high-frequency gain is the law's gain, as in
-//! BTSC's spectral compressor).
+//! BTSC's spectral compressor). A stage can instead be a Dolby sliding band
+//! ([`SlidingBand`]), which adds a high-passed sidechain to the signal.
 //!
 //! The decoder runs the stages in reverse with the inverse cells, its detectors reading the
 //! cells' *outputs*, which reconstruct the encoder's inputs. The gain at each sample comes only
@@ -22,6 +23,7 @@
 //! scale.
 
 use crate::detector::{DetectorKind, DetectorState, LevelDetector};
+use crate::dolby::{SlidingBand, SlidingBandState};
 use crate::emphasis::LinearEmphasis;
 use crate::iir::{Biquad, BiquadState, Cascade, CascadeState};
 use crate::math::{db, from_db};
@@ -56,7 +58,7 @@ pub enum Cell {
 
 /// One gain cell with its detector (see the module docs).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Stage {
+pub struct GainStage {
     sidechain: Cascade,
     detector: LevelDetector,
     law: GainLaw,
@@ -65,9 +67,9 @@ pub struct Stage {
     k_tau: f64,
 }
 
-/// The state of a [`Stage`].
+/// The state of a [`GainStage`].
 #[derive(Debug, Clone, PartialEq)]
-struct StageState {
+struct GainStageState {
     sidechain: CascadeState,
     detector: DetectorState,
     /// The cell's last input and output.
@@ -75,7 +77,7 @@ struct StageState {
     y1: f64,
 }
 
-impl Stage {
+impl GainStage {
     pub fn new(
         fs: f64,
         sidechain: Cascade,
@@ -95,7 +97,7 @@ impl Stage {
                 1.0 / libm::tan(w / (2.0 * fs))
             }
         };
-        Stage {
+        GainStage {
             sidechain,
             detector,
             law,
@@ -104,8 +106,8 @@ impl Stage {
         }
     }
 
-    fn state(&self) -> StageState {
-        StageState {
+    fn state(&self) -> GainStageState {
+        GainStageState {
             sidechain: self.sidechain.state(),
             detector: DetectorState::default(),
             x1: 0.0,
@@ -120,14 +122,14 @@ impl Stage {
     }
 
     /// Takes the cell's input `x` into the detector and remembers the cell's samples.
-    fn advance(&self, st: &mut StageState, x: f64, y: f64) {
+    fn advance(&self, st: &mut GainStageState, x: f64, y: f64) {
         st.x1 = x;
         st.y1 = y;
         let s = self.sidechain.tick(&mut st.sidechain, x);
         self.detector.tick(&mut st.detector, s);
     }
 
-    fn encode(&self, st: &mut StageState, x: f64) -> f64 {
+    fn encode(&self, st: &mut GainStageState, x: f64) -> f64 {
         let g = self.law.gain(self.detector.level(&st.detector));
         let y = match self.cell {
             Cell::Wideband => x * g,
@@ -140,7 +142,7 @@ impl Stage {
         y
     }
 
-    fn decode(&self, st: &mut StageState, y: f64) -> f64 {
+    fn decode(&self, st: &mut GainStageState, y: f64) -> f64 {
         let g = self.law.gain(self.detector.level(&st.detector));
         let x = match self.cell {
             Cell::Wideband => y / g,
@@ -151,6 +153,57 @@ impl Stage {
         };
         self.advance(st, x, y);
         x
+    }
+}
+
+/// A stage of a [`Compander`]: a gain cell or a sliding band.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    Gain(GainStage),
+    SlidingBand(SlidingBand),
+}
+
+/// The state of a [`Stage`].
+#[derive(Debug, Clone, PartialEq)]
+enum StageState {
+    Gain(GainStageState),
+    SlidingBand(SlidingBandState),
+}
+
+impl From<GainStage> for Stage {
+    fn from(s: GainStage) -> Self {
+        Stage::Gain(s)
+    }
+}
+
+impl From<SlidingBand> for Stage {
+    fn from(s: SlidingBand) -> Self {
+        Stage::SlidingBand(s)
+    }
+}
+
+impl Stage {
+    fn state(&self) -> StageState {
+        match self {
+            Stage::Gain(s) => StageState::Gain(s.state()),
+            Stage::SlidingBand(s) => StageState::SlidingBand(s.state()),
+        }
+    }
+
+    fn encode(&self, st: &mut StageState, x: f64) -> f64 {
+        match (self, st) {
+            (Stage::Gain(s), StageState::Gain(st)) => s.encode(st, x),
+            (Stage::SlidingBand(s), StageState::SlidingBand(st)) => s.encode(st, x),
+            _ => unreachable!("a stage's state is made by the stage"),
+        }
+    }
+
+    fn decode(&self, st: &mut StageState, y: f64) -> f64 {
+        match (self, st) {
+            (Stage::Gain(s), StageState::Gain(st)) => s.decode(st, y),
+            (Stage::SlidingBand(s), StageState::SlidingBand(st)) => s.decode(st, y),
+            _ => unreachable!("a stage's state is made by the stage"),
+        }
     }
 }
 
@@ -219,14 +272,14 @@ impl Compander {
     /// pre-emphasis and a sidechain weighted 12 dB more toward high frequencies.
     pub fn dbx_type_i(fs: f64) -> Self {
         let sidechain = Cascade::new(vec![shelf(fs, 100e-6, 12.0)]);
-        let stage = Stage::new(
+        let stage = GainStage::new(
             fs,
             sidechain,
             LevelDetector::new(fs, DetectorKind::Rms, 0.005, 0.05),
             two_to_one(from_db(-20.0), 40.0),
             Cell::Wideband,
         );
-        Compander::new(fs, Some((100e-6, 12.0)), vec![stage])
+        Compander::new(fs, Some((100e-6, 12.0)), vec![stage.into()])
     }
 
     /// dbx Type II (cassette, disc, broadcast): Type I with more emphasis and a sidechain that
@@ -236,14 +289,14 @@ impl Compander {
             shelf(fs, 100e-6, 12.0),
             Biquad::highpass(fs, 200.0, std::f64::consts::FRAC_1_SQRT_2),
         ]);
-        let stage = Stage::new(
+        let stage = GainStage::new(
             fs,
             sidechain,
             LevelDetector::new(fs, DetectorKind::Rms, 0.005, 0.05),
             two_to_one(from_db(-20.0), 40.0),
             Cell::Wideband,
         );
-        Compander::new(fs, Some((100e-6, 15.0)), vec![stage])
+        Compander::new(fs, Some((100e-6, 15.0)), vec![stage.into()])
     }
 
     /// CX (LaserDisc, CED): 2:1 above a threshold 40 dB under the reference (gain up to
@@ -255,7 +308,7 @@ impl Compander {
             50.0,
             std::f64::consts::FRAC_1_SQRT_2,
         )]);
-        let stage = Stage::new(
+        let stage = GainStage::new(
             fs,
             sidechain,
             LevelDetector::new(fs, DetectorKind::Syllabic, 0.001, 0.03),
@@ -267,7 +320,7 @@ impl Compander {
             },
             Cell::Wideband,
         );
-        Compander::new(fs, None, vec![stage])
+        Compander::new(fs, None, vec![stage.into()])
     }
 
     /// VHS / Beta Hi-Fi: a dbx-like 2:1 with a 75 µs, 12 dB pre-emphasis, a faster r.m.s.
@@ -277,14 +330,14 @@ impl Compander {
             shelf(fs, 75e-6, 6.0),
             Biquad::highpass(fs, 100.0, std::f64::consts::FRAC_1_SQRT_2),
         ]);
-        let stage = Stage::new(
+        let stage = GainStage::new(
             fs,
             sidechain,
             LevelDetector::new(fs, DetectorKind::Rms, 0.003, 0.03),
             two_to_one(from_db(-20.0), 40.0),
             Cell::Wideband,
         );
-        Compander::new(fs, Some((75e-6, 12.0)), vec![stage])
+        Compander::new(fs, Some((75e-6, 12.0)), vec![stage.into()])
     }
 
     /// BTSC dbx-TV (the L−R channel of US stereo TV): a fixed 390 µs / 20 µs pre-emphasis, a
@@ -292,7 +345,7 @@ impl Compander {
     /// HF gain falls as the high frequencies rise.
     pub fn btsc(fs: f64) -> Self {
         let q = std::f64::consts::FRAC_1_SQRT_2;
-        let wideband = Stage::new(
+        let wideband = GainStage::new(
             fs,
             Cascade::new(vec![
                 Biquad::highpass(fs, 35.0, q),
@@ -302,7 +355,7 @@ impl Compander {
             two_to_one(from_db(-20.0), 40.0),
             Cell::Wideband,
         );
-        let spectral = Stage::new(
+        let spectral = GainStage::new(
             fs,
             Cascade::new(vec![
                 Biquad::highpass(fs, 3000.0, q),
@@ -320,7 +373,7 @@ impl Compander {
         Compander::new(
             fs,
             Some((390e-6, db(390.0 / 20.0))),
-            vec![wideband, spectral],
+            vec![wideband.into(), spectral.into()],
         )
     }
 

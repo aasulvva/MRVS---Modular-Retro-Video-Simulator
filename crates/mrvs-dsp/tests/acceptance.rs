@@ -298,6 +298,8 @@ fn companders_encode_decode_flat_within_0_5_db() {
         ("CX", Compander::cx(AUDIO_FS)),
         ("Hi-Fi", Compander::hifi(AUDIO_FS)),
         ("BTSC", Compander::btsc(AUDIO_FS)),
+        ("Dolby B", Compander::dolby_b(AUDIO_FS)),
+        ("Dolby C", Compander::dolby_c(AUDIO_FS)),
     ];
     for (name, c) in &systems {
         for f in NR_FREQS {
@@ -359,6 +361,8 @@ fn nr_golden_checksum() {
         Compander::cx(AUDIO_FS),
         Compander::hifi(AUDIO_FS),
         Compander::btsc(AUDIO_FS),
+        Compander::dolby_b(AUDIO_FS),
+        Compander::dolby_c(AUDIO_FS),
     ] {
         let mut e = vec![0.0; len];
         c.encode(&mut c.state(), &x, &mut e);
@@ -383,7 +387,7 @@ fn nr_golden_checksum() {
     assert_eq!(sums, NR_GOLDEN, "{sums:#x?}");
 }
 
-const NR_GOLDEN: [u64; 11] = [
+const NR_GOLDEN: [u64; 15] = [
     0x5c6a_5282_3572_9044,
     0x73ad_55cd_998e_5811,
     0x98cf_52f2_0240_74fc,
@@ -394,5 +398,9 @@ const NR_GOLDEN: [u64; 11] = [
     0x3475_6097_d1ed_449d,
     0x5507_3e43_14da_ad0f,
     0xb1b7_9b08_2cc8_5116,
+    0x1683_53c6_2a8e_6571,
+    0xcee1_4404_87db_63b7,
+    0xadb3_b22a_121a_8272,
+    0x68e8_9d18_5d29_3e24,
     0x58e0_5f45_1f05_7ace,
 ];

@@ -15,7 +15,7 @@
 //! - Audio: [`detector`] (peak, r.m.s. and syllabic level detectors), [`transport`] (the speed
 //!   fluctuations shared by video time-base error and audio wow and flutter), [`tape`]
 //!   (saturation, HF self-erasure), [`compander`] (dbx Type I and II, CX, Hi-Fi and BTSC noise
-//!   reduction, mistracking), [`nicam`] (near-instantaneous companding, J.17).
+//!   reduction, mistracking), [`dolby`] (Dolby B and C sliding bands), [`nicam`] (near-instantaneous companding, J.17).
 //! - [`clip`], [`noise`] (also hiss, hum and dropouts), [`delay`], [`pll`] (tracking loops).
 //! - [`response`]: designed and measured frequency responses; [`math`]: deterministic maths.
 //!
@@ -38,6 +38,7 @@ pub mod clip;
 pub mod compander;
 pub mod delay;
 pub mod detector;
+pub mod dolby;
 pub mod emphasis;
 pub mod eq;
 pub mod fft;
