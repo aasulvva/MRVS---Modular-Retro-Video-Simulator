@@ -8,6 +8,7 @@ use mrvs_frontend::registry;
 /// The macros each module must have.
 const EXPECTED: &[(&str, &[&str])] = &[
     ("format.vhs", &["tape", "transport", "heads"]),
+    ("format.svhs", &["tape", "transport", "heads"]),
     ("format.minidv", &["tape", "heads"]),
     ("format.digital8", &["tape", "heads"]),
     ("format.dvcam", &["tape", "heads"]),

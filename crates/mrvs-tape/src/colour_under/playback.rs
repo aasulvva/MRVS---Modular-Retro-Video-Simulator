@@ -1,7 +1,7 @@
 //! The playback path: equaliser, then luma FM demodulation and de-emphasis, and chroma
 //! heterodyned back up through the comb.
 
-use mrvs_dsp::emphasis::NonLinearEmphasis;
+use mrvs_dsp::emphasis::{LinearEmphasis, NonLinearEmphasis};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::fm::{DemodScratch, QuadratureDemod};
 use mrvs_dsp::math::{from_db, sin_cos_turns};
@@ -17,10 +17,6 @@ use super::{ColourUnderFormat, DeckSettings, Lines, PhaseScheme, under_turns};
 
 /// The equaliser's taps.
 const EQ_TAPS: usize = 255;
-/// Above this the equaliser rolls off (raised cosine to 1.5×), Hz.
-const EQ_TOP_HZ: f64 = 7.0e6;
-/// The FM demodulator keeps the carrier ± this, Hz.
-const DEMOD_HALF_BAND_HZ: f64 = 2.6e6;
 /// The chroma noise reduction: how much of the (limited) difference from the line before it
 /// takes out, and the limit, V (at baseband, U/V).
 const CNR_SHARE: f32 = 0.5;
@@ -33,6 +29,7 @@ pub(super) struct Playback {
     demod: QuadratureDemod,
     luma_lowpass: Fir,
     emphasis: NonLinearEmphasis,
+    sub_emphasis: Option<LinearEmphasis>,
     tip_v: f64,
     white_v: f64,
     chroma: Option<(Qam, Fir)>,
@@ -57,13 +54,14 @@ impl Playback {
         let l = &format.luma;
         let v = format.writing_speed_m_s;
         let max = from_db(format.head.eq_max_db);
+        let top = l.eq_top_hz;
         let eq = Fir::from_response(fs, EQ_TAPS, ATTEN_DB, |f| {
-            let taper = if f <= EQ_TOP_HZ {
+            let taper = if f <= top {
                 1.0
-            } else if f >= 1.5 * EQ_TOP_HZ {
+            } else if f >= 1.5 * top {
                 0.0
             } else {
-                let x = (f - EQ_TOP_HZ) / (0.5 * EQ_TOP_HZ);
+                let x = (f - top) / (0.5 * top);
                 0.5 * (1.0 + libm::cos(core::f64::consts::PI * x))
             };
             (1.0 / head_response(&format.head, v, f).max(1e-6)).min(max) * taper
@@ -83,9 +81,12 @@ impl Playback {
             raster: raster.clone(),
             eq,
             fm_highpass: Fir::highpass(fs, l.fm_highpass_hz, FM_TRANSITION_HZ, ATTEN_DB),
-            demod: QuadratureDemod::new(fs, fm_map(format), centre, DEMOD_HALF_BAND_HZ),
+            demod: QuadratureDemod::new(fs, fm_map(format), centre, l.demod_half_band_hz),
             luma_lowpass: Fir::lowpass(fs, l.playback_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
             emphasis: emphasis(fs, format),
+            sub_emphasis: l
+                .sub_emphasis
+                .map(|(tau, db)| LinearEmphasis::de(fs, tau, db)),
             tip_v: levels.sync_tip_v,
             white_v: levels.white_v,
             chroma,
@@ -132,6 +133,10 @@ impl Playback {
         let mut b = vec![0.0; rf.len()];
         self.demod.demod(&a, &mut b, &mut DemodScratch::default());
         self.luma_lowpass.apply(&b, &mut a, &mut scratch);
+        if let Some(sub) = &self.sub_emphasis {
+            sub.apply(&a, &mut b);
+            core::mem::swap(&mut a, &mut b);
+        }
         self.emphasis.de(&a, &mut b);
         let span = self.white_v - self.tip_v;
         for v in &mut b {

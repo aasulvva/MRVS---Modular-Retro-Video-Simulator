@@ -99,6 +99,26 @@ impl Tier {
             },
         }
     }
+
+    /// The class on an S-VHS deck (which also plays VHS): a comb Y/C split even on home decks,
+    /// and digital noise reduction (field NR, YNR and CNR) from the JVC-style editing decks up.
+    pub fn svhs_deck(self) -> DeckSpec {
+        match self {
+            Tier::Consumer => DeckSpec {
+                separation: Separation::Comb2Line,
+                ..Tier::Consumer.deck()
+            },
+            Tier::Prosumer => DeckSpec {
+                separation: Separation::Comb3Line,
+                ynr: true,
+                ..Tier::Prosumer.deck()
+            },
+            Tier::Pro => DeckSpec {
+                ynr: true,
+                ..Tier::Pro.deck()
+            },
+        }
+    }
 }
 
 /// The noise reduction's settings.

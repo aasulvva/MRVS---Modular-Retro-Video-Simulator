@@ -241,6 +241,8 @@ fn every_example_renders() {
             "vhs-mesecam-x264" => (Some(s420), dir.join("vhs-mesecam.mkv"), "h264", FRAMES),
             // 576i PAL composite through a VHS deck, digitised: 25 fps.
             "vhs-sp-x264" => (Some(s420), dir.join("vhs.mkv"), "h264", FRAMES),
+            // 576i PAL S-Video through an S-VHS deck, digitised: 25 fps.
+            "svhs-sp-x264" => (Some(s420), dir.join("svhs.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
             "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
@@ -269,7 +271,8 @@ fn every_example_renders() {
             | "home-video-vhs-x264"
             | "vhs-ep-worn-x264"
             | "vhs-mesecam-x264"
-            | "vhs-sp-x264" => 2 * want,
+            | "vhs-sp-x264"
+            | "svhs-sp-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -304,7 +307,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
 }
 
 #[test]
@@ -324,6 +327,7 @@ fn examples_are_saved_canonically() {
         "pal-speedup-x264",
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
+        "svhs-sp-x264",
         "vcd-mpg",
         "vhs-ep-worn-x264",
         "vhs-mesecam-x264",
@@ -637,6 +641,7 @@ fn modules_lists_every_type() {
             "format.dvd",
             "format.hdv",
             "format.minidv",
+            "format.svhs",
             "format.svcd",
             "format.vhs",
             "format.vcd",

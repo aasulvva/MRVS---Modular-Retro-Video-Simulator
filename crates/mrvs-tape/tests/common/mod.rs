@@ -12,6 +12,7 @@ use mrvs_video::pattern::Geometry;
 use mrvs_video::raster::Raster;
 
 pub const VHS: &str = "format.vhs";
+pub const SVHS: &str = "format.svhs";
 pub const A2A: &str = "convert.a2a";
 pub const PATTERN: &str = "input.analog_test_pattern";
 

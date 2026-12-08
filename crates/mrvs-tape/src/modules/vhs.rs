@@ -1,6 +1,7 @@
 //! `format.vhs`: a VHS deck recording its input and playing it back (SPEC §2.4), around the
 //! colour-under engine and the shared deck ([`crate::deck`]): the tape's condition, the deck's
-//! tier, VHS HQ, and generations of dubbing; NTSC, PAL, PAL-M, PAL-N and MESECAM.
+//! tier, VHS HQ, VHS on an S-VHS deck, and generations of dubbing; NTSC, PAL, PAL-M, PAL-N and
+//! MESECAM. The same implementation serves `format.svhs` ([`super::svhs`]) through [`Family`].
 
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use mrvs_video::tbc::TbcMode;
 
 use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPLIER};
 use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
+use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::vhs::vhs;
 
 pub const TYPE_ID: &str = "format.vhs";
@@ -27,18 +29,61 @@ const SPEEDS: &[EnumOption] = &[
     opt("ep", "EP / SLP (extended play, NTSC only)"),
 ];
 
+/// The format family a deck module records: VHS (`format.vhs`) or S-VHS (`format.svhs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Vhs,
+    Svhs,
+}
+
+impl Family {
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Vhs => "VHS",
+            Family::Svhs => "S-VHS",
+        }
+    }
+}
+
 const OUTPUTS: &[EnumOption] = &[
     opt("composite", "Composite (VHS decks' video out)"),
     opt(
         "svideo",
-        "S-Video (hypothetical: VHS decks had none, S-VHS decks did)",
+        "S-Video (on an S-VHS deck; hypothetical on a VHS deck)",
     ),
+];
+
+const SVHS_OUTPUTS: &[EnumOption] = &[
+    opt("composite", "Composite"),
+    opt("svideo", "S-Video (S-VHS decks' main output)"),
 ];
 
 const TIERS: &[EnumOption] = &[
     opt("consumer", "Consumer (notch Y/C, DOC, no TBC)"),
     opt("prosumer", "Prosumer (1H comb, DOC, line TBC, light NR)"),
     opt("pro", "Professional (2H comb, DOC, full TBC, light NR)"),
+];
+
+const SVHS_TIERS: &[EnumOption] = &[
+    opt("consumer", "Consumer (1H comb, DOC, no TBC)"),
+    opt(
+        "prosumer",
+        "Prosumer (JVC-style: 2H comb, DOC, line TBC, digital NR)",
+    ),
+    opt("pro", "Professional (2H comb, DOC, full TBC, digital NR)"),
+];
+
+const DECKS: &[EnumOption] = &[
+    opt("vhs", "VHS deck"),
+    opt("svhs", "S-VHS deck (in VHS mode)"),
+];
+
+const TAPES: &[EnumOption] = &[
+    opt("svhs", "S-VHS tape"),
+    opt(
+        "vhs",
+        "VHS tape (S-VHS ET: noisier, more dropouts, lower white clip)",
+    ),
 ];
 
 const PICTURES: &[EnumOption] = &[
@@ -84,12 +129,16 @@ const LINK_TBCS: &[EnumOption] = &[
 
 const LINKS: &[EnumOption] = &[
     opt("composite", "Composite"),
-    opt("svideo", "S-Video (hypothetical on VHS)"),
+    opt("svideo", "S-Video (S-VHS decks; hypothetical on VHS decks)"),
 ];
 
-/// The module's defaults for the tape's condition: a used tape on a decent deck.
-fn typical() -> Condition {
-    Condition {
+const SVHS_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
+
+/// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS decks
+/// were the better-built ones, and S-VHS's sharper verticals show jitter more: its transport
+/// defaults are the transport scale's "Good deck" level (VHS's are "Ordinary").
+pub(crate) fn typical(family: Family) -> Condition {
+    let vhs = Condition {
         dropouts_per_s: 2.0,
         dropout_us: 15.0,
         edge_damage: 0.0,
@@ -102,21 +151,31 @@ fn typical() -> Condition {
         tracking_slant: 0.0,
         head_wear: 0.0,
         clog: 0.0,
+    };
+    match family {
+        Family::Vhs => vhs,
+        Family::Svhs => Condition {
+            jitter_ns: 10.0,
+            wow_us: 0.5,
+            switch_skew_us: 0.5,
+            ..vhs
+        },
     }
 }
 
 /// A consumer deck's chroma delay, ns: the colour lands a little right of the luma.
 const CHROMA_DELAY_NS: f64 = 100.0;
 
-fn params() -> Vec<ParamSpec> {
+pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
     const TAPE: &str = "Tape";
     const TRANSPORT: &str = "Transport";
     const HEADS: &str = "Heads";
     const DECK: &str = "Deck";
     const DUB: &str = "Dubbing";
     let d = DeckSettings::default();
-    let t = typical();
-    vec![
+    let t = typical(family);
+    let svhs = family == Family::Svhs;
+    let mut p = vec![
         choice(
             "speed",
             "Tape speed",
@@ -125,6 +184,15 @@ fn params() -> Vec<ParamSpec> {
             TAPE,
             SPEEDS,
             "sp",
+        ),
+        choice(
+            "tape_type",
+            "Tape type",
+            "S-VHS tape, or ordinary VHS tape (S-VHS ET): ET is noisier, its white clip is lower, \
+             and it has twice the dropouts set below.",
+            TAPE,
+            TAPES,
+            "svhs",
         ),
         float(
             "dropouts",
@@ -246,11 +314,25 @@ fn params() -> Vec<ParamSpec> {
             t.clog,
         ),
         choice(
+            "deck",
+            "Deck format",
+            "A VHS deck, or an S-VHS deck playing the VHS tape: an S-VHS deck has an S-Video \
+             output and link, and takes the S-VHS deck class's Y/C split and noise reduction.",
+            DECK,
+            DECKS,
+            "vhs",
+        ),
+        choice(
             "tier",
             "Deck",
-            "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction.",
+            if svhs {
+                "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction."
+            } else {
+                "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction (an \
+                 S-VHS deck's classes as on format.svhs)."
+            },
             DECK,
-            TIERS,
+            if svhs { SVHS_TIERS } else { TIERS },
             "consumer",
         ),
         choice(
@@ -283,14 +365,19 @@ fn params() -> Vec<ParamSpec> {
             "Output",
             "The deck's video output.",
             DECK,
-            OUTPUTS,
-            "composite",
+            if svhs { SVHS_OUTPUTS } else { OUTPUTS },
+            if svhs { "svideo" } else { "composite" },
         ),
         boolean(
             "hypothetical",
             "Hypothetical",
-            "Allows what real VHS never did: EP on PAL, an S-Video output or link, and colour \
-             systems VHS didn't record (PAL-60, NTSC-4.43 and the like).",
+            if svhs {
+                "Allows what real S-VHS never did: EP on PAL, and colour systems S-VHS didn't \
+                 record (PAL-60, NTSC-4.43 and the like)."
+            } else {
+                "Allows what real VHS never did: EP on PAL, an S-Video output or link on a VHS \
+                 deck, and colour systems VHS didn't record (PAL-60, NTSC-4.43 and the like)."
+            },
             DECK,
             false,
         ),
@@ -348,7 +435,7 @@ fn params() -> Vec<ParamSpec> {
             "Dubbing link",
             "How each copy is fed.",
             DUB,
-            LINKS,
+            if svhs { SVHS_LINKS } else { LINKS },
             "composite",
         ),
         choice(
@@ -359,7 +446,15 @@ fn params() -> Vec<ParamSpec> {
             LINK_TBCS,
             "none",
         ),
-    ]
+    ];
+    // VHS has HQ and the deck format; S-VHS the tape type.
+    let only = |id: &str| match id {
+        "tape_type" => svhs,
+        "hq" | "deck" => !svhs,
+        _ => true,
+    };
+    p.retain(|s| only(s.id));
+    p
 }
 
 pub fn descriptor() -> ModuleDescriptor {
@@ -376,19 +471,19 @@ pub fn descriptor() -> ModuleDescriptor {
                       SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), \
                       the HQ option, up to 10 generations.",
         params: {
-            let mut p = params();
+            let mut p = params(Family::Vhs);
             hints(&mut p);
             p
         },
         presets: presets(),
         macros: macros(),
-        factory,
+        factory: |p| factory(Family::Vhs, p),
     }
 }
 
 /// Simple mode's scales (#142): the tape, the transport and the heads, 0 pristine to 7
 /// ruined, in the value guides' words. Level 2, 2 and 0 are the defaults.
-fn macros() -> Vec<Macro> {
+pub(crate) fn macros() -> Vec<Macro> {
     vec![
         Macro {
             id: "tape",
@@ -713,12 +808,30 @@ fn presets() -> Vec<Preset> {
                 ("switch_skew", f(2.5)),
             ],
         },
+        Preset {
+            id: "svhs_deck",
+            name: "VHS tape on an S-VHS deck",
+            description: "An SP recording played on a JVC-style S-VHS editing deck: comb Y/C, \
+                          line TBC, digital noise reduction, out over S-Video.",
+            values: vec![
+                ("speed", e("sp")),
+                ("deck", e("svhs")),
+                ("tier", e("prosumer")),
+                ("output", e("svideo")),
+            ],
+        },
     ]
 }
 
 /// What the module's parameters describe.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VhsSpec {
+    pub family: Family,
+    /// Whether the deck is an S-VHS deck (always on `format.svhs`): S-Video out and link, and
+    /// the S-VHS deck classes.
+    pub svhs_deck: bool,
+    /// The tape `format.svhs` records on.
+    pub tape: SvhsTape,
     pub speed: String,
     pub svideo_out: bool,
     pub hypothetical: bool,
@@ -737,13 +850,33 @@ fn tbc_mode(id: &str) -> TbcMode {
     }
 }
 
-pub fn vhs_spec(params: &Params) -> VhsSpec {
+pub fn spec(family: Family, params: &Params) -> VhsSpec {
     let tier = match params.enum_id("tier") {
         "prosumer" => Tier::Prosumer,
         "pro" => Tier::Pro,
         _ => Tier::Consumer,
     };
-    let mut deck = tier.deck();
+    let (svhs_deck, tape, hq) = match family {
+        Family::Vhs => (
+            params.enum_id("deck") == "svhs",
+            SvhsTape::Svhs,
+            params.bool("hq"),
+        ),
+        Family::Svhs => (
+            true,
+            if params.enum_id("tape_type") == "vhs" {
+                SvhsTape::Et
+            } else {
+                SvhsTape::Svhs
+            },
+            false,
+        ),
+    };
+    let mut deck = if svhs_deck {
+        tier.svhs_deck()
+    } else {
+        tier.deck()
+    };
     match params.enum_id("picture") {
         "edit" => deck.picture = Picture::Edit,
         "soft" => deck.picture = Picture::Soft,
@@ -772,9 +905,13 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
         "high" => deck.luma_nr = NR_HIGH,
         _ => {}
     }
-    let hq = params.bool("hq");
-    deck.ynr = hq;
+    deck.ynr |= hq;
+    // ET's VHS tape sheds more at S-VHS's shorter wavelengths.
+    let dropout_scale = if tape == SvhsTape::Et { 2.0 } else { 1.0 };
     VhsSpec {
+        family,
+        svhs_deck,
+        tape,
         speed: params.enum_id("speed").to_owned(),
         svideo_out: params.enum_id("output") == "svideo",
         hypothetical: params.bool("hypothetical"),
@@ -784,7 +921,7 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
             noise: params.f64("noise"),
             crosstalk: params.f64("crosstalk"),
             condition: Condition {
-                dropouts_per_s: params.f64("dropouts"),
+                dropouts_per_s: params.f64("dropouts") * dropout_scale,
                 dropout_us: params.f64("dropout_length"),
                 edge_damage: params.f64("edge_damage"),
                 jitter_ns: params.f64("jitter"),
@@ -798,7 +935,7 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
                 clog: params.f64("clog"),
             },
             tbc: deck.tbc,
-            cnr: hq,
+            cnr: deck.ynr,
             chroma_delay_s: params.f64("chroma_delay") * 1e-9,
             ..DeckSettings::default()
         },
@@ -815,14 +952,14 @@ pub fn vhs_spec(params: &Params) -> VhsSpec {
     }
 }
 
-fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
+pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(VhsModule {
-        spec: vhs_spec(params),
+        spec: spec(family, params),
         machine: None,
     }))
 }
 
-/// The colour systems real VHS recorded here (SECAM as MESECAM, on PAL decks).
+/// The colour systems real VHS and S-VHS recorded here (SECAM as MESECAM, on PAL decks).
 fn real_system(system: Option<ColorSystem>) -> bool {
     matches!(
         system,
@@ -841,16 +978,17 @@ fn real_system(system: Option<ColorSystem>) -> bool {
 
 fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> {
     let refuse = |why: String| Err(ModuleError::InvalidInput(why));
+    let name = spec.family.name();
     if !matches!(input.form, SignalForm::Composite | SignalForm::SVideo) {
         return refuse(format!(
-            "VHS records composite or S-Video, not {:?} (encode it first)",
+            "{name} records composite or S-Video, not {:?} (encode it first)",
             input.form
         ));
     }
     if !real_system(input.color_system) && !spec.hypothetical {
         return refuse(format!(
-            "VHS recorded NTSC, PAL, PAL-M, PAL-N, SECAM (MESECAM) and B/W here, not {:?} (set \
-             hypothetical to allow it)",
+            "{name} recorded NTSC, PAL, PAL-M, PAL-N, SECAM (MESECAM) and B/W here, not {:?} \
+             (set hypothetical to allow it)",
             input.color_system
         ));
     }
@@ -859,23 +997,30 @@ fn machine(input: AnalogFormat, spec: &VhsSpec) -> Result<Machine, ModuleError> 
         LineStandard::Sd625 | LineStandard::P288 { .. } => 625,
         _ => 0,
     };
-    let Some(format) = vhs(lines, input.color_system, spec.hq) else {
+    let format = match spec.family {
+        Family::Vhs => vhs(lines, input.color_system, spec.hq),
+        Family::Svhs => svhs(lines, input.color_system, spec.tape),
+    };
+    let Some(format) = format else {
         return refuse(format!(
-            "VHS records standard definition, not {:?}",
+            "{name} records standard definition, not {:?}",
             input.line_standard
         ));
     };
     let speed = speed_of(&format, spec)?;
-    if spec.svideo_out && !format.svideo_out && !spec.hypothetical {
-        return refuse("VHS decks had no S-Video output (set hypothetical to allow it)".into());
-    }
-    if spec.dub.generations > 1
-        && spec.dub.link == SignalForm::SVideo
-        && !format.svideo_out
-        && !spec.hypothetical
-    {
+    // The recording's format has S-Video (S-VHS), or an S-VHS deck plays it.
+    let svideo = format.svideo_out || spec.svhs_deck || spec.hypothetical;
+    if spec.svideo_out && !svideo {
         return refuse(
-            "VHS decks had no S-Video link to dub over (set hypothetical to allow it)".into(),
+            "VHS decks had no S-Video output (set deck to S-VHS, or hypothetical, to allow it)"
+                .into(),
+        );
+    }
+    if spec.dub.generations > 1 && spec.dub.link == SignalForm::SVideo && !svideo {
+        return refuse(
+            "VHS decks had no S-Video link to dub over (set deck to S-VHS, or hypothetical, to \
+             allow it)"
+                .into(),
         );
     }
     let output = if spec.svideo_out {
@@ -898,12 +1043,13 @@ fn speed_of<'a>(
     format: &'a ColourUnderFormat,
     spec: &VhsSpec,
 ) -> Result<&'a crate::colour_under::Speed, ModuleError> {
+    let name = spec.family.name();
     let speed = format
         .speed(&spec.speed)
-        .ok_or_else(|| ModuleError::InvalidInput(format!("no VHS speed {}", spec.speed)))?;
+        .ok_or_else(|| ModuleError::InvalidInput(format!("no {name} speed {}", spec.speed)))?;
     if !speed.real && !spec.hypothetical {
         return Err(ModuleError::InvalidInput(format!(
-            "VHS had no {} on {} lines (set hypothetical to allow it)",
+            "{name} had no {} on {} lines (set hypothetical to allow it)",
             speed.name, format.lines
         )));
     }
@@ -969,7 +1115,7 @@ impl Module for VhsModule {
 
 /// The speed and the deck's class are the key modes; the dubbing settings apply to copies; the
 /// typical ranges of real tapes and decks.
-fn hints(p: &mut [ParamSpec]) {
+pub(crate) fn hints(p: &mut [ParamSpec]) {
     hint(p, &["speed", "tier", "generations"], |s| s.key());
     hint(p, &["dub_link", "dub_tbc"], |s| {
         s.only_when(When::Above("generations", 1.0))
@@ -1253,14 +1399,17 @@ mod tests {
         assert_eq!(r.get(TYPE_ID).unwrap().category, Category::Format);
         let p = r.params_for(TYPE_ID, None, &[]).unwrap();
         assert_eq!(
-            vhs_spec(&p),
+            spec(Family::Vhs, &p),
             VhsSpec {
+                family: Family::Vhs,
+                svhs_deck: false,
+                tape: SvhsTape::Svhs,
                 speed: "sp".into(),
                 svideo_out: false,
                 hypothetical: false,
                 hq: false,
                 settings: DeckSettings {
-                    condition: typical(),
+                    condition: typical(Family::Vhs),
                     chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
                     ..DeckSettings::default()
                 },
@@ -1294,8 +1443,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            vhs_spec(&p),
+            spec(Family::Vhs, &p),
             VhsSpec {
+                family: Family::Vhs,
+                svhs_deck: false,
+                tape: SvhsTape::Svhs,
                 speed: "ep".into(),
                 svideo_out: true,
                 hypothetical: true,
@@ -1306,7 +1458,7 @@ mod tests {
                     crosstalk: 2.0,
                     condition: Condition {
                         tracking: 0.4,
-                        ..typical()
+                        ..typical(Family::Vhs)
                     },
                     tbc: TbcMode::Line,
                     cnr: true,
@@ -1327,5 +1479,17 @@ mod tests {
                 },
             }
         );
+        // An S-VHS deck playing VHS: its classes, HQ's CNR and YNR as the tier gives them.
+        let p = r
+            .params_for(
+                TYPE_ID,
+                None,
+                &[("deck", e("svhs")), ("tier", e("prosumer"))],
+            )
+            .unwrap();
+        let s = spec(Family::Vhs, &p);
+        assert!(s.svhs_deck && !s.hq && s.settings.cnr);
+        assert_eq!(s.deck, Tier::Prosumer.svhs_deck());
+        assert_eq!(s.settings.tbc, TbcMode::Line);
     }
 }

@@ -1,7 +1,7 @@
 //! The record path: luma to FM, chroma to the colour-under carrier, summed.
 
 use mrvs_core::standards::ColorSystem;
-use mrvs_dsp::emphasis::{GainCurve, NonLinearEmphasis};
+use mrvs_dsp::emphasis::{GainCurve, LinearEmphasis, NonLinearEmphasis};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::fm::{FmMap, FmModulator};
 use mrvs_dsp::math::sin_cos_turns;
@@ -300,6 +300,7 @@ pub(super) struct Record {
     luma_lowpass: Fir,
     detail: Option<Enhancer>,
     emphasis: NonLinearEmphasis,
+    sub_emphasis: Option<LinearEmphasis>,
     map: FmMap,
     fs: f64,
     clip: (f32, f32),
@@ -332,6 +333,9 @@ impl Record {
             luma_lowpass: Fir::lowpass(fs, l.record_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
             detail: l.detail.as_ref().map(|d| Enhancer::new(fs, d)),
             emphasis: emphasis(fs, format),
+            sub_emphasis: l
+                .sub_emphasis
+                .map(|(tau, db)| LinearEmphasis::pre(fs, tau, db)),
             map: fm_map(format),
             fs,
             clip: (l.dark_clip as f32, l.white_clip as f32),
@@ -400,6 +404,10 @@ impl Record {
         }
         let mut b = vec![0.0; y.len()];
         self.emphasis.pre(&a, &mut b);
+        if let Some(sub) = &self.sub_emphasis {
+            sub.apply(&b, &mut a);
+            core::mem::swap(&mut a, &mut b);
+        }
         let (lo, hi) = self.clip;
         b.iter_mut().for_each(|v| *v = v.clamp(lo, hi));
         FmModulator::new(self.fs, self.map).modulate(&b, &mut a);

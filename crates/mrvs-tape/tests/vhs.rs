@@ -1,11 +1,13 @@
 //! `format.vhs`'s options (#20): VHS HQ (JVC's raised white clip, detail enhancer, YNR and CNR),
-//! the chroma delay, MESECAM, and the presets.
+//! the chroma delay, MESECAM, VHS on an S-VHS deck (#27), and the presets.
 
 use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::Line;
-use mrvs_measure::measure::{component_vectors, demodulate, multiburst_response, snr};
+use mrvs_measure::measure::{
+    component_vectors, demodulate, multiburst_response, snr, sweep_response,
+};
 use mrvs_tape::colour_under::{ColourUnder, Condition, DeckSettings};
 use mrvs_tape::deck::{DubSpec, Machine, Tier};
 use mrvs_tape::formats::vhs::vhs;
@@ -448,15 +450,84 @@ fn presets_configure() {
         ..AnalogFormat::composite(ColorSystem::Pal, 2)
     };
     for id in presets {
-        assert_eq!(configure(&r, id, ntsc), Ok(ntsc), "{id}");
         let speed = r.params_for(VHS, Some(id), &[]).unwrap();
+        // The S-VHS deck's preset comes out over S-Video.
+        let out = |f: AnalogFormat| match speed.enum_id("output") {
+            "svideo" => AnalogFormat {
+                form: SignalForm::SVideo,
+                ..f
+            },
+            _ => f,
+        };
+        assert_eq!(configure(&r, id, ntsc), Ok(out(ntsc)), "{id}");
         // EP is NTSC's; on PAL it is refused.
         match configure(&r, id, pal) {
-            Ok(f) => assert_eq!(f, pal, "{id}"),
+            Ok(f) => assert_eq!(f, out(pal), "{id}"),
             Err(e) => {
                 assert_eq!(speed.enum_id("speed"), "ep", "{id}: {e}");
                 assert!(e.contains("hypothetical"), "{id}: {e}");
             }
         }
     }
+}
+
+/// `format.vhs` configured on `input` with `params`.
+fn configure_with(
+    r: &Registry,
+    params: &[(&str, ParamValue)],
+    input: AnalogFormat,
+) -> Result<AnalogFormat, String> {
+    let p = r.params_for(VHS, None, params).map_err(|e| e.to_string())?;
+    let mut m = r.instantiate(VHS, &p).map_err(|e| e.to_string())?;
+    let out = m
+        .configure(&[SignalFormat::AnalogVideo(input)])
+        .map_err(|e| e.to_string())?;
+    match &out[..] {
+        [SignalFormat::AnalogVideo(f)] => Ok(*f),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An S-VHS deck playing VHS has S-Video out and link without `hypothetical`, and VHS's luma.
+#[test]
+fn svhs_deck_plays_vhs() {
+    let r = registry();
+    let ntsc = AnalogFormat::composite(ColorSystem::NtscM, 2);
+    let svideo = AnalogFormat {
+        form: SignalForm::SVideo,
+        ..ntsc
+    };
+    let out = [("output", e("svideo"))];
+    let err = configure_with(&r, &out, ntsc).unwrap_err();
+    assert!(err.contains("set deck to S-VHS"), "{err}");
+    let on_svhs = [("deck", e("svhs")), out[0].clone()];
+    assert_eq!(configure_with(&r, &on_svhs, ntsc), Ok(svideo));
+    let dub = [
+        ("deck", e("svhs")),
+        ("generations", ParamValue::Int(2)),
+        ("dub_link", e("svideo")),
+    ];
+    assert_eq!(configure_with(&r, &dub, ntsc), Ok(ntsc));
+    assert!(configure_with(&r, &dub[1..], ntsc).is_err());
+    // The recording is VHS's: −6 dB at 3.0 ± 0.3 MHz.
+    let mut params = deck(&[("noise", ParamValue::Float(0.0)), ("deck", e("svhs"))]);
+    params.retain(|(id, _)| *id != "hypothetical");
+    let field = chain(
+        &r,
+        NTSC_Y_C,
+        &[("pattern", e("sweep"))],
+        2,
+        &[(VHS, &params)],
+    );
+    let field = field.last().unwrap();
+    let g = geometry(*field.format());
+    let swept = sweep_response(
+        &g,
+        Channel::Luma,
+        g.family.sweep_max_mhz(),
+        &lines(field, 0),
+        &[2.7, 3.3],
+    );
+    println!("S-VHS deck, VHS tape: {swept:?}");
+    assert!(swept[0].1 > -6.0 && swept[1].1 < -6.0, "{swept:?}");
 }
