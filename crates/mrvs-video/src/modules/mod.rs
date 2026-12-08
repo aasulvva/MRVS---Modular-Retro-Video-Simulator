@@ -25,7 +25,8 @@
 //!   faster or slower (the PAL speed-up).
 //!
 //! The pattern sources draw the same continuous pattern definitions ([`crate::pattern`]), are
-//! deterministic and know how many units they will produce.
+//! deterministic and know how many units they will produce. Each has an `audio` output with a
+//! test tone ([`crate::tone`]) in blocks at its unit rate, made only when connected.
 
 pub mod a2a;
 pub mod adc;
@@ -37,6 +38,7 @@ pub mod component;
 pub mod composite;
 pub mod crop;
 pub mod dac;
+mod pattern_audio;
 pub mod resize;
 pub mod rf;
 pub mod settings;
@@ -45,15 +47,17 @@ pub mod tbc;
 
 use mrvs_core::Rational;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry, RegistryError,
-    Setup, TimeRange, Unit, When, hint,
+    Category, Connections, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError,
+    Outputs, ParamHints, ParamKind, ParamSpec, ParamValue, Params, PortSpec, Ports, Registry,
+    RegistryError, Setup, TimeRange, Unit, When, hint,
 };
 use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType};
 use mrvs_core::standards::{ColorSystem, Levels, LineStandard, SampleRate};
 
 use crate::generate::{DigitalRaster, check_analog, render_field, render_frame};
 use crate::pattern::{Channel, Family, Pattern};
+use crate::tone::Flash;
+use pattern_audio::{PatternAudio, audio_params, flash_hint, flash_param, presets};
 
 pub const DIGITAL_TYPE_ID: &str = "input.test_pattern";
 pub const ANALOG_TYPE_ID: &str = "input.analog_test_pattern";
@@ -102,6 +106,7 @@ const PATTERNS: &[EnumOption] = &[
     opt("zone_plate", "Zone plate"),
     opt("flat", "Flat field"),
     opt("moving_edges", "Moving edges"),
+    opt("flash", "Flash (A/V sync)"),
 ];
 
 /// The digital raster options, in [`crate::generate::DIGITAL_RASTERS`] order (a test checks
@@ -312,6 +317,7 @@ fn pattern_params() -> Vec<ParamSpec> {
             0.5,
         ),
     ];
+    params.push(flash_param());
     pattern_hints(&mut params);
     params
 }
@@ -331,6 +337,7 @@ fn pattern_hints(p: &mut [ParamSpec]) {
     );
     hint(p, &["flat_y", "flat_pb", "flat_pr"], only(&["flat"]));
     hint(p, &["edge_speed_us"], only(&["moving_edges"]));
+    flash_hint(p);
     hint(p, &["sweep_max_mhz"], |s| {
         s.special(0.0, "auto (6 MHz SD, 30 MHz HD)")
     });
@@ -397,7 +404,34 @@ pub fn pattern_from(params: &Params, family: Family, rows: u32) -> Pattern {
         "moving_edges" => Pattern::MovingEdges {
             speed_us: params.f64("edge_speed_us"),
         },
+        "flash" => FLASH_OFF,
         _ => Pattern::SmpteBars,
+    }
+}
+
+const FLASH_OFF: Pattern = Pattern::Flat {
+    y: 0.0,
+    pb: 0.0,
+    pr: 0.0,
+};
+const FLASH_ON: Pattern = Pattern::Flat {
+    y: 1.0,
+    pb: 0.0,
+    pr: 0.0,
+};
+
+/// The flash, if `params` select it.
+fn flash_from(params: &Params) -> Option<Flash> {
+    (params.enum_id("pattern") == "flash").then(|| Flash {
+        period_s: params.f64("flash_period_s"),
+    })
+}
+
+/// The pattern of unit `k` at `rate` units/s: the flash's white or black, or `pattern`.
+fn unit_pattern(pattern: &Pattern, flash: Option<Flash>, k: u64, rate: Rational) -> &Pattern {
+    match flash {
+        Some(f) if f.is_flash(k, rate.to_f64()) => &FLASH_ON,
+        _ => pattern,
     }
 }
 
@@ -490,18 +524,20 @@ pub fn digital_descriptor() -> ModuleDescriptor {
         },
         duration_param(),
     ]);
+    params.extend(audio_params(true));
     ModuleDescriptor {
         type_id: DIGITAL_TYPE_ID,
         name: "Test Pattern",
         category: Category::Input,
         description: "Generates test patterns (bars, multiburst, sweep, pulse and bar, \
                       staircase, zone plate, …) as [DIGITAL-VIDEO] frames, band-limited so nothing \
-                      aliases.",
+                      aliases, with a test tone (line-up, idents, sweep, noise, sync beep) as \
+                      [DIGITAL-AUDIO].",
         params: {
             hint(&mut params, &["raster", "model"], |s| s.key());
             params
         },
-        presets: vec![],
+        presets: presets([&[("raster", "1080i50")], &[("raster", "1080i59.94")]]),
         macros: Vec::new(),
         factory: digital_factory,
     }
@@ -512,6 +548,8 @@ fn digital_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         .ok_or_else(|| ModuleError::Other("unknown raster".into()))?;
     Ok(Box::new(DigitalPatternSource {
         pattern: pattern_from(params, raster.family, raster.height),
+        flash: flash_from(params),
+        audio: PatternAudio::new(params, true, 1),
         raster,
         rgb: params.enum_id("model") == "rgb",
         bit_depth: params.i64("bit_depth") as u8,
@@ -522,6 +560,8 @@ fn digital_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 
 struct DigitalPatternSource {
     pattern: Pattern,
+    flash: Option<Flash>,
+    audio: PatternAudio,
     raster: DigitalRaster,
     rgb: bool,
     bit_depth: u8,
@@ -533,7 +573,10 @@ impl Module for DigitalPatternSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::DigitalVideo)],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
         }
     }
 
@@ -541,19 +584,29 @@ impl Module for DigitalPatternSource {
         self.run.range = setup.range;
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio.connect(connections);
+    }
+
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let format = self.raster.format(self.rgb, self.bit_depth);
         format.validate()?;
         self.run.start(self.duration_s, format.frame_rate)?;
-        Ok(vec![SignalFormat::DigitalVideo(format)])
+        let audio = self.audio.configure(format.frame_rate)?;
+        Ok(vec![SignalFormat::DigitalVideo(format), audio])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
         let Some(k) = self.run.take(ctx) else {
             return Ok(Flow::Done);
         };
-        let frame = render_frame(&self.pattern, &self.raster, self.rgb, self.bit_depth, k)?;
+        let rate = self.raster.format(self.rgb, self.bit_depth).frame_rate;
+        let pattern = unit_pattern(&self.pattern, self.flash, k, rate);
+        let frame = render_frame(pattern, &self.raster, self.rgb, self.bit_depth, k)?;
         out.push(0, Signal::DigitalVideo(frame));
+        if let Some(block) = self.audio.block(k, ctx)? {
+            out.push(1, block);
+        }
         Ok(Flow::Continue)
     }
 
@@ -619,18 +672,23 @@ pub fn analog_descriptor() -> ModuleDescriptor {
         },
         duration_param(),
     ]);
+    params.extend(audio_params(false));
     ModuleDescriptor {
         type_id: ANALOG_TYPE_ID,
         name: "Analog Test Pattern",
         category: Category::Input,
         description: "Generates test patterns as complete [ANALOG-VIDEO] signals (sync, blanking, \
                       burst and picture) from an ideal encoder: composite, S-Video, YPbPr, RGB \
-                      or RF, 525/625 lines or 240p/288p.",
+                      or RF, 525/625 lines or 240p/288p, with a test tone as [ANALOG-AUDIO] \
+                      (line-up 0 dBu).",
         params: {
             analog_pattern_hints(&mut params);
             params
         },
-        presets: vec![],
+        presets: presets([
+            &[("standard", "625"), ("system", "pal")],
+            &[("standard", "525"), ("system", "ntsc_m")],
+        ]),
         macros: Vec::new(),
         factory: analog_factory,
     }
@@ -728,6 +786,8 @@ fn analog_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     let family = Family::of(format.line_standard);
     Ok(Box::new(AnalogPatternSource {
         pattern: pattern_from(params, family, format.line_standard.active_lines()),
+        flash: flash_from(params),
+        audio: PatternAudio::new(params, false, 1),
         format,
         duration_s: params.f64("duration_s"),
         run: Run::default(),
@@ -736,6 +796,8 @@ fn analog_factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 
 struct AnalogPatternSource {
     pattern: Pattern,
+    flash: Option<Flash>,
+    audio: PatternAudio,
     format: AnalogFormat,
     duration_s: f64,
     run: Run,
@@ -745,7 +807,10 @@ impl Module for AnalogPatternSource {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![],
-            outputs: vec![PortSpec::new("video", SignalKind::AnalogVideo)],
+            outputs: vec![
+                PortSpec::new("video", SignalKind::AnalogVideo),
+                PortSpec::new("audio", SignalKind::AnalogAudio),
+            ],
         }
     }
 
@@ -761,20 +826,32 @@ impl Module for AnalogPatternSource {
         }
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio.connect(connections);
+    }
+
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         self.run
             .start(self.duration_s, self.format.line_standard.field_rate())?;
-        Ok(vec![SignalFormat::AnalogVideo(self.format)])
+        let audio = self
+            .audio
+            .configure(self.format.line_standard.field_rate())?;
+        Ok(vec![SignalFormat::AnalogVideo(self.format), audio])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
         let Some(k) = self.run.take(ctx) else {
             return Ok(Flow::Done);
         };
+        let rate = self.format.line_standard.field_rate();
+        let pattern = unit_pattern(&self.pattern, self.flash, k, rate);
         out.push(
             0,
-            Signal::AnalogVideo(render_field(&self.pattern, &self.format, k)?),
+            Signal::AnalogVideo(render_field(pattern, &self.format, k)?),
         );
+        if let Some(block) = self.audio.block(k, ctx)? {
+            out.push(1, block);
+        }
         Ok(Flow::Continue)
     }
 
@@ -863,5 +940,127 @@ mod tests {
             analog_format(&p240).unwrap().line_standard,
             LineStandard::P240 { lines: 262 }
         );
+    }
+
+    fn ctx() -> Context {
+        Context {
+            id: mrvs_core::graph::NodeId(1),
+            node: 0,
+            label: "Pattern".into(),
+            cancel: mrvs_core::module::CancelToken::new(),
+            seeder: mrvs_core::module::Seeder::new(0, mrvs_core::graph::NodeId(1)),
+        }
+    }
+
+    /// Runs a source made from `set`, its audio connected if `audio`: each unit's mean of its
+    /// first plane (luma, for a frame) and the audio's channels (empty if not connected).
+    fn run(
+        descriptor: &ModuleDescriptor,
+        set: &[(&str, ParamValue)],
+        audio: bool,
+    ) -> (Vec<f64>, Vec<Vec<f32>>) {
+        let mut m = (descriptor.factory)(&params(descriptor, set)).unwrap();
+        m.setup(&Setup::default());
+        m.connect(&Connections {
+            inputs: vec![],
+            outputs: vec![true, audio],
+        });
+        m.configure(&[]).unwrap();
+        let (mut means, mut channels) = (Vec::new(), Vec::new());
+        let mut out = Outputs::default();
+        while let Flow::Continue = m.generate(&mut out, &ctx()).unwrap() {
+            for (port, s) in out.take() {
+                match (port, &*s) {
+                    (0, Signal::DigitalVideo(f)) => {
+                        let y = f.plane(0).data();
+                        means.push(y.iter().map(|&v| f64::from(v)).sum::<f64>() / y.len() as f64);
+                    }
+                    (0, Signal::AnalogVideo(_)) => means.push(0.0),
+                    (1, Signal::DigitalAudio(b)) => {
+                        channels.resize(b.channel_count(), Vec::new());
+                        for (c, ch) in channels.iter_mut().enumerate() {
+                            ch.extend_from_slice(b.channel(c));
+                        }
+                    }
+                    (1, Signal::AnalogAudio(b)) => {
+                        channels.resize(b.channel_count(), Vec::new());
+                        for (c, ch) in channels.iter_mut().enumerate() {
+                            ch.extend_from_slice(b.channel(c));
+                        }
+                    }
+                    other => panic!("unexpected output {}", other.0),
+                }
+            }
+        }
+        (means, channels)
+    }
+
+    #[test]
+    fn the_flash_and_beep_line_up() {
+        let (means, audio) = run(
+            &digital_descriptor(),
+            &[
+                ("raster", e("576i")),
+                ("model", e("rgb")),
+                ("pattern", e("flash")),
+                ("tone", e("beep")),
+                ("duration_s", ParamValue::Float(3.2)),
+            ],
+            true,
+        );
+        let white: Vec<usize> = (0..means.len()).filter(|&k| means[k] > 0.5).collect();
+        assert_eq!(white, [0, 25, 50, 75]);
+        assert_eq!(audio.len(), 2);
+        assert_eq!(audio[0].len(), 80 * 1920);
+        let offset = mrvs_measure::audio::av_offset(
+            &audio[1],
+            48_000.0,
+            &[1.0, 2.0, 3.0],
+            1000.0,
+            0.04,
+            0.05,
+        )
+        .unwrap();
+        assert!(offset.abs() < 1e-6, "{offset}");
+    }
+
+    #[test]
+    fn line_up_tone_levels() {
+        // −18 dBFS on 24 bits from the digital source.
+        let (_, audio) = run(
+            &digital_descriptor(),
+            &[
+                ("raster", e("576p")),
+                ("duration_s", ParamValue::Float(0.5)),
+            ],
+            true,
+        );
+        let a = mrvs_measure::audio::tone_amplitude(&audio[0], 48_000.0, 1000.0);
+        assert!((20.0 * a.log10() + 18.0).abs() < 0.001, "{a}");
+        // 0 dBu (0.775 V r.m.s.) from the analog source, at 44.1 kHz mono.
+        let (_, audio) = run(
+            &analog_descriptor(),
+            &[
+                ("audio_rate", e("44100")),
+                ("audio_channels", e("mono")),
+                ("multiplier", ParamValue::Int(1)),
+                ("duration_s", ParamValue::Float(0.5)),
+            ],
+            true,
+        );
+        assert_eq!(audio.len(), 1);
+        let a = mrvs_measure::audio::tone_amplitude(&audio[0], 44_100.0, 1000.0);
+        let volts = mrvs_core::signal::audio::DBU_VOLTS * std::f64::consts::SQRT_2;
+        assert!((a / volts - 1.0).abs() < 1e-4, "{a}");
+        // Nothing when nothing takes the audio.
+        let (means, audio) = run(
+            &digital_descriptor(),
+            &[
+                ("raster", e("576p")),
+                ("duration_s", ParamValue::Float(0.1)),
+            ],
+            false,
+        );
+        assert_eq!((means.len(), audio.len()), (5, 0));
     }
 }

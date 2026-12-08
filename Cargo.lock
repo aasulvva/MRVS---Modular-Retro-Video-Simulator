@@ -2319,6 +2319,7 @@ dependencies = [
  "mrvs-core",
  "mrvs-dsp",
  "mrvs-measure",
+ "rand_core",
  "rayon",
 ]
 

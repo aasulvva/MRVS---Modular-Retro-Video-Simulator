@@ -10,7 +10,8 @@
 //!   unified-weighted), chroma/luma delay and gain, differential gain and phase, K-factor, timing
 //!   jitter and vectors.
 //! - [`audio`]: audio levels through the A, ITU-R 468 and ARM weightings (r.m.s. and the 468
-//!   quasi-peak meter), SNR, THD+N and THD, frequency response, crosstalk, wow and flutter.
+//!   quasi-peak meter), SNR, THD+N and THD, frequency response, crosstalk, wow and flutter, and
+//!   A/V sync from a flash and beep.
 //! - [`coding`]: block-transform coding artefacts, blocking and ringing (mosquito noise),
 //!   measured on the coding error.
 //! - [`harness`]: [`assert_response`] and [`capture`], which run a test pattern through a module

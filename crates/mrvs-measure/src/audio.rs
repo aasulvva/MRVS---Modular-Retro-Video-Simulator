@@ -1,5 +1,6 @@
 //! Audio measurements (#97): levels through the standard weightings and detectors, SNR,
-//! THD+N, frequency response, channel crosstalk and wow and flutter.
+//! THD+N, frequency response, channel crosstalk, wow and flutter, and A/V sync from a flash
+//! and beep.
 //!
 //! Each takes one channel's samples and its sample rate. Levels are in dBFS as
 //! [`mrvs_core::signal::audio`] has them: a sine whose peaks touch ±1.0 is 0 dBFS, so a sine of
@@ -433,6 +434,55 @@ pub fn wow_flutter(x: &[f32], fs: f64, tone_hz: f64) -> WowFlutter {
     }
 }
 
+/// How late the sound is against the picture, in seconds (negative: early), from a sync beep: a
+/// burst of `beep_hz` `beep_s` long starting at zero phase with each flash, as the pattern
+/// sources make it. `flash_s` are the flashes' times from the capture's start; each beep is
+/// found within ±`search_s` of its flash by cross-correlation with the burst, to a fraction of
+/// a sample. The mean over the flashes whose search fits in the capture, or `None` if none does.
+pub fn av_offset(
+    x: &[f32],
+    fs: f64,
+    flash_s: &[f64],
+    beep_hz: f64,
+    beep_s: f64,
+    search_s: f64,
+) -> Option<f64> {
+    let len = libm::round(beep_s * fs) as usize;
+    let template: Vec<f64> = (0..len)
+        .map(|i| libm::sin(TAU * beep_hz * i as f64 / fs))
+        .collect();
+    let reach = libm::ceil(search_s * fs) as i64;
+    let correlation = |start: i64| -> f64 {
+        let x = &x[start as usize..start as usize + len];
+        x.iter()
+            .zip(&template)
+            .map(|(&a, &b)| f64::from(a) * b)
+            .sum()
+    };
+    let offsets: Vec<f64> = flash_s
+        .iter()
+        .filter_map(|&t| {
+            let centre = libm::round(t * fs) as i64;
+            let (low, high) = (centre - reach - 1, centre + reach + 1);
+            if low < 0 || high as usize + len > x.len() {
+                return None;
+            }
+            let c: Vec<f64> = (low..=high).map(correlation).collect();
+            let best = (1..c.len() - 1).max_by(|&a, &b| c[a].total_cmp(&c[b]))?;
+            // A parabola through the peak and its neighbours.
+            let (a, b, d) = (c[best - 1], c[best], c[best + 1]);
+            let curve = a - 2.0 * b + d;
+            let frac = if curve < 0.0 {
+                0.5 * (a - d) / curve
+            } else {
+                0.0
+            };
+            Some((low + best as i64) as f64 + frac - t * fs)
+        })
+        .collect();
+    (!offsets.is_empty()).then(|| offsets.iter().sum::<f64>() / offsets.len() as f64 / fs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,5 +766,36 @@ mod tests {
         );
         assert!((flutter_weighting(4.0) - 1.0).abs() < 1e-12);
         assert!(flutter_weighting(3.5) < 1.0 && flutter_weighting(4.5) < 1.0);
+    }
+
+    /// Beeps of 1 kHz, 20 ms, starting at zero phase `delay_s` after each second.
+    fn beeps(delay_s: f64, secs: f64) -> Vec<f32> {
+        (0..(secs * FS) as usize)
+            .map(|i| {
+                let t = i as f64 / FS - delay_s;
+                let into = t - libm::floor(t);
+                if t >= 0.0 && into < 0.02 {
+                    libm::sin(TAU * 1000.0 * into) as f32 * 0.5
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn av_offset_reads_the_beeps_lag() {
+        let flashes = [1.0, 2.0, 3.0];
+        let read = |x: &[f32]| av_offset(x, FS, &flashes, 1000.0, 0.02, 0.1).unwrap();
+        assert!(read(&beeps(0.0, 4.0)).abs() < 1e-7);
+        for delay in [0.012_345, -0.033_3, 0.000_01] {
+            let d = read(&beeps(delay, 4.0));
+            assert!((d - delay).abs() < 1.0 / FS, "{delay}: {d}");
+        }
+        // A flash whose search leaves the capture is skipped.
+        assert_eq!(
+            av_offset(&beeps(0.0, 4.0), FS, &[3.95], 1000.0, 0.02, 0.1),
+            None
+        );
     }
 }

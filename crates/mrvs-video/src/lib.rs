@@ -20,6 +20,8 @@
 //! - [`encode`]: exact quadrature modulation.
 //! - [`pattern`]: test patterns defined in continuous time, and [`generate`] to render them as
 //!   `[DIGITAL-VIDEO]` frames or `[ANALOG-VIDEO]` fields.
+//! - [`tone`]: audio test signals (line-up, idents, sweep, multitone, noise, sync beep) for the
+//!   pattern sources' audio.
 //! - [`modules`]: the `input.test_pattern` and `input.analog_test_pattern` source modules.
 
 pub mod adc;
@@ -37,3 +39,4 @@ pub mod raster;
 pub mod rf;
 pub mod shapes;
 pub mod tbc;
+pub mod tone;

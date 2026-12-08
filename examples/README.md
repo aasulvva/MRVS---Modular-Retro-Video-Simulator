@@ -2,12 +2,14 @@
 
 Pipelines as the GUI saves them, with empty file paths so `-i` and `-o` fill them in. Most are a
 Digital Video Source feeding a Video File Output and differ in its codec settings; `bars-x264.json`
-renders a Test Pattern instead and needs no input, `dvd-sp-vob.json` and `vcd-mpg.json` have
-two outputs, and `pal-speedup-x264.json` takes its audio through the graph.
+and `bars-tone-x264.json` render a Test Pattern instead and need no input, `dvd-sp-vob.json` and
+`vcd-mpg.json` have two outputs, and `pal-speedup-x264.json` and `bars-tone-x264.json` take
+their audio through the graph.
 
 | File | Output | Input it needs |
 |---|---|---|
 | `archive-prores.json` | ProRes 422 HQ (4:2:2 10-bit) in MOV | anything (other subsamplings are converted) |
+| `bars-tone-x264.json` | 2 s of EBU bars, 576i, with the EBU stereo ident (1 kHz at −18 dBFS, the left channel cut for 250 ms every 3 s) from the pattern's audio output, lossless H.264 and PCM in MKV | none |
 | `bars-x264.json` | 2 s of SMPTE bars, 1080i50, lossless H.264 in MKV | none |
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
 | `dvd-scratched-x264.json` | The source on a DVD (MPEG-2 at 6 Mbit/s, 576i or 480i by its rate) from a badly scratched disc: scratches along the track lose whole ECC blocks every turn, and the player decodes through the damage, smeared until the next I-picture; lossless H.264 in MKV | anything |
