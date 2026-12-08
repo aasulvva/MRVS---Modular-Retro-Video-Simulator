@@ -1172,6 +1172,16 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   | Ringing (`coding::ringing`) | Any `[DIGITAL-VIDEO]` frame against its reference | Mosquito noise: the r.m.s. coding error over the flat samples of the 8 × 8 blocks that hold an edge |
 
   Composite subcarrier measurements demodulate against each line's exact subcarrier phase, as a burst-locked vectorscope does, so a time-base error moves a line without rotating its colours. Composite chroma bandwidth is measured after a decoder (`chroma_bandwidths` in `mrvs-video/tests/decode.rs`).
+- **Audio measurements** (`audio`, #97). Each takes one channel's samples and its rate; levels are in dBFS (a sine whose peaks touch full scale is 0 dBFS, whatever the detector). Filters are applied in the frequency domain over the whole capture: zero phase, the exact analytic curves, band-limited to AES17's 22 Hz–22 kHz.
+
+  | Measurement | Method |
+  |---|---|
+  | Level, SNR | Unweighted, A (IEC 61672-1), ITU-R BS.468-4 or ARM (468 at 0 dB at 2 kHz). R.m.s., or the 468 quasi-peak meter: two peak rectifiers in tandem, their time constants fitted to the standard's tone-burst tables (every reading within its limits) and calibrated at 1 kHz |
+  | Frequency response | Least-squares fit at each tone of stepped tones or a multitone (on whole cycles), measured over reference |
+  | THD+N, THD | The fundamental's frequency refined by the least residual, fitted and removed; the band-limited residual over the whole (THD: fitted harmonics over the fundamental) |
+  | Crosstalk | Selective fit at the tone on the undriven channel over the driven one |
+  | Wow and flutter | 3150 Hz tone demodulated to its instantaneous frequency; drift, unweighted peak (0.5–200 Hz) and weighted peak and r.m.s. The weighting peaks at 4 Hz as IEC 60386's does, but is not checked against the standard's table; readings away from 4 Hz are approximate. The reading is a peak, not the standard's slow quasi-peak, so the two agree on steady fluctuations |
+
 - **Harness** (`harness`):
   - `capture` builds `pattern source → module under test → test.capture`, runs it sequentially, and returns what the module produced, with the pattern's geometry.
   - `capture_graph` runs any graph with a `test.capture` sink after a given node and returns what it captured, with the sources' expected unit count (for testing source modules that read files). `capture_port` does the same from another output port, and the sink also takes `[RAW-VIDEO]` (a format module's bitstream output).
@@ -1412,4 +1422,6 @@ White Book, IEC 62107 (SVCD).
 - [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) and composite-video-simulator: prior art for effect-style VHS and NTSC simulation.
 
 **Measurement standards** (used by `mrvs-measure`; see "Validation" in §3): ITU-T J.61 / CCIR Rec. 567
-(unified noise weighting), NTC-7 (525 multiburst and test signals), SMPTE EG 1 (colour bars).
+(unified noise weighting), NTC-7 (525 multiburst and test signals), SMPTE EG 1 (colour bars); IEC 61672-1
+(A-weighting), ITU-R BS.468-4 (noise weighting and quasi-peak meter), AES17 (measurement band, THD+N),
+IEC 60386 (wow and flutter).
