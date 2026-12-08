@@ -1,7 +1,7 @@
 //! `format.svhs`: an S-VHS deck recording its input and playing it back (SPEC §2.4). It is the
 //! shared colour-under deck implementation ([`super::colour_under`]) on the S-VHS parameter
 //! set ([`crate::formats::svhs`]): VHS's tape condition, transport, heads, dubbing and Simple
-//! mode scales, S-VHS's deck classes, S-Video out by default, and S-VHS ET (VHS tape).
+//! mode scales (with a good deck's transport defaults), S-VHS's deck classes, S-Video out by default, and S-VHS ET (VHS tape).
 
 use mrvs_core::module::{Category, ModuleDescriptor, ParamValue, Preset};
 

@@ -889,7 +889,7 @@ SP SNR 43–47 dB, ET 2 dB and EP 3 dB worse), the comb, the bars, the refusals 
 `formats::eight_mm::{video8, hi8}(lines, system, tape)` (vhs-decode's `format_defs/video8.py` for the carriers,
 colour-under and phase schemes). Video8's luma runs 4.2–5.4 MHz, Hi8's 5.7–7.7 MHz, on both line counts, with a
 level-dependent emphasis of 11.6 dB at τ 1.3 µs (Video8) or 0.47 µs (Hi8), a +3 dB sub-emphasis, FM high-passes at
-1.9 and 1.85 MHz (clear of the AFM audio and the colour-under), low-passes at 3.5 and 5.4 MHz, and Hi8's clips at
+1.9 and 1.85 MHz (above the AFM audio and the colour-under, which still leak through a little), low-passes at 3.5 and 5.4 MHz, and Hi8's clips at
 220% and −90%. The chroma is under at 47.25 fH with `Invert` and a 1H comb on 525 lines, and at 46.875 fH with
 `Lag90` and a 2H comb on 625 (and PAL-M, hypothetically); SECAM, hypothetical, takes a MESECAM-style path whose LO
 is PAL's subcarrier plus 46.875 fH. The drum is 40 mm, the azimuth ±10°, the heads finer than VHS's (Video8 0.2 µm
@@ -1509,7 +1509,7 @@ emphasis, track model) for one of them.
 
 | Engine | Used by | Signal path |
 |---|---|---|
-| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8 so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
+| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8, Betamax, ED Beta so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets in sync blocks along DV tracks, DV's bursts and clogs, a 16-track outer code) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |

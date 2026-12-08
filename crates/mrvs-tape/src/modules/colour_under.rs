@@ -944,7 +944,8 @@ const HEADS_MACRO: &[&str] = &["head_wear", "clog", "crosstalk"];
 /// The tape a recording is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tape {
-    /// The format's own tape (VHS on `format.vhs`, S-VHS on `format.svhs`).
+    /// The format's own tape (VHS on `format.vhs`, S-VHS on `format.svhs`, Beta on
+    /// `format.betamax` and `format.ed_beta`).
     Standard,
     /// VHS tape on `format.svhs` (S-VHS ET).
     Et,
@@ -978,8 +979,8 @@ impl Tape {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
     pub family: Family,
-    /// Whether the deck is the Y/C format's (an S-VHS or Hi8 deck; always on `format.svhs` and
-    /// `format.hi8`): S-Video out and link, and that format's deck classes.
+    /// Whether the deck is the Y/C format's (an S-VHS, Hi8 or ED Beta deck; always on
+    /// `format.svhs`, `format.hi8` and `format.ed_beta`): S-Video out and link, and that format's deck classes.
     pub yc_deck: bool,
     pub tape: Tape,
     pub speed: String,
