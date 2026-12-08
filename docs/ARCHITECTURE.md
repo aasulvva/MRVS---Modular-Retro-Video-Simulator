@@ -898,9 +898,15 @@ wear's added gap and spacing by the wavelength ratio to VHS's and S-VHS's, so wo
 20.051 mm/s on 34.4 µm, LP half of each. `EightMmTape::Me` adds 1.5 dB of CNR, and the module triples its dropouts
 (`Tape::dropout_scale`). Video8 has `deck: video8 | hi8` (a Hi8 deck has S-Video and `Tier::yc_deck`'s classes);
 Hi8 plays out S-Video and takes the S-VHS transport defaults. Real colour systems are NTSC, PAL and B/W.
+`ColourUnderFormat::tones` holds `RecordedTone`s (`ToneKind::Afm`, 1.5 MHz at 0.126; `ToneKind::Atf`, the four pilots
+at 0.056, the track's by field index mod 4; VHS and S-VHS have none, so their output is unchanged). `Record` adds them
+to the RF phase-continuous in absolute time, scaled by `DeckSettings::{afm, atf}` (the modules' `afm` and `atf`); the
+neighbour-track read carries the previous field's pilot, and the leaks come through the playback FM high-pass and the
+chroma low-pass.
 `tests/eight_mm.rs` holds the acceptance (−6 dB between 2.8 and 3.4 MHz on Video8 and between 4.6 and 5.4 MHz on
 Hi8, NTSC and PAL; chroma −3 dB at 0.4–0.6 MHz on both; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
-better, LP 2 dB worse), the comb, the bars, the refusals and two checksums. The emphasis curves, sub-emphasis,
+better, LP 2 dB worse), the comb, the tones' leaks (SNR 0.5 dB at most at nominal; level 4 raises the luma or chroma
+error over twice), the bars, the refusals and two checksums. The tone levels, the emphasis curves, sub-emphasis,
 filters, heads, noise, ME's figures, Video8's clips, Hi8's dark clip and the head switch are approximate.
 
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP

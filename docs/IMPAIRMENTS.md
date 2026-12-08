@@ -441,6 +441,44 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 A Video8 deck or camcorder (IEC 60843) recording its input and playing it back: luma FM-modulated at 4.2–5.4 MHz (about 3 MHz of luma), chroma under at about 743 kHz (NTSC) or 732 kHz (PAL) with the line-by-line phase scheme that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts on MP or ME tape, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class, on a Video8 deck or a Hi8 deck (S-Video out). SP and LP on NTSC (525) and PAL (625), up to 10 generations.
 
+### AFM carrier level (`afm`)
+
+Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; more: a deck recording it too hot; 0: none).
+
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
+
+**Cause:** The FM sound is recorded on the same track as the picture, at 1.5 MHz below the luma carrier; what the filters leave of it beats with the luma carrier.
+
+*default 1*
+
+| Value | What you see |
+|---|---|
+| 1 | the format's own: invisible |
+| 2 | still invisible |
+| 4 | hidden in the grain on a still picture |
+
+![AFM carrier level at 4](impairments/format-video8-afm.jpg)
+*AFM carrier level at 4.*
+
+### ATF pilot level (`atf`)
+
+Scales the ATF tracking pilots (101–163 kHz, one per track) recorded under the colour (1: nominal; more: a deck recording them too hot; 0: none).
+
+**Looks like:** Fine diagonal colour stripes, plainest in dark and grey areas, changing from field to field.
+
+**Cause:** The tracking pilots are recorded on the same track as the picture, below the colour-under; what the colour filter leaves of them comes out as colour.
+
+*default 1*
+
+| Value | What you see |
+|---|---|
+| 1 | the format's own: hard to see |
+| 2 | faint stripes in the darks |
+| 4 | colour stripes over the dark areas |
+
+![ATF pilot level at 4](impairments/format-video8-atf.jpg)
+*ATF pilot level at 4.*
+
 ### Tracking error (`tracking`)
 
 How far the heads run off their tracks, in track widths: noise grows, and near 1 a band of noise crosses the picture. 8 mm decks hold the track with ATF pilots, so any error here is the servo losing its lock.
@@ -525,7 +563,7 @@ A Hi8 deck or camcorder (IEC 60843) recording its input and playing it back: Vid
 
 Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
 
-Tracking error: as on [Video8](#format-video8).
+AFM carrier level, ATF pilot level, Tracking error: as on [Video8](#format-video8).
 
 ### Simple mode
 

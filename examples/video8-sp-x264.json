@@ -76,6 +76,8 @@
       "type": "format.video8",
       "label": "Video8",
       "params": {
+        "afm": 1.0,
+        "atf": 1.0,
         "chroma_delay": 100.0,
         "clog": 0.0,
         "comb": true,

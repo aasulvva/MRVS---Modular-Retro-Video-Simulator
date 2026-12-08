@@ -7,6 +7,11 @@
 //! and the heads' azimuth ±10°; the tape speeds and track widths are the format's (NTSC SP
 //! 14.345 mm/s on 20.5 µm, PAL SP 20.051 mm/s on 34.4 µm, LP half of each).
 //!
+//! Every track carries one of the four ATF tracking pilots (101, 117, 163 and 147 kHz in
+//! turn) and the AFM audio carrier (1.5 MHz, unmodulated here), recorded into the RF with the
+//! picture at about −25 and −18 dB against the luma carrier (approximate levels): they leak
+//! into the picture through the FM and colour-under filters, more on a misaligned deck.
+//!
 //! The emphasis curves, the sub-emphasis, the filters, the heads, the noise (and ME tape's
 //! +1.5 dB), Video8's clips, Hi8's dark clip and the head-switch line are approximate values,
 //! set so the measured response (−6 dB near 3.1 MHz on Video8 and near 5 MHz on Hi8) and SNR
@@ -16,7 +21,8 @@
 use mrvs_core::standards::ColorSystem;
 
 use crate::colour_under::{
-    ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, SecamUnder, Speed,
+    ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
+    SecamUnder, Speed, ToneKind,
 };
 
 /// The tape an 8 mm deck records on.
@@ -47,6 +53,19 @@ const SECAM: SecamUnder = SecamUnder {
     under_hz: (0.32e6, 1.37e6),
     level: 0.1,
 };
+
+/// The AFM audio carrier (mono, or stereo's L+R), Hz, unmodulated here.
+pub const AFM_HZ: f64 = 1.5e6;
+
+/// The AFM carrier's level against the luma FM's: about −18 dB (approximate).
+pub const AFM_LEVEL: f64 = 0.126;
+
+/// The ATF pilots f1–f4, Hz, one per track in turn, on both line counts: neighbouring tracks
+/// differ by about 16 and 46 kHz, the beats the tracking servo compares.
+pub const ATF_HZ: [f64; 4] = [101.02e3, 117.19e3, 162.76e3, 146.48e3];
+
+/// The ATF pilots' level against the luma FM's: about −25 dB (approximate).
+pub const ATF_LEVEL: f64 = 0.056;
 
 /// The level-dependent emphasis: τ and the shelf's height (vhs-decode's 11.58 dB), full boost
 /// for small detail and half of it for large edges, as on VHS.
@@ -188,6 +207,18 @@ fn eight_mm(
         head_switch_lines,
         speeds: vec![speed(("sp", "SP"), 1.0, 2.0), speed(("lp", "LP"), 2.0, 3.0)],
         svideo_out: hi8,
+        tones: vec![
+            RecordedTone {
+                kind: ToneKind::Afm,
+                freqs_hz: vec![AFM_HZ],
+                level: AFM_LEVEL,
+            },
+            RecordedTone {
+                kind: ToneKind::Atf,
+                freqs_hz: ATF_HZ.to_vec(),
+                level: ATF_LEVEL,
+            },
+        ],
     })
 }
 

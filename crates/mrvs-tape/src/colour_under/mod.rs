@@ -37,8 +37,8 @@ mod playback;
 mod record;
 
 pub use format::{
-    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, SecamUnder,
-    Speed, head_of,
+    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
+    SecamUnder, Speed, ToneKind, head_of,
 };
 pub use impair::Condition;
 
@@ -84,6 +84,10 @@ pub struct DeckSettings {
     /// [`RF_MULTIPLIER`], or 2 for a fast preview ([`mrvs_core::module::Quality::Fast`]); the
     /// highest FM carrier (Hi8's 7.7 MHz white) still sits well below 13.5 MHz.
     pub rf_multiplier: u32,
+    /// Scales the recorded AFM carrier's level (1: nominal; more: a misaligned deck).
+    pub afm: f64,
+    /// Scales the recorded ATF pilots' level.
+    pub atf: f64,
 }
 
 /// The line TBC's reference loop, lines (as `mrvs_video::tbc`'s).
@@ -100,6 +104,8 @@ impl Default for DeckSettings {
             cnr: false,
             chroma_delay_s: 0.0,
             rf_multiplier: RF_MULTIPLIER,
+            afm: 1.0,
+            atf: 1.0,
         }
     }
 }
@@ -223,7 +229,7 @@ impl ColourUnder {
             input,
             spl_in,
             spl_rf,
-            record: Record::new(fs, &raster, format),
+            record: Record::new(fs, &raster, format, settings),
             channel: Channel::new(fs, format, speed, settings, tag),
             impairments: Impairments::new(
                 &settings.condition,

@@ -1,6 +1,7 @@
 //! Video8 and Hi8 (#28) on the colour-under engine: luma −6 dB near 3.1 MHz (Video8) and near
 //! 5 MHz (Hi8) on NTSC and PAL; the chroma, the same on both; SNR on MP and ME tape and at LP;
-//! the "PI" (NTSC) and 90°-lag (PAL) schemes' comb; the bars; refusals; locked checksums.
+//! the "PI" (NTSC) and 90°-lag (PAL) schemes' comb; the AFM and ATF tones' leaks; the bars;
+//! refusals; locked checksums.
 
 use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
@@ -131,10 +132,13 @@ fn crosstalk_error(format: &ColourUnderFormat, system: ColorSystem, comb: bool) 
         &[],
     );
     let speed = format.speed("lp").unwrap().clone();
+    // The tones off: they leak into the chroma whatever the comb does (see `tones_leak`).
     let settings = DeckSettings {
         noise: 0.0,
         crosstalk: 1.0,
         comb,
+        afm: 0.0,
+        atf: 0.0,
         ..DeckSettings::default()
     };
     let mut deck = ColourUnder::new(*bars[0].format(), format, &speed, &settings, 0).unwrap();
@@ -166,6 +170,72 @@ fn comb_cancels_the_crosstalk() {
         );
         assert!(without > 0.01, "{without}");
         assert!(with < without / 10.0, "{with} against {without}");
+    }
+}
+
+/// The r.m.s. luma and chroma (V) a quiet deck adds to a flat grey field, with the AFM and ATF
+/// at `afm` and `atf`.
+fn tone_error(module: &str, source: (&str, &str, &str), afm: f64, atf: f64) -> (f64, f64) {
+    let r = registry();
+    let params = deck(&[
+        ("noise", ParamValue::Float(0.0)),
+        ("crosstalk", ParamValue::Float(0.0)),
+        ("afm", ParamValue::Float(afm)),
+        ("atf", ParamValue::Float(atf)),
+    ]);
+    let flat = [("pattern", e("flat")), ("flat_y", ParamValue::Float(0.5))];
+    let out = chain(&r, source, &flat, 2, &[(module, &params)]);
+    let field = out.last().unwrap();
+    let rms = |ch: usize| {
+        let (mut sum, mut count) = (0.0, 0usize);
+        for k in 40..field.line_count() - 20 {
+            let line = Line::from_field(field, ch, k);
+            let range = line.range(10.0, 45.0);
+            let mean = range
+                .clone()
+                .map(|i| f64::from(line.samples[i]))
+                .sum::<f64>()
+                / range.len() as f64;
+            for i in range {
+                sum += (f64::from(line.samples[i]) - if ch == 0 { mean } else { 0.0 }).powi(2);
+                count += 1;
+            }
+        }
+        (sum / count as f64).sqrt()
+    };
+    (rms(0), rms(1))
+}
+
+/// The AFM carrier beats with the luma FM, the ATF pilots leak into the colour-under: faint at
+/// the nominal levels (the SNR drops by 0.5 dB at most), growing on a misaligned deck.
+#[test]
+fn tones_leak() {
+    let f = ParamValue::Float;
+    for module in [VIDEO8, HI8] {
+        for source in [NTSC_Y_C, PAL_Y_C] {
+            let off = tone_error(module, source, 0.0, 0.0);
+            let nominal = tone_error(module, source, 1.0, 1.0);
+            let afm = tone_error(module, source, 4.0, 0.0);
+            let atf = tone_error(module, source, 0.0, 4.0);
+            let clean = luma_snr(module, source, &[("afm", f(0.0)), ("atf", f(0.0))]);
+            let with = luma_snr(module, source, &[]);
+            println!(
+                "{} {module} luma/chroma r.m.s. mV: off {:.2}/{:.2}, nominal {:.2}/{:.2}, afm 4 \
+                 {:.2}/{:.2}, atf 4 {:.2}/{:.2}; SNR {clean:.2} dB without, {with:.2} dB with",
+                source.0,
+                1e3 * off.0,
+                1e3 * off.1,
+                1e3 * nominal.0,
+                1e3 * nominal.1,
+                1e3 * afm.0,
+                1e3 * afm.1,
+                1e3 * atf.0,
+                1e3 * atf.1,
+            );
+            assert!(clean - with <= 0.5, "{module} {clean} against {with}");
+            assert!(afm.0 > 2.0 * nominal.0.max(off.0), "{module} {afm:?}");
+            assert!(atf.1 > 2.0 * nominal.1.max(off.1), "{module} {atf:?}");
+        }
     }
 }
 
@@ -353,4 +423,4 @@ fn deterministic_checksums() {
     assert_eq!((v, h), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0xc7a9_387d_395d_8173, 0x5b02_a5c3_8d9c_6328);
+const CHECKSUMS: (u64, u64) = (0x6f70_f24c_61d4_5b58, 0x6fdb_03c3_26e3_775a);

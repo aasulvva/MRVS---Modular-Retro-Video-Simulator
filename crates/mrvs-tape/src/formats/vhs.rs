@@ -176,5 +176,6 @@ pub fn vhs(lines: u32, system: Option<ColorSystem>, hq: bool) -> Option<ColourUn
         head_switch_lines,
         speeds,
         svideo_out: false,
+        tones: Vec::new(),
     })
 }
