@@ -1107,7 +1107,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## HDV (`format.hdv`)
 
-An HDV camcorder or deck: FFmpeg's mpeg2video encoder under HDV's rules (MPEG-2 MP@H-14, 4:2:0, constant bit rate): HDV 1080 at 1440 × 1080 (16:9), 50i / 60i or 25p / 30p and film flagged for 2:3 pulldown, 25 Mbit/s, GOPs of 15 pictures; or HDV 720 at 1280 × 720, 24p to 60p, 18.3 Mbit/s, GOPs of 6. Recorded as an MPEG transport stream on DV tape. Outputs the deck's picture and the transport stream (.m2t).
+An HDV camcorder or deck: FFmpeg's mpeg2video encoder under HDV's rules (MPEG-2 MP@H-14, 4:2:0, constant bit rate): HDV 1080 at 1440 × 1080 (16:9), 50i / 60i or 25p / 30p and film flagged for 2:3 pulldown, 25 Mbit/s, GOPs of 15 pictures; or HDV 720 at 1280 × 720, 24p to 60p, 18.3 Mbit/s, GOPs of 6. Recorded as an MPEG transport stream on DV tape, with DV's tape errors and head clogs: what the error correction can't fill breaks the picture up until the next I-picture. Outputs the deck's picture and the transport stream as played back (.m2t).
 
 ### On tape errors (`on_error`)
 
@@ -1118,6 +1118,103 @@ What the deck does with pictures it couldn't read whole.
 **Cause:** Decks differ: most decode through, some hold the last good picture.
 
 *default skip · options: Skip: decode what was read; blocks smear until the next I-picture; Freeze: hold the last good picture until a clean I-picture*
+
+### Tape errors (`errors`)
+
+Error bursts per second: dropouts, scratches and dirt along the tracks, as on DV tape. HDV's error correction spreads a burst over 16 tracks and fills it unless it is long; what gets past it breaks the picture up until the next I-picture.
+
+**Looks like:** Nothing, until a burst is longer than the error correction can fill: then the picture breaks into blocks, which smear with the motion until the next I-picture, up to half a second later (a fifth on HDV 720).
+
+**Cause:** Dropouts, scratches and dirt along the tape's 10 µm tracks, as on miniDV; HDV hides more of them, but each one it can't hide costs a whole GOP.
+
+*default 0.3 · typical 0–20*
+
+| Value | What you see |
+|---|---|
+| 1 | a break-up every few minutes |
+| 5 | every half minute or so |
+| 20 | every few seconds |
+| 100 | broken up nearly all the time |
+
+![Tape errors at 100](impairments/format-hdv-errors.jpg)
+*Tape errors at 100.*
+
+### Burst length (`burst_length`)
+
+The median burst, in sync blocks along the tracks (149 a track; they vary about tenfold either way, and a long one runs on into the next tracks). The deck corrects up to 176 lost sync blocks in 16 tracks.
+
+**Looks like:** How many errors get through: the deck fills up to 176 lost sync blocks in 16 tracks, so all but the longest bursts vanish; past that, the picture breaks up until the next I-picture.
+
+**Cause:** The size of the flaw on the tape: a speck, a scratch, a crease.
+
+*default 20 · typical 6–150*
+
+| Value | What you see |
+|---|---|
+| 6 | every burst corrected |
+| 20 | one in a hundred gets through: a break-up every few minutes |
+| 50 | one in twelve: every half minute or so |
+| 150 | nearly half: every several seconds |
+
+![Burst length at 150, with Tape errors 20](impairments/format-hdv-burst_length.jpg)
+*Burst length at 150, with Tape errors 20.*
+
+### Head clog (`clog`)
+
+The share of the time a head is clogged: every other track is lost, more than the error correction can fill, and the picture breaks up.
+
+**Looks like:** Bursts of about half a second in which one head reads nothing: every other track is lost, far more than the error correction fills, and the picture breaks up whole until the clog clears and the next I-picture comes.
+
+**Cause:** Oxide and dirt building up on a head, as on any DV deck. A cleaning tape clears it.
+
+*default 0 · typical 0–0.05*
+
+| Value | What you see |
+|---|---|
+| 0.01 | a break-up about once a minute |
+| 0.05 | about every 10 s |
+| 0.15 | every few seconds |
+| 0.5 | broken up half the time |
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's errors: how many, and how long their bursts are.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | No errors. | Tape errors 0, Burst length 20 |
+| 1 Fresh | An error now and then, nearly all corrected: a break-up every few minutes. | Tape errors 0.3, Burst length 20 |
+| 2 Used | A break-up every half minute or so. | Tape errors 1, Burst length 30 |
+| 3 Well used | A break-up about every ten seconds. | Tape errors 2, Burst length 40 |
+| 4 Worn | A worn tape: a break-up every few seconds. | Tape errors 3, Burst length 50 |
+| 5 Poor | About one a second: broken up half the time. | Tape errors 6, Burst length 80 |
+| 6 Bad | Broken up nearly all the time. | Tape errors 20, Burst length 150 |
+| 7 Ruined | Nothing but break-up and frozen pictures. | Tape errors 100, Burst length 300 |
+
+**Heads** (`heads`): Clogging heads: how often, and how often both heads clog at once.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Clean | Clean heads: no clogs. | Head clog 0 |
+| 1 Dusty | A short break-up every few minutes. | Head clog 0.005, Both heads 0.1 |
+| 2 Dirty | A break-up about once a minute. | Head clog 0.01, Both heads 0.1 |
+| 3 Clogging | A break-up every half minute or so. | Head clog 0.03, Both heads 0.15 |
+| 4 Clogged | A break-up about every 10 s, now and then freezing the picture. | Head clog 0.05, Both heads 0.2 |
+| 5 Badly clogged | A break-up every few seconds. | Head clog 0.15, Both heads 0.3 |
+| 6 Bad | Broken up much of the time, often frozen. | Head clog 0.3, Both heads 0.4 |
+| 7 Ruined | Broken up most of the time, frozen half of it. | Head clog 0.6, Both heads 0.6 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Fresh tape, clean heads (`fresh`) | A new tape on a clean deck: an error now and then, nearly all corrected. |
+| Used tape (`used`) | A tape that has been recorded and played a few times: a break-up every half minute or so. |
+| Worn tape: frequent break-ups (`worn`) | A tape recorded over and over: the picture breaks into blocks every few seconds, for up to half a second each time. |
+| Clogging head (`clogged_head`) | Oxide building up on a head: now and then the picture breaks up for a moment, sometimes freezing. |
+| Dying tape on a dirty deck, the deck holding the picture (`dying`) | A shedding tape on a dirty deck that freezes on the last good picture rather than show the break-up. |
 
 
 <a id="signal-rf"></a>

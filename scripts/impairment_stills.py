@@ -50,6 +50,7 @@ def chain_for(type_id):
         "format.dvd",
         "format.vcd",
         "format.svcd",
+        "format.hdv",
     ):
         return [DIGITAL_SOURCE, (type_id, "Module", {})], "Module"
     if type_id == "signal.rf":
@@ -100,6 +101,8 @@ STILL = {
     # Its pictures span more sectors than a VCD's: at the disc's start the first I-picture is
     # lost and the whole range is blank.
     "format.svcd.scratches": {"also": {"direction": "random", "position": 50.0}},
+    # HDV corrects nearly every burst at the default rate: enough of them that one gets past.
+    "format.hdv.burst_length": {"also": {"errors": 20.0}},
 }
 # Parameters not rendered: those with the same help and pictures as another's (the ghosts after
 # the first, the other DV decks' miniDV's, S-Video's composite's, RGB's YPbPr's, Pb's and Pr's Y's, A2A's
@@ -148,6 +151,9 @@ NO_STILL = (
     "format.svcd.scratch_width",
     "format.svcd.rot",
     "format.svcd.position",
+    # An HDV clog lasts about as long as the clip: it loses the first I-picture, and nothing
+    # decodes (black), or it misses the clip.
+    "format.hdv.clog",
 )
 RANGE = "0..0.4"
 # The test picture: FFmpeg's testsrc2 (colour bars, a moving gradient line) beside its Mandelbrot

@@ -222,6 +222,8 @@ fn every_example_renders() {
             // The same through a recorder at SP, with the disc's own stream beside the picture.
             "dvd-sp-vob" => (Some(s420), dir.join("dvd-sp.mkv"), "h264", FRAMES),
             // 576i PAL composite, a second-generation home-video copy, digitised: 25 fps.
+            // HDV 1080 (the clip is 25 fps: 50i) from a worn tape, through the deck: 25 fps.
+            "hdv-dropout-x264" => (Some(s420), dir.join("hdv.mkv"), "h264", FRAMES),
             "home-video-vhs-x264" => (Some(s420), dir.join("home-video.mkv"), "h264", FRAMES),
             "lossless-x264" => (Some(s420), dir.join("lossless.mkv"), "h264", FRAMES),
             // 625 DV (the clip is 25 fps) from a worn tape, decoded: 25 fps.
@@ -302,7 +304,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 18);
+    assert_eq!(count, 19);
 }
 
 #[test]
@@ -315,6 +317,7 @@ fn examples_are_saved_canonically() {
         "bw-composite-x264",
         "dvd-scratched-x264",
         "dvd-sp-vob",
+        "hdv-dropout-x264",
         "lossless-x264",
         "minidv-worn-x264",
         "ntsc-480i-x264",

@@ -1,19 +1,24 @@
 //! `format.hdv` (#32): every system and rate within HDV's rules (MP@H-14, the raster, 16:9,
 //! constant 25 or 19.7 Mbit/s, GOP N and M), film flagged for pulldown on 59.94, the deck's
-//! output, and the `[RAW-VIDEO]` output muxed as a transport stream that reads back.
+//! output, and the `[RAW-VIDEO]` output muxed as a transport stream that reads back; on tape,
+//! an uncorrected burst breaking the picture up until the next I-picture.
 
 mod common;
 
 use common::{ZONE, frames, registry, scratch};
 use mrvs_core::Rational;
 use mrvs_core::graph::Graph;
-use mrvs_core::module::ParamValue;
+use mrvs_core::graph::NodeId;
+use mrvs_core::module::{ParamValue, Seeder};
 use mrvs_core::signal::{FieldOrder, Frame, RawPacket, Scan, Signal, SignalKind};
+use mrvs_digital::dv::tape::{SECTOR_BLOCKS, TapeSpec};
 use mrvs_digital::formats::hdv::HdvSystem;
+use mrvs_digital::hdv::tape::{CORRECTABLE, TapeFormat, TapeMedium, tracks_of_slot};
+use mrvs_digital::hdv::ts::TsLayout;
 use mrvs_digital::modules::hdv::{HdvSettings, TYPE_ID, mpeg_spec, settings};
 use mrvs_digital::mpeg::check::check;
 use mrvs_digital::mpeg::es::{self, MP_AT_H14, MP_AT_HL, PictureType};
-use mrvs_digital::mpeg::{MpegEngine, MpegSpec, Played};
+use mrvs_digital::mpeg::{MpegEngine, MpegSpec, Played, PlayerOutput};
 use mrvs_io::{Container, Input, InputOverrides, VideoTrack, Writer};
 
 fn preset(overrides: &[(&str, ParamValue)]) -> HdvSettings {
@@ -26,7 +31,13 @@ fn system(id: &str) -> HdvSettings {
 
 /// Records `frames` through an engine built from `spec` on a clean tape.
 fn record(spec: &MpegSpec, frames: &[Frame]) -> (MpegEngine, Played) {
-    let mut engine = MpegEngine::new(*frames[0].format(), spec, None).unwrap();
+    record_on(spec, frames, None)
+}
+
+/// Records `frames` through an engine built from `spec`, playing back from `tape`.
+fn record_on(spec: &MpegSpec, frames: &[Frame], tape: Option<TapeMedium>) -> (MpegEngine, Played) {
+    let tape = tape.map(|t| Box::new(t) as Box<dyn mrvs_digital::mpeg::Medium>);
+    let mut engine = MpegEngine::new(*frames[0].format(), spec, tape).unwrap();
     let mut out = Played::default();
     let mut add = |p: Played| {
         out.frames.extend(p.frames);
@@ -311,4 +322,94 @@ fn film_is_flagged_or_in_the_fields() {
             assert_eq!(fields, 60, "{what}");
         }
     }
+}
+
+/// A perfect tape at 1080/50i, with sync blocks `erase` (track, blocks) erased.
+fn tape(spec: &MpegSpec, erase: &[(u64, std::ops::Range<usize>)]) -> TapeMedium {
+    let format = TapeFormat::new(spec.native.frame_rate);
+    let seeder = Seeder::new(1, NodeId(1));
+    // The engine's time base: the probe's.
+    let time_base = MpegEngine::new(spec.native, spec, None)
+        .unwrap()
+        .stream()
+        .time_base;
+    let mut t = TapeMedium::new(format, TapeSpec::default(), time_base, &seeder);
+    for (track, blocks) in erase {
+        t.erase(*track, blocks.clone());
+    }
+    t
+}
+
+/// The tracks each coded picture (in coded order) is recorded on, with its display index and
+/// type.
+fn tracks(
+    packets: &[RawPacket],
+    time_base: mrvs_core::Rational,
+) -> Vec<(i64, PictureType, std::ops::Range<u64>)> {
+    let mut ts = TsLayout::new(time_base);
+    packets
+        .iter()
+        .map(|p| {
+            let slots = ts.place(p);
+            let first = tracks_of_slot(slots[0].1).start;
+            let last = tracks_of_slot(slots[slots.len() - 1].1).end;
+            let t = es::pictures(&p.data)[0].header.coding_type;
+            (p.pts.unwrap(), t, first..last)
+        })
+        .collect()
+}
+
+/// Acceptance (#32): an uncorrected burst in a P-picture early in a GOP breaks the picture up
+/// until the next I-picture, not for one frame: every picture from the B-pictures before it to
+/// the last before the next I-picture differs from a clean playback (well over 0.3 s at
+/// 1080/50i), and everything before and after is untouched. A burst the 16-track outer code
+/// can fill leaves no trace.
+#[test]
+fn a_dropout_breaks_up_the_picture_until_the_next_i_picture() {
+    let source = frames("1080i50", &ZONE, 40);
+    let mut s = preset(&[]);
+    s.player = PlayerOutput::Progressive;
+    let spec = mpeg_spec(&s, source[0].format());
+    assert_eq!(spec.gop.length, 15);
+    let (engine, clean) = record_on(&spec, &source, Some(tape(&spec, &[])));
+    let time_base = engine.stream().time_base;
+    assert_eq!(clean.frames.len(), 40);
+    // The pictures in display order: their type and tracks.
+    let mut shown = tracks(&clean.packets, time_base);
+    shown.sort_by_key(|p| p.0);
+    let i: Vec<usize> = (0..40).filter(|&k| shown[k].1 == PictureType::I).collect();
+    // The second GOP's first P-picture, three after its I-picture.
+    let (gop, next) = (i[1], i[2]);
+    let (_, kind, on) = &shown[gop + 3];
+    assert_eq!(*kind, PictureType::P);
+    assert!(on.end - on.start >= 3, "the P-picture spans {on:?}");
+    let hit = on.start + 1;
+
+    // A track and a half lost in one ECC block: more than its 176 erasures.
+    let erase = [(hit, 0..SECTOR_BLOCKS), (hit + 1, 0..SECTOR_BLOCKS / 2)];
+    let (_, damaged) = record_on(&spec, &source, Some(tape(&spec, &erase)));
+    assert_eq!(damaged.frames.len(), 40);
+    let same = |a: &Frame, b: &Frame| (0..3).all(|p| a.plane(p).data() == b.plane(p).data());
+    let differs: Vec<usize> = (0..40)
+        .filter(|&k| !same(&clean.frames[k], &damaged.frames[k]))
+        .collect();
+    // From the B-pictures shown before the P-picture (predicted from it) to the last
+    // B-pictures before the next I-picture.
+    assert_eq!(differs, (gop + 1..next).collect::<Vec<_>>());
+    let seconds = differs.len() as f64 / 25.0;
+    assert!(seconds >= 0.3, "{seconds} s");
+
+    // As much as the outer code fills, spread over the block: nothing lost.
+    let (_, corrected) = record_on(
+        &spec,
+        &source,
+        Some(tape(
+            &spec,
+            &[
+                (hit, 0..SECTOR_BLOCKS),
+                (hit + 1, 0..CORRECTABLE - SECTOR_BLOCKS),
+            ],
+        )),
+    );
+    assert!((0..40).all(|k| same(&clean.frames[k], &corrected.frames[k])));
 }

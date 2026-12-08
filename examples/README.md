@@ -14,6 +14,7 @@ their audio through the graph.
 | `bw-composite-x264.json` | The source as 480i B/W (orthochromatic: reds go dark) on a burst-less B/W composite signal, digitised by the ADC, lossless H.264 in MKV | anything |
 | `dvd-scratched-x264.json` | The source on a DVD (MPEG-2 at 6 Mbit/s, 576i or 480i by its rate) from a badly scratched disc: scratches along the track lose whole ECC blocks every turn, and the player decodes through the damage, smeared until the next I-picture; lossless H.264 in MKV | anything |
 | `dvd-sp-vob.json` | Two outputs: the source recorded on a DVD recorder at SP (MPEG-2 at 5 Mbit/s, 576i or 480i by its rate), played back from a played disc (three fine scratches, all corrected), as lossless H.264 in MKV (`Output`); and the disc's own MPEG-2 stream, written by the Raw Digital Output as a `.vob` with the source's audio (as AC-3, unless it is already AC-3 or MP2) (`VOB`) | anything |
+| `hdv-dropout-x264.json` | The source recorded on HDV 1080 (MPEG-2 at 25 Mbit/s, 1440 × 1080, 50i or 60i by its rate) on a worn tape: an error burst every few seconds is too long for the 16-track error correction, and the picture breaks into blocks that smear with the motion until the next I-picture, up to half a second later; a rarely clogging head does the same; through the deck at 1920 × 1080 interlaced, lossless H.264 in MKV | anything |
 | `home-video-vhs-x264.json` | A home video as it comes back from a family's tapes: the source as 576i PAL composite, recorded on VHS SP and copied once on a consumer deck (second generation) from a tape recorded on another machine: a few dropouts and edge damage, slightly worn heads, tracking slant and noise toward one edge, wavy verticals; digitised by the ADC, lossless H.264 in MKV | anything |
 | `lossless-x264.json` | Lossless H.264 (x264 QP 0) in MKV | anything |
 | `minidv-worn-x264.json` | The source recorded on miniDV (DV25, 625 or 525 by its rate) from a worn tape: error bursts past the deck's correction concealed with the previous frame's macroblocks, scattered by DV's shuffling, and a rarely clogging head; decoded, lossless H.264 in MKV | anything |
@@ -57,6 +58,7 @@ mrvs render examples/vhs-ep-worn-x264.json -i film.mkv -o rental.mkv --set VHS.g
 mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-clog.mkv --set miniDV.clog=0.3 --set miniDV.total_loss=blue
 mrvs render examples/minidv-worn-x264.json -i film.mkv -o dv-grey.mkv --set miniDV.concealment=grey
 mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-freeze.mkv --set DVD.on_error=freeze
+mrvs render examples/hdv-dropout-x264.json -i film.mkv -o hdv-freeze.mkv --set HDV.on_error=freeze
 mrvs render examples/dvd-scratched-x264.json -i film.mkv -o dvd-ep.mkv --set DVD.resolution=352 --set DVD.bitrate=1.6
 ```
 

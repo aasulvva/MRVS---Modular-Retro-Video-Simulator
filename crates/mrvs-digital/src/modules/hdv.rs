@@ -1,28 +1,46 @@
 //! `format.hdv`: HDV (SPEC §2.4), around the MPEG engine ([`crate::mpeg`]): MPEG-2 MP@H-14 at
 //! 1440 × 1080 or 1280 × 720, constant bit rate, under the rules in [`crate::formats::hdv`],
-//! as a transport stream ([`crate::hdv::ts`]) on DV tape.
+//! as a transport stream ([`crate::hdv::ts`]) on DV tape ([`crate::hdv::tape`]): DV's tape
+//! errors and head clogs, HDV's error correction, and what gets past it breaking the picture
+//! up until the next I-picture.
 
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, hint,
+    Category, Context, EnumOption, Flow, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
 };
 use mrvs_core::signal::{
     CodecId, ContainerHint, FrameFormat, Scan, Signal, SignalFormat, SignalKind,
 };
 use mrvs_video::digital::Fit;
 use mrvs_video::modules::opt;
-use mrvs_video::modules::settings::{advanced, choice};
+use mrvs_video::modules::settings::{advanced, boolean, choice, float};
 
 use super::cd::{ENCODERS, ENCODING, ON_ERROR, PLAYER, RECORDING};
+use super::dv25::{HEAD_ROWS, HEADS_MACRO};
 use super::dvd::{emit, is_film_rate};
+use crate::dv::tape::TapeSpec;
 use crate::formats::hdv::{HdvCoding, HdvSystem, VBV_BITS, native};
+use crate::hdv::tape::{TapeFormat, TapeMedium};
 use crate::mpeg::{
     BitrateMode, Effort, Gop, MpegEngine, MpegSpec, OnError, PlayerOutput, RateControl,
 };
 
 pub const TYPE_ID: &str = "format.hdv";
+
+const TAPE: &str = "Tape";
+const HEADS: &str = "Heads";
+
+/// The default tape: an error now and then, nearly all corrected, a break-up every few minutes
+/// (the Tape condition scale's level 1).
+fn typical() -> TapeSpec {
+    TapeSpec {
+        errors_per_s: 0.3,
+        burst_blocks: 20.0,
+        ..TapeSpec::default()
+    }
+}
 
 const SYSTEMS: &[EnumOption] = &[
     opt("auto", "Auto (HDV 720 for 720-line input, else HDV 1080)"),
@@ -59,6 +77,7 @@ const PLAYERS: &[EnumOption] = &[
 ];
 
 fn params() -> Vec<ParamSpec> {
+    let t = typical();
     vec![
         choice(
             "system",
@@ -109,6 +128,176 @@ fn params() -> Vec<ParamSpec> {
             ON_ERROR,
             "skip",
         ),
+        float(
+            "errors",
+            "Tape errors",
+            "Error bursts per second: dropouts, scratches and dirt along the tracks, as on DV \
+             tape. HDV's error correction spreads a burst over 16 tracks and fills it unless \
+             it is long; what gets past it breaks the picture up until the next I-picture.",
+            TAPE,
+            (0.0, 1000.0, Unit::None),
+            t.errors_per_s,
+        ),
+        float(
+            "burst_length",
+            "Burst length",
+            "The median burst, in sync blocks along the tracks (149 a track; they vary about \
+             tenfold either way, and a long one runs on into the next tracks). The deck \
+             corrects up to 176 lost sync blocks in 16 tracks.",
+            TAPE,
+            (1.0, 1000.0, Unit::None),
+            t.burst_blocks,
+        ),
+        float(
+            "clog",
+            "Head clog",
+            "The share of the time a head is clogged: every other track is lost, more than \
+             the error correction can fill, and the picture breaks up.",
+            HEADS,
+            (0.0, 1.0, Unit::None),
+            t.clog,
+        ),
+        advanced(float(
+            "clog_both",
+            "Both heads",
+            "The share of clogs that take both heads: nothing plays, and the picture freezes.",
+            HEADS,
+            (0.0, 1.0, Unit::None),
+            t.clog_both,
+        )),
+        advanced(boolean(
+            "ecc",
+            "Error correction",
+            "The deck's outer error correction, which fills short bursts.",
+            PLAYER,
+            t.ecc,
+        )),
+    ]
+}
+
+/// Simple mode's scales: the tape's errors and the heads' clogging, 0 pristine to 7 ruined.
+/// Level 1 and 0 are the defaults.
+fn macros() -> Vec<Macro> {
+    vec![
+        Macro {
+            id: "tape",
+            name: "Tape condition",
+            description: "The tape's errors: how many, and how long their bursts are.",
+            levels: levels([
+                ("Pristine", "No errors."),
+                (
+                    "Fresh",
+                    "An error now and then, nearly all corrected: a break-up every few minutes.",
+                ),
+                ("Used", "A break-up every half minute or so."),
+                ("Well used", "A break-up about every ten seconds."),
+                ("Worn", "A worn tape: a break-up every few seconds."),
+                ("Poor", "About one a second: broken up half the time."),
+                ("Bad", "Broken up nearly all the time."),
+                ("Ruined", "Nothing but break-up and frozen pictures."),
+            ]),
+            params: TAPE_MACRO,
+            values: |p, level| {
+                const ROWS: [[f64; 2]; 8] = [
+                    [0.0, 20.0],
+                    [0.3, 20.0],
+                    [1.0, 30.0],
+                    [2.0, 40.0],
+                    [3.0, 50.0],
+                    [6.0, 80.0],
+                    [20.0, 150.0],
+                    [100.0, 300.0],
+                ];
+                row(p, TAPE_MACRO, &ROWS[level])
+            },
+        },
+        Macro {
+            id: "heads",
+            name: "Heads",
+            description: "Clogging heads: how often, and how often both heads clog at once.",
+            levels: levels([
+                ("Clean", "Clean heads: no clogs."),
+                ("Dusty", "A short break-up every few minutes."),
+                ("Dirty", "A break-up about once a minute."),
+                ("Clogging", "A break-up every half minute or so."),
+                (
+                    "Clogged",
+                    "A break-up about every 10 s, now and then freezing the picture.",
+                ),
+                ("Badly clogged", "A break-up every few seconds."),
+                ("Bad", "Broken up much of the time, often frozen."),
+                ("Ruined", "Broken up most of the time, frozen half of it."),
+            ]),
+            params: HEADS_MACRO,
+            values: |p, level| row(p, HEADS_MACRO, &HEAD_ROWS[level]),
+        },
+    ]
+}
+
+const TAPE_MACRO: &[&str] = &["errors", "burst_length"];
+
+fn presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let e = |id: &str| ParamValue::Enum(id.into());
+    vec![
+        Preset {
+            id: "fresh",
+            name: "Fresh tape, clean heads",
+            description: "A new tape on a clean deck: an error now and then, nearly all \
+                          corrected.",
+            values: vec![
+                ("errors", f(0.3)),
+                ("burst_length", f(20.0)),
+                ("clog", f(0.0)),
+            ],
+        },
+        Preset {
+            id: "used",
+            name: "Used tape",
+            description: "A tape that has been recorded and played a few times: a break-up \
+                          every half minute or so.",
+            values: vec![
+                ("errors", f(1.0)),
+                ("burst_length", f(30.0)),
+                ("clog", f(0.0)),
+            ],
+        },
+        Preset {
+            id: "worn",
+            name: "Worn tape: frequent break-ups",
+            description: "A tape recorded over and over: the picture breaks into blocks every \
+                          few seconds, for up to half a second each time.",
+            values: vec![
+                ("errors", f(3.0)),
+                ("burst_length", f(50.0)),
+                ("clog", f(0.0)),
+            ],
+        },
+        Preset {
+            id: "clogged_head",
+            name: "Clogging head",
+            description: "Oxide building up on a head: now and then the picture breaks up for \
+                          a moment, sometimes freezing.",
+            values: vec![
+                ("errors", f(1.0)),
+                ("burst_length", f(30.0)),
+                ("clog", f(0.05)),
+                ("clog_both", f(0.2)),
+            ],
+        },
+        Preset {
+            id: "dying",
+            name: "Dying tape on a dirty deck, the deck holding the picture",
+            description: "A shedding tape on a dirty deck that freezes on the last good \
+                          picture rather than show the break-up.",
+            values: vec![
+                ("errors", f(20.0)),
+                ("burst_length", f(150.0)),
+                ("clog", f(0.3)),
+                ("clog_both", f(0.4)),
+                ("on_error", e("freeze")),
+            ],
+        },
     ]
 }
 
@@ -122,15 +311,17 @@ pub fn hdv() -> ModuleDescriptor {
                       (MPEG-2 MP@H-14, 4:2:0, constant bit rate): HDV 1080 at 1440 × 1080 \
                       (16:9), 50i / 60i or 25p / 30p and film flagged for 2:3 pulldown, 25 \
                       Mbit/s, GOPs of 15 pictures; or HDV 720 at 1280 × 720, 24p to 60p, 18.3 \
-                      Mbit/s, GOPs of 6. Recorded as an MPEG transport stream on DV tape. \
-                      Outputs the deck's picture and the transport stream (.m2t).",
+                      Mbit/s, GOPs of 6. Recorded as an MPEG transport stream on DV tape, with \
+                      DV's tape errors and head clogs: what the error correction can't fill \
+                      breaks the picture up until the next I-picture. Outputs the deck's \
+                      picture and the transport stream as played back (.m2t).",
         params: {
             let mut p = params();
             hints(&mut p);
             p
         },
-        presets: vec![],
-        macros: vec![],
+        presets: presets(),
+        macros: macros(),
         factory,
     }
 }
@@ -144,6 +335,7 @@ pub struct HdvSettings {
     pub effort: Effort,
     pub player: PlayerOutput,
     pub on_error: OnError,
+    pub tape: TapeSpec,
 }
 
 pub fn settings(params: &Params) -> HdvSettings {
@@ -166,14 +358,25 @@ pub fn settings(params: &Params) -> HdvSettings {
             "freeze" => OnError::Freeze,
             _ => OnError::Skip,
         },
+        tape: TapeSpec {
+            errors_per_s: params.f64("errors"),
+            burst_blocks: params.f64("burst_length"),
+            clog: params.f64("clog"),
+            clog_both: params.f64("clog_both"),
+            ecc: params.bool("ecc"),
+        },
     }
+}
+
+/// The system recording `input`.
+pub fn system_for(s: &HdvSettings, input: &FrameFormat) -> HdvSystem {
+    s.system
+        .unwrap_or_else(|| HdvSystem::for_height(input.height))
 }
 
 /// The engine's spec for `input`.
 pub fn mpeg_spec(s: &HdvSettings, input: &FrameFormat) -> MpegSpec {
-    let system = s
-        .system
-        .unwrap_or_else(|| HdvSystem::for_height(input.height));
+    let system = system_for(s, input);
     let frame_rate = system.frame_rate(input.frame_rate);
     let progressive = input.scan == Scan::Progressive;
     let pulldown = system == HdvSystem::Hdv1080
@@ -223,6 +426,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(HdvModule {
         settings: settings(params),
         engine: None,
+        tape: None,
     }))
 }
 
@@ -230,11 +434,24 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
 struct HdvModule {
     settings: HdvSettings,
     engine: Option<MpegEngine>,
+    /// The tape, until the engine plays back from it (it needs the seeder).
+    tape: Option<TapeFormat>,
 }
 
 impl HdvModule {
-    fn engine(&mut self, _: &Context) -> &mut MpegEngine {
-        self.engine.as_mut().expect("configured")
+    /// The engine, playing from the tape.
+    fn engine(&mut self, ctx: &Context) -> &mut MpegEngine {
+        let engine = self.engine.as_mut().expect("configured");
+        if let Some(format) = self.tape.take() {
+            let time_base = engine.stream().time_base;
+            engine.set_medium(Box::new(TapeMedium::new(
+                format,
+                self.settings.tape,
+                time_base,
+                &ctx.seeder,
+            )));
+        }
+        engine
     }
 }
 
@@ -255,7 +472,9 @@ impl Module for HdvModule {
                 "HDV records one [DIGITAL-VIDEO] input".into(),
             ));
         };
-        let engine = MpegEngine::new(*input, &mpeg_spec(&self.settings, input), None)?;
+        let spec = mpeg_spec(&self.settings, input);
+        let engine = MpegEngine::new(*input, &spec, None)?;
+        self.tape = Some(TapeFormat::new(spec.native.frame_rate));
         let outputs = vec![
             SignalFormat::DigitalVideo(engine.output()),
             SignalFormat::RawVideo(engine.stream().clone()),
@@ -297,9 +516,65 @@ impl Module for HdvModule {
     }
 }
 
-/// The system is the key mode; film applies to HDV 1080 alone.
+/// The system is the key mode; film applies to HDV 1080 alone; both heads' clogs only with
+/// clogs.
 fn hints(p: &mut [ParamSpec]) {
     hint(p, &["system"], |s| s.key());
+    hint(p, &["clog_both"], |s| s.only_when(When::Above("clog", 0.0)));
+    hint(p, &["errors"], |s| {
+        s.typical(0.0, 20.0)
+            .looks_like(
+                "Nothing, until a burst is longer than the error correction can fill: then \
+                 the picture breaks into blocks, which smear with the motion until the next \
+                 I-picture, up to half a second later (a fifth on HDV 720).",
+            )
+            .cause(
+                "Dropouts, scratches and dirt along the tape's 10 µm tracks, as on miniDV; \
+                 HDV hides more of them, but each one it can't hide costs a whole GOP.",
+            )
+            .guide(&[
+                (1.0, "a break-up every few minutes"),
+                (5.0, "every half minute or so"),
+                (20.0, "every few seconds"),
+                (100.0, "broken up nearly all the time"),
+            ])
+    });
+    hint(p, &["burst_length"], |s| {
+        s.typical(6.0, 150.0)
+            .looks_like(
+                "How many errors get through: the deck fills up to 176 lost sync blocks in \
+                 16 tracks, so all but the longest bursts vanish; past that, the picture \
+                 breaks up until the next I-picture.",
+            )
+            .cause("The size of the flaw on the tape: a speck, a scratch, a crease.")
+            .guide(&[
+                (6.0, "every burst corrected"),
+                (
+                    20.0,
+                    "one in a hundred gets through: a break-up every few minutes",
+                ),
+                (50.0, "one in twelve: every half minute or so"),
+                (150.0, "nearly half: every several seconds"),
+            ])
+    });
+    hint(p, &["clog"], |s| {
+        s.typical(0.0, 0.05)
+            .looks_like(
+                "Bursts of about half a second in which one head reads nothing: every other \
+                 track is lost, far more than the error correction fills, and the picture \
+                 breaks up whole until the clog clears and the next I-picture comes.",
+            )
+            .cause(
+                "Oxide and dirt building up on a head, as on any DV deck. A cleaning tape \
+                 clears it.",
+            )
+            .guide(&[
+                (0.01, "a break-up about once a minute"),
+                (0.05, "about every 10 s"),
+                (0.15, "every few seconds"),
+                (0.5, "broken up half the time"),
+            ])
+    });
     hint(p, &["on_error"], |s| {
         s.looks_like(
             "What a damaged picture looks like: decoded through the damage (wrong or stuck \
@@ -352,6 +627,7 @@ mod tests {
                 effort: Effort::Realtime,
                 player: PlayerOutput::Tv,
                 on_error: OnError::Skip,
+                tape: typical(),
             }
         );
     }

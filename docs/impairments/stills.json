@@ -19,6 +19,18 @@
     "file": "format-dvd-scratches.jpg",
     "value": 150
   },
+  "format.hdv.burst_length": {
+    "also": {
+      "errors": 20.0
+    },
+    "file": "format-hdv-burst_length.jpg",
+    "value": 150.0
+  },
+  "format.hdv.errors": {
+    "also": {},
+    "file": "format-hdv-errors.jpg",
+    "value": 100.0
+  },
   "format.minidv.burst_length": {
     "also": {
       "concealment": "grey",
