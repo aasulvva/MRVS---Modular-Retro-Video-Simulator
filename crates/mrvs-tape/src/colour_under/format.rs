@@ -92,6 +92,13 @@ pub struct LumaFm {
     pub fm_highpass_hz: f64,
     /// A record-side detail enhancer (VHS HQ's), if the deck has one.
     pub detail: Option<Detail>,
+    /// A linear sub-emphasis after the level-dependent one (S-VHS's), as (τ s, high-frequency
+    /// gain dB): pre-emphasis on record, its exact inverse on playback.
+    pub sub_emphasis: Option<(f64, f64)>,
+    /// Above this the playback equaliser rolls off (raised cosine to 1.5×), Hz.
+    pub eq_top_hz: f64,
+    /// The FM demodulator keeps the carrier centre ± this, Hz.
+    pub demod_half_band_hz: f64,
 }
 
 /// A record-side detail enhancer: the luma's high frequencies boosted where they are small, so

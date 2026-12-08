@@ -61,6 +61,64 @@
     "file": "format-svcd-scratches.jpg",
     "value": 60
   },
+  "format.svhs.clog": {
+    "also": {},
+    "file": "format-svhs-clog.jpg",
+    "value": 0.7
+  },
+  "format.svhs.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-svhs-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.svhs.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-svhs-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.svhs.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-svhs-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.svhs.head_wear": {
+    "also": {},
+    "file": "format-svhs-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.svhs.jitter": {
+    "also": {},
+    "file": "format-svhs-jitter.jpg",
+    "value": 300.0
+  },
+  "format.svhs.noise": {
+    "also": {},
+    "file": "format-svhs-noise.jpg",
+    "value": 8.0
+  },
+  "format.svhs.tension": {
+    "also": {},
+    "file": "format-svhs-tension.jpg",
+    "value": 20.0
+  },
+  "format.svhs.tracking": {
+    "also": {},
+    "file": "format-svhs-tracking.jpg",
+    "value": 0.9
+  },
+  "format.svhs.tracking_slant": {
+    "also": {},
+    "file": "format-svhs-tracking_slant.jpg",
+    "value": 1.0
+  },
   "format.vcd.scratches": {
     "also": {
       "direction": "random"

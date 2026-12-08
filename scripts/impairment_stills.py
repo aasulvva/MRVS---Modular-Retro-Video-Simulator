@@ -34,12 +34,15 @@ ANALOG_SOURCE = ("input.analog_video", "Source", {"raster": "576i", "form": "ypb
 DIGITAL_SOURCE = ("input.digital_video", "Source", {})
 ADC = ("convert.adc", "ADC", {})
 PAL = ("signal.composite", "Encoder", {"system": "pal"})
+PAL_Y_C = ("signal.svideo", "Encoder", {"system": "pal"})
 
 
 def chain_for(type_id):
     """The chain that shows `type_id`'s parameters, and the label of the node they're on."""
     if type_id == "format.vhs":
         return [ANALOG_SOURCE, PAL, (type_id, "Module", {}), ADC], "Module"
+    if type_id == "format.svhs":
+        return [ANALOG_SOURCE, PAL_Y_C, (type_id, "Module", {}), ADC], "Module"
     if type_id in (
         "format.minidv",
         "format.digital8",
@@ -83,6 +86,11 @@ STILL = {
     "format.vhs.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
     "format.vhs.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
     "format.vhs.tracking_slant": {"value": 1.0},
+    "format.svhs.dropouts": {"also": {"doc": "off"}},
+    "format.svhs.clog": {"value": 0.7},
+    "format.svhs.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
+    "format.svhs.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
+    "format.svhs.tracking_slant": {"value": 1.0},
     # Grey concealment, so the lost blocks show on a still picture (the previous frame's hide
     # them there).
     "format.minidv.errors": {"also": {"concealment": "grey"}},
@@ -138,6 +146,9 @@ NO_STILL = (
     "format.vhs.wow",
     "format.vhs.crosstalk",
     "format.vhs.switch_",
+    "format.svhs.wow",
+    "format.svhs.crosstalk",
+    "format.svhs.switch_",
     # A frozen picture looks like any other.
     "format.minidv.clog_both",
     # Over a fraction of a second a scratch's width is all or nothing (the scratches' still

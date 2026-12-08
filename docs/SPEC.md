@@ -336,12 +336,25 @@ MESECAM) or B/W, and plays back composite.
 - *Deck:* consumer, prosumer or pro, which set the Y/C split, DOC, built-in TBC and noise reduction (each overridable,
   advanced); VHS HQ (the white clip raised, a detail enhancer on record, line-recursive luma and chroma noise
   reduction on playback); the chroma delay (how far right the colour lands; 100 ns by default); the picture control
-  (edit, soft, normal, sharp); output (composite, or S-Video as a hypothetical); and, advanced, the playback comb.
-- *Dubbing:* 1 to 10 generations, over composite (or S-Video, hypothetical), through an optional TBC.
+  (edit, soft, normal, sharp); the deck format (a VHS deck, or an S-VHS deck playing the VHS tape, with S-VHS's deck
+  classes); output (composite, or S-Video on an S-VHS deck or as a hypothetical); and, advanced, the playback comb.
+- *Dubbing:* 1 to 10 generations, over composite (or S-Video, on an S-VHS deck or hypothetical), through an optional
+  TBC.
 
 Presets: fresh SP on a pro deck, home recording (SP, EP), HQ deck, rental tape, worn EP copy, fifth generation;
-clogging head, bad tracking, stretched tape, played to death, camcorder tape. Other
+clogging head, bad tracking, stretched tape, played to death, camcorder tape, VHS tape on an S-VHS deck. Other
 colour systems need *hypothetical*; component, RF and HD are refused.
+
+**S-VHS** (`format.svhs`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): `format.vhs`'s module on S-VHS's parameters (IEC
+60774-3), with VHS's colour-under chroma, colour systems, speeds and damage. The luma FM carriers go up to 5.4 MHz
+(sync tip) to 7.0 MHz (white) on both line counts, with a linear sub-emphasis after VHS's, so the luma reaches
+about 5 MHz (−6 dB at 5.0 MHz) and the chroma is VHS's. Its parameters are VHS's, less HQ and the deck format, plus
+the *tape type*: S-VHS tape, or VHS tape (S-VHS ET: about 4 dB noisier, a lower white clip and twice the set
+dropouts). The deck classes are S-VHS decks': consumer (1H comb, DOC, no TBC), prosumer (JVC-style: 2H comb, line
+TBC, field NR, YNR and CNR) and pro (2H comb, full TBC, the same NR). It plays out S-Video by default and dubs over
+S-Video without *hypothetical*. Presets: fresh tape on a pro deck, home SP and EP, a JVC-style editing deck, ET, an
+S-VHS-C camcorder, a second-generation edit over S-Video. The sub-emphasis, filters, heads, noise and ET's figures
+are approximate. Playing S-VHS tapes on VHS decks (SQPB) is not emulated yet (#170).
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is

@@ -92,6 +92,7 @@ fn setting(d: &ModuleDescriptor, id: &str, value: &Value) -> String {
 /// The order of the modules in the guide.
 const ORDER: &[&str] = &[
     "format.vhs",
+    "format.svhs",
     "format.minidv",
     "format.digital8",
     "format.dvcam",

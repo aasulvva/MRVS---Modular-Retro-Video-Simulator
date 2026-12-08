@@ -82,6 +82,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/pal-to-ntsc-x264.json"),
     },
     Example {
+        file: "svhs-sp-x264.json",
+        title: "S-VHS SP, PAL S-Video",
+        json: include_str!("../../../examples/svhs-sp-x264.json"),
+    },
+    Example {
         file: "vcd-mpg.json",
         title: "Video CD, with the disc's MPG",
         json: include_str!("../../../examples/vcd-mpg.json"),

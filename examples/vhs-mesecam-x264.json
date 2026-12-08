@@ -80,6 +80,7 @@
         "clog": 0.0,
         "comb": true,
         "crosstalk": 1.0,
+        "deck": "vhs",
         "doc": "auto",
         "dropout_length": 15.0,
         "dropouts": 2.0,

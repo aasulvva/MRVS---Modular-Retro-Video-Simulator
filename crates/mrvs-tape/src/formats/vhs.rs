@@ -77,6 +77,9 @@ fn luma(sync_tip_hz: f64, white_hz: f64, fm_highpass_hz: f64) -> LumaFm {
         dark_clip: DARK_CLIP,
         fm_highpass_hz,
         detail: None,
+        sub_emphasis: None,
+        eq_top_hz: 7.0e6,
+        demod_half_band_hz: 2.6e6,
     }
 }
 
