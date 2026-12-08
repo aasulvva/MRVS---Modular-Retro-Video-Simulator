@@ -1,6 +1,6 @@
 [package]
 name = "mrvs-dsp"
-description = "MRVS: DSP building blocks: FIR/IIR filters, resampling, FM modulation and demodulation, Hilbert transform, noise generators, delay lines, and audio equalisation, level detectors, wow and flutter and tape effects."
+description = "MRVS: DSP building blocks: FIR/IIR filters, resampling, FM modulation and demodulation, Hilbert transform, noise generators, delay lines, and audio equalisation, level detectors, wow and flutter, tape effects and companding noise reduction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -228,15 +228,20 @@ impl Cascade {
         )
     }
 
+    /// One sample.
+    #[inline]
+    pub fn tick(&self, state: &mut CascadeState, mut x: f64) -> f64 {
+        for (s, st) in self.sections.iter().zip(state.0.iter_mut()) {
+            x = s.tick(st, x);
+        }
+        x
+    }
+
     /// Filters a block, continuing from `state`.
     pub fn process(&self, state: &mut CascadeState, input: &[f32], output: &mut [f32]) {
         assert_eq!(input.len(), output.len(), "input and output lengths differ");
         for (i, o) in input.iter().zip(output.iter_mut()) {
-            let mut x = f64::from(*i);
-            for (s, st) in self.sections.iter().zip(state.0.iter_mut()) {
-                x = s.tick(st, x);
-            }
-            *o = x as f32;
+            *o = self.tick(state, f64::from(*i)) as f32;
         }
     }
 

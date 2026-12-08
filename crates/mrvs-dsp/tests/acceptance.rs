@@ -1,15 +1,18 @@
 //! Acceptance tests for #5 (passband accuracy, the FM round trip, bit-identical output) and the
-//! audio building blocks of #96 (emphasis pairs invert; bit-identical output).
+//! audio building blocks of #96 (emphasis pairs invert; noise reductions encode → decode flat;
+//! bit-identical output).
 
 use std::f64::consts::PI;
 
+use mrvs_dsp::compander::{Compander, Mistracking};
 use mrvs_dsp::detector::{DetectorKind, DetectorState, LevelDetector};
 use mrvs_dsp::emphasis::LinearEmphasis;
 use mrvs_dsp::eq::{FM_50_US, FM_75_US, TapeEq, TimeConstants, fm_de, fm_pre};
 use mrvs_dsp::fm::DemodScratch;
 use mrvs_dsp::math::{checksum, db};
-use mrvs_dsp::noise::white_gaussian;
+use mrvs_dsp::nicam::{self, Nicam};
 use mrvs_dsp::noise::{Dropouts, Hiss, Hum};
+use mrvs_dsp::noise::{uniform, white_gaussian};
 use mrvs_dsp::response::{measure, snr_db};
 use mrvs_dsp::tape::{HfSelfErasure, HfSelfErasureState, Saturation};
 use mrvs_dsp::transport::{Transport, WowFlutter};
@@ -269,3 +272,127 @@ fn audio_golden_checksum() {
 }
 
 const AUDIO_GOLDEN: [u64; 2] = [0x46c2_5f7c_fa03_d0cc, 0x2f01_3f13_a73e_afb7];
+
+/// Test tones for the noise reductions, Hz, and their levels, dB re 0.5 (a level that leaves
+/// NICAM headroom for J.17 and the emphases).
+const NR_FREQS: [f64; 5] = [100.0, 315.0, 1000.0, 3150.0, 10_000.0];
+const NR_LEVELS: [f64; 4] = [-60.0, -40.0, -20.0, 0.0];
+const NR_REF: f64 = 0.5;
+
+/// The gain in dB of `process` on a tone at `f` and `level_db`.
+fn nr_gain_db(fs: f64, f: f64, level_db: f64, mut process: impl FnMut(&[f32], &mut [f32])) -> f64 {
+    let a = NR_REF * mrvs_dsp::math::from_db(level_db);
+    let g = measure(fs, f, (fs / 2.0) as usize, |x, y| {
+        let x: Vec<f32> = x.iter().map(|v| (f64::from(*v) * a) as f32).collect();
+        process(&x, y);
+    });
+    db(g.norm() / a)
+}
+
+/// Each compander's encode → decode is flat within ±0.5 dB, 100 Hz–10 kHz, −60…0 dB.
+#[test]
+fn companders_encode_decode_flat_within_0_5_db() {
+    let systems = [
+        ("dbx I", Compander::dbx_type_i(AUDIO_FS)),
+        ("dbx II", Compander::dbx_type_ii(AUDIO_FS)),
+        ("CX", Compander::cx(AUDIO_FS)),
+        ("Hi-Fi", Compander::hifi(AUDIO_FS)),
+        ("BTSC", Compander::btsc(AUDIO_FS)),
+    ];
+    for (name, c) in &systems {
+        for f in NR_FREQS {
+            for level in NR_LEVELS {
+                let g = nr_gain_db(AUDIO_FS, f, level, |x, y| {
+                    let mut e = vec![0.0; x.len()];
+                    c.encode(&mut c.state(), x, &mut e);
+                    c.decode(&mut c.state(), &e, y);
+                });
+                assert!(g.abs() < 0.5, "{name} {f} Hz {level} dB: {g:+.3} dB");
+            }
+        }
+    }
+}
+
+/// NICAM (J.17, 14 bits, companding) is flat within ±0.5 dB with its quantisation, the source
+/// dithered at 14 bits as a real one is.
+#[test]
+fn nicam_encode_decode_flat_within_0_5_db() {
+    let fs = 32_000.0;
+    let n = Nicam::new(fs);
+    let lsb = 1.0 / f64::from(1u32 << (nicam::SAMPLE_BITS - 1));
+    let mut rng = Pcg64Mcg::from_seed([3; 16]);
+    for f in NR_FREQS {
+        for level in NR_LEVELS {
+            let g = nr_gain_db(fs, f, level, |x, y| {
+                let x: Vec<f32> = x
+                    .iter()
+                    .map(|v| {
+                        let d = f64::from(uniform(&mut rng)) - f64::from(uniform(&mut rng));
+                        (f64::from(*v) + d * lsb) as f32
+                    })
+                    .collect();
+                let whole = x.len() / nicam::BLOCK * nicam::BLOCK;
+                let mut blocks = Vec::new();
+                n.encode(&mut n.state(), &x[..whole], &mut blocks);
+                n.decode(&mut n.state(), &blocks, &mut y[..whole]);
+            });
+            assert!(g.abs() < 0.5, "NICAM {f} Hz {level} dB: {g:+.3} dB");
+        }
+    }
+}
+
+/// The companders and NICAM give the same bits on every machine.
+#[test]
+fn nr_golden_checksum() {
+    let len = 48_000;
+    let mut rng = Pcg64Mcg::from_seed([5; 16]);
+    let mut x = vec![0.0f32; len];
+    white_gaussian(&mut rng, 0.1, &mut x);
+    for (n, v) in x.iter_mut().enumerate() {
+        let t = n as f64 / AUDIO_FS;
+        *v += (0.3 * libm::sin(2.0 * PI * 3.0 * t) * libm::sin(2.0 * PI * 800.0 * t)) as f32;
+    }
+    let mut sums = Vec::new();
+    for c in [
+        Compander::dbx_type_i(AUDIO_FS),
+        Compander::dbx_type_ii(AUDIO_FS),
+        Compander::cx(AUDIO_FS),
+        Compander::hifi(AUDIO_FS),
+        Compander::btsc(AUDIO_FS),
+    ] {
+        let mut e = vec![0.0; len];
+        c.encode(&mut c.state(), &x, &mut e);
+        let d = c.with_mistracking(
+            AUDIO_FS,
+            Mistracking {
+                level_db: 1.0,
+                hf_db: -2.0,
+            },
+        );
+        let mut y = vec![0.0; len];
+        d.decode(&mut d.state(), &e, &mut y);
+        sums.push(checksum(&e));
+        sums.push(checksum(&y));
+    }
+    let n = Nicam::new(AUDIO_FS);
+    let mut blocks = Vec::new();
+    n.encode(&mut n.state(), &x, &mut blocks);
+    let mut y = vec![0.0; len];
+    n.decode(&mut n.state(), &blocks, &mut y);
+    sums.push(checksum(&y));
+    assert_eq!(sums, NR_GOLDEN, "{sums:#x?}");
+}
+
+const NR_GOLDEN: [u64; 11] = [
+    0x5c6a_5282_3572_9044,
+    0x73ad_55cd_998e_5811,
+    0x98cf_52f2_0240_74fc,
+    0x61a9_6a90_28b7_f184,
+    0x04e9_37c2_072c_9bd8,
+    0xba68_8e54_cd07_491d,
+    0x60e9_2b3e_735e_c68c,
+    0x3475_6097_d1ed_449d,
+    0x5507_3e43_14da_ad0f,
+    0xb1b7_9b08_2cc8_5116,
+    0x58e0_5f45_1f05_7ace,
+];
