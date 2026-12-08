@@ -42,7 +42,7 @@ crates/
   mrvs-io        FFmpeg decode/encode/mux, audio in and out of the graph, and pass-through
   mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
-                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax) and their format
+                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax, ED Beta) and their format
                  modules
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
                  macroblock shuffling; the MPEG engine: FFmpeg `mpeg1video` and `mpeg2video`, rate control, two
@@ -919,12 +919,20 @@ BetaRecording { superbeta, hifi })` (vhs-decode's `format_defs/betamax.py` for t
 The drum is 74.487 mm, the azimuth ±7°, the heads VHS's (`wear_scale` 1). Speeds `beta1|beta2|beta3`: the CNR is
 Beta II's (45.1 dB on 525, 42.9 on 625) plus 10·log10 of the track width against Beta II's; PAL's Beta I and III are
 `real: false`, and `machine()` refuses SuperBeta on 625 lines without *hypothetical*. A Hi-Fi deck adds two
-`RecordedTone`s (`ToneKind::Afm`, [1.38, 1.53] and [1.68, 1.83] MHz by track, at 0.01). `Family::yc_name()` is `None`
-for Betamax (no `deck` parameter until ED Beta), so the S-Video refusals ask for *hypothetical* alone.
+`RecordedTone`s (`ToneKind::Afm`, [1.38, 1.53] and [1.68, 1.83] MHz by track, at 0.01). `Family::yc_name()` is
+`Some("ED Beta")`: the `deck: beta|ed_beta` parameter, and the S-Video refusals name it.
 `tests/betamax.rs` holds the acceptance (the comb cancels the crosstalk to under a tenth on NTSC Beta III and PAL;
 −6 dB between 2.8 and 3.4 MHz, 3.4 and 4.0 on SuperBeta (measured ≈ 3.55), 2.5 and 3.1 on Hi-Fi, NTSC and PAL; chroma −3 dB at
 0.4–0.6 MHz; Beta II SNR 0.3–2.5 dB above VHS SP, Beta I 2 dB above II, Beta III 1 dB below), the AFM leak, the bars,
 the refusals and two checksums.
+
+`format.ed_beta` (`modules::ed_beta`, `Family::EdBeta`, a Y/C family: S-Video, the Y/C tiers, "Good deck" transport)
+runs on `formats::betamax::ed_beta(lines, system)`: Betamax's set with a Hi-Fi deck's tones (always on), the luma at
+6.8–9.3 MHz (low-passes 6.4 MHz, FM high-pass 2.5, demod half band 5.0, clips 2.2 / −0.9), S-VHS's heads with
+`wear_scale` 0.85, and Beta I and II only, at a Beta II CNR of 46.0 dB (525) / 45.9 (625). `real_system` is NTSC and
+525-line B/W only. Everything past the carriers is uncertain. `tests/ed_beta.rs`: −6 dB between 5.4 and 6.0 MHz
+(measured ≈ 5.8), chroma −3 dB at 0.4–0.6 MHz, Beta II SNR 0.3–2.0 dB above S-VHS SP and Beta I 2 dB above that, the
+comb, the AFM's cost (none), the bars, an ED Beta deck playing Betamax, the refusals and two checksums.
 
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),

@@ -22,7 +22,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       colour, the tape's head losses, crosstalk, noise and dropouts, the \
                       transport's timing errors, head wear and clogging, and playback through \
                       the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III \
-                      on NTSC (525), Beta on PAL (625), up to 10 generations.",
+                      on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck \
+                      plays the tape with S-Video out.",
         params: {
             let mut p = params(Family::Betamax);
             hints(&mut p);
@@ -145,7 +146,11 @@ mod tests {
             }
         );
         assert_eq!(s.settings.afm, 2.0);
-        // No tape type, deck format, HQ or ATF.
+        // An ED Beta deck playing the Beta tape: S-Video, and its classes.
+        let s = spec_of(&[("deck", e("ed_beta")), ("tier", e("prosumer"))]);
+        assert!(s.yc_deck && !s.svideo_out);
+        assert_eq!(s.deck, Tier::Prosumer.yc_deck());
+        // No tape type, HQ or ATF.
         let r = {
             let mut r = Registry::new();
             super::super::register(&mut r).unwrap();
@@ -158,7 +163,7 @@ mod tests {
             .iter()
             .map(|p| p.id)
             .collect();
-        for absent in ["tape_type", "deck", "hq", "atf"] {
+        for absent in ["tape_type", "hq", "atf"] {
             assert!(!ids.contains(&absent), "{absent}");
         }
     }

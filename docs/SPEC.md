@@ -387,13 +387,24 @@ the chroma under at 43.875 fH and track B at 44.125 fH (vhs-decode, after *Telev
 90° a line behind B: VHS PAL's 90° lag, with its 2H comb. Speeds: Beta I, II and III on NTSC (40, 20 and 13.33 mm/s,
 on 58.4, 29.2 and 19.5 µm tracks; Beta II the default), and PAL's one speed, Beta (18.73 mm/s, 32.8 µm; the id
 `beta2`); Beta II's SNR lands about 1 dB above VHS SP, Beta I 3 dB above that, Beta III about 2 dB below. The
-parameters are VHS's less HQ and the deck format, plus *SuperBeta* (NTSC; hypothetical on PAL) and *Beta Hi-Fi deck*,
+parameters are VHS's less HQ, with the deck format `beta|ed_beta` (an ED Beta deck playing the Beta tape has
+S-Video and the ED Beta classes), plus *SuperBeta* (NTSC; hypothetical on PAL) and *Beta Hi-Fi deck*,
 which records the sound as four FM carriers under the luma, two per track (1.38 and 1.68 MHz on track A, 1.53 and
 1.83 MHz on B, unmodulated), scaled by *AFM carrier level*. The FIR filters can't be as sharp as a real deck's band
 filters, so the carriers' level (−40 dB) is an effective one: at nominal they cost under 0.5 dB of SNR. Real colour
-systems as VHS's (SECAM as MESECAM, approximate); PAL Beta I and III, PAL SuperBeta and S-Video need *hypothetical*.
+systems as VHS's (SECAM as MESECAM, approximate); PAL Beta I and III, PAL SuperBeta and S-Video on a Betamax deck need
+*hypothetical*.
 Presets: a Beta II home deck, Beta III, SuperBeta Hi-Fi at Beta I, an old worn tape, a dub. The emphasis, filters,
-heads, clips, noise and the AFM level are approximate. ED Beta is to come (#29).
+heads, clips, noise and the AFM level are approximate.
+
+**ED Beta** (`format.ed_beta`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the same module on ED Beta's parameters (Sony,
+1988): Betamax's drum, chroma and phase schemes, with the luma FM raised to 6.8 MHz (sync tip) and 9.3 MHz (white) on
+metal tape: −6 dB near 5.8 MHz (about 460 lines; the format claimed 500). Every ED Beta deck was a Beta Hi-Fi deck, so
+the AFM carriers are always recorded (*AFM carrier level*); far below the luma carrier, they don't show. Speeds: Beta I
+and Beta II (Beta II the default), SNR about 1 dB above S-VHS SP at Beta II and 3 dB better at Beta I. S-Video out and
+the Y/C deck classes as S-VHS's and Hi8's ("Good deck" transport defaults). ED Beta decks were sold on NTSC: 625 lines
+and other colour systems need *hypothetical*. Presets: Beta I on an EDV-9000-class deck, Beta II, an aged metal tape,
+an S-Video edit dub. Few ED Beta recordings have been measured: past the carriers, its values are uncertain.
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
@@ -555,7 +566,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | DVD-Video | Disc | FFmpeg MPEG-2 with real DVD constraints |
 | **P1** | S-VHS | Analog tape | Shared engine, VHS family |
 | | Video8 / Hi8 | Analog tape | Shared engine |
-| | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine; Betamax done, ED Beta to come (#29) |
+| | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine; Betamax and ED Beta done (#29) |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream on DV tape, its dropouts breaking the picture up to the next I-picture; done (#32) |

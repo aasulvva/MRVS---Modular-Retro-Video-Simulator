@@ -313,11 +313,11 @@ fn routes_and_refusals() {
     let hypothetical = ("hypothetical", B(true));
     assert_eq!(configure(&r, &[], pal).unwrap(), pal);
     assert_eq!(configure(&r, &[("speed", e("beta3"))], ntsc).unwrap(), ntsc);
-    // No S-Video: hypothetical.
+    // No S-Video: an ED Beta deck, or hypothetical.
     let yc = [("output", e("svideo"))];
     let err = configure(&r, &yc, ntsc).unwrap_err();
     assert!(
-        err.contains("Betamax decks had no S-Video output (set hypothetical"),
+        err.contains("Betamax decks had no S-Video output (set deck to ED Beta, or hypothetical"),
         "{err}"
     );
     let svideo = AnalogFormat {
