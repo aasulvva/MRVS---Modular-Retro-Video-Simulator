@@ -10,8 +10,12 @@
 //! - [`resample`]: band-limited reads at any position, fractional delays, rate changes.
 //! - [`stretch`]: changing audio's speed and keeping its pitch (WSOLA).
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
-//! - [`emphasis`]: linear and level-dependent pre-/de-emphasis.
-//! - [`clip`], [`noise`], [`delay`], [`pll`] (tracking loops).
+//! - [`emphasis`]: linear and level-dependent pre-/de-emphasis; [`eq`]: tape record/playback
+//!   equalisation from time constants, FM broadcast emphasis.
+//! - Audio: [`detector`] (peak, r.m.s. and syllabic level detectors), [`transport`] (the speed
+//!   fluctuations shared by video time-base error and audio wow and flutter), [`tape`]
+//!   (saturation, HF self-erasure).
+//! - [`clip`], [`noise`] (also hiss, hum and dropouts), [`delay`], [`pll`] (tracking loops).
 //! - [`response`]: designed and measured frequency responses; [`math`]: deterministic maths.
 //!
 //! # Conventions
@@ -31,7 +35,9 @@
 pub mod cfir;
 pub mod clip;
 pub mod delay;
+pub mod detector;
 pub mod emphasis;
+pub mod eq;
 pub mod fft;
 pub mod fir;
 pub mod fm;
@@ -44,6 +50,8 @@ pub mod pulse;
 pub mod resample;
 pub mod response;
 pub mod stretch;
+pub mod tape;
+pub mod transport;
 pub mod window;
 
 pub use cfir::{ComplexFir, ComplexFirScratch};
