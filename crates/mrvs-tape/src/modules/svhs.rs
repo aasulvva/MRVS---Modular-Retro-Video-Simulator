@@ -123,7 +123,7 @@ mod tests {
     use mrvs_core::module::Registry;
     use mrvs_core::signal::SignalForm;
 
-    use super::super::vhs::{VhsSpec, spec};
+    use super::super::vhs::{VhsSpec, spec, typical};
     use super::*;
     use crate::deck::Tier;
     use crate::formats::svhs::SvhsTape;
@@ -143,6 +143,10 @@ mod tests {
         assert_eq!(s.tape, SvhsTape::Svhs);
         assert_eq!(s.deck, Tier::Consumer.svhs_deck());
         assert!(!s.settings.cnr);
+        // A better transport than VHS's defaults.
+        let c = &s.settings.condition;
+        assert_eq!(*c, typical(Family::Svhs));
+        assert_eq!((c.jitter_ns, c.wow_us, c.switch_skew_us), (10.0, 0.5, 0.5));
         assert_eq!(s.dub.link, SignalForm::Composite);
         let base = s.settings.condition.dropouts_per_s;
         let et = spec_of(&[("tape_type", e("vhs")), ("tier", e("pro"))]);

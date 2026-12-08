@@ -876,7 +876,8 @@ colour-under frequencies, phase schemes, de-emphasis and clips), and the module 
 `formats::svhs::svhs(lines, system, tape)`: VHS's set with S-VHS's luma (5.4–7.0 MHz carriers, low-passes at
 5.6 MHz, FM high-pass 1.3 MHz, a +4 dB sub-emphasis shelf near 2 MHz, equaliser to 10.5 MHz, demodulator ±4.2 MHz,
 heads with a 0.25 µm gap and 0.04 µm spacing), S-Video out, and 0.75 dB more CNR on S-VHS tape. ET (`SvhsTape::Et`)
-lowers the white clip to 140% and the CNR by 4 dB; the module doubles its dropouts. `tests/svhs.rs` holds the
+lowers the white clip to 140% and the CNR by 4 dB; the module doubles its dropouts. Its transport defaults
+(`typical(Family::Svhs)`) are the transport scale's "Good deck" level: 10 ns of jitter, 0.5 µs of wow and of skew. `tests/svhs.rs` holds the
 acceptance (luma −6 dB at 5.0 ± 0.4 MHz on NTSC, PAL and PAL-M; the chroma's −3 dB point within 0.05 MHz of VHS's;
 SP SNR 43–47 dB, ET 2 dB and EP 3 dB worse), the comb, the bars, the refusals and a checksum.
 

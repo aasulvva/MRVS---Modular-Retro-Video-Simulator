@@ -352,7 +352,9 @@ about 5 MHz (−6 dB at 5.0 MHz) and the chroma is VHS's. Its parameters are VHS
 the *tape type*: S-VHS tape, or VHS tape (S-VHS ET: about 4 dB noisier, a lower white clip and twice the set
 dropouts). The deck classes are S-VHS decks': consumer (1H comb, DOC, no TBC), prosumer (JVC-style: 2H comb, line
 TBC, field NR, YNR and CNR) and pro (2H comb, full TBC, the same NR). It plays out S-Video by default and dubs over
-S-Video without *hypothetical*. Presets: fresh tape on a pro deck, home SP and EP, a JVC-style editing deck, ET, an
+S-Video without *hypothetical*. Its transport defaults are a good deck's (10 ns of jitter, 0.5 µs of wow and of
+head-switch skew; VHS's are 25, 1 and 1): S-VHS decks were the better-built ones, and the sharper picture shows
+jitter more. Presets: fresh tape on a pro deck, home SP and EP, a JVC-style editing deck, ET, an
 S-VHS-C camcorder, a second-generation edit over S-Video. The sub-emphasis, filters, heads, noise and ET's figures
 are approximate. Playing S-VHS tapes on VHS decks (SQPB) is not emulated yet (#170).
 

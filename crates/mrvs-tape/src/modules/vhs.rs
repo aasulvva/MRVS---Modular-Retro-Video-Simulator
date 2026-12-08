@@ -134,9 +134,11 @@ const LINKS: &[EnumOption] = &[
 
 const SVHS_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
 
-/// The module's defaults for the tape's condition: a used tape on a decent deck.
-fn typical() -> Condition {
-    Condition {
+/// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS decks
+/// were the better-built ones, and S-VHS's sharper verticals show jitter more: its transport
+/// defaults are the transport scale's "Good deck" level (VHS's are "Ordinary").
+pub(crate) fn typical(family: Family) -> Condition {
+    let vhs = Condition {
         dropouts_per_s: 2.0,
         dropout_us: 15.0,
         edge_damage: 0.0,
@@ -149,6 +151,15 @@ fn typical() -> Condition {
         tracking_slant: 0.0,
         head_wear: 0.0,
         clog: 0.0,
+    };
+    match family {
+        Family::Vhs => vhs,
+        Family::Svhs => Condition {
+            jitter_ns: 10.0,
+            wow_us: 0.5,
+            switch_skew_us: 0.5,
+            ..vhs
+        },
     }
 }
 
@@ -162,7 +173,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
     const DECK: &str = "Deck";
     const DUB: &str = "Dubbing";
     let d = DeckSettings::default();
-    let t = typical();
+    let t = typical(family);
     let svhs = family == Family::Svhs;
     let mut p = vec![
         choice(
@@ -1398,7 +1409,7 @@ mod tests {
                 hypothetical: false,
                 hq: false,
                 settings: DeckSettings {
-                    condition: typical(),
+                    condition: typical(Family::Vhs),
                     chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
                     ..DeckSettings::default()
                 },
@@ -1447,7 +1458,7 @@ mod tests {
                     crosstalk: 2.0,
                     condition: Condition {
                         tracking: 0.4,
-                        ..typical()
+                        ..typical(Family::Vhs)
                     },
                     tbc: TbcMode::Line,
                     cnr: true,

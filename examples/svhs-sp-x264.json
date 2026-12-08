@@ -91,14 +91,14 @@
         "generations": 1,
         "head_wear": 0.0,
         "hypothetical": false,
-        "jitter": 25.0,
+        "jitter": 10.0,
         "noise": 1.0,
         "nr": "auto",
         "output": "svideo",
         "picture": "auto",
         "separation": "auto",
         "speed": "sp",
-        "switch_skew": 1.0,
+        "switch_skew": 0.5,
         "switch_transient": 0.3,
         "tape_type": "svhs",
         "tbc": "auto",
@@ -106,7 +106,7 @@
         "tier": "consumer",
         "tracking": 0.0,
         "tracking_slant": 0.0,
-        "wow": 1.0
+        "wow": 0.5
       }
     },
     {
