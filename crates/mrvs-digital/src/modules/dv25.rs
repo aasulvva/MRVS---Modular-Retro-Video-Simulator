@@ -265,26 +265,25 @@ fn macros() -> Vec<Macro> {
                 ("Ruined", "Broken up most of the time, frozen half of it."),
             ]),
             params: HEADS_MACRO,
-            values: |p, level| {
-                // Both heads only when there are clogs.
-                const ROWS: [[f64; 2]; 8] = [
-                    [0.0, f64::NAN],
-                    [0.005, 0.1],
-                    [0.01, 0.1],
-                    [0.03, 0.15],
-                    [0.05, 0.2],
-                    [0.15, 0.3],
-                    [0.3, 0.4],
-                    [0.6, 0.6],
-                ];
-                row(p, HEADS_MACRO, &ROWS[level])
-            },
+            values: |p, level| row(p, HEADS_MACRO, &HEAD_ROWS[level]),
         },
     ]
 }
 
 const TAPE_MACRO: &[&str] = &["errors", "burst_length"];
-const HEADS_MACRO: &[&str] = &["clog", "clog_both"];
+pub(crate) const HEADS_MACRO: &[&str] = &["clog", "clog_both"];
+/// The Heads scale's clog and both heads' share, level by level (HDV's too). Both heads only
+/// when there are clogs.
+pub(crate) const HEAD_ROWS: [[f64; 2]; 8] = [
+    [0.0, f64::NAN],
+    [0.005, 0.1],
+    [0.01, 0.1],
+    [0.03, 0.15],
+    [0.05, 0.2],
+    [0.15, 0.3],
+    [0.3, 0.4],
+    [0.6, 0.6],
+];
 
 fn presets(extra: Option<Preset>) -> Vec<Preset> {
     let f = ParamValue::Float;

@@ -16,6 +16,9 @@
 //! Errors are drawn per frame (seeded by the frame's index), so a slice of a render has that
 //! part of the whole render's errors; the clog is a chain, started afresh when frames stop
 //! being consecutive.
+//!
+//! HDV's tape ([`crate::hdv::tape`]) draws its errors and clogs the same way ([`draw_bursts`],
+//! [`Clogs`]).
 
 use mrvs_core::module::{Rng, Seeder};
 use mrvs_dsp::noise::{gaussian_pair, uniform};
@@ -150,8 +153,7 @@ pub struct Tape {
     spec: TapeSpec,
     profile: DvProfile,
     fps: f64,
-    /// The last frame's index and clog state.
-    clog: Option<(u64, Clog)>,
+    clogs: Clogs,
 }
 
 impl Tape {
@@ -161,30 +163,17 @@ impl Tape {
             spec,
             profile,
             fps: profile.frame_rate().to_f64(),
-            clog: None,
+            clogs: Clogs::new(&spec, profile.heads(), profile.frame_rate().to_f64()),
         }
     }
 
     /// What frame `frame` loses.
     pub fn damage(&mut self, frame: u64, seeder: &Seeder) -> Damage {
-        let clog = self.clog(frame, seeder);
+        let clog = self.clogs.at(frame, seeder);
         let tracks = self.profile.tracks();
         let mut erased = vec![[false; SECTOR_BLOCKS]; tracks];
-        let s = &self.spec;
-        if s.errors_per_s > 0.0 && s.burst_blocks > 0.0 {
-            let mut rng = seeder.stream(ERROR_STREAM).field_rng(frame);
-            for _ in 0..poisson(&mut rng, s.errors_per_s / self.fps) {
-                let track =
-                    ((f64::from(uniform(&mut rng)) * tracks as f64) as usize).min(tracks - 1);
-                let start = ((f64::from(uniform(&mut rng)) * SECTOR_BLOCKS as f64) as usize)
-                    .min(SECTOR_BLOCKS - 1);
-                let g = f64::from(gaussian_pair(&mut rng).0);
-                let length = (s.burst_blocks * libm::exp(BURST_SPREAD * g))
-                    .round()
-                    .clamp(1.0, SECTOR_BLOCKS as f64) as usize;
-                let end = (start + length).min(SECTOR_BLOCKS);
-                erased[track][start..end].fill(true);
-            }
+        for b in draw_bursts(&self.spec, frame, tracks, self.fps, SECTOR_BLOCKS, seeder) {
+            erased[b.track][b.start..(b.start + b.length).min(SECTOR_BLOCKS)].fill(true);
         }
         self.read(&erased, clog)
     }
@@ -213,16 +202,86 @@ impl Tape {
         }
         damage
     }
+}
 
-    fn clog(&mut self, frame: u64, seeder: &Seeder) -> Clog {
-        let share = self.spec.clog.clamp(0.0, 0.99);
+/// One error burst: `length` sync blocks from block `start` (of [`SECTOR_BLOCKS`]) of track
+/// `track` (of a frame's), in recording order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Burst {
+    pub track: usize,
+    pub start: usize,
+    pub length: usize,
+}
+
+/// The error bursts of frame `frame` (seeded by its index) on a tape in condition `spec`
+/// running at `fps` frames a second, `tracks` tracks a frame; a burst is at most `longest`
+/// sync blocks (a recorder whose bursts can run on into the next tracks allows more than one
+/// sector).
+pub fn draw_bursts(
+    spec: &TapeSpec,
+    frame: u64,
+    tracks: usize,
+    fps: f64,
+    longest: usize,
+    seeder: &Seeder,
+) -> Vec<Burst> {
+    let mut out = Vec::new();
+    if spec.errors_per_s <= 0.0 || spec.burst_blocks <= 0.0 {
+        return out;
+    }
+    let mut rng = seeder.stream(ERROR_STREAM).field_rng(frame);
+    for _ in 0..poisson(&mut rng, spec.errors_per_s / fps) {
+        let track = ((f64::from(uniform(&mut rng)) * tracks as f64) as usize).min(tracks - 1);
+        let start =
+            ((f64::from(uniform(&mut rng)) * SECTOR_BLOCKS as f64) as usize).min(SECTOR_BLOCKS - 1);
+        let g = f64::from(gaussian_pair(&mut rng).0);
+        let length = (spec.burst_blocks * libm::exp(BURST_SPREAD * g))
+            .round()
+            .clamp(1.0, longest as f64) as usize;
+        out.push(Burst {
+            track,
+            start,
+            length,
+        });
+    }
+    out
+}
+
+/// The heads' clogs, frame by frame: a chain over frames (a clog lasts
+/// half a second on average), started afresh in its steady state when frames stop being
+/// consecutive. Each frame's step is seeded by its index.
+#[derive(Debug, Clone)]
+pub struct Clogs {
+    /// The share of the time a head is clogged, and of clogs that take both heads.
+    share: f64,
+    both: f64,
+    heads: usize,
+    fps: f64,
+    /// The last frame's index and clog state.
+    last: Option<(u64, Clog)>,
+}
+
+impl Clogs {
+    pub fn new(spec: &TapeSpec, heads: usize, fps: f64) -> Clogs {
+        Clogs {
+            share: spec.clog,
+            both: spec.clog_both,
+            heads,
+            fps,
+            last: None,
+        }
+    }
+
+    /// Which heads are clogged in frame `frame`.
+    pub fn at(&mut self, frame: u64, seeder: &Seeder) -> Clog {
+        let share = self.share.clamp(0.0, 0.99);
         if share <= 0.0 {
             return Clog::None;
         }
         let mut rng = seeder.stream(CLOG_STREAM).field_rng(frame);
         let p_off = (1.0 / (CLOG_EPISODE_S * self.fps)).min(1.0);
         let p_on = (p_off * share / (1.0 - share)).min(1.0);
-        let on = match self.clog {
+        let on = match self.last {
             Some((f, state)) if f == frame => return state,
             Some((f, state)) if f + 1 == frame => {
                 let u = f64::from(uniform(&mut rng));
@@ -230,7 +289,7 @@ impl Tape {
                     u < p_on
                 } else if u >= p_off {
                     // The clog goes on: the same heads.
-                    self.clog = Some((frame, state));
+                    self.last = Some((frame, state));
                     return state;
                 } else {
                     false
@@ -241,18 +300,17 @@ impl Tape {
         };
         let state = if on {
             let u = f64::from(uniform(&mut rng));
-            if u < self.spec.clog_both {
+            if u < self.both {
                 Clog::Both
             } else {
                 // With two heads, exactly `uniform >= 0.5`.
-                let heads = self.profile.heads();
-                let h = (f64::from(uniform(&mut rng)) * heads as f64) as usize;
-                Clog::Head(h.min(heads - 1) as u8)
+                let h = (f64::from(uniform(&mut rng)) * self.heads as f64) as usize;
+                Clog::Head(h.min(self.heads - 1) as u8)
             }
         } else {
             Clog::None
         };
-        self.clog = Some((frame, state));
+        self.last = Some((frame, state));
         state
     }
 }

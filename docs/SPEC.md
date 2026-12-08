@@ -477,11 +477,21 @@ share of packets.
   default) or *in the fields* (Canon's 24F, and Sony's plain 24). Through the deck both are 59.94i; as decoded, 24A
   gives the film frames, 24F the fields with two pictures in five combed.
 - *Encoding:* advanced, the encoder: a camcorder's real-time chip (the default) or an authoring encoder.
+- *Tape:* miniDV's tape (above): error bursts a second and their median length in sync blocks, a burst running on into
+  the next tracks; head clogs and the share that take both heads; error correction (advanced). The stream fills
+  each track's video sector (135 sync blocks of 77 bytes), 10 or 12 tracks to a DV frame time. The outer code is
+  interleaved over 16 tracks: an ECC block corrects up to 176 erased sync blocks; past that, every erased sync
+  block's packets are lost, and the picture breaks up until the next I-picture: HDV's half-second break-up, where DV
+  would lose a few macroblocks. A clogged head loses every other track, far more than the code fills. Presets
+  (fresh, used, worn, clogging head, dying) and the tape condition and heads scales; the default is a fresh tape
+  (a break-up every few minutes). The 16-track interleave is from a 2006 DVinfo.net thread on HDV 1080, not the
+  specification, and is taken for HDV 720 too; HDV 1080's stream (about 26 Mbit/s here) slightly overfills a DV
+  video sector, so its tape runs some 4 % long.
 - *Deck:* *HD output* (the default) scales HDV 1080's 1440 samples to 1920 and sends it interlaced (film through
   2:3), HDV 720 as it is; *as decoded* gives the tape's raster (film at 23.976). On tape errors, skip or freeze.
 
-Every system and rate is checked against HDV's rules in the tests. The tape and its dropouts, which break the
-picture up until the next I-picture (HDV's half-second break-up), are #32's second part.
+Every system and rate is checked against HDV's rules in the tests, and a dropout's break-up is checked to run
+exactly to the next I-picture.
 
 **Formats, by build priority.** Priority weighs popularity against feasibility. "Shared engine" means a module
 mostly adds a parameter set to an engine built earlier. The issue tracker holds the detailed parameters.
@@ -496,7 +506,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine |
 | | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
-| | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream; recording done, tape damage next (#32) |
+| | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream on DV tape, its dropouts breaking the picture up to the next I-picture; done (#32) |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; done (#33) |
 | | LaserDisc (CAV/CLV) | Disc | Direct-FM composite (reference: ld-decode) |
 | | Betacam SP | Analog tape | Builds the component (CTDM) tape engine |

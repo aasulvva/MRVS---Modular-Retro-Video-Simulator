@@ -915,12 +915,13 @@ kind on a system: its channels, tracks, heads, frame size and native format.
   (`DvProfile::heads`). A track's video sector
   is 149 sync blocks: two VAUX, the 135 video blocks in DIF order, one VAUX and 11 of C2 (outer Reed-Solomon)
   parity.
-  - Error bursts: a Poisson number per frame (from `field_rng(frame)` of stream `"DE"`), each on a random track and
-    place, of log-normal length (σ 0.9 of the log) around the median, erasing consecutive sync blocks.
+  - Error bursts (`draw_bursts`, shared with HDV's tape): a Poisson number per frame (from `field_rng(frame)` of
+    stream `"DE"`), each on a random track and place, of log-normal length (σ 0.9 of the log) around the median,
+    erasing consecutive sync blocks (DV stops a burst at the end of its sector).
   - C2 correction (on by default) fills up to 11 erasures per sector; beyond that every erased video block of the
     track is lost. `Tape::read` takes erasures directly, for tests.
-  - Head clogs: a chain over frames (stream `"DC"`, half a second per episode on average, restarted when frames
-    aren't consecutive). A clog takes one head (every other track lost; every fourth with four heads) or, for the
+  - Head clogs (`Clogs`, shared with HDV's tape): a chain over frames (stream `"DC"`, half a second per episode on
+    average, restarted when frames aren't consecutive). A clog takes one head (every other track lost; every fourth with four heads) or, for the
     set share, all of them.
   - The result is a `Damage` map of lost video blocks. The default `TapeSpec` is a perfect tape.
 - **Concealment** (`dv::conceal`), per video segment, since bits overflow between a segment's macroblocks:
@@ -1151,8 +1152,8 @@ shorter than 75 pictures, lavc's second pass can't fit 1.5 Mbit/s round the I-pi
 `format.hdv` (`mrvs_digital::modules::hdv`) is HDV. Output 0 is the deck's picture, output 1 the coded pictures
 (`ContainerHint::MpegTs`: a `.m2t`). The format's numbers are in `formats::hdv` (`HdvSystem`: raster, pixel aspect,
 rate, frame rate for an input, usual GOP, closed GOPs, `profile_level` by frame rate, `limits`); `hdv::ts::TsLayout` places each picture's bytes in
-the transport stream's 188-byte packets (one PES per picture, audio and PSI packets by the time recorded), the slots
-the tape will lose.
+the transport stream's 188-byte packets (one PES per picture, audio and PSI packets by the time recorded), and
+`hdv::tape::TapeMedium` plays them back from tape.
 - *Settings:* system (auto by the input's height), film (`flags`, Sony's 24A: soft pulldown; `fields`, Canon's
   24F: the engine's per-field conversion makes the 2:3 and it is coded as 59.94i), and, advanced, the encoder; the deck's output (HD output or
   as decoded) and on errors. `mpeg_spec` takes the frame rate from the input's family (`HdvSystem::frame_rate`),
@@ -1163,8 +1164,19 @@ the tape will lose.
   with Main Profile, which FFmpeg otherwise picks from the raster alone: High for 720p at 59.94).
 - *Player:* the engine's TV player scales 1440 × 1080 to 1920 square pixels (`tv_stages`), and its interlaced player
   sends progressive 1080 as interlaced frames, as it does 480 and 576; 720p goes out as it is.
-- *Defaults:* the system from the input, film auto, real-time encoder, HD output, skip on errors. No tape damage yet
-  (#32's second part): the engine plays back clean.
+- *Tape* (`hdv::tape`, the engine's `Medium`, installed with the seeder on the first frame): the packets fill each
+  track's video sector (135 sync blocks of 77 bytes) one after another, running on across sync blocks and tracks;
+  ten or twelve tracks to a DV frame time (59.94 or 50 Hz family, from the coded frame rate). DV's `draw_bursts`
+  and `Clogs` draw each frame time's bursts and clog, a burst running on over up to 16 tracks. The outer code is
+  an ECC block of 16 tracks: it corrects up to 176 erased sync blocks (a clogged head's tracks count whole);
+  beyond that every erased sync block's packets are lost, and their bytes cut from the pictures. Frame times are
+  drawn lazily as playback reaches each block, and what is played is dropped. `TapeMedium::erase` forces a burst
+  for tests. HDV 1080's stream (about 26 Mbit/s) slightly overfills a DV video sector's 24.9, so the tape runs some
+  4 % long against the clock; the 16-track interleave is from a forum thread on HDV 1080, given to HDV 720 too.
+- *Tape settings:* DV's (errors, burst length up to 1000 sync blocks, clog, both heads, error correction), with
+  HDV's own presets and scales (the heads scale's numbers are DV's, `dv25::HEAD_ROWS`).
+- *Defaults:* the system from the input, film auto, real-time encoder, HD output, skip on errors; a fresh tape
+  (0.3 bursts a second, median 20 sync blocks: a break-up every few minutes), clean heads.
 
 `mrvs-digital/tests/hdv.rs` records 1080i50, 1080i59.94, 1080p25, film on 59.94, 720p50, 720p59.94, 720p25 and
 720p23.976 and checks each against HDV's rules (MP@H-14, or MP@HL at 59.94; raster, 16:9, VBV, GOP fields, peak),
@@ -1172,6 +1184,10 @@ the sequence and picture flags (1080 interlaced with PsF and film pictures flagg
 and M, the constant rate (bits within a VBV buffer of rate × time) and the deck's output; and the `m2t` port through a graph muxed as a
 transport stream (188-byte packets, read back at 1440 × 1080 with every picture); and film both ways (24A: 24
 flagged pictures, film frames as decoded; 24F: 30 interlaced pictures, none flagged; 60 fields a second either way).
+The acceptance test erases a track and a half in a P-picture three after the second GOP's I-picture (more than the
+block corrects) and checks that exactly the pictures from the B-pictures before it to the last before the next
+I-picture differ from a clean playback (14 pictures, 0.56 s at 50i), and that 176 erasures in the block leave
+nothing. `hdv::tape`'s unit tests check the block's limit, a clogged head's share and the seeding.
 
 `mrvs-digital/tests/dvd.rs` checks every preset on 525 and 625 against the DVD-Video rules (and its sequence header:
 raster, 4:3, `bit_rate` the peak, VBV 112, closed GOPs, IBBP), the checker catching a 30-picture GOP and a 15 Mbit/s
@@ -1430,7 +1446,7 @@ emphasis, track model) for one of them.
 | **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
-| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
+| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets in sync blocks along DV tracks, DV's bursts and clogs, a 16-track outer code) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
 | **DV-family digital** (`mrvs_digital::dv`) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 
