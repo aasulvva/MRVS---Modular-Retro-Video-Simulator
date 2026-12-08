@@ -49,8 +49,8 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "beta3",
             name: "Long play, Beta III",
-            description: "A Beta III recording (NTSC): noisier and softer, with more \
-                          crosstalk.",
+            description: "A Beta III recording: noisier and softer, with more crosstalk. \
+                          Needs a 525-line (NTSC) input: PAL Betamax had one speed.",
             values: vec![("speed", e("beta3")), ("tier", e("consumer"))],
         },
         Preset {
@@ -58,7 +58,8 @@ fn presets() -> Vec<Preset> {
             name: "SuperBeta Hi-Fi at Beta I",
             description: "An enthusiast's \"Beta Is\" recording (NTSC): SuperBeta's raised \
                           carrier at the fastest speed on a Beta Hi-Fi deck, the best home \
-                          Betamax picture.",
+                          Betamax picture. Needs a 525-line (NTSC) input: PAL had neither \
+                          Beta I nor SuperBeta.",
             values: vec![
                 ("speed", e("beta1")),
                 ("superbeta", b(true)),

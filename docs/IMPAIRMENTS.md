@@ -695,8 +695,8 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Preset | What it recreates |
 |---|---|
 | Home deck, Beta II (`home_beta2`) | A family's Betamax deck recording at Beta II: a little cleaner than VHS at SP. |
-| Long play, Beta III (`beta3`) | A Beta III recording (NTSC): noisier and softer, with more crosstalk. |
-| SuperBeta Hi-Fi at Beta I (`superbeta_hifi`) | An enthusiast's "Beta Is" recording (NTSC): SuperBeta's raised carrier at the fastest speed on a Beta Hi-Fi deck, the best home Betamax picture. |
+| Long play, Beta III (`beta3`) | A Beta III recording: noisier and softer, with more crosstalk. Needs a 525-line (NTSC) input: PAL Betamax had one speed. |
+| SuperBeta Hi-Fi at Beta I (`superbeta_hifi`) | An enthusiast's "Beta Is" recording (NTSC): SuperBeta's raised carrier at the fastest speed on a Beta Hi-Fi deck, the best home Betamax picture. Needs a 525-line (NTSC) input: PAL had neither Beta I nor SuperBeta. |
 | Old, worn tape (`old_tape`) | A Betamax tape from the attic, played many times: dropouts, worn edges and heads, a wobbly transport. |
 | Copy to another Betamax deck (`dub`) | A Beta II tape copied once over composite to another Betamax deck: the colour smears and the noise builds. |
 

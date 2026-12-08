@@ -376,8 +376,8 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             "superbeta",
             "SuperBeta",
             "SuperBeta recording (Sony, 1985): the luma carrier raised about 1 MHz, for \
-             sharper detail (about 290 lines against 250). Played on a SuperBeta deck. Real on \
-             NTSC; hypothetical on PAL.",
+             sharper detail (about 290 lines against 250). Played on a SuperBeta deck. On 625 \
+             lines (PAL) it needs hypothetical.",
             TAPE,
             false,
         ),

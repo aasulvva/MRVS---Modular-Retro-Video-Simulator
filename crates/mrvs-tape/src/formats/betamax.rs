@@ -179,9 +179,9 @@ pub fn betamax(
         ]
     } else {
         [
-            ("beta1", "Beta I (hypothetical)"),
+            ("beta1", "Beta I"),
             ("beta2", "Beta"),
-            ("beta3", "Beta III (hypothetical)"),
+            ("beta3", "Beta III"),
         ]
     };
     let beta2_um = speeds[1].1;
