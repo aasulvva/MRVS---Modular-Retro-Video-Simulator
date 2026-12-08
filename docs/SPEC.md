@@ -358,6 +358,23 @@ jitter more. Presets: fresh tape on a pro deck, home SP and EP, a JVC-style edit
 S-VHS-C camcorder, a second-generation edit over S-Video. The sub-emphasis, filters, heads, noise and ET's figures
 are approximate. Playing S-VHS tapes on VHS decks (SQPB) is not emulated yet (#170).
 
+**Video8** and **Hi8** (`format.video8`, `format.hi8`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the same module on the 8 mm
+parameters (IEC 60843; vhs-decode's `video8.py` for the carriers and the chroma). Video8's luma FM runs 4.2 MHz
+(sync tip) to 5.4 MHz (white), so the luma reaches about 3 MHz (−6 dB near 3.1 MHz); Hi8's runs 5.7 to 7.7 MHz,
+about 5 MHz of luma. The chroma sits under at 47.25 fH on NTSC (about 743 kHz), recorded with the PI scheme (one
+head's tracks inverted on every other line, a 1H comb), and at 46.875 fH on PAL (about 732 kHz) with VHS PAL's 90°
+lag and 2H comb. SP and LP only. The parameters are VHS's less HQ, plus the *tape type*: MP (the default) or ME
+(1.5 dB quieter, three times the set dropouts: its thin coating sheds as it ages). Video8 has the *deck format*: a
+Video8 deck, or a Hi8 deck playing the Video8 tape (S-Video out and link, the Hi8 classes). Hi8's classes are consumer
+(1H comb, DOC, no TBC), prosumer (EV-S9000 class: 2H comb, line TBC, digital NR) and pro (EVO-9850 class: full TBC);
+it plays out S-Video and takes S-VHS's "good deck" transport defaults, Video8 VHS's. 8 mm decks hold the track with
+ATF pilots, so the *tracking* help reads any error as the servo losing lock. Real colour systems: NTSC, PAL and B/W;
+PAL-M, PAL-N and SECAM need *hypothetical*; component, RF and HD are refused. Presets: Video8 home camcorder SP and
+LP, an old worn tape, the tape on a Hi8 deck over S-Video, a dub; Hi8 ME on a pro deck, an MP camcorder, an aged ME
+tape, LP, a second-generation edit over S-Video. The emphasis curves, filters, heads, noise, ME's figures and Hi8's
+dark clip are approximate. The ATF pilots and the AFM audio carrier recorded into the RF come with #28's second part;
+Video8 XR / Hi8 XR are not modelled.
+
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
 converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequential chroma (625/50), BT.601, bottom

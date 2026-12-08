@@ -47,6 +47,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/hdv-dropout-x264.json"),
     },
     Example {
+        file: "hi8-sp-x264.json",
+        title: "Hi8 SP, PAL S-Video",
+        json: include_str!("../../../examples/hi8-sp-x264.json"),
+    },
+    Example {
         file: "home-video-vhs-x264.json",
         title: "Home video: VHS SP copy of a camcorder tape",
         json: include_str!("../../../examples/home-video-vhs-x264.json"),
@@ -105,6 +110,11 @@ pub const EXAMPLES: &[Example] = &[
         file: "vhs-sp-x264.json",
         title: "VHS SP, PAL composite",
         json: include_str!("../../../examples/vhs-sp-x264.json"),
+    },
+    Example {
+        file: "video8-sp-x264.json",
+        title: "Video8 SP, PAL composite",
+        json: include_str!("../../../examples/video8-sp-x264.json"),
     },
     Example {
         file: "web-x264.json",

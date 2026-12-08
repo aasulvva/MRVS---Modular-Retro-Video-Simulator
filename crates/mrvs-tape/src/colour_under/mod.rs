@@ -27,8 +27,8 @@
 //! chroma on the subcarrier.
 //!
 //! The RF runs at 4 × 13.5 MHz (or the input's rate, if higher), line-locked. Input and output
-//! are S-Video at the input's rate; the module ([`crate::modules::vhs`]) splits composite and
-//! sums the output.
+//! are S-Video at the input's rate; the deck modules ([`crate::modules::colour_under`]) split
+//! composite and sum the output.
 
 mod channel;
 pub mod format;

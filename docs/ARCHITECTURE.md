@@ -42,7 +42,8 @@ crates/
   mrvs-io        FFmpeg decode/encode/mux, audio in and out of the graph, and pass-through
   mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
-                 control, generations), per-format parameter sets (VHS) and their format modules
+                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8) and their format
+                 modules
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
                  macroblock shuffling; the MPEG engine: FFmpeg `mpeg1video` and `mpeg2video`, rate control, two
                  passes, soft pulldown, the elementary stream's headers and a format's rules; intra-DCT to come),
@@ -798,7 +799,8 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
 - **Phase schemes:** `Shift90` (VHS NTSC: one head's tracks +90° a line, the other's −90°; the neighbour's crosstalk
   turns 180° a line after the playing head's rotation is undone, and a 1H comb cancels it), `Lag90` (VHS PAL,
   US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
-  two lines, and a 2H comb cancels it), `Invert` (Betamax's PI, to come) and `None`.
+  two lines, and a 2H comb cancels it), `Invert` ("PI": NTSC Video8 and Hi8, Betamax to come: one head's tracks
+  inverted on every other line, so the crosstalk alternates line by line and a 1H comb cancels it) and `None`.
 - **Tape and heads:** one FIR (`Fir::from_response`) for the gap loss sinc(g·f/v) times the spacing loss
   e^(−2π·d·f/v); the neighbour's RF through the same plus the azimuth loss sinc(w·tan 2θ·f/v) of the overlap w, at
   the overlap's fraction of the track; white Gaussian noise at the speed's CNR (in 1 MHz, carrier r.m.s. 1/√2),
@@ -854,6 +856,8 @@ behind the one before it (the second plays field n − 1 while the first records
 fields in the same order, so the output is the same, a field later per extra deck, in about half the time. Tiers: consumer (notch, DOC, no TBC, no NR),
 prosumer (1H comb, DOC, line TBC, light NR) and pro (2H comb, DOC, full TBC, light NR).
 
+The deck modules share one implementation, `mrvs_tape::modules::colour_under` (`Family`: the parameters, the
+spec, the refusals, the Simple mode scales and the help), with a thin module per format for its descriptor and presets.
 `format.vhs` (`mrvs_tape::modules::vhs`) is the VHS module: `formats::vhs::vhs(lines, system, hq)` holds the
 parameter sets (IEC 60774, with vhs-decode's `format_defs/vhs.py` and JVC's *Video Technical Guide* for the carriers,
 colour-under frequencies, phase schemes, de-emphasis and clips), and the module builds a `Machine` from its settings.
@@ -869,10 +873,10 @@ colour-under frequencies, phase schemes, de-emphasis and clips), and the module 
 - *Presets:* fresh SP on a pro deck, home SP and EP, an HQ deck, a rental tape, a worn EP copy and a fifth
   generation (`ModuleDescriptor::presets`, applied by `Registry::params_for`).
 - *Refusals:* S-Video output or dubbing link, PAL EP (no PAL deck had it) and colour systems VHS didn't record need
-  *hypothetical* (on a VHS deck: `deck: svhs`, an S-VHS deck playing VHS, has both, with `Tier::svhs_deck`'s
+  *hypothetical* (on a VHS deck: `deck: svhs`, an S-VHS deck playing VHS, has both, with `Tier::yc_deck`'s
   classes). It refuses component, RF and HD.
 
-`format.svhs` (`mrvs_tape::modules::svhs`) is the same module (`modules::vhs::Family::Svhs`) on
+`format.svhs` (`mrvs_tape::modules::svhs`) is the same module (`modules::colour_under::Family::Svhs`) on
 `formats::svhs::svhs(lines, system, tape)`: VHS's set with S-VHS's luma (5.4–7.0 MHz carriers, low-passes at
 5.6 MHz, FM high-pass 1.3 MHz, a +4 dB sub-emphasis shelf near 2 MHz, equaliser to 10.5 MHz, demodulator ±4.2 MHz,
 heads with a 0.25 µm gap and 0.04 µm spacing), S-Video out, and 0.75 dB more CNR on S-VHS tape. ET (`SvhsTape::Et`)
@@ -880,6 +884,24 @@ lowers the white clip to 140% and the CNR by 4 dB; the module doubles its dropou
 (`typical(Family::Svhs)`) are the transport scale's "Good deck" level: 10 ns of jitter, 0.5 µs of wow and of skew. `tests/svhs.rs` holds the
 acceptance (luma −6 dB at 5.0 ± 0.4 MHz on NTSC, PAL and PAL-M; the chroma's −3 dB point within 0.05 MHz of VHS's;
 SP SNR 43–47 dB, ET 2 dB and EP 3 dB worse), the comb, the bars, the refusals and a checksum.
+
+`format.video8` and `format.hi8` (`modules::video8`, `modules::hi8`; `Family::Video8`, `Family::Hi8`) run on
+`formats::eight_mm::{video8, hi8}(lines, system, tape)` (vhs-decode's `format_defs/video8.py` for the carriers,
+colour-under and phase schemes). Video8's luma runs 4.2–5.4 MHz, Hi8's 5.7–7.7 MHz, on both line counts, with a
+level-dependent emphasis of 11.6 dB at τ 1.3 µs (Video8) or 0.47 µs (Hi8), a +3 dB sub-emphasis, FM high-passes at
+1.9 and 1.85 MHz (clear of the AFM audio and the colour-under), low-passes at 3.5 and 5.4 MHz, and Hi8's clips at
+220% and −90%. The chroma is under at 47.25 fH with `Invert` and a 1H comb on 525 lines, and at 46.875 fH with
+`Lag90` and a 2H comb on 625 (and PAL-M, hypothetically); SECAM, hypothetical, takes a MESECAM-style path whose LO
+is PAL's subcarrier plus 46.875 fH. The drum is 40 mm, the azimuth ±10°, the heads finer than VHS's (Video8 0.2 µm
+gap and 0.035 µm spacing, Hi8 0.15 and 0.025; `HeadModel::wear_scale` 0.55 and 0.6 shrink
+wear's added gap and spacing by the wavelength ratio to VHS's and S-VHS's, so worn heads look alike). SP and LP are NTSC's 14.345 mm/s on 20.5 µm tracks and PAL's
+20.051 mm/s on 34.4 µm, LP half of each. `EightMmTape::Me` adds 1.5 dB of CNR, and the module triples its dropouts
+(`Tape::dropout_scale`). Video8 has `deck: video8 | hi8` (a Hi8 deck has S-Video and `Tier::yc_deck`'s classes);
+Hi8 plays out S-Video and takes the S-VHS transport defaults. Real colour systems are NTSC, PAL and B/W.
+`tests/eight_mm.rs` holds the acceptance (−6 dB between 2.8 and 3.4 MHz on Video8 and between 4.6 and 5.4 MHz on
+Hi8, NTSC and PAL; chroma −3 dB at 0.4–0.6 MHz on both; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
+better, LP 2 dB worse), the comb, the bars, the refusals and two checksums. The emphasis curves, sub-emphasis,
+filters, heads, noise, ME's figures, Video8's clips, Hi8's dark clip and the head switch are approximate.
 
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
@@ -1456,7 +1478,7 @@ emphasis, track model) for one of them.
 
 | Engine | Used by | Signal path |
 |---|---|---|
-| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
+| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8 so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets in sync blocks along DV tracks, DV's bursts and clogs, a 16-track outer code) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |

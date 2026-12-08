@@ -1,11 +1,11 @@
-//! `format.svhs`: an S-VHS deck recording its input and playing it back (SPEC §2.4). It is
-//! `format.vhs`'s implementation ([`super::vhs`]) on the S-VHS parameter set
-//! ([`crate::formats::svhs`]): the same tape condition, transport, heads, dubbing and Simple
+//! `format.svhs`: an S-VHS deck recording its input and playing it back (SPEC §2.4). It is the
+//! shared colour-under deck implementation ([`super::colour_under`]) on the S-VHS parameter
+//! set ([`crate::formats::svhs`]): VHS's tape condition, transport, heads, dubbing and Simple
 //! mode scales, S-VHS's deck classes, S-Video out by default, and S-VHS ET (VHS tape).
 
 use mrvs_core::module::{Category, ModuleDescriptor, ParamValue, Preset};
 
-use super::vhs::{Family, factory, hints, macros, params};
+use super::colour_under::{Family, factory, hints, macros, params};
 
 pub const TYPE_ID: &str = "format.svhs";
 
@@ -123,12 +123,11 @@ mod tests {
     use mrvs_core::module::Registry;
     use mrvs_core::signal::SignalForm;
 
-    use super::super::vhs::{VhsSpec, spec, typical};
+    use super::super::colour_under::{Spec, Tape, spec, typical};
     use super::*;
     use crate::deck::Tier;
-    use crate::formats::svhs::SvhsTape;
 
-    fn spec_of(values: &[(&str, ParamValue)]) -> VhsSpec {
+    fn spec_of(values: &[(&str, ParamValue)]) -> Spec {
         let mut r = Registry::new();
         super::super::register(&mut r).unwrap();
         spec(Family::Svhs, &r.params_for(TYPE_ID, None, values).unwrap())
@@ -139,9 +138,9 @@ mod tests {
         let e = |s: &str| ParamValue::Enum(s.into());
         let s = spec_of(&[]);
         assert_eq!(s.family, Family::Svhs);
-        assert!(s.svhs_deck && s.svideo_out && !s.hq);
-        assert_eq!(s.tape, SvhsTape::Svhs);
-        assert_eq!(s.deck, Tier::Consumer.svhs_deck());
+        assert!(s.yc_deck && s.svideo_out && !s.hq);
+        assert_eq!(s.tape, Tape::Standard);
+        assert_eq!(s.deck, Tier::Consumer.yc_deck());
         assert!(!s.settings.cnr);
         // A better transport than VHS's defaults.
         let c = &s.settings.condition;
@@ -150,9 +149,9 @@ mod tests {
         assert_eq!(s.dub.link, SignalForm::Composite);
         let base = s.settings.condition.dropouts_per_s;
         let et = spec_of(&[("tape_type", e("vhs")), ("tier", e("pro"))]);
-        assert_eq!(et.tape, SvhsTape::Et);
+        assert_eq!(et.tape, Tape::Et);
         assert_eq!(et.settings.condition.dropouts_per_s, 2.0 * base);
-        assert_eq!(et.deck, Tier::Pro.svhs_deck());
+        assert_eq!(et.deck, Tier::Pro.yc_deck());
         assert!(et.deck.ynr && et.settings.cnr);
     }
 }

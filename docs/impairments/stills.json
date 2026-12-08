@@ -31,6 +31,64 @@
     "file": "format-hdv-errors.jpg",
     "value": 100.0
   },
+  "format.hi8.clog": {
+    "also": {},
+    "file": "format-hi8-clog.jpg",
+    "value": 0.7
+  },
+  "format.hi8.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-hi8-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.hi8.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-hi8-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.hi8.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-hi8-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.hi8.head_wear": {
+    "also": {},
+    "file": "format-hi8-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.hi8.jitter": {
+    "also": {},
+    "file": "format-hi8-jitter.jpg",
+    "value": 300.0
+  },
+  "format.hi8.noise": {
+    "also": {},
+    "file": "format-hi8-noise.jpg",
+    "value": 8.0
+  },
+  "format.hi8.tension": {
+    "also": {},
+    "file": "format-hi8-tension.jpg",
+    "value": 20.0
+  },
+  "format.hi8.tracking": {
+    "also": {},
+    "file": "format-hi8-tracking.jpg",
+    "value": 0.9
+  },
+  "format.hi8.tracking_slant": {
+    "also": {},
+    "file": "format-hi8-tracking_slant.jpg",
+    "value": 1.0
+  },
   "format.minidv.burst_length": {
     "also": {
       "concealment": "grey",
@@ -182,6 +240,64 @@
   "format.vhs.tracking_slant": {
     "also": {},
     "file": "format-vhs-tracking_slant.jpg",
+    "value": 1.0
+  },
+  "format.video8.clog": {
+    "also": {},
+    "file": "format-video8-clog.jpg",
+    "value": 0.7
+  },
+  "format.video8.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-video8-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.video8.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-video8-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.video8.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-video8-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.video8.head_wear": {
+    "also": {},
+    "file": "format-video8-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.video8.jitter": {
+    "also": {},
+    "file": "format-video8-jitter.jpg",
+    "value": 300.0
+  },
+  "format.video8.noise": {
+    "also": {},
+    "file": "format-video8-noise.jpg",
+    "value": 8.0
+  },
+  "format.video8.tension": {
+    "also": {},
+    "file": "format-video8-tension.jpg",
+    "value": 20.0
+  },
+  "format.video8.tracking": {
+    "also": {},
+    "file": "format-video8-tracking.jpg",
+    "value": 0.9
+  },
+  "format.video8.tracking_slant": {
+    "also": {},
+    "file": "format-video8-tracking_slant.jpg",
     "value": 1.0
   },
   "signal.composite.black_level": {

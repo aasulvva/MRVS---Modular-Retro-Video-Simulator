@@ -36,6 +36,7 @@ const HEAD: HeadModel = HeadModel {
     spacing_um: 0.04,
     azimuth_deg: 6.0,
     eq_max_db: 12.0,
+    wear_scale: 1.0,
 };
 
 fn luma(base: LumaFm, tape: SvhsTape) -> LumaFm {

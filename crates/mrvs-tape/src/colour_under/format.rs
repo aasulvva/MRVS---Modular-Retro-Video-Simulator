@@ -161,6 +161,9 @@ pub struct HeadModel {
     pub azimuth_deg: f64,
     /// The playback equaliser's largest boost, dB.
     pub eq_max_db: f64,
+    /// How much worn-out heads (`head_wear` 1) lengthen the gap and the spacing, against VHS's
+    /// 0.15 and 0.25 µm: formats with shorter wavelengths scale it down so wear looks alike.
+    pub wear_scale: f64,
 }
 
 /// A tape speed.

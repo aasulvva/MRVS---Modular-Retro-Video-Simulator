@@ -10,6 +10,8 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 
 - [VHS](#format-vhs) (`format.vhs`)
 - [S-VHS](#format-svhs) (`format.svhs`)
+- [Video8](#format-video8) (`format.video8`)
+- [Hi8](#format-hi8) (`format.hi8`)
 - [miniDV](#format-minidv) (`format.minidv`)
 - [Digital8](#format-digital8) (`format.digital8`)
 - [DVCAM](#format-dvcam) (`format.dvcam`)
@@ -111,7 +113,7 @@ Scales the RF noise off the tape (0: none, 1: the format's).
 | Value | What you see |
 |---|---|
 | 0.5 | a premium tape: cleaner than usual |
-| 1 | the format's own grain (more on LP and EP) |
+| 1 | the format's own grain (more at the slower speeds) |
 | 2 | a little grainier |
 | 4 | visibly grainy, colour blotches in flat areas |
 | 8 | heavy grain, blotchy colour, noisy blacks |
@@ -125,7 +127,7 @@ Scales what the head picks up from the neighbouring tracks (0: none).
 
 **Looks like:** A faint mix of the neighbouring track's picture into this one. The neighbour holds the next lines, so on a still or slow picture it hardly shows; it shows on motion and fine detail, and as colour from the other field where the deck's comb can't cancel it.
 
-**Cause:** The head also reads the neighbouring tracks, which LP and EP record narrower than the head; the heads' azimuth rejects it well at high frequencies, less at low ones.
+**Cause:** The head also reads the neighbouring tracks, which the slower speeds record narrower than the head; the heads' azimuth rejects it well at high frequencies, less at low ones.
 
 *default 1 · typical 0.5–1.5 · 0: none*
 
@@ -431,6 +433,152 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Home S-VHS recording, EP (NTSC) (`home_ep`) | A six-hour EP recording on S-VHS: noisier, with more crosstalk and dropouts. |
 | S-VHS-C camcorder tape (`camcorder`) | An S-VHS-C camcorder's recording played on a home S-VHS deck: the camcorder's small transport leaves more wobble and a bigger head-switch skew. |
 | Second-generation edit over S-Video (`edit_dub`) | An edit master copied once deck to deck over S-Video on S-VHS editing decks. |
+
+
+<a id="format-video8"></a>
+
+## Video8 (`format.video8`)
+
+A Video8 deck or camcorder (IEC 60843) recording its input and playing it back: luma FM-modulated at 4.2–5.4 MHz (about 3 MHz of luma), chroma under at about 743 kHz (NTSC) or 732 kHz (PAL) with the line-by-line phase scheme that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts on MP or ME tape, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class, on a Video8 deck or a Hi8 deck (S-Video out). SP and LP on NTSC (525) and PAL (625), up to 10 generations.
+
+### Tracking error (`tracking`)
+
+How far the heads run off their tracks, in track widths: noise grows, and near 1 a band of noise crosses the picture. 8 mm decks hold the track with ATF pilots, so any error here is the servo losing its lock.
+
+**Looks like:** The picture gets noisier as the heads run off their tracks; past halfway, streaks of noise and then a band of snow appear where they read the neighbouring track instead.
+
+**Cause:** A tape recorded on another deck, whose tracks lie a little differently, or the tracking control set wrong; the deck's auto-tracking finds the best spot, not a perfect one.
+
+*default 0 · typical -0.3–0.3*
+
+| Value | What you see |
+|---|---|
+| 0.3 | no visible change: FM holds the picture until most of the signal is gone |
+| 0.7 | a little noisier |
+| 0.85 | grainy, streaks in the dark areas |
+| 0.9 | snow and torn lines, the colour gone |
+
+![Tracking error at 0.9](impairments/format-video8-tracking.jpg)
+*Tracking error at 0.9.*
+
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Home camcorder, SP (`camcorder_sp`) | A Handycam recording at SP played back on the camcorder: soft and a little noisy, with the small transport's wobble. |
+| Home camcorder, LP (`camcorder_lp`) | A long-play camcorder recording: noisier and softer, with more crosstalk. |
+| Old, worn tape (`old_tape`) | A family tape from the attic, played many times: dropouts, worn edges and heads, a wobbly transport. |
+| Video8 tape on a Hi8 deck (`hi8_deck`) | An SP recording played on an EV-S9000-class Hi8 deck: comb Y/C, line TBC, digital noise reduction, out over S-Video. |
+| Copy to another Video8 tape (`dub`) | A camcorder tape copied once over composite to another Video8 deck: the colour smears and the noise builds. |
+
+
+<a id="format-hi8"></a>
+
+## Hi8 (`format.hi8`)
+
+A Hi8 deck or camcorder (IEC 60843) recording its input and playing it back: Video8's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.7–7.7 MHz (about 5 MHz of luma, over 400 lines); MP or ME tape, S-Video out, the Hi8 decks' comb Y/C split, TBC and digital noise reduction by deck class. SP and LP on NTSC (525) and PAL (625), up to 10 generations.
+
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+
+Tracking error: as on [Video8](#format-video8).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Hi8 ME on a professional deck (`pro_me`) | A fresh ME tape recorded and played at SP on an EVO-9850-class edit deck with a full TBC: about as good as Hi8 gets. |
+| Hi8 camcorder, MP tape (`camcorder_mp`) | A Hi8 Handycam recording at SP on MP tape, played on the camcorder over S-Video: sharper than Video8, with its wobble. |
+| Aged ME tape (`aged_me`) | An ME tape twenty years on: its thin coating shedding, dropouts everywhere. |
+| Hi8 camcorder, LP (`camcorder_lp`) | A long-play Hi8 recording: noisier, with more crosstalk. |
+| Second-generation edit over S-Video (`edit_dub`) | An edit master copied once deck to deck over S-Video on Hi8 editing decks. |
 
 
 <a id="format-minidv"></a>

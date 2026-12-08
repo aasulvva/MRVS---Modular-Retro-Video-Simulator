@@ -93,6 +93,8 @@ fn setting(d: &ModuleDescriptor, id: &str, value: &Value) -> String {
 const ORDER: &[&str] = &[
     "format.vhs",
     "format.svhs",
+    "format.video8",
+    "format.hi8",
     "format.minidv",
     "format.digital8",
     "format.dvcam",
