@@ -14,7 +14,8 @@
 //!   equalisation from time constants, FM broadcast emphasis.
 //! - Audio: [`detector`] (peak, r.m.s. and syllabic level detectors), [`transport`] (the speed
 //!   fluctuations shared by video time-base error and audio wow and flutter), [`tape`]
-//!   (saturation, HF self-erasure).
+//!   (saturation, HF self-erasure), [`compander`] (dbx Type I and II, CX, Hi-Fi and BTSC noise
+//!   reduction, mistracking), [`nicam`] (near-instantaneous companding, J.17).
 //! - [`clip`], [`noise`] (also hiss, hum and dropouts), [`delay`], [`pll`] (tracking loops).
 //! - [`response`]: designed and measured frequency responses; [`math`]: deterministic maths.
 //!
@@ -34,6 +35,7 @@
 
 pub mod cfir;
 pub mod clip;
+pub mod compander;
 pub mod delay;
 pub mod detector;
 pub mod emphasis;
@@ -44,6 +46,7 @@ pub mod fm;
 pub mod hilbert;
 pub mod iir;
 pub mod math;
+pub mod nicam;
 pub mod noise;
 pub mod pll;
 pub mod pulse;
