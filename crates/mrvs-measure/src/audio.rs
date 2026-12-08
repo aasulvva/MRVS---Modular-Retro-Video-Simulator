@@ -344,24 +344,7 @@ pub fn thd(x: &[f32], fs: f64, f0_hz: f64, harmonics: u32) -> f64 {
 
 // --- Wow and flutter --------------------------------------------------------------------------
 
-/// The flutter weighting's gain at a modulation rate `f_hz`: 0 dB at 4 Hz, where speed
-/// fluctuations are most audible, falling either side (a second-order high-pass and a
-/// first-order low-pass with its maximum at 4 Hz).
-///
-/// IEC 60386's table was not to hand: this curve is the standard's shape only, exact at 4 Hz;
-/// readings of fluctuations at other rates are approximate.
-pub fn flutter_weighting(f_hz: f64) -> f64 {
-    // Maximum at 4 Hz: 2/(1 + u⁴) = v²/(1 + v²) with u = 4/F_HP, v = 4/F_LP.
-    const F_LP: f64 = 10.0;
-    let v2 = (4.0 / F_LP) * (4.0 / F_LP);
-    let u4 = 2.0 * (1.0 + v2) / v2 - 1.0;
-    let f_hp = 4.0 / libm::sqrt(libm::sqrt(u4));
-    let shape = |f: f64| {
-        let u = (f / f_hp) * (f / f_hp);
-        u / libm::sqrt(1.0 + u * u) / libm::sqrt(1.0 + (f / F_LP) * (f / F_LP))
-    };
-    shape(f_hz) / shape(4.0)
-}
+pub use mrvs_dsp::transport::flutter_weighting;
 
 /// The unweighted flutter band's gain: second-order roll-offs at 0.5 Hz and 200 Hz.
 fn flutter_band(f_hz: f64) -> f64 {

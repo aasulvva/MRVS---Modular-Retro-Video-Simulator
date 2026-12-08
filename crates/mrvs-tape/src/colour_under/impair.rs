@@ -7,6 +7,7 @@
 
 use mrvs_core::module::Seeder;
 use mrvs_dsp::noise::{gaussian_pair, uniform};
+use mrvs_dsp::transport::Transport;
 
 use super::Lines;
 
@@ -215,23 +216,18 @@ impl Impairments {
         let count = lines.count();
         let mut out = vec![0.0; count];
         let tb = self.seeder(seeder, TIMEBASE_STREAM);
-        let phases: Vec<f64> = {
-            // Fixed for the whole tape (not a field's): drawn from a generator no field uses.
+        let transport = {
+            // Phases fixed for the whole tape (not a field's): drawn from a generator no field
+            // uses.
             let mut rng = tb.field_rng(u64::MAX);
-            WOW.iter().map(|_| f64::from(uniform(&mut rng))).collect()
+            let phases: Vec<f64> = WOW.iter().map(|_| f64::from(uniform(&mut rng))).collect();
+            Transport::new(&WOW, &phases)
         };
         for (n, t) in out.iter_mut().enumerate() {
             let time = lines.abs(n) as f64 / self.f_h;
             let mut tau = 0.0;
             if c.wow_us != 0.0 {
-                let w: f64 = WOW
-                    .iter()
-                    .zip(&phases)
-                    .map(|((f, share), p)| {
-                        share * libm::sin(2.0 * core::f64::consts::PI * (f * time + p))
-                    })
-                    .sum();
-                tau += c.wow_us * 1e-6 * w;
+                tau += c.wow_us * 1e-6 * transport.shape(time);
             }
             if c.jitter_ns != 0.0 {
                 let mut rng = tb.rng(lines.field.field_index(), n as u32);
