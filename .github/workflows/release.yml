@@ -103,7 +103,7 @@ jobs:
           # Everything the GUI links (FFmpeg from usr/lib) resolves inside the AppImage.
           "./$app" --appimage-extract > /dev/null
           ! ldd squashfs-root/usr/bin/mrvs-gui | grep 'not found'
-          ldd squashfs-root/usr/bin/mrvs-gui | grep 'libavcodec.so.62 => .*squashfs-root/usr/lib/'
+          ldd squashfs-root/usr/bin/mrvs-gui | grep 'libavcodec.so.62 => .*squashfs-root/usr/bin/\.\./lib/'
           # The tarball's binaries look for the system's FFmpeg 8.x.
           ldd mrvs-*-linux-x86_64/bin/mrvs | grep 'libavcodec.so.62 => not found'
       - name: Windows
