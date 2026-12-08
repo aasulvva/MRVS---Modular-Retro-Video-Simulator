@@ -372,8 +372,11 @@ ATF pilots, so the *tracking* help reads any error as the servo losing lock. Rea
 PAL-M, PAL-N and SECAM need *hypothetical*; component, RF and HD are refused. Presets: Video8 home camcorder SP and
 LP, an old worn tape, the tape on a Hi8 deck over S-Video, a dub; Hi8 ME on a pro deck, an MP camcorder, an aged ME
 tape, LP, a second-generation edit over S-Video. The emphasis curves, filters, heads, noise, ME's figures and Hi8's
-dark clip are approximate. The ATF pilots and the AFM audio carrier recorded into the RF come with #28's second part;
-Video8 XR / Hi8 XR are not modelled.
+dark clip are approximate. Every track also carries the ATF pilots (101, 117, 163 and 147 kHz, one per track in turn)
+and the AFM audio carrier (1.5 MHz, unmodulated), recorded into the RF at about −25 and −18 dB against the luma carrier
+(approximate): *ATF pilot level* and *AFM carrier level* (advanced, 0–4, 1 nominal) scale them, for a deck recording
+them too hot. At nominal they cost 0.5 dB of SNR at most; the pilots leak into the colour as fine diagonal stripes,
+the AFM beats with the luma carrier. Video8 XR / Hi8 XR are not modelled.
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is

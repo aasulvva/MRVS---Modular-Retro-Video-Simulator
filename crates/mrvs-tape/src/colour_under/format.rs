@@ -184,6 +184,32 @@ pub struct Speed {
     pub real: bool,
 }
 
+/// What a tone recorded with the picture is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToneKind {
+    /// The FM audio carrier (8 mm's AFM), here unmodulated.
+    Afm,
+    /// The tracking pilots (8 mm's ATF).
+    Atf,
+}
+
+/// A tone written into the RF with the picture, phase-continuous in time: one frequency is a
+/// fixed tone, several take turns, one per track (the field index modulo their count).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedTone {
+    pub kind: ToneKind,
+    pub freqs_hz: Vec<f64>,
+    /// Amplitude against the luma FM carrier's (1).
+    pub level: f64,
+}
+
+impl RecordedTone {
+    /// The tone on the track of field `field_index`, Hz.
+    pub fn freq_hz(&self, field_index: u64) -> f64 {
+        self.freqs_hz[(field_index % self.freqs_hz.len() as u64) as usize]
+    }
+}
+
 /// A colour-under format on one line standard.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColourUnderFormat {
@@ -201,6 +227,8 @@ pub struct ColourUnderFormat {
     pub speeds: Vec<Speed>,
     /// Whether the decks had an S-Video output.
     pub svideo_out: bool,
+    /// Tones recorded with the picture (8 mm's AFM and ATF; none on VHS).
+    pub tones: Vec<RecordedTone>,
 }
 
 impl ColourUnderFormat {

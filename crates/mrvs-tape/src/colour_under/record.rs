@@ -9,7 +9,10 @@ use mrvs_video::raster::Raster;
 
 use mrvs_core::standards::ColorSystem as System;
 
-use super::{ColourUnderFormat, Detail, Lines, PhaseScheme, qam, under_turns};
+use super::{
+    ColourUnderFormat, DeckSettings, Detail, Lines, PhaseScheme, RecordedTone, ToneKind, qam,
+    under_turns,
+};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
 pub(super) const LUMA_TRANSITION_HZ: f64 = 1.5e6;
@@ -313,10 +316,17 @@ pub(super) struct Record {
     cycles_per_line: (u64, u64),
     scheme: PhaseScheme,
     burst_level: f64,
+    /// The recorded tones, at the deck's levels (none at level 0).
+    tones: Vec<RecordedTone>,
 }
 
 impl Record {
-    pub fn new(fs: f64, raster: &Raster, format: &ColourUnderFormat) -> Record {
+    pub fn new(
+        fs: f64,
+        raster: &Raster,
+        format: &ColourUnderFormat,
+        settings: &DeckSettings,
+    ) -> Record {
         let l = &format.luma;
         let levels = raster.format().levels;
         let chroma = Qam::new(raster).map(|q| {
@@ -347,16 +357,47 @@ impl Record {
             cycles_per_line: format.chroma.cycles_per_line,
             scheme: format.chroma.scheme,
             burst_level: format.chroma.burst_level,
+            tones: format
+                .tones
+                .iter()
+                .map(|t| RecordedTone {
+                    level: t.level
+                        * match t.kind {
+                            ToneKind::Afm => settings.afm,
+                            ToneKind::Atf => settings.atf,
+                        },
+                    ..t.clone()
+                })
+                .filter(|t| t.level > 0.0)
+                .collect(),
         }
     }
 
-    /// The RF written to the track: Y and C (at the RF rate, whole field) to FM plus colour-under.
+    /// The RF written to the track: Y and C (at the RF rate, whole field) to FM plus
+    /// colour-under, plus the format's tones.
     pub fn process(&self, lines: &Lines, y: &[f32], c: &[f32]) -> Vec<f32> {
         let (mut rf, under) = rayon::join(|| self.luma(lines, y), || self.chroma(lines, c));
         if let Some(under) = under {
             rf.iter_mut().zip(&under).for_each(|(r, u)| *r += u);
         }
+        for tone in &self.tones {
+            self.add_tone(lines, tone, &mut rf);
+        }
         rf
+    }
+
+    /// `tone` added to the field's RF, its phase running on in absolute time: sample `i` of
+    /// absolute line `abs` is at (abs·spl + i)/fs.
+    fn add_tone(&self, lines: &Lines, tone: &RecordedTone, rf: &mut [f32]) {
+        let step = tone.freq_hz(lines.field.field_index()) / self.fs;
+        let level = tone.level as f32;
+        for (n, line) in rf.chunks_exact_mut(lines.spl).enumerate() {
+            let start = (step * (lines.abs(n) * lines.spl as u64) as f64).rem_euclid(1.0);
+            for (i, r) in line.iter_mut().enumerate() {
+                let turns = (start + step * i as f64).rem_euclid(1.0);
+                *r += level * sin_cos_turns(turns as f32).0;
+            }
+        }
     }
 
     /// The AGC's gain: the sync's mean depth below blanking against nominal, over the field's

@@ -377,6 +377,24 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             (0.0, 4.0, Unit::None),
             d.crosstalk,
         )),
+        advanced(float(
+            "afm",
+            "AFM carrier level",
+            "Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; \
+             more: a deck recording it too hot; 0: none).",
+            TAPE,
+            (0.0, 4.0, Unit::None),
+            d.afm,
+        )),
+        advanced(float(
+            "atf",
+            "ATF pilot level",
+            "Scales the ATF tracking pilots (101–163 kHz, one per track) recorded under the \
+             colour (1: nominal; more: a deck recording them too hot; 0: none).",
+            TAPE,
+            (0.0, 4.0, Unit::None),
+            d.atf,
+        )),
         float(
             "tracking",
             "Tracking error",
@@ -624,6 +642,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
     let only = |id: &str| match id {
         "tape_type" => family != Family::Vhs,
         "hq" => family == Family::Vhs,
+        "afm" | "atf" => family.eight_mm(),
         "deck" => !yc,
         _ => true,
     };
@@ -903,6 +922,11 @@ pub fn spec(family: Family, params: &Params) -> Spec {
     }
     deck.ynr |= hq;
     let dropout_scale = tape.dropout_scale();
+    // The 8 mm tones' levels (VHS has none).
+    let tone_level = |id: &str| match params.get(id) {
+        Some(mrvs_core::module::ParamValue::Float(v)) => *v,
+        _ => 1.0,
+    };
     Spec {
         family,
         yc_deck,
@@ -932,6 +956,8 @@ pub fn spec(family: Family, params: &Params) -> Spec {
             tbc: deck.tbc,
             cnr: deck.ynr,
             chroma_delay_s: params.f64("chroma_delay") * 1e-9,
+            afm: tone_level("afm"),
+            atf: tone_level("atf"),
             ..DeckSettings::default()
         },
         deck,
@@ -1211,6 +1237,39 @@ fn guide(p: &mut [ParamSpec]) {
             (4.0, "a faint mix of lines on moving detail"),
         ])
     });
+    // 8 mm only.
+    if p.iter().any(|s| s.id == "afm") {
+        hint(p, &["afm"], |s| {
+            s.looks_like(
+                "A very fine pattern in the luma, about as strong as the tape's grain at most, \
+                 so it hides in it.",
+            )
+            .cause(
+                "The FM sound is recorded on the same track as the picture, at 1.5 MHz below the \
+                 luma carrier; what the filters leave of it beats with the luma carrier.",
+            )
+            .guide(&[
+                (1.0, "the format's own: invisible"),
+                (2.0, "still invisible"),
+                (4.0, "hidden in the grain on a still picture"),
+            ])
+        });
+        hint(p, &["atf"], |s| {
+            s.looks_like(
+                "Fine diagonal colour stripes, plainest in dark and grey areas, changing from \
+                 field to field.",
+            )
+            .cause(
+                "The tracking pilots are recorded on the same track as the picture, below the \
+                 colour-under; what the colour filter leaves of them comes out as colour.",
+            )
+            .guide(&[
+                (1.0, "the format's own: hard to see"),
+                (2.0, "faint stripes in the darks"),
+                (4.0, "colour stripes over the dark areas"),
+            ])
+        });
+    }
     hint(p, &["tracking"], |s| {
         s.looks_like(
             "The picture gets noisier as the heads run off their tracks; past halfway, streaks \
@@ -1454,6 +1513,8 @@ mod tests {
                     cnr: true,
                     chroma_delay_s: -50.0 * 1e-9,
                     rf_multiplier: RF_MULTIPLIER,
+                    afm: 1.0,
+                    atf: 1.0,
                 },
                 deck: DeckSpec {
                     tbc: TbcMode::Line,
