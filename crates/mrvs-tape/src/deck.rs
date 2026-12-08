@@ -100,9 +100,10 @@ impl Tier {
         }
     }
 
-    /// The class on an S-VHS deck (which also plays VHS): a comb Y/C split even on home decks,
-    /// and digital noise reduction (field NR, YNR and CNR) from the JVC-style editing decks up.
-    pub fn svhs_deck(self) -> DeckSpec {
+    /// The class on a Y/C format's deck (S-VHS, which also plays VHS; Hi8, which also plays
+    /// Video8): a comb Y/C split even on home decks, and digital noise reduction (field NR, YNR
+    /// and CNR) from the JVC-style (or EV-S9000-class) editing decks up.
+    pub fn yc_deck(self) -> DeckSpec {
         match self {
             Tier::Consumer => DeckSpec {
                 separation: Separation::Comb2Line,

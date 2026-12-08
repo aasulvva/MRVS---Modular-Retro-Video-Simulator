@@ -69,8 +69,8 @@ impl Condition {
     /// The head model worn by `head_wear`.
     pub(super) fn worn(&self, head: &super::HeadModel) -> super::HeadModel {
         super::HeadModel {
-            gap_um: head.gap_um + 0.15 * self.head_wear,
-            spacing_um: head.spacing_um + 0.25 * self.head_wear,
+            gap_um: head.gap_um + 0.15 * head.wear_scale * self.head_wear,
+            spacing_um: head.spacing_um + 0.25 * head.wear_scale * self.head_wear,
             ..head.clone()
         }
     }

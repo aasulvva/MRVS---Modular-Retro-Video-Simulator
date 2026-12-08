@@ -1,11 +1,16 @@
-//! The modules of this crate, for the pipeline graph:
+//! The modules of this crate, for the pipeline graph. The colour-under decks share one
+//! implementation ([`colour_under`]) around the colour-under engine ([`crate::colour_under`]):
 //!
-//! - `format.vhs` ([`vhs`]): a VHS deck, recording its input and playing it back through the
-//!   colour-under engine ([`crate::colour_under`]).
-//! - `format.svhs` ([`svhs`]): an S-VHS deck, the same implementation on S-VHS's parameter set.
+//! - `format.vhs` ([`vhs`]): a VHS deck, recording its input and playing it back.
+//! - `format.svhs` ([`svhs`]): an S-VHS deck.
+//! - `format.video8` ([`video8`]): a Video8 deck or camcorder.
+//! - `format.hi8` ([`hi8`]): a Hi8 deck or camcorder.
 
+pub mod colour_under;
+pub mod hi8;
 pub mod svhs;
 pub mod vhs;
+pub mod video8;
 
 use mrvs_core::module::{Registry, RegistryError};
 
@@ -13,5 +18,7 @@ use mrvs_core::module::{Registry, RegistryError};
 pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(vhs::descriptor())?;
     registry.register(svhs::descriptor())?;
+    registry.register(video8::descriptor())?;
+    registry.register(hi8::descriptor())?;
     Ok(())
 }

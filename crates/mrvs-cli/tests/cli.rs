@@ -243,6 +243,10 @@ fn every_example_renders() {
             "vhs-sp-x264" => (Some(s420), dir.join("vhs.mkv"), "h264", FRAMES),
             // 576i PAL S-Video through an S-VHS deck, digitised: 25 fps.
             "svhs-sp-x264" => (Some(s420), dir.join("svhs.mkv"), "h264", FRAMES),
+            // 576i PAL composite through a Video8 deck, digitised: 25 fps.
+            "video8-sp-x264" => (Some(s420), dir.join("video8.mkv"), "h264", FRAMES),
+            // 576i PAL S-Video through a Hi8 deck, digitised: 25 fps.
+            "hi8-sp-x264" => (Some(s420), dir.join("hi8.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
             "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
@@ -272,7 +276,9 @@ fn every_example_renders() {
             | "vhs-ep-worn-x264"
             | "vhs-mesecam-x264"
             | "vhs-sp-x264"
-            | "svhs-sp-x264" => 2 * want,
+            | "svhs-sp-x264"
+            | "video8-sp-x264"
+            | "hi8-sp-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -307,7 +313,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 22);
 }
 
 #[test]
@@ -321,6 +327,7 @@ fn examples_are_saved_canonically() {
         "dvd-scratched-x264",
         "dvd-sp-vob",
         "hdv-dropout-x264",
+        "hi8-sp-x264",
         "lossless-x264",
         "minidv-worn-x264",
         "ntsc-480i-x264",
@@ -332,6 +339,7 @@ fn examples_are_saved_canonically() {
         "vhs-ep-worn-x264",
         "vhs-mesecam-x264",
         "vhs-sp-x264",
+        "video8-sp-x264",
         "web-x264",
     ] {
         let path = example(name);
@@ -640,11 +648,13 @@ fn modules_lists_every_type() {
             "format.dvcpro50",
             "format.dvd",
             "format.hdv",
+            "format.hi8",
             "format.minidv",
             "format.svhs",
             "format.svcd",
             "format.vhs",
             "format.vcd",
+            "format.video8",
             "output.raw_digital",
             "output.video_file",
             "utility.audio_conform",

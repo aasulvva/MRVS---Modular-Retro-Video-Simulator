@@ -39,9 +39,9 @@ PAL_Y_C = ("signal.svideo", "Encoder", {"system": "pal"})
 
 def chain_for(type_id):
     """The chain that shows `type_id`'s parameters, and the label of the node they're on."""
-    if type_id == "format.vhs":
+    if type_id in ("format.vhs", "format.video8"):
         return [ANALOG_SOURCE, PAL, (type_id, "Module", {}), ADC], "Module"
-    if type_id == "format.svhs":
+    if type_id in ("format.svhs", "format.hi8"):
         return [ANALOG_SOURCE, PAL_Y_C, (type_id, "Module", {}), ADC], "Module"
     if type_id in (
         "format.minidv",
@@ -91,6 +91,16 @@ STILL = {
     "format.svhs.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
     "format.svhs.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
     "format.svhs.tracking_slant": {"value": 1.0},
+    "format.video8.dropouts": {"also": {"doc": "off"}},
+    "format.video8.clog": {"value": 0.7},
+    "format.video8.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
+    "format.video8.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
+    "format.video8.tracking_slant": {"value": 1.0},
+    "format.hi8.dropouts": {"also": {"doc": "off"}},
+    "format.hi8.clog": {"value": 0.7},
+    "format.hi8.edge_damage": {"also": {"dropouts": 10.0, "doc": "off"}},
+    "format.hi8.dropout_length": {"also": {"dropouts": 30.0, "doc": "off"}},
+    "format.hi8.tracking_slant": {"value": 1.0},
     # Grey concealment, so the lost blocks show on a still picture (the previous frame's hide
     # them there).
     "format.minidv.errors": {"also": {"concealment": "grey"}},
@@ -149,6 +159,12 @@ NO_STILL = (
     "format.svhs.wow",
     "format.svhs.crosstalk",
     "format.svhs.switch_",
+    "format.video8.wow",
+    "format.video8.crosstalk",
+    "format.video8.switch_",
+    "format.hi8.wow",
+    "format.hi8.crosstalk",
+    "format.hi8.switch_",
     # A frozen picture looks like any other.
     "format.minidv.clog_both",
     # Over a fraction of a second a scratch's width is all or nothing (the scratches' still

@@ -1,0 +1,246 @@
+{
+  "mrvs_pipeline": 2,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.analog_video",
+      "label": "Source",
+      "params": {
+        "anti_flicker": 0.5,
+        "aspect": "auto",
+        "audio_channels": "stereo",
+        "audio_rate": "48000",
+        "audio_stream": 0,
+        "bandwidth_1": 0.0,
+        "bandwidth_2": 0.0,
+        "bandwidth_3": 0.0,
+        "bandwidth_share": 100.0,
+        "dac_bits": 0,
+        "dac_height": 0,
+        "dac_width": 320,
+        "dot_clock": "320",
+        "dot_clock_mhz": 6.7116469,
+        "filter": "gaussian",
+        "fit": "auto",
+        "form": "ypbpr",
+        "glitch_pvs": 0.0,
+        "h_offset_us": 0.0,
+        "level_error_pct": 0.0,
+        "lines": 0,
+        "mode": "analog",
+        "mono_blue": 0.0722,
+        "mono_green": 0.7152,
+        "mono_red": 0.2126,
+        "monochrome": "off",
+        "pan": 0.0,
+        "par_convention": "itu",
+        "path": "",
+        "raster": "576i",
+        "rate_conversion": "drop_dup",
+        "sample_rate": "auto",
+        "scaling": "bicubic",
+        "source_aspect": "auto",
+        "source_colorimetry": "auto",
+        "source_scan": "auto",
+        "sync": "embedded"
+      }
+    },
+    {
+      "id": 1,
+      "type": "signal.composite",
+      "label": "Encoder",
+      "params": {
+        "black_level": 0.0,
+        "burst_level": 100.0,
+        "chroma_axes": "uv",
+        "chroma_bandwidth": 1.3,
+        "chroma_delay": 0.0,
+        "chroma_level": 100.0,
+        "hue": 0.0,
+        "luma_bandwidth": 0.0,
+        "luma_notch": false,
+        "q_bandwidth": 0.5,
+        "secam_bell_q": 16.0,
+        "secam_bottles": true,
+        "secam_deviation": 100.0,
+        "setup": "auto",
+        "snr_db": 0.0,
+        "sync_level": 100.0,
+        "system": "pal",
+        "video_level": 100.0
+      }
+    },
+    {
+      "id": 2,
+      "type": "format.video8",
+      "label": "Video8",
+      "params": {
+        "chroma_delay": 100.0,
+        "clog": 0.0,
+        "comb": true,
+        "crosstalk": 1.0,
+        "deck": "video8",
+        "doc": "auto",
+        "dropout_length": 15.0,
+        "dropouts": 2.0,
+        "dub_link": "composite",
+        "dub_tbc": "none",
+        "edge_damage": 0.0,
+        "generations": 1,
+        "head_wear": 0.0,
+        "hypothetical": false,
+        "jitter": 25.0,
+        "noise": 1.0,
+        "nr": "auto",
+        "output": "composite",
+        "picture": "auto",
+        "separation": "auto",
+        "speed": "sp",
+        "switch_skew": 1.0,
+        "switch_transient": 0.3,
+        "tape_type": "mp",
+        "tbc": "auto",
+        "tension": 0.0,
+        "tier": "consumer",
+        "tracking": 0.0,
+        "tracking_slant": 0.0,
+        "wow": 1.0
+      }
+    },
+    {
+      "id": 3,
+      "type": "convert.adc",
+      "label": "ADC",
+      "params": {
+        "acc": true,
+        "active_width": "720",
+        "agc": false,
+        "agc_ms": 20.0,
+        "anti_alias": true,
+        "anti_alias_strength": 1.0,
+        "bits": "10",
+        "burst_pll": 500.0,
+        "clamp": true,
+        "decoder_setup": "auto",
+        "demod_axes": "uv",
+        "demod_bandwidth": 1.3,
+        "demod_q_bandwidth": 0.5,
+        "detector": "synchronous",
+        "fine_tuning_khz": 0.0,
+        "h_pll": 20.0,
+        "killer": 20.0,
+        "killer_hysteresis": 25.0,
+        "killer_noise": 10.0,
+        "motion_threshold": 2.0,
+        "noise_figure_db": 6.0,
+        "overload_dbuv": 95.0,
+        "pal_decoder": "delay_line",
+        "rf_system": "auto",
+        "rows_525": "480",
+        "sample_rate": "rec601",
+        "sample_rate_mhz": 13.5,
+        "secam_cloche_q": 16.0,
+        "secam_ident": "horizontal",
+        "selectivity_db": 50.0,
+        "sensitivity_dbuv": -20.0,
+        "separation": "comb_2h",
+        "transform_threshold": 0.4,
+        "v_integrator": 20.0
+      }
+    },
+    {
+      "id": 4,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "bit_depth": "auto",
+        "bitrate": 8.0,
+        "codec": "x264",
+        "container": "auto",
+        "crf": 18.0,
+        "dither": true,
+        "interlace": "auto",
+        "keyframe_interval": 2.0,
+        "level": "auto",
+        "maxrate": 0.0,
+        "path": "",
+        "profile": "auto",
+        "prores_qscale": 0,
+        "prores_quant_matrix": "auto",
+        "rate_control": "lossless",
+        "speed": "slow",
+        "tune": "none",
+        "two_pass": false,
+        "vbv_buffer": 1.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": 0
+      },
+      "to": {
+        "node": 3,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": 0
+      },
+      "to": {
+        "node": 4,
+        "port": 0
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 400.0,
+        "y": 80.0
+      },
+      "2": {
+        "x": 760.0,
+        "y": 80.0
+      },
+      "3": {
+        "x": 1120.0,
+        "y": 80.0
+      },
+      "4": {
+        "x": 1480.0,
+        "y": 80.0
+      }
+    }
+  }
+}

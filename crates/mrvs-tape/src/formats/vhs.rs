@@ -99,6 +99,7 @@ const HEAD: HeadModel = HeadModel {
     spacing_um: 0.05,
     azimuth_deg: 6.0,
     eq_max_db: 12.0,
+    wear_scale: 1.0,
 };
 
 /// The VHS parameter set for a recording on `lines` (525 or 625) of `system` (`None`: B/W),

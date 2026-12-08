@@ -1,0 +1,356 @@
+//! Video8 and Hi8 (#28) on the colour-under engine: luma −6 dB near 3.1 MHz (Video8) and near
+//! 5 MHz (Hi8) on NTSC and PAL; the chroma, the same on both; SNR on MP and ME tape and at LP;
+//! the "PI" (NTSC) and 90°-lag (PAL) schemes' comb; the bars; refusals; locked checksums.
+
+use mrvs_core::module::{ParamValue, Registry, Seeder};
+use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
+use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
+use mrvs_measure::Line;
+use mrvs_measure::measure::{
+    component_vectors, minus_3db, multiburst_response, snr, sweep_response,
+};
+use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
+use mrvs_tape::formats::eight_mm::{EightMmTape, hi8, video8};
+use mrvs_video::pattern::Channel;
+
+mod common;
+use common::*;
+
+/// The luma response at `freqs` (MHz) from the sweep, through `module`.
+fn sweep(module: &str, source: (&str, &str, &str), freqs: &[f64]) -> Vec<(f64, f64)> {
+    let r = registry();
+    let params = deck(&[("noise", ParamValue::Float(0.0))]);
+    let out = chain(
+        &r,
+        source,
+        &[("pattern", e("sweep"))],
+        2,
+        &[(module, &params)],
+    );
+    let field = out.last().unwrap();
+    let g = geometry(*field.format());
+    let max = g.family.sweep_max_mhz();
+    sweep_response(&g, Channel::Luma, max, &lines(field, 0), freqs)
+}
+
+#[test]
+fn luma_response() {
+    // (module, the frequencies either side of the −6 dB point, MHz).
+    for (module, (above, below)) in [(VIDEO8, (2.8, 3.4)), (HI8, (4.6, 5.4))] {
+        for source in [NTSC_Y_C, PAL_Y_C] {
+            let freqs = [0.5, 1.0, 2.0, 2.5, 2.8, 3.1, 3.4, 4.0, 4.6, 5.0, 5.4];
+            let swept = sweep(module, source, &freqs);
+            for (mhz, db) in &swept {
+                println!("{} {module} luma sweep {mhz:.2} MHz: {db:+.2} dB", source.0);
+            }
+            let at = |f: f64| swept.iter().find(|(m, _)| *m == f).unwrap().1;
+            assert!(at(0.5).abs() < 1.0 && at(1.0).abs() < 1.5, "{swept:?}");
+            assert!(at(above) > -6.0 && at(below) < -6.0, "{module} {swept:?}");
+        }
+    }
+}
+
+#[test]
+fn chroma_bandwidth() {
+    let r = registry();
+    let decode = [("form", e("ypbpr"))];
+    let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
+    for source in [NTSC_Y_C, PAL_Y_C] {
+        let response = |steps: &[Step]| {
+            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
+            let field = out.last().unwrap();
+            let g = geometry(AnalogFormat::composite(system_of(source), 4));
+            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
+        };
+        let direct = response(&[(A2A, &decode)]);
+        let bandwidth = |module| {
+            let taped = response(&[(module, &quiet), (A2A, &decode)]);
+            let relative: Vec<(f64, f64)> = direct
+                .iter()
+                .zip(&taped)
+                .map(|((f, d), (_, t))| (*f, t - d))
+                .collect();
+            minus_3db(&relative).expect("a −3 dB point")
+        };
+        let (v, h) = (bandwidth(VIDEO8), bandwidth(HI8));
+        println!(
+            "{} chroma bandwidth: Video8 {v:.3} MHz, Hi8 {h:.3} MHz",
+            source.0
+        );
+        assert!((0.4..=0.6).contains(&v), "{v} MHz");
+        assert!((v - h).abs() <= 0.05, "{v} against {h}");
+    }
+}
+
+fn luma_snr(module: &str, source: (&str, &str, &str), extra: &[(&'static str, ParamValue)]) -> f64 {
+    let r = registry();
+    let params = deck(extra);
+    let flat = [("pattern", e("flat")), ("flat_y", ParamValue::Float(0.5))];
+    let out = chain(&r, source, &flat, 2, &[(module, &params)]);
+    let field = out.last().unwrap();
+    let n = field.line_count();
+    let lines: Vec<Line> = (40..n - 20)
+        .map(|k| Line::from_field(field, 0, k))
+        .collect();
+    let bandwidth = if source.0 == "625" { 5.0 } else { 4.2 };
+    snr(&lines, 10.0, 45.0, bandwidth).unweighted_db
+}
+
+#[test]
+fn snr_by_tape_and_speed() {
+    let mut measured = Vec::new();
+    for (module, range) in [(VIDEO8, 42.0..=46.0), (HI8, 43.0..=47.0)] {
+        for source in [NTSC_Y_C, PAL_Y_C] {
+            let sp = luma_snr(module, source, &[]);
+            let me = luma_snr(module, source, &[("tape_type", e("me"))]);
+            let lp = luma_snr(module, source, &[("speed", e("lp"))]);
+            println!(
+                "{} {module} SP MP {sp:.2} dB, ME {me:.2} dB, LP {lp:.2} dB",
+                source.0
+            );
+            measured.push((module, range.clone(), sp, me, lp));
+        }
+    }
+    for (module, range, sp, me, lp) in measured {
+        assert!(range.contains(&sp), "{module} {sp} dB");
+        assert!(me >= sp + 1.0, "{module} ME {me} against {sp}");
+        assert!(lp <= sp - 2.0, "{module} LP {lp} against {sp}");
+    }
+}
+
+/// The r.m.s. chroma (V) a grey field picks up from the neighbouring track holding colour bars.
+fn crosstalk_error(format: &ColourUnderFormat, system: ColorSystem, comb: bool) -> f64 {
+    let r = registry();
+    let source = y_c(system);
+    let bars = chain(&r, source, &[("pattern", e("smpte_bars"))], 2, &[]);
+    let grey = chain(
+        &r,
+        source,
+        &[("pattern", e("flat")), ("flat_y", ParamValue::Float(0.5))],
+        2,
+        &[],
+    );
+    let speed = format.speed("lp").unwrap().clone();
+    let settings = DeckSettings {
+        noise: 0.0,
+        crosstalk: 1.0,
+        comb,
+        ..DeckSettings::default()
+    };
+    let mut deck = ColourUnder::new(*bars[0].format(), format, &speed, &settings, 0).unwrap();
+    let seeder = Seeder::new(7, mrvs_core::graph::NodeId(1));
+    deck.process(&bars[0], &seeder).unwrap();
+    let out = deck.process(&grey[1], &seeder).unwrap();
+    let n = out.line_count();
+    let (mut sum, mut count) = (0.0, 0usize);
+    for k in n / 4..3 * n / 4 {
+        let line = Line::from_field(&out, 1, k);
+        for i in line.range(5.0, 45.0) {
+            sum += f64::from(line.samples[i]).powi(2);
+            count += 1;
+        }
+    }
+    (sum / count as f64).sqrt()
+}
+
+#[test]
+fn comb_cancels_the_crosstalk() {
+    for system in [ColorSystem::NtscM, ColorSystem::Pal] {
+        let format = video8(lines_of(system), Some(system), EightMmTape::Mp).unwrap();
+        let (with, without) = (
+            crosstalk_error(&format, system, true),
+            crosstalk_error(&format, system, false),
+        );
+        println!(
+            "{system:?} Video8 LP chroma crosstalk: {without:.4} without the comb, {with:.4} with it"
+        );
+        assert!(without > 0.01, "{without}");
+        assert!(with < without / 10.0, "{with} against {without}");
+    }
+}
+
+/// The colour bars through Video8 and Hi8, quiet and decoded, keep the hue and saturation they
+/// decode to directly.
+#[test]
+fn bars_survive_the_round_trip() {
+    let r = registry();
+    let decode = [("form", e("ypbpr"))];
+    let quiet = deck(&[
+        ("noise", ParamValue::Float(0.0)),
+        ("crosstalk", ParamValue::Float(0.0)),
+    ]);
+    for module in [VIDEO8, HI8] {
+        for source in [NTSC_Y_C, PAL_Y_C] {
+            let vectors = |steps: &[Step]| {
+                let out = chain(&r, source, &[("pattern", e("smpte_bars"))], 4, steps);
+                let field = out.last().unwrap();
+                let g = geometry(AnalogFormat::composite(system_of(source), 4));
+                component_vectors(&g, field, field.line_count() / 2, 7)
+            };
+            let want = vectors(&[(A2A, &decode)]);
+            let got = vectors(&[(module, &quiet), (A2A, &decode)]);
+            for (k, (a, b)) in got.iter().zip(&want).enumerate() {
+                let da = (a.angle_deg() - b.angle_deg() + 540.0).rem_euclid(360.0) - 180.0;
+                println!(
+                    "{} {module} bar {k}: Y {:.3}, {:.3} at {:.1}° (direct Y {:.3}, {:.3})",
+                    source.0,
+                    a.luma,
+                    a.amplitude(),
+                    a.angle_deg(),
+                    b.luma,
+                    b.amplitude()
+                );
+                assert!((a.luma - b.luma).abs() < 0.02, "{module} bar {k} luma");
+                if b.amplitude() > 0.05 {
+                    assert!(da.abs() < 3.0, "{module} bar {k}: {da:.2}°");
+                    assert!(
+                        (a.amplitude() / b.amplitude() - 1.0).abs() < 0.1,
+                        "{module} bar {k}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn configure(
+    r: &Registry,
+    module: &str,
+    params: &[(&str, ParamValue)],
+    input: AnalogFormat,
+) -> Result<AnalogFormat, String> {
+    let p = r
+        .params_for(module, None, params)
+        .map_err(|e| e.to_string())?;
+    let mut m = r.instantiate(module, &p).map_err(|e| e.to_string())?;
+    let out = m
+        .configure(&[SignalFormat::AnalogVideo(input)])
+        .map_err(|e| e.to_string())?;
+    match &out[..] {
+        [SignalFormat::AnalogVideo(f)] => Ok(*f),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn routes_and_refusals() {
+    let r = registry();
+    let ntsc = AnalogFormat::composite(ColorSystem::NtscM, 2);
+    let pal = AnalogFormat::composite(ColorSystem::Pal, 2);
+    let svideo = |f: AnalogFormat| AnalogFormat {
+        form: SignalForm::SVideo,
+        ..f
+    };
+    let yc = [("output", e("svideo"))];
+    // Video8: composite out; S-Video only from a Hi8 deck or as a hypothetical.
+    assert_eq!(configure(&r, VIDEO8, &[], pal).unwrap(), pal);
+    let err = configure(&r, VIDEO8, &yc, ntsc).unwrap_err();
+    assert!(
+        err.contains("Video8 decks had no S-Video") && err.contains("Hi8"),
+        "{err}"
+    );
+    let on_hi8 = [("output", e("svideo")), ("deck", e("hi8"))];
+    assert_eq!(configure(&r, VIDEO8, &on_hi8, ntsc).unwrap(), svideo(ntsc));
+    let dub = [
+        ("generations", ParamValue::Int(2)),
+        ("dub_link", e("svideo")),
+    ];
+    assert!(configure(&r, VIDEO8, &dub, ntsc).is_err());
+    // Hi8: S-Video by default, and over an S-Video dubbing link.
+    assert_eq!(configure(&r, HI8, &[], pal).unwrap(), svideo(pal));
+    assert_eq!(configure(&r, HI8, &dub, ntsc).unwrap(), svideo(ntsc));
+    for module in [VIDEO8, HI8] {
+        // PAL-M, PAL-N and SECAM only as hypotheticals; no EP.
+        for system in [ColorSystem::PalM, ColorSystem::PalN, ColorSystem::Secam] {
+            let input = AnalogFormat::composite(system, 2);
+            let err = configure(&r, module, &[], input).unwrap_err();
+            assert!(err.contains("recorded NTSC, PAL and B/W"), "{err}");
+            let hypothetical = [("hypothetical", ParamValue::Bool(true))];
+            assert!(
+                configure(&r, module, &hypothetical, input).is_ok(),
+                "{system:?}"
+            );
+        }
+        assert!(r.params_for(module, None, &[("speed", e("ep"))]).is_err());
+        // Refused: component, RF and HD.
+        let ypbpr = AnalogFormat::component(LineStandard::Sd525, SignalForm::YPbPr, 2);
+        assert!(
+            configure(&r, module, &[], ypbpr)
+                .unwrap_err()
+                .contains("encode it first")
+        );
+        let rf = AnalogFormat {
+            form: SignalForm::Rf,
+            ..ntsc
+        };
+        assert!(configure(&r, module, &[], rf).is_err());
+        let hd = AnalogFormat {
+            line_standard: LineStandard::Hd1080 {
+                rate: HdRate::R25,
+                scan: HdScan::Interlaced,
+            },
+            ..svideo(pal)
+        };
+        let err = configure(&r, module, &[], hd).unwrap_err();
+        assert!(err.contains("standard definition"), "{err}");
+        // Every preset configures on NTSC and PAL.
+        for p in &r.get(module).unwrap().presets {
+            let params = r.params_for(module, Some(p.id), &[]).unwrap();
+            for input in [ntsc, pal] {
+                let mut m = r.instantiate(module, &params).unwrap();
+                assert!(
+                    m.configure(&[SignalFormat::AnalogVideo(input)]).is_ok(),
+                    "{module} {}",
+                    p.id
+                );
+            }
+        }
+    }
+}
+
+/// Noise and crosstalk on (LP, ME), the same with 1 and 7 threads.
+fn checksum_of(format: &ColourUnderFormat) -> u64 {
+    let r = registry();
+    let source = if format.lines == 625 {
+        PAL_Y_C
+    } else {
+        NTSC_Y_C
+    };
+    let input = chain(&r, source, &[("pattern", e("smpte_bars"))], 3, &[]);
+    let speed = format.speed("lp").unwrap().clone();
+    let run = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut deck = ColourUnder::new(
+                    *input[0].format(),
+                    format,
+                    &speed,
+                    &DeckSettings::default(),
+                    0,
+                )
+                .unwrap();
+                let seeder = Seeder::new(42, mrvs_core::graph::NodeId(3));
+                let out: Vec<AnalogField> = input
+                    .iter()
+                    .map(|f| deck.process(f, &seeder).unwrap())
+                    .collect();
+                checksum(&out)
+            })
+    };
+    let (a, b) = (run(1), run(7));
+    println!("{} {} checksum {a:#018x}", format.name, format.lines);
+    assert_eq!(a, b);
+    a
+}
+
+#[test]
+fn deterministic_checksums() {
+    let v = checksum_of(&video8(525, Some(ColorSystem::NtscM), EightMmTape::Me).unwrap());
+    let h = checksum_of(&hi8(625, Some(ColorSystem::Pal), EightMmTape::Me).unwrap());
+    assert_eq!((v, h), CHECKSUMS);
+}
+
+const CHECKSUMS: (u64, u64) = (0xc7a9_387d_395d_8173, 0x5b02_a5c3_8d9c_6328);

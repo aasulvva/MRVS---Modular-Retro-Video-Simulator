@@ -146,6 +146,7 @@ mod tests {
             spacing_um: 0.1,
             azimuth_deg: 6.0,
             eq_max_db: 12.0,
+            wear_scale: 1.0,
         };
         // 5 MHz at 5.8 m/s: λ = 1.16 µm. Spacing loss is 54.6·d/λ dB.
         let r = head_response(&head, 5.8, 5.0e6);
