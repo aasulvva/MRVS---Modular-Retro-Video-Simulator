@@ -1,0 +1,59 @@
+name: Install FFmpeg
+description: >
+  Downloads the pinned BtbN GPL shared FFmpeg build and points the Rust build at it (FFMPEG_DIR,
+  PKG_CONFIG_PATH, and LD_LIBRARY_PATH or PATH). Also sets FFMPEG_RELEASE and FFMPEG_BUILD for the
+  packaging scripts.
+
+inputs:
+  # Pinned FFmpeg build. BtbN keeps month-end autobuilds long-term; bump these together with the
+  # ffmpeg-the-third version in Cargo.toml. The CI and release workflows both use these defaults.
+  release:
+    description: BtbN/FFmpeg-Builds release tag
+    default: autobuild-2026-10-31-12-59
+  build:
+    description: Build name within that release
+    default: ffmpeg-n8.1.3-27-g8dca1586f4
+
+runs:
+  using: composite
+  steps:
+    - name: Install FFmpeg (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        FFMPEG_RELEASE: ${{ inputs.release }}
+        FFMPEG_BUILD: ${{ inputs.build }}
+      run: |
+        name="${FFMPEG_BUILD}-linux64-gpl-shared-8.1"
+        curl -fsSL -o ffmpeg.tar.xz \
+          "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE}/${name}.tar.xz"
+        mkdir -p "$RUNNER_TEMP/ffmpeg"
+        tar -xJf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+        rm ffmpeg.tar.xz
+        {
+          echo "FFMPEG_RELEASE=$FFMPEG_RELEASE"
+          echo "FFMPEG_BUILD=$FFMPEG_BUILD"
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/ffmpeg/lib/pkgconfig"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib"
+        } >> "$GITHUB_ENV"
+        # libclang: ffmpeg-sys-the-third generates its bindings with bindgen.
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+
+    - name: Install FFmpeg (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        FFMPEG_RELEASE: ${{ inputs.release }}
+        FFMPEG_BUILD: ${{ inputs.build }}
+      run: |
+        $name = "$env:FFMPEG_BUILD-win64-gpl-shared-8.1"
+        Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE/$name.zip" -OutFile ffmpeg.zip
+        Expand-Archive ffmpeg.zip -DestinationPath $env:RUNNER_TEMP
+        Remove-Item ffmpeg.zip
+        $dir = Join-Path $env:RUNNER_TEMP $name
+        "FFMPEG_RELEASE=$env:FFMPEG_RELEASE" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "FFMPEG_BUILD=$env:FFMPEG_BUILD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        Join-Path $dir "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8

@@ -1,0 +1,140 @@
+name: Release
+
+# A `v*` tag builds the Windows zip, the Linux tarball and AppImage, tries them on clean runners and
+# drafts a GitHub release with them; publish the draft by hand. Pull requests that touch packaging
+# run everything but the release.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/install-ffmpeg/**
+      - packaging/**
+      - about.toml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # The oldest supported Ubuntu LTS runner: the binaries need its glibc (2.35) or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "mrvs-cli") | .version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+      - uses: ./.github/actions/install-ffmpeg
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/dist"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - run: packaging/package-linux.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-ffmpeg
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/dist"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - run: packaging/package-windows.ps1 dist
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  # The artifacts on runners with no FFmpeg and no checkout: what a user downloads, alone.
+  smoke:
+    needs: [linux, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Linux
+        if: runner.os == 'Linux'
+        working-directory: dist
+        run: |
+          set -eux
+          app=$(echo MRVS-*-x86_64.AppImage)
+          chmod +x "$app"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          "./$app" mrvs --version
+          "./$app" mrvs info
+          tar -xzf mrvs-*-linux-x86_64.tar.gz
+          "./$app" mrvs render mrvs-*-linux-x86_64/examples/bars-x264.json -o "$PWD/bars.mkv"
+          test -s bars.mkv
+          # Everything the GUI links (FFmpeg from usr/lib) resolves inside the AppImage.
+          "./$app" --appimage-extract > /dev/null
+          ! ldd squashfs-root/usr/bin/mrvs-gui | grep 'not found'
+          ldd squashfs-root/usr/bin/mrvs-gui | grep 'libavcodec.so.62 => .*squashfs-root/usr/lib/'
+          # The tarball's binaries look for the system's FFmpeg 8.x.
+          ldd mrvs-*-linux-x86_64/bin/mrvs | grep 'libavcodec.so.62 => not found'
+      - name: Windows
+        if: runner.os == 'Windows'
+        working-directory: dist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Expand-Archive (Get-Item mrvs-*-windows-x86_64.zip) -DestinationPath .
+          $dir = (Get-Item -Path mrvs-*-windows-x86_64 | Where-Object PSIsContainer).FullName
+          & "$dir\mrvs.exe" --version
+          & "$dir\mrvs.exe" info
+          & "$dir\mrvs.exe" render "$dir\examples\bars-x264.json" -o "$PWD\bars.mkv"
+          if ((Get-Item bars.mkv).Length -eq 0) { throw 'empty render' }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * > SHA256SUMS
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --generate-notes --title "MRVS ${GITHUB_REF_NAME#v}" dist/*
