@@ -237,6 +237,18 @@ impl Cascade {
         x
     }
 
+    /// The next output as an affine function of the next input: `(gain, offset)` such that
+    /// [`Cascade::tick`] with input `x` returns `gain·x + offset` (to rounding). Lets a feedback
+    /// loop solve for the input that gives an output.
+    pub fn next_affine(&self, state: &CascadeState) -> (f64, f64) {
+        let (mut gain, mut offset) = (1.0, 0.0);
+        for (s, st) in self.sections.iter().zip(state.0.iter()) {
+            gain *= s.b0;
+            offset = s.b0 * offset + st.s1;
+        }
+        (gain, offset)
+    }
+
     /// Filters a block, continuing from `state`.
     pub fn process(&self, state: &mut CascadeState, input: &[f32], output: &mut [f32]) {
         assert_eq!(input.len(), output.len(), "input and output lengths differ");
