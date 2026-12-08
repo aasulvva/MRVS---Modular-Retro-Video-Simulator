@@ -95,6 +95,7 @@ const ORDER: &[&str] = &[
     "format.svhs",
     "format.video8",
     "format.hi8",
+    "format.betamax",
     "format.minidv",
     "format.digital8",
     "format.dvcam",

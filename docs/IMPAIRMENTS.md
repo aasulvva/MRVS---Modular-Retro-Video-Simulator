@@ -12,6 +12,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [S-VHS](#format-svhs) (`format.svhs`)
 - [Video8](#format-video8) (`format.video8`)
 - [Hi8](#format-hi8) (`format.hi8`)
+- [Betamax](#format-betamax) (`format.betamax`)
 - [miniDV](#format-minidv) (`format.minidv`)
 - [Digital8](#format-digital8) (`format.digital8`)
 - [DVCAM](#format-dvcam) (`format.dvcam`)
@@ -447,7 +448,7 @@ Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; m
 
 **Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
 
-**Cause:** The FM sound is recorded on the same track as the picture, at 1.5 MHz below the luma carrier; what the filters leave of it beats with the luma carrier.
+**Cause:** The FM sound is recorded on the same track as the picture, at about 1.5 MHz, below the luma carrier; what the filters leave of it beats with the luma carrier.
 
 *default 1*
 
@@ -617,6 +618,87 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Aged ME tape (`aged_me`) | An ME tape twenty years on: its thin coating shedding, dropouts everywhere. |
 | Hi8 camcorder, LP (`camcorder_lp`) | A long-play Hi8 recording: noisier, with more crosstalk. |
 | Second-generation edit over S-Video (`edit_dub`) | An edit master copied once deck to deck over S-Video on Hi8 editing decks. |
+
+
+<a id="format-betamax"></a>
+
+## Betamax (`format.betamax`)
+
+A Betamax deck recording its input and playing it back: luma FM-modulated at 3.6–4.8 MHz (NTSC; 3.8–5.2 MHz on PAL and Beta Hi-Fi decks, 4.75–6.15 MHz on SuperBeta; about 3 MHz of luma), chroma under at about 688 kHz with the line-by-line phase scheme ("PI" on NTSC, a track offset on PAL) that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III on NTSC (525), Beta on PAL (625), up to 10 generations.
+
+### AFM carrier level (`afm`)
+
+Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded under the luma FM (1: nominal; more: a deck recording them too hot; 0: none). Only with Beta Hi-Fi on.
+
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
+
+**Cause:** The FM sound is recorded on the same track as the picture, at about 1.5 MHz, below the luma carrier; what the filters leave of it beats with the luma carrier.
+
+*default 1*
+
+| Value | What you see |
+|---|---|
+| 1 | the format's own: invisible |
+| 2 | still invisible |
+| 4 | hidden in the grain on a still picture |
+
+![AFM carrier level at 4, with Beta Hi-Fi deck true](impairments/format-betamax-afm.jpg)
+*AFM carrier level at 4, with Beta Hi-Fi deck true.*
+
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Home deck, Beta II (`home_beta2`) | A family's Betamax deck recording at Beta II: a little cleaner than VHS at SP. |
+| Long play, Beta III (`beta3`) | A Beta III recording (NTSC): noisier and softer, with more crosstalk. |
+| SuperBeta Hi-Fi at Beta I (`superbeta_hifi`) | An enthusiast's "Beta Is" recording (NTSC): SuperBeta's raised carrier at the fastest speed on a Beta Hi-Fi deck, the best home Betamax picture. |
+| Old, worn tape (`old_tape`) | A Betamax tape from the attic, played many times: dropouts, worn edges and heads, a wobbly transport. |
+| Copy to another Betamax deck (`dub`) | A Beta II tape copied once over composite to another Betamax deck: the colour smears and the noise builds. |
 
 
 <a id="format-minidv"></a>

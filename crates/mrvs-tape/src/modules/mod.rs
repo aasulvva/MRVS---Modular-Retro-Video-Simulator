@@ -5,7 +5,9 @@
 //! - `format.svhs` ([`svhs`]): an S-VHS deck.
 //! - `format.video8` ([`video8`]): a Video8 deck or camcorder.
 //! - `format.hi8` ([`hi8`]): a Hi8 deck or camcorder.
+//! - `format.betamax` ([`betamax`]): a Betamax deck.
 
+pub mod betamax;
 pub mod colour_under;
 pub mod hi8;
 pub mod svhs;
@@ -20,5 +22,6 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(svhs::descriptor())?;
     registry.register(video8::descriptor())?;
     registry.register(hi8::descriptor())?;
+    registry.register(betamax::descriptor())?;
     Ok(())
 }

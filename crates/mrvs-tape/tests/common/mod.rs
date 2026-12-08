@@ -15,6 +15,7 @@ pub const VHS: &str = "format.vhs";
 pub const SVHS: &str = "format.svhs";
 pub const VIDEO8: &str = "format.video8";
 pub const HI8: &str = "format.hi8";
+pub const BETAMAX: &str = "format.betamax";
 pub const A2A: &str = "convert.a2a";
 pub const PATTERN: &str = "input.analog_test_pattern";
 

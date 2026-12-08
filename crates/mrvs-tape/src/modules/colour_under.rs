@@ -2,7 +2,7 @@
 //! and playing it back, around the colour-under engine ([`crate::colour_under`]) and the shared
 //! deck ([`crate::deck`]): the tape's condition, the deck's tier, the transport, heads and
 //! generations of dubbing. Each module ([`super::vhs`], [`super::svhs`], [`super::video8`],
-//! [`super::hi8`]) is a [`Family`] here with its own descriptor and presets.
+//! [`super::hi8`], [`super::betamax`]) is a [`Family`] here with its own descriptor and presets.
 
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use mrvs_video::tbc::TbcMode;
 
 use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPLIER};
 use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
+use crate::formats::betamax::{BetaRecording, betamax};
 use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::vhs::vhs;
@@ -34,14 +35,24 @@ const EIGHT_MM_SPEEDS: &[EnumOption] = &[
     opt("lp", "LP (long play: half the speed, twice the time)"),
 ];
 
+const BETA_SPEEDS: &[EnumOption] = &[
+    opt("beta1", "Beta I (the first speed: NTSC only)"),
+    opt(
+        "beta2",
+        "Beta II (NTSC's usual speed; PAL's only one, \"Beta\")",
+    ),
+    opt("beta3", "Beta III (long play, NTSC only)"),
+];
+
 /// The format family a deck module records: VHS (`format.vhs`), S-VHS (`format.svhs`), Video8
-/// (`format.video8`) or Hi8 (`format.hi8`).
+/// (`format.video8`), Hi8 (`format.hi8`) or Betamax (`format.betamax`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     Vhs,
     Svhs,
     Video8,
     Hi8,
+    Betamax,
 }
 
 impl Family {
@@ -51,6 +62,7 @@ impl Family {
             Family::Svhs => "S-VHS",
             Family::Video8 => "Video8",
             Family::Hi8 => "Hi8",
+            Family::Betamax => "Betamax",
         }
     }
 
@@ -64,22 +76,35 @@ impl Family {
         matches!(self, Family::Video8 | Family::Hi8)
     }
 
-    /// The Y/C format whose decks also play this one.
-    fn yc_name(self) -> &'static str {
-        if self.eight_mm() { "Hi8" } else { "S-VHS" }
+    /// The Y/C format whose decks also play this one (the `deck` parameter's), if it has one.
+    fn yc_name(self) -> Option<&'static str> {
+        match self {
+            Family::Vhs => Some("S-VHS"),
+            Family::Video8 => Some("Hi8"),
+            Family::Svhs | Family::Hi8 | Family::Betamax => None,
+        }
     }
 
     fn speeds(self) -> &'static [EnumOption] {
-        if self.eight_mm() {
-            EIGHT_MM_SPEEDS
+        match self {
+            Family::Video8 | Family::Hi8 => EIGHT_MM_SPEEDS,
+            Family::Betamax => BETA_SPEEDS,
+            Family::Vhs | Family::Svhs => SPEEDS,
+        }
+    }
+
+    /// The usual speed: SP, or Beta II.
+    fn default_speed(self) -> &'static str {
+        if self == Family::Betamax {
+            "beta2"
         } else {
-            SPEEDS
+            "sp"
         }
     }
 
     fn tiers(self) -> &'static [EnumOption] {
         match self {
-            Family::Vhs | Family::Video8 => TIERS,
+            Family::Vhs | Family::Video8 | Family::Betamax => TIERS,
             Family::Svhs => SVHS_TIERS,
             Family::Hi8 => HI8_TIERS,
         }
@@ -105,6 +130,7 @@ impl Family {
         match self {
             Family::Vhs => OUTPUTS,
             Family::Video8 => VIDEO8_OUTPUTS,
+            Family::Betamax => BETA_OUTPUTS,
             Family::Svhs | Family::Hi8 => YC_OUTPUTS,
         }
     }
@@ -113,6 +139,7 @@ impl Family {
         match self {
             Family::Vhs => LINKS,
             Family::Video8 => VIDEO8_LINKS,
+            Family::Betamax => BETA_LINKS,
             Family::Svhs | Family::Hi8 => YC_LINKS,
         }
     }
@@ -151,6 +178,11 @@ const VIDEO8_OUTPUTS: &[EnumOption] = &[
         "svideo",
         "S-Video (on a Hi8 deck; hypothetical on a Video8 deck)",
     ),
+];
+
+const BETA_OUTPUTS: &[EnumOption] = &[
+    opt("composite", "Composite (Betamax decks' video out)"),
+    opt("svideo", "S-Video (hypothetical on a Betamax deck)"),
 ];
 
 const YC_OUTPUTS: &[EnumOption] = &[
@@ -265,6 +297,11 @@ const VIDEO8_LINKS: &[EnumOption] = &[
     ),
 ];
 
+const BETA_LINKS: &[EnumOption] = &[
+    opt("composite", "Composite"),
+    opt("svideo", "S-Video (hypothetical on Betamax decks)"),
+];
+
 const YC_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
 
 /// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS and Hi8
@@ -287,7 +324,7 @@ pub(crate) fn typical(family: Family) -> Condition {
         clog: 0.0,
     };
     match family {
-        Family::Vhs | Family::Video8 => vhs,
+        Family::Vhs | Family::Video8 | Family::Betamax => vhs,
         Family::Svhs | Family::Hi8 => Condition {
             jitter_ns: 10.0,
             wow_us: 0.5,
@@ -318,7 +355,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
              neighbouring tracks.",
             TAPE,
             family.speeds(),
-            "sp",
+            family.default_speed(),
         ),
         choice(
             "tape_type",
@@ -334,6 +371,15 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             TAPE,
             tapes,
             tape,
+        ),
+        boolean(
+            "superbeta",
+            "SuperBeta",
+            "SuperBeta recording (Sony, 1985): the luma carrier raised about 1 MHz, for \
+             sharper detail (about 290 lines against 250). Played on a SuperBeta deck. Real on \
+             NTSC; hypothetical on PAL.",
+            TAPE,
+            false,
         ),
         float(
             "dropouts",
@@ -380,8 +426,14 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         advanced(float(
             "afm",
             "AFM carrier level",
-            "Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; \
-             more: a deck recording it too hot; 0: none).",
+            if family == Family::Betamax {
+                "Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded \
+                 under the luma FM (1: nominal; more: a deck recording them too hot; 0: none). \
+                 Only with Beta Hi-Fi on."
+            } else {
+                "Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; \
+                 more: a deck recording it too hot; 0: none)."
+            },
             TAPE,
             (0.0, 4.0, Unit::None),
             d.afm,
@@ -505,7 +557,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
                     "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction (a \
                      Hi8 deck's classes as on format.hi8)."
                 }
-                Family::Svhs | Family::Hi8 => {
+                Family::Svhs | Family::Hi8 | Family::Betamax => {
                     "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction."
                 }
             },
@@ -520,6 +572,15 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             DECK,
             PICTURES,
             "auto",
+        ),
+        boolean(
+            "hifi",
+            "Beta Hi-Fi deck",
+            "A Beta Hi-Fi deck: it records the sound as FM carriers (1.38–1.83 MHz) under the \
+             luma, and on NTSC moves the luma carrier up 0.2–0.4 MHz to make room. The \
+             carriers leak into the picture a little (see the AFM carrier level).",
+            DECK,
+            false,
         ),
         boolean(
             "hq",
@@ -567,6 +628,11 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
                 Family::Hi8 => {
                     "Allows what real Hi8 never did: colour systems Hi8 didn't record (PAL-M, \
                      PAL-N, SECAM, PAL-60 and the like)."
+                }
+                Family::Betamax => {
+                    "Allows what real Betamax never did: Beta I and Beta III on PAL, SuperBeta \
+                     on PAL, an S-Video output or link, and colour systems Betamax didn't \
+                     record (PAL-60, NTSC-4.43 and the like)."
                 }
             },
             DECK,
@@ -638,12 +704,16 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             "none",
         ),
     ];
-    // VHS has HQ; VHS and Video8 the deck format; the others the tape type.
+    // VHS has HQ; VHS and Video8 the deck format; S-VHS and 8 mm the tape type; Betamax
+    // SuperBeta and the Hi-Fi deck.
+    let beta = family == Family::Betamax;
     let only = |id: &str| match id {
-        "tape_type" => family != Family::Vhs,
+        "tape_type" => !matches!(family, Family::Vhs | Family::Betamax),
         "hq" => family == Family::Vhs,
-        "afm" | "atf" => family.eight_mm(),
-        "deck" => !yc,
+        "afm" => family.eight_mm() || beta,
+        "atf" => family.eight_mm(),
+        "superbeta" | "hifi" => beta,
+        "deck" => family.yc_name().is_some(),
         _ => true,
     };
     p.retain(|s| only(s.id));
@@ -861,6 +931,8 @@ pub struct Spec {
     pub hypothetical: bool,
     /// VHS HQ: the format's raised white clip and detail enhancer, and the deck's YNR and CNR.
     pub hq: bool,
+    /// Betamax's SuperBeta and Hi-Fi deck.
+    pub beta: BetaRecording,
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
@@ -880,9 +952,10 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         "pro" => Tier::Pro,
         _ => Tier::Consumer,
     };
-    let yc_deck = family.yc() || matches!(params.enum_id("deck"), "svhs" | "hi8");
+    let yc_deck = family.yc()
+        || (family.yc_name().is_some() && matches!(params.enum_id("deck"), "svhs" | "hi8"));
     let tape = match family {
-        Family::Vhs => Tape::Standard,
+        Family::Vhs | Family::Betamax => Tape::Standard,
         _ => match params.enum_id("tape_type") {
             "vhs" => Tape::Et,
             "mp" => Tape::Mp,
@@ -922,7 +995,7 @@ pub fn spec(family: Family, params: &Params) -> Spec {
     }
     deck.ynr |= hq;
     let dropout_scale = tape.dropout_scale();
-    // The 8 mm tones' levels (VHS has none).
+    // The recorded tones' levels (8 mm's AFM and ATF, Beta Hi-Fi's AFM; VHS has none).
     let tone_level = |id: &str| match params.get(id) {
         Some(mrvs_core::module::ParamValue::Float(v)) => *v,
         _ => 1.0,
@@ -935,6 +1008,10 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         svideo_out: params.enum_id("output") == "svideo",
         hypothetical: params.bool("hypothetical"),
         hq,
+        beta: BetaRecording {
+            superbeta: family == Family::Betamax && params.bool("superbeta"),
+            hifi: family == Family::Betamax && params.bool("hifi"),
+        },
         settings: DeckSettings {
             comb: params.bool("comb"),
             noise: params.f64("noise"),
@@ -1014,6 +1091,14 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
         ),
         Family::Video8 => video8(lines, input.color_system, spec.tape.eight_mm()),
         Family::Hi8 => hi8(lines, input.color_system, spec.tape.eight_mm()),
+        Family::Betamax => {
+            if spec.beta.superbeta && lines == 625 && !spec.hypothetical {
+                return refuse(
+                    "Betamax had no SuperBeta on 625 lines (set hypothetical to allow it)".into(),
+                );
+            }
+            betamax(lines, input.color_system, spec.beta)
+        }
     };
     let Some(format) = format else {
         return refuse(format!(
@@ -1024,17 +1109,16 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
     let speed = speed_of(&format, spec)?;
     // The recording's format has S-Video (S-VHS, Hi8), or its Y/C format's deck plays it.
     let svideo = format.svideo_out || spec.yc_deck || spec.hypothetical;
-    let yc_name = spec.family.yc_name();
+    let allow = match spec.family.yc_name() {
+        Some(yc_name) => format!("set deck to {yc_name}, or hypothetical, to allow it"),
+        None => "set hypothetical to allow it".to_owned(),
+    };
     if spec.svideo_out && !svideo {
-        return refuse(format!(
-            "{name} decks had no S-Video output (set deck to {yc_name}, or hypothetical, to \
-             allow it)"
-        ));
+        return refuse(format!("{name} decks had no S-Video output ({allow})"));
     }
     if spec.dub.generations > 1 && spec.dub.link == SignalForm::SVideo && !svideo {
         return refuse(format!(
-            "{name} decks had no S-Video link to dub over (set deck to {yc_name}, or \
-             hypothetical, to allow it)"
+            "{name} decks had no S-Video link to dub over ({allow})"
         ));
     }
     let output = if spec.svideo_out {
@@ -1149,6 +1233,10 @@ pub(crate) fn hints(p: &mut [ParamSpec]) {
     hint(p, &["head_wear"], |s| s.typical(0.0, 0.5));
     hint(p, &["clog"], |s| s.typical(0.0, 0.1));
     hint(p, &["chroma_delay"], |s| s.typical(0.0, 200.0));
+    // Betamax records the AFM only on a Hi-Fi deck.
+    if p.iter().any(|s| s.id == "hifi") {
+        hint(p, &["afm"], |s| s.only_when(When::Is("hifi", &["true"])));
+    }
     guide(p);
 }
 
@@ -1237,7 +1325,7 @@ fn guide(p: &mut [ParamSpec]) {
             (4.0, "a faint mix of lines on moving detail"),
         ])
     });
-    // 8 mm only.
+    // 8 mm, and Betamax's Hi-Fi deck.
     if p.iter().any(|s| s.id == "afm") {
         hint(p, &["afm"], |s| {
             s.looks_like(
@@ -1245,8 +1333,9 @@ fn guide(p: &mut [ParamSpec]) {
                  so it hides in it.",
             )
             .cause(
-                "The FM sound is recorded on the same track as the picture, at 1.5 MHz below the \
-                 luma carrier; what the filters leave of it beats with the luma carrier.",
+                "The FM sound is recorded on the same track as the picture, at about 1.5 MHz, \
+                 below the luma carrier; what the filters leave of it beats with the luma \
+                 carrier.",
             )
             .guide(&[
                 (1.0, "the format's own: invisible"),
@@ -1254,6 +1343,9 @@ fn guide(p: &mut [ParamSpec]) {
                 (4.0, "hidden in the grain on a still picture"),
             ])
         });
+    }
+    // 8 mm only.
+    if p.iter().any(|s| s.id == "atf") {
         hint(p, &["atf"], |s| {
             s.looks_like(
                 "Fine diagonal colour stripes, plainest in dark and grey areas, changing from \
@@ -1457,6 +1549,7 @@ mod tests {
                 svideo_out: false,
                 hypothetical: false,
                 hq: false,
+                beta: BetaRecording::default(),
                 settings: DeckSettings {
                     condition: typical(Family::Vhs),
                     chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
@@ -1501,6 +1594,7 @@ mod tests {
                 svideo_out: true,
                 hypothetical: true,
                 hq: true,
+                beta: BetaRecording::default(),
                 settings: DeckSettings {
                     comb: false,
                     noise: 0.5,

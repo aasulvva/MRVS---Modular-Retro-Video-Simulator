@@ -14,6 +14,71 @@
     "file": "convert-adc-sensitivity_dbuv.jpg",
     "value": 55.0
   },
+  "format.betamax.afm": {
+    "also": {
+      "hifi": true
+    },
+    "file": "format-betamax-afm.jpg",
+    "value": 4.0
+  },
+  "format.betamax.clog": {
+    "also": {},
+    "file": "format-betamax-clog.jpg",
+    "value": 0.7
+  },
+  "format.betamax.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-betamax-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.betamax.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-betamax-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.betamax.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-betamax-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.betamax.head_wear": {
+    "also": {},
+    "file": "format-betamax-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.betamax.jitter": {
+    "also": {},
+    "file": "format-betamax-jitter.jpg",
+    "value": 300.0
+  },
+  "format.betamax.noise": {
+    "also": {},
+    "file": "format-betamax-noise.jpg",
+    "value": 8.0
+  },
+  "format.betamax.tension": {
+    "also": {},
+    "file": "format-betamax-tension.jpg",
+    "value": 20.0
+  },
+  "format.betamax.tracking": {
+    "also": {},
+    "file": "format-betamax-tracking.jpg",
+    "value": 0.9
+  },
+  "format.betamax.tracking_slant": {
+    "also": {},
+    "file": "format-betamax-tracking_slant.jpg",
+    "value": 1.0
+  },
   "format.dvd.scratches": {
     "also": {},
     "file": "format-dvd-scratches.jpg",

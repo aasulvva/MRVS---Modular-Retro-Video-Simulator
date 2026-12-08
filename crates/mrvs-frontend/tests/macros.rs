@@ -11,6 +11,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("format.svhs", &["tape", "transport", "heads"]),
     ("format.video8", &["tape", "transport", "heads"]),
     ("format.hi8", &["tape", "transport", "heads"]),
+    ("format.betamax", &["tape", "transport", "heads"]),
     ("format.minidv", &["tape", "heads"]),
     ("format.digital8", &["tape", "heads"]),
     ("format.dvcam", &["tape", "heads"]),
