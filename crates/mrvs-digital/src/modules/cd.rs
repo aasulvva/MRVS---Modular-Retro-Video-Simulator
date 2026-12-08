@@ -43,7 +43,7 @@ const PLAYERS: &[EnumOption] = &[
     ),
 ];
 
-const ON_ERROR: &[EnumOption] = &[
+pub(crate) const ON_ERROR: &[EnumOption] = &[
     opt(
         "skip",
         "Skip: decode what was read; blocks smear until the next I-picture",

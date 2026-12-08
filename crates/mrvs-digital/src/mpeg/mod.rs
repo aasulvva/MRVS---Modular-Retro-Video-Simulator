@@ -81,17 +81,17 @@ pub enum Effort {
 /// What the player outputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PlayerOutput {
-    /// An interlaced player (480i / 576i): film is shown through 2:3 pulldown at 29.97 frames/s
-    /// top field first, and progressive full-height pictures are output as interlaced frames.
-    /// SIF pictures stay as they are.
+    /// An interlaced player (480i / 576i / 1080i): film is shown through 2:3 pulldown at 29.97
+    /// frames/s top field first, and progressive full-height pictures are output as interlaced
+    /// frames. SIF and 720p pictures stay as they are.
     #[default]
     Interlaced,
     /// A progressive-scan player: pictures as decoded (film at 23.976 frames/s).
     Progressive,
-    /// A player sending a TV the full BT.601 raster, as (Super) Video CD players do: as
+    /// A player sending a TV the full raster, as (Super) Video CD players and HDV decks do: as
     /// [`PlayerOutput::Interlaced`], then SIF's lines doubled (each line in both fields, film
-    /// through 2:3 to 29.97 frames/s) and pictures narrower than 720 samples scaled onto the
-    /// nominal picture of 720 × 480 / 576.
+    /// through 2:3 to 29.97 frames/s), pictures narrower than 720 samples scaled onto BT.601's
+    /// nominal picture of 720 × 480 / 576, and HDV's 1440 × 1080 onto BT.709's 1920 × 1080.
     Tv,
 }
 
@@ -119,6 +119,13 @@ pub struct MpegSpec {
     pub effort: Effort,
     /// Soft 2:3 pulldown to 29.97 frames/s.
     pub pulldown: bool,
+    /// Progressive pictures sent as progressive segmented frames: an interlaced sequence with
+    /// each picture flagged progressive ([`pulldown::patch_psf`]), as HDV 1080 records 25p and
+    /// 30p.
+    pub psf: bool,
+    /// FFmpeg's `level` (4 High, 6 High-1440, 8 Main) at Main Profile, where its choice from
+    /// the raster alone would be wrong; `None` leaves both to FFmpeg.
+    pub level: Option<u8>,
     pub player: PlayerOutput,
     pub on_error: OnError,
     /// `video_format` for a sequence display extension, if one is wanted.
@@ -176,6 +183,11 @@ pub fn encoder_options(spec: &MpegSpec) -> Vec<(String, String)> {
     }
     if spec.gop.closed {
         o.push(("flags", "+cgop".into()));
+    }
+    if let Some(level) = spec.level.filter(|_| mpeg2) {
+        // FFmpeg takes a level only with the profile: Main.
+        o.push(("profile", "4".into()));
+        o.push(("level", level.to_string()));
     }
     if !mpeg2 {
         // Motion vectors within ±64 samples: FFmpeg then sets MPEG-1's constrained parameters
@@ -318,8 +330,9 @@ impl MpegEngine {
                 };
                 (vec![Converter::new(coded, &spec)?], coded)
             }
-            // Full-height progressive pictures go out as interlaced frames; SIF stays as is.
-            (true, false, Scan::Progressive) if matches!(coded.height, 480 | 576) => (
+            // Full-height progressive pictures go out as interlaced frames; SIF and 720p stay
+            // as they are.
+            (true, false, Scan::Progressive) if matches!(coded.height, 480 | 576 | 1080) => (
                 vec![],
                 FrameFormat {
                     scan: Scan::Interlaced(FieldOrder::Tff),
@@ -492,6 +505,9 @@ impl MpegEngine {
                 let frame = self.info.coded_format.frame_rate.recip().to_f64();
                 packet.duration = (frame / self.info.time_base.to_f64()).round() as i64;
             }
+            if self.spec.psf {
+                pulldown::patch_psf(&mut packet);
+            }
             if let Some(medium) = &mut self.medium {
                 let lost = medium.read(self.played, &packet);
                 let damaged = lost.iter().any(|r| r.start < r.end.min(packet.data.len()));
@@ -619,7 +635,8 @@ fn through(stages: &mut [Converter], mut frames: Vec<Frame>) -> Result<Vec<Frame
 ///   (Super) Video CD players' decoders send a field's worth of lines to both fields; film at
 ///   23.976 goes through 2:3 to 29.97 interlaced on the way.
 /// - Pictures narrower than 720 samples scaled across onto its nominal picture (352 → 704,
-///   480 → 720), line by line.
+///   480 → 720), line by line; HDV's 1440 × 1080 onto 1920 square pixels, as a deck's HD
+///   output sends it.
 fn tv_stages(shown: FrameFormat) -> Result<Vec<Converter>, ModuleError> {
     let mut stages = Vec::new();
     let mut at = shown;
@@ -649,6 +666,14 @@ fn tv_stages(shown: FrameFormat) -> Result<Vec<Converter>, ModuleError> {
         let spec = Spec {
             width: 720,
             par: par_for(720, at.height, aspect, ParConvention::Itu),
+            ..Spec::keep(&at)
+        };
+        stages.push(Converter::new(at, &spec)?);
+    }
+    if at.width == 1440 && at.height == 1080 {
+        let spec = Spec {
+            width: 1920,
+            par: Rational::integer(1),
             ..Spec::keep(&at)
         };
         stages.push(Converter::new(at, &spec)?);

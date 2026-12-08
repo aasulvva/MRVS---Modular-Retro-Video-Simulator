@@ -183,6 +183,8 @@ pub fn mpeg_spec(s: &VcdSettings, input: &FrameFormat) -> Result<MpegSpec, Modul
         on_error: s.cd.on_error,
         video_format: None,
         fit: Fit::Pad,
+        psf: false,
+        level: None,
         container: ContainerHint::Vcd,
     })
 }

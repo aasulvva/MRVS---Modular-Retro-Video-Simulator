@@ -6,10 +6,13 @@
 //! - `format.dvd` ([`dvd`]): DVD-Video, MPEG-2 through the MPEG engine ([`crate::mpeg`]).
 //! - `format.vcd` ([`vcd`]) and `format.svcd` ([`svcd`]): Video CD and Super Video CD, MPEG-1
 //!   and MPEG-2 through the same engine, on a CD ([`cd`]).
+//! - `format.hdv` ([`hdv`]): HDV, MPEG-2 MP@H-14 through the same engine, a transport stream
+//!   on DV tape.
 
 pub mod cd;
 pub mod dv25;
 pub mod dvd;
+pub mod hdv;
 pub mod svcd;
 pub mod vcd;
 
@@ -26,5 +29,6 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(dvd::dvd())?;
     registry.register(vcd::vcd())?;
     registry.register(svcd::svcd())?;
+    registry.register(hdv::hdv())?;
     Ok(())
 }

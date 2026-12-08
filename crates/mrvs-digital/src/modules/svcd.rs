@@ -310,6 +310,8 @@ pub fn mpeg_spec(s: &SvcdSettings, input: &FrameFormat) -> Result<MpegSpec, Modu
         two_pass: s.cd.two_pass,
         effort: s.cd.effort,
         pulldown,
+        psf: false,
+        level: None,
         player: s.cd.player,
         on_error: s.cd.on_error,
         video_format: Some(standard.video_format()),

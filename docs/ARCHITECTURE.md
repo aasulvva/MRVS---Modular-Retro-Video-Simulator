@@ -1148,6 +1148,31 @@ fields; 24 frames as decoded) and 16:9 from HD input, the `mpg` port through a g
 pack headers, read back at 480 with every picture), and the layout against FFmpeg's `svcd` muxer. Over clips much
 shorter than 75 pictures, lavc's second pass can't fit 1.5 Mbit/s round the I-pictures and refuses to open.
 
+`format.hdv` (`mrvs_digital::modules::hdv`) is HDV. Output 0 is the deck's picture, output 1 the coded pictures
+(`ContainerHint::MpegTs`: a `.m2t`). The format's numbers are in `formats::hdv` (`HdvSystem`: raster, pixel aspect,
+rate, frame rate for an input, usual GOP, closed GOPs, `profile_level` by frame rate, `limits`); `hdv::ts::TsLayout` places each picture's bytes in
+the transport stream's 188-byte packets (one PES per picture, audio and PSI packets by the time recorded), the slots
+the tape will lose.
+- *Settings:* system (auto by the input's height), film (`flags`, Sony's 24A: soft pulldown; `fields`, Canon's
+  24F: the engine's per-field conversion makes the 2:3 and it is coded as 59.94i), and, advanced, the encoder; the deck's output (HD output or
+  as decoded) and on errors. `mpeg_spec` takes the frame rate from the input's family (`HdvSystem::frame_rate`),
+  codes film with pulldown on HDV 1080 at 59.94, progressive input at the system's rate as progressive, the rest
+  interlaced top field first (HDV 720 always progressive), CBR at the system's rate through High-1440's VBV buffer,
+  N from `usual_gop`, M = 3. Two `MpegSpec` fields serve it: `psf` (HDV 1080's progressive pictures patched after
+  coding to an interlaced sequence flagged `progressive_frame`, `pulldown::patch_psf`) and `level` (FFmpeg's level,
+  with Main Profile, which FFmpeg otherwise picks from the raster alone: High for 720p at 59.94).
+- *Player:* the engine's TV player scales 1440 × 1080 to 1920 square pixels (`tv_stages`), and its interlaced player
+  sends progressive 1080 as interlaced frames, as it does 480 and 576; 720p goes out as it is.
+- *Defaults:* the system from the input, film auto, real-time encoder, HD output, skip on errors. No tape damage yet
+  (#32's second part): the engine plays back clean.
+
+`mrvs-digital/tests/hdv.rs` records 1080i50, 1080i59.94, 1080p25, film on 59.94, 720p50, 720p59.94, 720p25 and
+720p23.976 and checks each against HDV's rules (MP@H-14, or MP@HL at 59.94; raster, 16:9, VBV, GOP fields, peak),
+the sequence and picture flags (1080 interlaced with PsF and film pictures flagged progressive, 720 progressive), N
+and M, the constant rate (bits within a VBV buffer of rate × time) and the deck's output; and the `m2t` port through a graph muxed as a
+transport stream (188-byte packets, read back at 1440 × 1080 with every picture); and film both ways (24A: 24
+flagged pictures, film frames as decoded; 24F: 30 interlaced pictures, none flagged; 60 fields a second either way).
+
 `mrvs-digital/tests/dvd.rs` checks every preset on 525 and 625 against the DVD-Video rules (and its sequence header:
 raster, 4:3, `bit_rate` the peak, VBV 112, closed GOPs, IBBP), the checker catching a 30-picture GOP and a 15 Mbit/s
 stream, the `vob` port captured through a graph and written as `.vob` (2048-byte packs) and `.m2v` (read back with
@@ -1405,7 +1430,7 @@ emphasis, track model) for one of them.
 | **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
-| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD and SVCD so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
+| **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
 | **DV-family digital** (`mrvs_digital::dv`) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |
 

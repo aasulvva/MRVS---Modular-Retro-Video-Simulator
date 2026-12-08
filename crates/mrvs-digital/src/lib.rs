@@ -8,11 +8,13 @@
 //!   soft pulldown, the elementary stream's headers and a format's rules).
 //! - [`dvd`]: optical discs as a medium, a DVD or a (Super) Video CD's CD (sector layout, disc geometry,
 //!   scratches, rot and error correction).
+//! - [`hdv`]: HDV tape as a medium (the transport stream's packets).
 //! - [`formats`]: the formats' parameter sets.
 //! - [`modules`]: the format modules for the pipeline graph.
 
 pub mod dv;
 pub mod dvd;
 pub mod formats;
+pub mod hdv;
 pub mod modules;
 pub mod mpeg;
