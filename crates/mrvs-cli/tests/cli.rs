@@ -213,6 +213,8 @@ fn every_example_renders() {
         let (input, out, codec, want) = match name.as_str() {
             "archive-prores" => (Some(s422), dir.join("archive.mov"), "prores", FRAMES),
             "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
+            // EBU bars and the EBU stereo ident, 576i: the tone goes to the file.
+            "bars-tone-x264" => (None, dir.join("bars-tone.mkv"), "h264", FRAMES),
             // 480i B/W composite, digitised: 29.97 fps.
             "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
             // 625 DVD (the clip is 25 fps) from a badly scratched disc, played: 25 fps.
@@ -272,8 +274,9 @@ fn every_example_renders() {
         assert!(stdout.starts_with(&rendered), "{stdout}");
         let (video, n, audio) = probe(&out);
         assert_eq!((video.as_str(), n), (codec, want), "{name}");
-        // Test patterns have no audio; files pass theirs through.
-        assert_eq!(audio.is_some(), input.is_some(), "{name}: audio");
+        // Files pass their audio through; of the test patterns, only bars and tone has any.
+        let tone = name == "bars-tone-x264";
+        assert_eq!(audio.is_some(), input.is_some() || tone, "{name}: audio");
         if let Some(raw) = &raw {
             assert!(stdout.contains(s(raw)), "{stdout}");
             let (video, n, audio) = probe(raw);
@@ -299,7 +302,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 17);
+    assert_eq!(count, 18);
 }
 
 #[test]
@@ -307,6 +310,7 @@ fn examples_are_saved_canonically() {
     let registry = mrvs_frontend::registry();
     for name in [
         "archive-prores",
+        "bars-tone-x264",
         "bars-x264",
         "bw-composite-x264",
         "dvd-scratched-x264",

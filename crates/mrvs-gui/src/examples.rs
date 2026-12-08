@@ -17,6 +17,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/archive-prores.json"),
     },
     Example {
+        file: "bars-tone-x264.json",
+        title: "EBU bars and tone, 576i (no input)",
+        json: include_str!("../../../examples/bars-tone-x264.json"),
+    },
+    Example {
         file: "bars-x264.json",
         title: "SMPTE bars, 1080i50 (no input)",
         json: include_str!("../../../examples/bars-x264.json"),

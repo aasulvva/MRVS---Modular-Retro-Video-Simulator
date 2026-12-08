@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 mrvs-core.workspace = true
 mrvs-dsp.workspace = true
+rand_core.workspace = true
 libm.workspace = true
 rayon.workspace = true
 
