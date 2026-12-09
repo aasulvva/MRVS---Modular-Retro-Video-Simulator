@@ -465,19 +465,19 @@ Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; m
 
 ### ATF pilot level (`atf`)
 
-Scales the ATF tracking pilots (101–163 kHz, one per track) recorded under the colour (1: nominal; more: a deck recording them too hot; 0: none).
+Scales the ATF tracking pilots (101–163 kHz, one per track) recorded under the colour (1: nominal; more: a deck recording them too hot; 0: none). The playback chroma band-pass takes them out, so even too hot they hardly show.
 
-**Looks like:** Fine diagonal colour stripes, plainest in dark and grey areas, changing from field to field.
+**Looks like:** Nothing to speak of: at most a trace of fine diagonal colour stripes, far below the tape's colour noise.
 
-**Cause:** The tracking pilots are recorded on the same track as the picture, below the colour-under; what the colour filter leaves of them comes out as colour.
+**Cause:** The tracking pilots are recorded on the same track as the picture, below the colour-under; the playback chroma band-pass takes them out before the colour is converted up, and what it leaves comes out as colour.
 
 *default 1*
 
 | Value | What you see |
 |---|---|
-| 1 | the format's own: hard to see |
-| 2 | faint stripes in the darks |
-| 4 | colour stripes over the dark areas |
+| 1 | the format's own: invisible |
+| 2 | still invisible |
+| 4 | invisible on a still picture |
 
 ![ATF pilot level at 4](impairments/format-video8-atf.jpg)
 *ATF pilot level at 4.*

@@ -52,12 +52,8 @@ fn luma_response() {
 #[test]
 fn chroma_bandwidth() {
     let r = registry();
-    // The ATF pilots (101–163 kHz) fall in the colour-under chroma's band and come out near
-    // 0.6 MHz in the chroma: off, so what's measured is the chroma low-passes.
-    let quiet = deck(&[
-        ("noise", ParamValue::Float(0.0)),
-        ("atf", ParamValue::Float(0.0)),
-    ]);
+    // With the ATF pilots on: the playback chroma band-pass takes them out.
+    let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
     for source in [NTSC_Y_C, PAL_Y_C] {
         let bandwidth = |module| chroma_minus_3db(&r, source, &[(module, &quiet)]);
         let (v, h) = (bandwidth(VIDEO8), bandwidth(HI8));
@@ -193,8 +189,10 @@ fn tone_error(module: &str, source: (&str, &str, &str), afm: f64, atf: f64) -> (
     (rms(0), rms(1))
 }
 
-/// The AFM carrier beats with the luma FM, the ATF pilots leak into the colour-under: faint at
-/// the nominal levels (the SNR drops by 0.5 dB at most), growing on a misaligned deck.
+/// The AFM carrier beats with the luma FM: faint at the nominal level (the SNR drops by 0.5 dB
+/// at most), growing on a misaligned deck. The ATF pilots fall in the colour-under's band, but
+/// the playback chroma band-pass takes them out: under 1 mV of chroma even at 4 (70–90 mV
+/// without it).
 #[test]
 fn tones_leak() {
     let f = ParamValue::Float;
@@ -221,7 +219,7 @@ fn tones_leak() {
             );
             assert!(clean - with <= 0.5, "{module} {clean} against {with}");
             assert!(afm.0 > 2.0 * nominal.0.max(off.0), "{module} {afm:?}");
-            assert!(atf.1 > 2.0 * nominal.1.max(off.1), "{module} {atf:?}");
+            assert!(atf.1 < 1e-3, "{module} {atf:?}");
         }
     }
 }
@@ -410,4 +408,4 @@ fn deterministic_checksums() {
     assert_eq!((v, h), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x6171_63a1_10fa_c04d, 0x2340_c851_0749_5af6);
+const CHECKSUMS: (u64, u64) = (0x03b2_8389_f4c7_5f0d, 0xf1b5_c730_ebcb_5e00);

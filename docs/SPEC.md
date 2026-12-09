@@ -375,8 +375,11 @@ tape, LP, a second-generation edit over S-Video. The emphasis curves, filters, h
 dark clip are approximate. Every track also carries the ATF pilots (101, 117, 163 and 147 kHz, one per track in turn)
 and the AFM audio carrier (1.5 MHz, unmodulated), recorded into the RF at about −25 and −18 dB against the luma carrier
 (approximate): *ATF pilot level* and *AFM carrier level* (advanced, 0–4, 1 nominal) scale them, for a deck recording
-them too hot. At nominal they cost 0.5 dB of SNR at most; the pilots leak into the colour as fine diagonal stripes,
-the AFM beats with the luma carrier. Video8 XR / Hi8 XR are not modelled.
+them too hot. At nominal they cost 0.5 dB of SNR at most; the AFM beats with the luma carrier. The pilots fall in the colour-under's
+band (they'd come out 0.57–0.64 MHz from the subcarrier, and the comb doesn't cancel them: they aren't at half-line
+offsets), so the playback chroma band-pass takes them out before the colour is converted up, as real decks' do (the
+Sanyo VM-RZ1P's "Playback Chroma BPF" removes "the Y-FM, AFM and ATF signals"): its lower skirt, 0.2 MHz at −6 dB and
+30 dB down below 0.16 MHz, is approximate. Video8 XR / Hi8 XR are not modelled.
 
 **Betamax** (`format.betamax`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the same module on the Betamax parameters
 (vhs-decode's `betamax.py` for the carriers and the chroma). The luma FM runs 3.6 MHz (sync tip) to 4.8 MHz (white) on

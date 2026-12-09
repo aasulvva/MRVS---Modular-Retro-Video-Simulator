@@ -902,11 +902,13 @@ Hi8 plays out S-Video and takes the S-VHS transport defaults. Real colour system
 at 0.056, the track's by field index mod 4; VHS and S-VHS have none, so their output is unchanged). `Record` adds them
 to the RF phase-continuous in absolute time, scaled by `DeckSettings::{afm, atf}` (the modules' `afm` and `atf`); the
 neighbour-track read carries the previous field's pilot, and the leaks come through the playback FM high-pass and the
-chroma low-pass.
+chroma low-pass. `ChromaUnder::rf_highpass_hz` (8 mm's `PILOT_CUT_HZ`, 0.2 MHz; `None` elsewhere) is the playback
+chroma band-pass's lower skirt: `Playback` runs the equalised RF through it (a 0.08 MHz transition, 30 dB) before the
+chroma path and the dub's colour-under band, taking the pilots out (the comb doesn't: they aren't at half-line offsets).
 `tests/eight_mm.rs` holds the acceptance (−6 dB between 2.8 and 3.4 MHz on Video8 and between 4.6 and 5.4 MHz on
-Hi8, NTSC and PAL; chroma −3 dB at 0.45–0.55 MHz on both, ATF off; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
-better, LP 2 dB worse), the comb, the tones' leaks (SNR 0.5 dB at most at nominal; level 4 raises the luma or chroma
-error over twice), the bars, the refusals and two checksums. The tone levels, the emphasis curves, sub-emphasis,
+Hi8, NTSC and PAL; chroma −3 dB at 0.45–0.55 MHz on both, ATF on; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
+better, LP 2 dB worse), the comb, the tones' leaks (SNR 0.5 dB at most at nominal; AFM level 4 raises the luma error over
+twice; ATF level 4 leaves under 1 mV of chroma), the bars, the refusals and two checksums. The tone levels, the emphasis curves, sub-emphasis,
 filters, heads, noise, ME's figures, Video8's clips, Hi8's dark clip and the head switch are approximate.
 
 `format.betamax` (`modules::betamax`, `Family::Betamax`) runs on `formats::betamax::betamax(lines, system,

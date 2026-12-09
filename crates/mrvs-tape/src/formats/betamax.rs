@@ -154,6 +154,7 @@ pub fn betamax(
         burst_level: 0.1,
         comb_lines,
         secam: (lines == 625).then_some(SECAM),
+        rf_highpass_hz: None,
     };
     // The head switch as VHS's, 6.5 H before the vertical sync.
     let (chroma, rev_per_s, head_switch_lines) = match (lines, system) {

@@ -168,6 +168,7 @@ pub fn umatic(
             burst_level: 0.1,
             comb_lines: 0,
             secam: (lines == 625).then(|| secam(under_625.0)),
+            rf_highpass_hz: None,
         },
         head: head(band),
         writing_speed_m_s,
