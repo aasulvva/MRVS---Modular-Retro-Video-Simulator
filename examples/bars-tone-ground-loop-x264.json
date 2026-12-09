@@ -1,0 +1,176 @@
+{
+  "mrvs_pipeline": 2,
+  "seed": 0,
+  "nodes": [
+    {
+      "id": 0,
+      "type": "input.test_pattern",
+      "label": "Bars and tone",
+      "params": {
+        "audio_bits": "24",
+        "audio_channels": "stereo",
+        "audio_rate": "48000",
+        "bit_depth": 10,
+        "duration_s": 2.0,
+        "edge_speed_us": 0.5,
+        "flash_period_s": 1.0,
+        "flat_pb": 0.0,
+        "flat_pr": 0.0,
+        "flat_y": 0.5,
+        "model": "ycbcr",
+        "modulated": false,
+        "pattern": "ebu_bars",
+        "raster": "576i",
+        "steps": 5,
+        "sweep_end_hz": 20000.0,
+        "sweep_max_mhz": 0.0,
+        "sweep_period_s": 10.0,
+        "sweep_start_hz": 20.0,
+        "tone": "ebu_ident",
+        "tone_hz": 1000.0,
+        "tone_level_dbfs": -18.0,
+        "zone_h_mhz": 0.0,
+        "zone_speed": 0.0,
+        "zone_v_cph": 0.0
+      }
+    },
+    {
+      "id": 1,
+      "type": "convert.audio_dac",
+      "label": "DAC",
+      "params": {}
+    },
+    {
+      "id": 2,
+      "type": "signal.audio_line",
+      "label": "Ground loop",
+      "params": {
+        "channels": "stereo",
+        "crosstalk_db": 0.0,
+        "gain_db": 0.0,
+        "headroom_db": 0.0,
+        "high_cut_hz": 0.0,
+        "hum_db": 50.0,
+        "hum_kind": "buzz",
+        "low_cut_hz": 0.0,
+        "mains": "auto",
+        "polarity": "normal",
+        "receive": "consumer",
+        "send": "consumer",
+        "snr_db": 0.0
+      }
+    },
+    {
+      "id": 3,
+      "type": "convert.audio_adc",
+      "label": "ADC",
+      "params": {
+        "bits": "24",
+        "dither": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "output.video_file",
+      "label": "Output",
+      "params": {
+        "audio": "source",
+        "bit_depth": "auto",
+        "bitrate": 8.0,
+        "codec": "x264",
+        "container": "auto",
+        "crf": 18.0,
+        "dither": true,
+        "interlace": "auto",
+        "keyframe_interval": 2.0,
+        "level": "auto",
+        "maxrate": 0.0,
+        "path": "",
+        "profile": "auto",
+        "prores_qscale": 0,
+        "prores_quant_matrix": "auto",
+        "rate_control": "lossless",
+        "speed": "slow",
+        "tune": "none",
+        "two_pass": false,
+        "vbv_buffer": 1.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 0,
+        "port": 0
+      },
+      "to": {
+        "node": 4,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 0,
+        "port": 1
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": 0
+      },
+      "to": {
+        "node": 3,
+        "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": 0
+      },
+      "to": {
+        "node": 4,
+        "port": 1
+      }
+    }
+  ],
+  "gui": {
+    "nodes": {
+      "0": {
+        "x": 40.0,
+        "y": 80.0
+      },
+      "1": {
+        "x": 220.0,
+        "y": 240.0
+      },
+      "2": {
+        "x": 400.0,
+        "y": 240.0
+      },
+      "3": {
+        "x": 580.0,
+        "y": 240.0
+      },
+      "4": {
+        "x": 760.0,
+        "y": 80.0
+      }
+    }
+  }
+}

@@ -35,6 +35,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [Analog Standards Converter](#convert-standards_converter) (`convert.standards_converter`)
 - [Analog Video Source](#input-analog_video) (`input.analog_video`)
 - [DAC](#convert-dac) (`convert.dac`)
+- [Audio Line](#signal-audio_line) (`signal.audio_line`)
 
 <a id="format-vhs"></a>
 
@@ -3025,4 +3026,169 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 5 Early | Banding in gradients, faint ticks along them; whites too bright. | Bit depth 5, Level error 5 %, Glitch energy (pV·s) 2500 |
 | 6 Crude | Clear steps in every gradient, ticks along them. | Bit depth 4, Level error 7 %, Glitch energy (pV·s) 5000 |
 | 7 Ruined | A few flat steps for every gradient, striped with glitches; black tinted. | Bit depth 3, Level error 10 %, Glitch energy (pV·s) 10000 |
+
+
+<a id="signal-audio_line"></a>
+
+## Audio Line (`signal.audio_line`)
+
+The analog audio cable between two machines: consumer and professional levels and their mismatch, the input clipping, a channel inverted, crosstalk, mono summing, the coupling's and the cable's bandwidth, noise, hum and ground-loop buzz.
+
+### Gain (`gain_db`)
+
+A trim on top of the levels' mismatch: a fader or input gain misset.
+
+**Looks like:** Louder or quieter by as many dB; too loud, it clips at the input's headroom.
+
+**Cause:** An input gain or fader misset, or a level matched by ear.
+
+*default 0 dB · typical -12–12 dB*
+
+| Value | What you see |
+|---|---|
+| -12 dB | much too quiet: the noise and hum come up when it is turned up |
+| -6 dB | noticeably quiet |
+| 0 dB | as sent |
+| 6 dB | noticeably loud: peaks clip on a tight input |
+| 12 dB | much too loud: clips on every peak |
+
+### Headroom (`headroom_db`)
+
+Where the receiving input clips, above line-up (0 dBu); a soft clip. 0: it doesn't.
+
+**Looks like:** Peaks above it flattened: a harsh, crackling distortion on loud passages, continuous when the level is well over.
+
+**Cause:** The receiving input's largest signal: professional inputs take +24 dBu or so, consumer ones a few dB over their nominal −10 dBV.
+
+*default 0 dB · typical 8–24 dB · 0 dB: no clipping*
+
+| Value | What you see |
+|---|---|
+| 6 dB | clips a little above line-up: loud passages crackle |
+| 12 dB | a consumer input: a hot professional feed clips on peaks |
+| 18 dB | comfortable: only overload reaches it |
+| 24 dB | a professional input: clips only far over |
+
+### Polarity (`polarity`)
+
+A channel inverted, as a balanced lead with pins 2 and 3 swapped at one end. A mono input is inverted by any of them.
+
+**Looks like:** Stereo sounds wide and hollow, the centre gone vague; summed to mono, the centre cancels and only the sides are left, thin.
+
+**Cause:** A balanced lead wired with pins 2 and 3 swapped at one end.
+
+*default normal · options: Normal; Left inverted; Right inverted; Both inverted*
+
+### Crosstalk (`crosstalk_db`)
+
+Separation between the channels at 1 kHz; capacitive, so it worsens 6 dB an octave upwards. Stereo only. 0: none.
+
+**Looks like:** The stereo image narrows; one channel faintly heard in the other, its treble most of all.
+
+**Cause:** Capacitance between the conductors of a shared cable or connector, as in SCART and multicore leads.
+
+*default 0 dB · typical 40–90 dB · 0 dB: none*
+
+| Value | What you see |
+|---|---|
+| 30 dB | the image clearly narrowed |
+| 50 dB | a cheap lead: audible on a hard-panned sound |
+| 70 dB | ordinary: hard to hear |
+| 90 dB | studio wiring: inaudible |
+
+### Low cut (`low_cut_hz`)
+
+A coupling capacitor or transformer: a first-order high-pass, −3 dB here. 0: none.
+
+**Looks like:** Thinner bass, the lowest notes and the hum's fundamental fainter.
+
+**Cause:** A coupling capacitor too small for the input's impedance, or a small line transformer.
+
+*default 0 Hz · typical 5–50 Hz · 0 Hz: none*
+
+| Value | What you see |
+|---|---|
+| 5 Hz | inaudible |
+| 20 Hz | the deepest bass a little lighter |
+| 50 Hz | thin bass |
+| 150 Hz | tinny: like a small radio |
+
+### High cut (`high_cut_hz`)
+
+The sending output's impedance into the cable's capacitance: a first-order low-pass, −3 dB here. 0: none.
+
+**Looks like:** Duller treble: cymbals and sibilants softened, then muffled.
+
+**Cause:** A high-impedance output driving a long cable: its capacitance and the output's resistance make a low-pass.
+
+*default 0 Hz · typical 8000–30000 Hz · 0 Hz: none*
+
+| Value | What you see |
+|---|---|
+| 4000 Hz | muffled, like AM radio |
+| 8000 Hz | dull: the air gone |
+| 15000 Hz | a little soft at the very top |
+| 30000 Hz | inaudible |
+
+### Noise (`snr_db`)
+
+Noise below line-up (0 dBu), unweighted in the 22 Hz–22 kHz band. 0: none.
+
+**Looks like:** A steady hiss under the sound, heard in quiet passages.
+
+**Cause:** The sending output's and the receiving input's own noise, and a level set too low on a long run.
+
+*default 0 dB · typical 60–100 dB · 0 dB: no noise*
+
+| Value | What you see |
+|---|---|
+| 40 dB | a loud hiss under everything |
+| 60 dB | a hiss heard in quiet passages |
+| 80 dB | faint, heard only turned up |
+| 100 dB | inaudible |
+
+### Hum (`hum_db`)
+
+Hum below line-up (0 dBu), r.m.s., all harmonics together. 0: none.
+
+**Looks like:** A steady low hum at the mains frequency, or with `buzz` a harsh buzz, under everything and loudest in silence.
+
+**Cause:** A ground loop between machines plugged into different sockets, an unbalanced lead near a mains transformer, or a broken screen.
+
+*default 0 dB · typical 50–100 dB · 0 dB: no hum*
+
+| Value | What you see |
+|---|---|
+| 40 dB | loud: obvious all the time |
+| 60 dB | clear in quiet passages |
+| 80 dB | faint, heard turned up |
+| 100 dB | inaudible |
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Quality** (`quality`): The line's noise, hum and crosstalk together, from a clean studio tie line to a ruined lead.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | No noise, hum or crosstalk. | Noise no noise, Hum no hum, Crosstalk none |
+| 1 Good | Inaudible noise and hum. | Noise 100 dB, Hum 100 dB, Crosstalk 90 dB |
+| 2 Clean | Faint hiss and hum, heard only turned right up. | Noise 90 dB, Hum 90 dB, Crosstalk 80 dB |
+| 3 Ordinary | Faint hiss and hum turned up. | Noise 80 dB, Hum 80 dB, Crosstalk 70 dB |
+| 4 Worn | Hiss and hum in quiet passages; the image a little narrower. | Noise 70 dB, Hum 70 dB, Crosstalk 60 dB |
+| 5 Noisy | A clear hiss and hum in quiet passages. | Noise 60 dB, Hum 60 dB, Crosstalk 50 dB |
+| 6 Poor | Hiss and hum under everything; the image narrowed. | Noise 50 dB, Hum 50 dB, Crosstalk 40 dB |
+| 7 Ruined | Loud hiss and hum, the channels bleeding into each other. | Noise 40 dB, Hum 40 dB, Crosstalk 30 dB |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Pro into consumer (`pro_into_consumer`) | A +4 dBu output into a −10 dBV input: 11.8 dB too hot, the peaks clipping on the consumer input. |
+| Consumer into pro (`consumer_into_pro`) | A −10 dBV output into a +4 dBu input: 11.8 dB quiet, so the noise comes up when it is brought back. |
+| Ground loop (`ground_loop`) | Two consumer machines on different sockets joined by an unbalanced lead: a buzz from the mains under everything. |
+| SCART into a mono set (`scart_mono`) | Stereo through SCART into a mono set or an RF modulator's input: left and right summed, the top end rolled off. |
+| Miswired balanced lead (`miswired_balanced`) | A balanced lead with pins 2 and 3 swapped on the right channel: stereo sounds hollow, and a mono sum loses the centre. |
+| Long unbalanced run (`long_unbalanced`) | A high-impedance consumer output driving tens of metres of unbalanced cable: dull treble and a little hum. |
 

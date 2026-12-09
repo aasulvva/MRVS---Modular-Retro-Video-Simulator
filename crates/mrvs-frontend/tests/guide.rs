@@ -351,6 +351,19 @@ const DAMAGE: &[(&str, &[&str])] = &[
         "convert.a2a",
         &["killer", "killer_noise", "noise_figure_db"],
     ),
+    (
+        "signal.audio_line",
+        &[
+            "gain_db",
+            "headroom_db",
+            "polarity",
+            "crosstalk_db",
+            "low_cut_hz",
+            "high_cut_hz",
+            "snr_db",
+            "hum_db",
+        ],
+    ),
 ];
 
 #[test]

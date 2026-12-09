@@ -36,6 +36,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("convert.adc", &["tuner"]),
     ("convert.a2a", &["tuner"]),
     ("convert.standards_converter", &["optical", "tuner"]),
+    ("signal.audio_line", &["quality"]),
 ];
 
 #[test]

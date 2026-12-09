@@ -215,6 +215,8 @@ fn every_example_renders() {
             "bars-x264" => (None, dir.join("bars.mkv"), "h264", FRAMES),
             // EBU bars and the EBU stereo ident, 576i: the tone goes to the file.
             "bars-tone-x264" => (None, dir.join("bars-tone.mkv"), "h264", FRAMES),
+            // The same tone through an analog line with a ground loop's buzz.
+            "bars-tone-ground-loop-x264" => (None, dir.join("ground-loop.mkv"), "h264", FRAMES),
             // 480i B/W composite, digitised: 29.97 fps.
             "bw-composite-x264" => (Some(s420), dir.join("bw.mkv"), "h264", 60),
             // 625 DVD (the clip is 25 fps) from a badly scratched disc, played: 25 fps.
@@ -295,7 +297,7 @@ fn every_example_renders() {
         let (video, n, audio) = probe(&out);
         assert_eq!((video.as_str(), n), (codec, want), "{name}");
         // Files pass their audio through; of the test patterns, only bars and tone has any.
-        let tone = name == "bars-tone-x264";
+        let tone = name.starts_with("bars-tone");
         assert_eq!(audio.is_some(), input.is_some() || tone, "{name}: audio");
         if let Some(raw) = &raw {
             assert!(stdout.contains(s(raw)), "{stdout}");
@@ -322,7 +324,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 25);
+    assert_eq!(count, 26);
 }
 
 #[test]
@@ -330,6 +332,7 @@ fn examples_are_saved_canonically() {
     let registry = mrvs_frontend::registry();
     for name in [
         "archive-prores",
+        "bars-tone-ground-loop-x264",
         "bars-tone-x264",
         "bars-x264",
         "betamax-beta2-x264",
@@ -644,6 +647,7 @@ fn modules_lists_every_type() {
             "input.analog_video",
             "input.digital_video",
             "input.test_pattern",
+            "signal.audio_line",
             "signal.composite",
             "signal.rf",
             "signal.rgb",

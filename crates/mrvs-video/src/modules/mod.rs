@@ -21,6 +21,8 @@
 //!   padding, and scaling, of `[DIGITAL-VIDEO]` frames.
 //! - `utility.standards_converter` ([`standards`]): 50 ↔ 59.94 Hz standards conversion
 //!   ([`crate::digital::standards`]).
+//! - `signal.audio_line` ([`audio_line`]): the analog audio cable between two machines: levels
+//!   and their mismatch, clipping, polarity, crosstalk, mono summing, bandwidth, noise and hum.
 //! - `utility.audio_conform` ([`audio_conform`]): audio re-cut to another video rate, played
 //!   faster or slower (the PAL speed-up).
 //!
@@ -34,6 +36,7 @@ pub mod analog;
 pub mod analog_standards;
 pub mod audio_conform;
 pub mod audio_convert;
+pub mod audio_line;
 pub mod component;
 pub mod composite;
 pub mod crop;
@@ -79,6 +82,7 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(dac::descriptor())?;
     registry.register(audio_convert::adc_descriptor())?;
     registry.register(audio_convert::dac_descriptor())?;
+    registry.register(audio_line::descriptor())?;
     registry.register(analog_standards::descriptor())?;
     registry.register(tbc::descriptor())?;
     registry.register(crop::descriptor())?;
