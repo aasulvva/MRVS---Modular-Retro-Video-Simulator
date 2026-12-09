@@ -101,6 +101,8 @@ pub(super) struct Impairments {
     f_under: f64,
     /// The head switch, lines before the end of the field.
     switch_before_end: f64,
+    /// The guard band between the tracks, as a fraction of the track's width (0: none).
+    guard: f64,
     /// The clog chain: the last field it decided, and whether head 1 was clogged.
     clog: Option<(u64, bool)>,
     generation_tag: u32,
@@ -124,6 +126,7 @@ impl Impairments {
             fields_per_s: f_h / (f64::from(frame_lines) / 2.0),
             f_under: f_under_per_line * f_h,
             switch_before_end,
+            guard: 0.0,
             clog: None,
             generation_tag,
         }
@@ -131,6 +134,11 @@ impl Impairments {
 
     fn seeder(&self, seeder: &Seeder, stream: u32) -> Seeder {
         seeder.stream(stream | self.generation_tag)
+    }
+
+    /// With a guard band `guard` track widths wide between the tracks.
+    pub fn with_guard(self, guard: f64) -> Impairments {
+        Impairments { guard, ..self }
     }
 
     pub fn field(&mut self, lines: &Lines, seeder: &Seeder) -> FieldImpairments {
@@ -174,21 +182,27 @@ impl Impairments {
                 m[switch..(switch + transient).min(len)].fill(0.0);
             });
         }
-        // Tracking: the head moves off its track by x track widths, linearly down the field.
+        // Tracking: the head moves off its track by x track pitches (track and guard band),
+        // linearly down the field. The head, a track wide, keeps 1 − d of its own track (d in
+        // track widths) and reads d − guard of the neighbour's, past the guard band: with no
+        // guard band 1 − x and x.
         let mut off_track = None;
         if c.tracking != 0.0 || c.tracking_slant != 0.0 {
-            let (t, slant) = (c.tracking, c.tracking_slant);
-            let x = |i: usize| {
+            let (t, slant, g) = (c.tracking, c.tracking_slant, self.guard);
+            let d = |i: usize| {
                 (t + slant * (2.0 * i as f64 / len as f64 - 1.0))
                     .abs()
                     .min(1.0)
+                    * (1.0 + g)
             };
             gain(&mut |m: &mut [f32]| {
                 m.iter_mut()
                     .enumerate()
-                    .for_each(|(i, v)| *v *= (1.0 - x(i)) as f32);
+                    .for_each(|(i, v)| *v *= (1.0 - d(i)).max(0.0) as f32);
             });
-            let mut off: Vec<f32> = (0..len).map(|i| x(i) as f32).collect();
+            let mut off: Vec<f32> = (0..len)
+                .map(|i| (d(i) - g).clamp(0.0, 1.0) as f32)
+                .collect();
             // A dropout is a hole across the tape: the neighbour's signal goes with it.
             if !dropouts.is_empty() {
                 for (o, d) in off.iter_mut().zip(dropout_only(len, &dropouts)) {
@@ -359,5 +373,54 @@ fn poisson(rng: &mut mrvs_core::module::Rng, mean: f64) -> usize {
             return k;
         }
         k += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mrvs_core::graph::NodeId;
+    use mrvs_core::signal::{AnalogField, AnalogFormat};
+    use mrvs_core::standards::ColorSystem;
+
+    use super::*;
+
+    /// The main and off-track gains of one field with tracking error `tracking` (no slant) and
+    /// guard band `guard` (fraction of the track).
+    fn gains(tracking: f64, guard: f64) -> (Vec<f32>, Vec<f32>) {
+        let format = AnalogFormat::composite(ColorSystem::Pal, 1);
+        let field = AnalogField::new(format, 0).unwrap();
+        let spl = format.samples_per_line().unwrap() as usize;
+        let condition = Condition {
+            tracking,
+            ..Condition::default()
+        };
+        let mut imp =
+            Impairments::new(&condition, 13.5e6, spl, 625, 40.0, 6.5, 0).with_guard(guard);
+        let lines = Lines {
+            field: &field,
+            spl,
+            head: 0,
+        };
+        let f = imp.field(&lines, &Seeder::new(1, NodeId(1)));
+        (f.main.unwrap(), f.off_track.unwrap())
+    }
+
+    /// Without a guard band the head keeps 1 − x of its track and reads x of the neighbour's,
+    /// exactly as before guard bands; with one, a small error only loses level.
+    #[test]
+    fn guard_band_tracking() {
+        for x in [0.1, 0.37, 0.8, 1.0] {
+            let (main, off) = gains(x, 0.0);
+            assert!(main.iter().all(|&m| m == (1.0 - x) as f32), "{x}");
+            assert!(off.iter().all(|&o| o == x as f32), "{x}");
+        }
+        // A guard half a track wide: 0.2 pitches is 0.3 tracks, all of it in the guard band.
+        let (main, off) = gains(0.2, 0.5);
+        assert!(main.iter().all(|&m| (m - 0.7).abs() < 1e-6));
+        assert!(off.iter().all(|&o| o == 0.0));
+        // 0.6 pitches: 0.9 tracks off, 0.4 of them over the neighbour.
+        let (main, off) = gains(0.6, 0.5);
+        assert!(main.iter().all(|&m| (m - 0.1).abs() < 1e-6));
+        assert!(off.iter().all(|&o| (o - 0.4).abs() < 1e-6));
     }
 }

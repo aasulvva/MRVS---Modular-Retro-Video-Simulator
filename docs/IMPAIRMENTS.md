@@ -14,6 +14,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 - [Hi8](#format-hi8) (`format.hi8`)
 - [Betamax](#format-betamax) (`format.betamax`)
 - [ED Beta](#format-ed_beta) (`format.ed_beta`)
+- [U-matic](#format-umatic) (`format.umatic`)
 - [miniDV](#format-minidv) (`format.minidv`)
 - [Digital8](#format-digital8) (`format.digital8`)
 - [DVCAM](#format-dvcam) (`format.dvcam`)
@@ -780,6 +781,85 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | ED Beta at Beta II (`beta2`) | An ED Beta recording at the usual speed, played over S-Video. |
 | Aged metal tape (`aged_metal`) | An ED Beta metal tape from the late 1980s, played many times: dropouts, worn edges, worn heads. |
 | Second-generation edit over S-Video (`edit_dub`) | An edit master copied once deck to deck over S-Video on ED Beta decks. |
+
+
+<a id="format-umatic"></a>
+
+## U-matic (`format.umatic`)
+
+A U-matic deck recording its input and playing it back: luma FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, 5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), tracks kept apart by guard bands instead of the heads' azimuth (no crosstalk, no phase scheme, no comb), the tape's head losses, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through DOC, TBC and noise reduction by deck class, from an industrial deck to a broadcast BVU. NTSC (525) and PAL (625), up to 10 generations.
+
+### Track crosstalk (`crosstalk`)
+
+Scales what the head picks up from the neighbouring tracks: nothing on U-matic, whose guard bands keep them apart (off-track heads still read the neighbour: see the tracking error).
+
+**Looks like:** A faint mix of the neighbouring track's picture into this one. The neighbour holds the next lines, so on a still or slow picture it hardly shows; it shows on motion and fine detail, and as colour from the other field where the deck's comb can't cancel it.
+
+**Cause:** The head also reads the neighbouring tracks, which the slower speeds record narrower than the head; the heads' azimuth rejects it well at high frequencies, less at low ones.
+
+*default 1 · typical 0.5–1.5 · 0: none*
+
+| Value | What you see |
+|---|---|
+| 0.5 | less than the format's |
+| 1 | the format's own: invisible on a still picture |
+| 2 | still hard to see: faint, on motion |
+| 4 | a faint mix of lines on moving detail |
+
+Dropouts, Dropout length, Edge damage, Tape noise, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+
+### Simple mode
+
+Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
+
+**Tape condition** (`tape`): The tape's wear: dropouts, their length, damage at its edges and its noise.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Pristine | A fresh premium tape: no dropouts, cleaner than usual. | Dropouts 0, Dropout length 5 µs, Edge damage 0 ×, Tape noise 0.5 |
+| 1 Fresh | A new tape: a dropout streak every couple of seconds. | Dropouts 0.5, Dropout length 10 µs, Edge damage 0 ×, Tape noise 0.75 |
+| 2 Used | A used tape: a few dropouts a second, the format's own grain. | Dropouts 2, Dropout length 15 µs, Edge damage 0 ×, Tape noise 1 |
+| 3 Well used | A few streaks a second, some at the top and bottom; a little grainier. | Dropouts 5, Dropout length 20 µs, Edge damage 1 ×, Tape noise 1.5 |
+| 4 Worn | A worn tape: a streak every few frames, the edges flickering, grainier. | Dropouts 10, Dropout length 25 µs, Edge damage 2 ×, Tape noise 2 |
+| 5 Shedding | A streak in most frames, the edges chewed; visibly grainy. | Dropouts 25, Dropout length 35 µs, Edge damage 4 ×, Tape noise 3 |
+| 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
+| 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
+
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+
+**Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
+
+| Level | What you see | Settings |
+|---|---|---|
+| 0 New | New heads: nothing to see. | Head wear 0, Head clog 0, Track crosstalk 1 |
+| 1 Run in | Run-in heads: no visible change. | Head wear 0.1, Head clog 0, Track crosstalk 1 |
+| 2 Well used | A well-used deck: hardly visible. | Head wear 0.3, Head clog 0, Track crosstalk 1 |
+| 3 Dirty | A snowy burst about once a minute as a head clogs and clears. | Head wear 0.4, Head clog 0.01, Track crosstalk 1.2 |
+| 4 Worn | Slightly grainier and softer; a snowy burst about every 10 s. | Head wear 0.6, Head clog 0.05, Track crosstalk 1.5 |
+| 5 Clogging | A snowy, colourless burst about every 5 s. | Head wear 0.7, Head clog 0.1, Track crosstalk 2 |
+| 6 Badly clogged | Snowy a third of the time, in bursts every couple of seconds. | Head wear 0.85, Head clog 0.3, Track crosstalk 3 |
+| 7 Ruined | Grainy and soft, snowy more often than not. | Head wear 1, Head clog 0.6, Track crosstalk 4 |
+
+### Presets
+
+| Preset | What it recreates |
+|---|---|
+| Low Band, industrial deck (`lb_industrial`) | A Low Band recording played on an industrial deck without a TBC: a school's or a corporate video department's tape, soft with smeared colour. |
+| High Band, broadcast deck (`hb_broadcast`) | A PAL High Band (BVU) news recording played on a broadcast deck with a full TBC: sharper, and steady. Needs a 625-line (PAL) input: High Band was a PAL format. |
+| SP, broadcast deck (`sp_broadcast`) | An SP recording on a broadcast deck with a full TBC: U-matic at its best, an ENG camera's tape of the late 1980s. |
+| Played without a TBC (`no_tbc`) | An old Low Band tape on a tired industrial deck without a TBC: the top of the picture flags sideways, the head switch tears the bottom lines, verticals wobble. |
+| Copy to another U-matic deck (`dub`) | A Low Band tape copied once over composite to another U-matic deck: the colour smears and the noise builds. |
 
 
 <a id="format-minidv"></a>

@@ -220,6 +220,7 @@ pub fn betamax(
                 tape_mm_s,
                 track_um,
                 overlap_um,
+                guard_um: 0.0,
                 cnr_db: cnr_beta2_db(lines) + 10.0 * libm::log10(track_um / beta2_um),
                 real,
             },

@@ -315,6 +315,64 @@
     "file": "format-svhs-tracking_slant.jpg",
     "value": 1.0
   },
+  "format.umatic.clog": {
+    "also": {},
+    "file": "format-umatic-clog.jpg",
+    "value": 0.7
+  },
+  "format.umatic.dropout_length": {
+    "also": {
+      "doc": "off",
+      "dropouts": 30.0
+    },
+    "file": "format-umatic-dropout_length.jpg",
+    "value": 200.0
+  },
+  "format.umatic.dropouts": {
+    "also": {
+      "doc": "off"
+    },
+    "file": "format-umatic-dropouts.jpg",
+    "value": 200.0
+  },
+  "format.umatic.edge_damage": {
+    "also": {
+      "doc": "off",
+      "dropouts": 10.0
+    },
+    "file": "format-umatic-edge_damage.jpg",
+    "value": 15.0
+  },
+  "format.umatic.head_wear": {
+    "also": {},
+    "file": "format-umatic-head_wear.jpg",
+    "value": 1.0
+  },
+  "format.umatic.jitter": {
+    "also": {},
+    "file": "format-umatic-jitter.jpg",
+    "value": 300.0
+  },
+  "format.umatic.noise": {
+    "also": {},
+    "file": "format-umatic-noise.jpg",
+    "value": 8.0
+  },
+  "format.umatic.tension": {
+    "also": {},
+    "file": "format-umatic-tension.jpg",
+    "value": 20.0
+  },
+  "format.umatic.tracking": {
+    "also": {},
+    "file": "format-umatic-tracking.jpg",
+    "value": 0.9
+  },
+  "format.umatic.tracking_slant": {
+    "also": {},
+    "file": "format-umatic-tracking_slant.jpg",
+    "value": 1.0
+  },
   "format.vcd.scratches": {
     "also": {
       "direction": "random"

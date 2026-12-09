@@ -42,7 +42,7 @@ crates/
   mrvs-io        FFmpeg decode/encode/mux, audio in and out of the graph, and pass-through
   mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
-                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax, ED Beta) and their format
+                 control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax, ED Beta, U-matic) and their format
                  modules
   mrvs-digital   digital tape and disc engines (the DV engine: FFmpeg `dvvideo`, the DIF structure and its
                  macroblock shuffling; the MPEG engine: FFmpeg `mpeg1video` and `mpeg2video`, rate control, two
@@ -934,6 +934,23 @@ runs on `formats::betamax::ed_beta(lines, system)`: Betamax's set with a Hi-Fi d
 (measured ≈ 5.8), chroma −3 dB at 0.4–0.6 MHz, Beta II SNR 0.3–2.0 dB above S-VHS SP and Beta I 2 dB above that, the
 comb, the AFM's cost (none), the bars, an ED Beta deck playing Betamax, the refusals and two checksums.
 
+`format.umatic` (`modules::umatic`, `Family::Umatic`, not Y/C, no `deck`) runs on `formats::umatic::umatic(lines,
+system, band)` with `band: low|high|sp` (`Spec.band: UmaticBand`) in place of `speed`, whose one `Speed` is `std`.
+Carriers 3.8–5.4 / 4.8–6.4 / 5.6–7.2 MHz, linear emphasis (τ 600 ns on Low Band, 800 ns otherwise, 10.8 dB),
+low-passes 3.7 / 4.8 / 4.6 MHz; chroma (175, 4) on 525, (351, 8) on PAL Low Band and (473, 8) on PAL High Band and
+SP (PAL-M takes PAL's), `PhaseScheme::None`, `comb_lines` 0; SECAM from PAL's subcarrier plus the colour-under. Heads
+with azimuth 0 (`wear_scale` 1.4 on Low Band, 1.1 otherwise). **Guard bands**: `Speed::guard_um` (0 on every other
+format) is the unrecorded strip between tracks; in `impair.rs` the head x pitches off its track is d = x(1 + g) track
+widths off (g = guard / track): it keeps 1 − d of its own track and reads d − g of the neighbour's, which with g = 0 is
+the old 1 − x and x exactly (unit test `guard_band_tracking`). `overlap_um` 0: no crosstalk on track. No `comb` parameter (nothing to cancel). `machine()`
+refuses High Band on 525 lines without *hypothetical*. CNR per band and line count (48.0 / 51.5 / 53.3 dB on 525,
+47.1 / 51.8 / 53.6 on 625) puts Low Band's SNR on Betamax Beta II's, High Band's 1 dB and SP's 2 dB above.
+`tests/umatic.rs`: −6 dB between 2.9 and 3.5 MHz on Low Band (measured ≈ 3.35), 3.9 and 4.5 on High Band and SP
+(≈ 4.1, 4.35); the chroma at 0.5 MHz, the multiburst's lowest packet (Low Band ≈ −10 dB through its two
+0.5 MHz filters, High Band and SP ≈ −3 dB through 0.6 MHz ones: `minus_3db` can't resolve the drop between the
+0.5 and 0.75 MHz packets); the SNRs; no neighbour's chroma on track or 0.2 off track, plenty
+0.7 off; the bars per band; the refusals and two checksums.
+
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the
@@ -1509,7 +1526,7 @@ emphasis, track model) for one of them.
 
 | Engine | Used by | Signal path |
 |---|---|---|
-| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8, Betamax, ED Beta so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
+| **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8, Betamax, ED Beta, U-matic so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
 | **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets in sync blocks along DV tracks, DV's bursts and clogs, a 16-track outer code) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |

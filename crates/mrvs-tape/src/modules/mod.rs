@@ -7,12 +7,14 @@
 //! - `format.hi8` ([`hi8`]): a Hi8 deck or camcorder.
 //! - `format.betamax` ([`betamax`]): a Betamax deck.
 //! - `format.ed_beta` ([`ed_beta`]): an ED Beta deck.
+//! - `format.umatic` ([`umatic`]): a U-matic deck.
 
 pub mod betamax;
 pub mod colour_under;
 pub mod ed_beta;
 pub mod hi8;
 pub mod svhs;
+pub mod umatic;
 pub mod vhs;
 pub mod video8;
 
@@ -26,5 +28,6 @@ pub fn register(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(hi8::descriptor())?;
     registry.register(betamax::descriptor())?;
     registry.register(ed_beta::descriptor())?;
+    registry.register(umatic::descriptor())?;
     Ok(())
 }

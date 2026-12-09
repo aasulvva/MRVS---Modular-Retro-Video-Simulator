@@ -1,0 +1,170 @@
+//! `format.umatic`: a U-matic deck recording its input and playing it back (SPEC §2.4), on the
+//! shared colour-under deck implementation ([`super::colour_under`]) with the U-matic parameter
+//! set ([`crate::formats::umatic`]): Low Band, High Band and SP, guard bands instead of azimuth,
+//! and generations of dubbing; NTSC and PAL.
+
+use mrvs_core::module::{Category, ModuleDescriptor, ParamValue, Preset};
+
+use super::colour_under::{Family, factory, hints, macros, params};
+
+pub const TYPE_ID: &str = "format.umatic";
+
+pub fn descriptor() -> ModuleDescriptor {
+    ModuleDescriptor {
+        type_id: TYPE_ID,
+        name: "U-matic",
+        category: Category::Format,
+        description: "A U-matic deck recording its input and playing it back: luma \
+                      FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, \
+                      5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the \
+                      others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), \
+                      tracks kept apart by guard bands instead of the heads' azimuth (no \
+                      crosstalk, no phase scheme, no comb), the tape's head losses, noise and \
+                      dropouts, the transport's timing errors, head wear and clogging, and \
+                      playback through DOC, TBC and noise reduction by deck class, from an \
+                      industrial deck to a broadcast BVU. NTSC (525) and PAL (625), up to 10 \
+                      generations.",
+        params: {
+            let mut p = params(Family::Umatic);
+            hints(&mut p);
+            p
+        },
+        presets: presets(),
+        macros: macros(),
+        factory: |p| factory(Family::Umatic, p),
+    }
+}
+
+fn presets() -> Vec<Preset> {
+    let f = ParamValue::Float;
+    let e = |id: &str| ParamValue::Enum(id.into());
+    vec![
+        Preset {
+            id: "lb_industrial",
+            name: "Low Band, industrial deck",
+            description: "A Low Band recording played on an industrial deck without a TBC: a \
+                          school's or a corporate video department's tape, soft with smeared \
+                          colour.",
+            values: vec![("band", e("low")), ("tier", e("consumer"))],
+        },
+        Preset {
+            id: "hb_broadcast",
+            name: "High Band, broadcast deck",
+            description: "A PAL High Band (BVU) news recording played on a broadcast deck \
+                          with a full TBC: sharper, and steady. Needs a 625-line (PAL) input: \
+                          High Band was a PAL format.",
+            values: vec![
+                ("band", e("high")),
+                ("tier", e("pro")),
+                ("jitter", f(10.0)),
+                ("wow", f(0.5)),
+                ("switch_skew", f(0.5)),
+            ],
+        },
+        Preset {
+            id: "sp_broadcast",
+            name: "SP, broadcast deck",
+            description: "An SP recording on a broadcast deck with a full TBC: U-matic at its \
+                          best, an ENG camera's tape of the late 1980s.",
+            values: vec![
+                ("band", e("sp")),
+                ("tier", e("pro")),
+                ("jitter", f(10.0)),
+                ("wow", f(0.5)),
+                ("switch_skew", f(0.5)),
+            ],
+        },
+        Preset {
+            id: "no_tbc",
+            name: "Played without a TBC",
+            description: "An old Low Band tape on a tired industrial deck without a TBC: the \
+                          top of the picture flags sideways, the head switch tears the bottom \
+                          lines, verticals wobble.",
+            values: vec![
+                ("band", e("low")),
+                ("tier", e("consumer")),
+                ("tension", f(6.0)),
+                ("switch_skew", f(4.0)),
+                ("jitter", f(60.0)),
+                ("wow", f(3.0)),
+                ("dropouts", f(8.0)),
+                ("head_wear", f(0.3)),
+            ],
+        },
+        Preset {
+            id: "dub",
+            name: "Copy to another U-matic deck",
+            description: "A Low Band tape copied once over composite to another U-matic deck: \
+                          the colour smears and the noise builds.",
+            values: vec![
+                ("band", e("low")),
+                ("tier", e("consumer")),
+                ("generations", ParamValue::Int(2)),
+                ("dub_link", e("composite")),
+            ],
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use mrvs_core::module::Registry;
+
+    use super::super::colour_under::{Spec, Tape, spec, typical};
+    use super::*;
+    use crate::deck::Tier;
+    use crate::formats::umatic::UmaticBand;
+
+    fn registry() -> Registry {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        r
+    }
+
+    fn spec_of(values: &[(&str, ParamValue)]) -> Spec {
+        spec(
+            Family::Umatic,
+            &registry().params_for(TYPE_ID, None, values).unwrap(),
+        )
+    }
+
+    #[test]
+    fn parameters_map_to_the_spec() {
+        let e = |s: &str| ParamValue::Enum(s.into());
+        let s = spec_of(&[]);
+        assert_eq!(s.family, Family::Umatic);
+        assert!(!s.yc_deck && !s.svideo_out && !s.hq);
+        assert_eq!((s.tape, s.speed.as_str()), (Tape::Standard, "std"));
+        assert_eq!(s.band, UmaticBand::Low);
+        assert_eq!(s.deck, Tier::Consumer.deck());
+        assert_eq!(s.settings.condition, typical(Family::Vhs));
+        assert_eq!(spec_of(&[("band", e("high"))]).band, UmaticBand::High);
+        assert_eq!(spec_of(&[("band", e("sp"))]).band, UmaticBand::Sp);
+        // No speed, tape type, deck format, HQ, tones or Betamax switches.
+        let r = registry();
+        let ids: Vec<&str> = r
+            .get(TYPE_ID)
+            .unwrap()
+            .params
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        assert!(ids.contains(&"band"));
+        for absent in [
+            "speed",
+            "tape_type",
+            "deck",
+            "hq",
+            "afm",
+            "atf",
+            "superbeta",
+            "hifi",
+            "comb",
+        ] {
+            assert!(!ids.contains(&absent), "{absent}");
+        }
+        // Only U-matic has a band.
+        let vhs = r.get(super::super::vhs::TYPE_ID).unwrap();
+        assert!(vhs.params.iter().all(|p| p.id != "band"));
+    }
+}

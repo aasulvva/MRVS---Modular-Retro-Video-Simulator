@@ -3,4 +3,5 @@
 pub mod betamax;
 pub mod eight_mm;
 pub mod svhs;
+pub mod umatic;
 pub mod vhs;

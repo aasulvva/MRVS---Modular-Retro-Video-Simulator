@@ -239,7 +239,8 @@ impl ColourUnder {
                 p as f64 / q as f64,
                 format.head_switch_lines,
                 tag,
-            ),
+            )
+            .with_guard(speed.guard_um / speed.track_um),
             playback: Playback::new(fs, &raster, format, settings),
             interp: Interpolator::new(),
             fs_in: input.sample_rate.hz().to_f64(),
