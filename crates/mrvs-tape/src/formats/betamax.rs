@@ -150,7 +150,7 @@ pub fn betamax(
     let chroma = |cycles_per_line, scheme, comb_lines| ChromaUnder {
         cycles_per_line,
         scheme,
-        bandwidth_hz: 0.5e6,
+        bandwidth_hz: 0.6e6,
         burst_level: 0.1,
         comb_lines,
         secam: (lines == 625).then_some(SECAM),

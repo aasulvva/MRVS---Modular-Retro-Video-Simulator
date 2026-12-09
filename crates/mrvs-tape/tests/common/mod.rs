@@ -6,9 +6,10 @@ use mrvs_core::module::{ParamValue, Registry};
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalKind};
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::harness::capture_graph;
+use mrvs_measure::measure::{minus_3db, sweep_response};
 use mrvs_measure::{Line, test_registry};
 use mrvs_video::generate::analog_geometry;
-use mrvs_video::pattern::Geometry;
+use mrvs_video::pattern::{Channel, Geometry};
 use mrvs_video::raster::Raster;
 
 pub const VHS: &str = "format.vhs";
@@ -126,6 +127,62 @@ pub fn lines(field: &AnalogField, ch: usize) -> Vec<Line> {
     (0..8)
         .map(|k| Line::from_field_with(&raster, field, ch, n / 3 + k * n / 24))
         .collect()
+}
+
+/// The colour-under formats' chroma bandwidth (−3 dB), MHz: about 0.5 MHz.
+pub const CHROMA_BANDWIDTH: std::ops::RangeInclusive<f64> = 0.45..=0.55;
+
+/// The top of the chroma sweep, MHz: slow enough that the sweep reads the chroma low-passes'
+/// roll-off accurately.
+const CHROMA_SWEEP_MHZ: f64 = 1.0;
+
+/// The chroma (Pb) response of `steps` at 0.2, 0.25, … 0.8 MHz, in dB against the same chroma
+/// sweep decoded directly, after a flat (0 MHz, 0 dB) first point, so [`minus_3db`] reads 3 dB
+/// below flat. (The chroma multiburst can't: its lowest packet, 0.5 MHz, is already well down on
+/// tape.)
+pub fn chroma_response(
+    r: &Registry,
+    source: (&str, &str, &str),
+    steps: &[Step],
+) -> Vec<(f64, f64)> {
+    let decode = [("form", e("ypbpr"))];
+    let pattern = [
+        ("pattern", e("chroma_sweep")),
+        ("sweep_max_mhz", ParamValue::Float(CHROMA_SWEEP_MHZ)),
+    ];
+    let freqs: Vec<f64> = (4..=16).map(|k| f64::from(k) * 0.05).collect();
+    let response = |steps: &[Step]| {
+        let out = chain(r, source, &pattern, 3, steps);
+        let field = out.last().unwrap();
+        let g = geometry(AnalogFormat::composite(system_of(source), 4));
+        sweep_response(
+            &g,
+            Channel::Chroma,
+            CHROMA_SWEEP_MHZ,
+            &lines(field, 1),
+            &freqs,
+        )
+    };
+    let direct = response(&[(A2A, &decode)]);
+    let mut taped = steps.to_vec();
+    taped.push((A2A, &decode));
+    std::iter::once((0.0, 0.0))
+        .chain(
+            direct
+                .iter()
+                .zip(response(&taped))
+                .map(|((f, d), (_, t))| (*f, t - d)),
+        )
+        .collect()
+}
+
+/// The chroma's −3 dB point through `steps` (MHz), from [`chroma_response`].
+pub fn chroma_minus_3db(r: &Registry, source: (&str, &str, &str), steps: &[Step]) -> f64 {
+    let response = chroma_response(r, source, steps);
+    for (mhz, db) in &response {
+        println!("{} chroma {mhz:.2} MHz: {db:+.2} dB", source.0);
+    }
+    minus_3db(&response).expect("a −3 dB point")
 }
 
 /// VHS with S-Video out (hypothetical) so luma is measured without a Y/C separator.

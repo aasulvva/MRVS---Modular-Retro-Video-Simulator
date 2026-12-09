@@ -7,9 +7,7 @@ use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
 use mrvs_measure::Line;
-use mrvs_measure::measure::{
-    component_vectors, minus_3db, multiburst_response, snr, sweep_response,
-};
+use mrvs_measure::measure::{component_vectors, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
 use mrvs_tape::formats::eight_mm::{EightMmTape, hi8, video8};
 use mrvs_video::pattern::Channel;
@@ -54,32 +52,21 @@ fn luma_response() {
 #[test]
 fn chroma_bandwidth() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
-    let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
+    // The ATF pilots (101–163 kHz) fall in the colour-under chroma's band and come out near
+    // 0.6 MHz in the chroma: off, so what's measured is the chroma low-passes.
+    let quiet = deck(&[
+        ("noise", ParamValue::Float(0.0)),
+        ("atf", ParamValue::Float(0.0)),
+    ]);
     for source in [NTSC_Y_C, PAL_Y_C] {
-        let response = |steps: &[Step]| {
-            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-            let field = out.last().unwrap();
-            let g = geometry(AnalogFormat::composite(system_of(source), 4));
-            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-        };
-        let direct = response(&[(A2A, &decode)]);
-        let bandwidth = |module| {
-            let taped = response(&[(module, &quiet), (A2A, &decode)]);
-            let relative: Vec<(f64, f64)> = direct
-                .iter()
-                .zip(&taped)
-                .map(|((f, d), (_, t))| (*f, t - d))
-                .collect();
-            minus_3db(&relative).expect("a −3 dB point")
-        };
+        let bandwidth = |module| chroma_minus_3db(&r, source, &[(module, &quiet)]);
         let (v, h) = (bandwidth(VIDEO8), bandwidth(HI8));
         println!(
             "{} chroma bandwidth: Video8 {v:.3} MHz, Hi8 {h:.3} MHz",
             source.0
         );
-        assert!((0.4..=0.6).contains(&v), "{v} MHz");
-        assert!((v - h).abs() <= 0.05, "{v} against {h}");
+        assert!(CHROMA_BANDWIDTH.contains(&v), "{v} MHz");
+        assert!((v - h).abs() <= 0.02, "{v} against {h}");
     }
 }
 
@@ -423,4 +410,4 @@ fn deterministic_checksums() {
     assert_eq!((v, h), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x6f70_f24c_61d4_5b58, 0x6fdb_03c3_26e3_775a);
+const CHECKSUMS: (u64, u64) = (0x6171_63a1_10fa_c04d, 0x2340_c851_0749_5af6);

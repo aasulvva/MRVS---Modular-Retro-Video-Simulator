@@ -1,5 +1,5 @@
 //! The colour-under engine (#19) with the VHS parameter sets (#20's figures) on NTSC, PAL and
-//! PAL-M: SP luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, unweighted luma SNR
+//! PAL-M: SP luma −6 dB at 3.0 ± 0.3 MHz, chroma −3 dB at 0.45–0.55 MHz, unweighted luma SNR
 //! 42–46 dB (SP) and EP at least 3 dB worse (PAL's LP 2.5); the playback comb cancelling the
 //! neighbouring track's chroma crosstalk (PAL-N too); chroma that holds its hue through timing
 //! offsets; refusals; and a locked checksum.
@@ -9,7 +9,7 @@ use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
 use mrvs_measure::Line;
 use mrvs_measure::measure::{
-    Vector, component_vectors, demodulate, minus_3db, multiburst_response, snr, sweep_response,
+    Vector, component_vectors, demodulate, multiburst_response, snr, sweep_response,
 };
 use mrvs_tape::colour_under::{ColourUnder, DeckSettings, PhaseScheme};
 
@@ -72,28 +72,11 @@ fn luma_response_matches_vhs() {
 #[test]
 fn chroma_bandwidth_matches_vhs() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
+    let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
     for source in [NTSC_Y_C, PAL_Y_C, PAL_M_Y_C] {
-        let response = |steps: &[Step]| {
-            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-            let field = out.last().unwrap();
-            let g = geometry(AnalogFormat::composite(system_of(source), 4));
-            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-        };
-        let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
-        let direct = response(&[(A2A, &decode)]);
-        let taped = response(&[(VHS, &quiet), (A2A, &decode)]);
-        let relative: Vec<(f64, f64)> = direct
-            .iter()
-            .zip(&taped)
-            .map(|((f, d), (_, t))| (*f, t - d))
-            .collect();
-        for (mhz, db) in &relative {
-            println!("{} chroma {mhz:.2} MHz: {db:+.2} dB", source.0);
-        }
-        let bw = minus_3db(&relative).expect("a −3 dB point");
-        println!("{} chroma bandwidth {bw:.3} MHz", source.0);
-        assert!((0.4..=0.6).contains(&bw), "{bw} MHz");
+        let bw = chroma_minus_3db(&r, source, &[(VHS, &quiet)]);
+        println!("{} VHS chroma bandwidth {bw:.3} MHz", source.0);
+        assert!(CHROMA_BANDWIDTH.contains(&bw), "{bw} MHz");
     }
 }
 

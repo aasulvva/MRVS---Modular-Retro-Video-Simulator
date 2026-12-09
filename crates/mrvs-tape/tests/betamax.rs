@@ -7,9 +7,7 @@ use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::Line;
-use mrvs_measure::measure::{
-    component_vectors, minus_3db, multiburst_response, snr, sweep_response,
-};
+use mrvs_measure::measure::{component_vectors, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
 use mrvs_tape::formats::betamax::{BetaRecording, betamax};
 use mrvs_video::pattern::Channel;
@@ -74,25 +72,11 @@ fn luma_response() {
 #[test]
 fn chroma_bandwidth() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
     let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
     for source in [NTSC_Y_C, PAL_Y_C] {
-        let response = |steps: &[Step]| {
-            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-            let field = out.last().unwrap();
-            let g = geometry(AnalogFormat::composite(system_of(source), 4));
-            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-        };
-        let direct = response(&[(A2A, &decode)]);
-        let taped = response(&[(BETAMAX, &quiet), (A2A, &decode)]);
-        let relative: Vec<(f64, f64)> = direct
-            .iter()
-            .zip(&taped)
-            .map(|((f, d), (_, t))| (*f, t - d))
-            .collect();
-        let bandwidth = minus_3db(&relative).expect("a −3 dB point");
+        let bandwidth = chroma_minus_3db(&r, source, &[(BETAMAX, &quiet)]);
         println!("{} Betamax chroma bandwidth {bandwidth:.3} MHz", source.0);
-        assert!((0.4..=0.6).contains(&bandwidth), "{bandwidth} MHz");
+        assert!(CHROMA_BANDWIDTH.contains(&bandwidth), "{bandwidth} MHz");
     }
 }
 
@@ -411,4 +395,4 @@ fn deterministic_checksums() {
     assert_eq!((n, p), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0xe4f4_a3f2_b4de_5590, 0x9c7a_7604_ba7b_e7b9);
+const CHECKSUMS: (u64, u64) = (0x921f_4316_c84b_7ffa, 0xe1c4_f111_5b9d_5287);

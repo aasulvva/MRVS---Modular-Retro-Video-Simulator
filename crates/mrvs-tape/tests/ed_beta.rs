@@ -8,9 +8,7 @@ use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::Line;
-use mrvs_measure::measure::{
-    component_vectors, minus_3db, multiburst_response, snr, sweep_response,
-};
+use mrvs_measure::measure::{component_vectors, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
 use mrvs_tape::formats::betamax::ed_beta;
 use mrvs_video::pattern::Channel;
@@ -48,25 +46,11 @@ fn luma_response() {
 #[test]
 fn chroma_bandwidth() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
     let quiet = deck(&[("noise", F(0.0))]);
     for source in [NTSC_Y_C, PAL_Y_C] {
-        let response = |steps: &[Step]| {
-            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-            let field = out.last().unwrap();
-            let g = geometry(AnalogFormat::composite(system_of(source), 4));
-            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-        };
-        let direct = response(&[(A2A, &decode)]);
-        let taped = response(&[(ED_BETA, &quiet), (A2A, &decode)]);
-        let relative: Vec<(f64, f64)> = direct
-            .iter()
-            .zip(&taped)
-            .map(|((f, d), (_, t))| (*f, t - d))
-            .collect();
-        let bandwidth = minus_3db(&relative).expect("a −3 dB point");
+        let bandwidth = chroma_minus_3db(&r, source, &[(ED_BETA, &quiet)]);
         println!("{} ED Beta chroma bandwidth {bandwidth:.3} MHz", source.0);
-        assert!((0.4..=0.6).contains(&bandwidth), "{bandwidth} MHz");
+        assert!(CHROMA_BANDWIDTH.contains(&bandwidth), "{bandwidth} MHz");
     }
 }
 
@@ -358,4 +342,4 @@ fn deterministic_checksums() {
     assert_eq!((n, p), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x6b3d_387e_3418_6ee9, 0x08b1_b06c_5a07_aee1);
+const CHECKSUMS: (u64, u64) = (0xdf65_f9d5_d116_fb59, 0x10a8_6acb_addb_9c02);

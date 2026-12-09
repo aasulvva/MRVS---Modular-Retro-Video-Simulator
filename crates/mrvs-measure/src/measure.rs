@@ -268,7 +268,8 @@ fn sweep_delay(line: &Line, l: &mrvs_video::pattern::SweepLayout, lo: f64, hi: f
 }
 
 /// The frequency at which a response first falls 3 dB below its first point, interpolated
-/// linearly; `None` if it never does.
+/// linearly; `None` if it never does. The first point is the reference, so it must be on the flat
+/// part of the response: one already on the roll-off puts the −3 dB point just past it.
 pub fn minus_3db(response: &[(f64, f64)]) -> Option<f64> {
     let target = response.first()?.1 - 3.0;
     response.windows(2).find_map(|w| {
