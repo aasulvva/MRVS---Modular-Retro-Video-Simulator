@@ -132,6 +132,10 @@ pub struct ChromaUnder {
     pub comb_lines: u32,
     /// How the deck records SECAM, if it can.
     pub secam: Option<SecamUnder>,
+    /// The playback chroma band-pass's lower skirt on the RF, Hz (−6 dB), ahead of the
+    /// heterodyne: 8 mm's, between the ATF pilots and the colour-under (None: none; the
+    /// band-pass's upper side is the chroma low-pass).
+    pub rf_highpass_hz: Option<f64>,
 }
 
 /// SECAM's FM chroma mixed down against a fixed local oscillator and back up on playback

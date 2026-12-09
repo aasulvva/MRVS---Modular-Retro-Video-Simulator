@@ -120,6 +120,7 @@ pub fn vhs(lines: u32, system: Option<ColorSystem>, hq: bool) -> Option<ColourUn
         comb_lines,
         // PAL decks record SECAM as MESECAM.
         secam: (lines == 625).then_some(MESECAM),
+        rf_highpass_hz: None,
     };
     let ntsc_speeds = || {
         vec![

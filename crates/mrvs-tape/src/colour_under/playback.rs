@@ -1,6 +1,8 @@
 //! The playback path: equaliser, then luma FM demodulation and de-emphasis, and chroma
 //! heterodyned back up through the comb.
 
+use std::borrow::Cow;
+
 use mrvs_dsp::emphasis::{LinearEmphasis, NonLinearEmphasis};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::fm::{DemodScratch, QuadratureDemod};
@@ -26,6 +28,10 @@ const CNR_LIMIT_V: f32 = 0.02;
 /// smoothing of its reading from line to line.
 const CLAMP_WINDOW: (f64, f64) = (0.2, 0.4);
 const CLAMP_SMOOTHING: f32 = 0.25;
+/// The playback chroma band-pass's lower skirt (`ChromaUnder::rf_highpass_hz`): its transition
+/// and how far down it takes what's below it, dB (modest, as an LC filter's skirt).
+const RF_HIGHPASS_TRANSITION_HZ: f64 = 0.08e6;
+const RF_HIGHPASS_ATTEN_DB: f64 = 30.0;
 
 pub(super) struct Playback {
     raster: Raster,
@@ -39,6 +45,8 @@ pub(super) struct Playback {
     white_v: f64,
     chroma: Option<(Qam, Fir)>,
     secam: Option<SecamPath>,
+    /// The playback chroma band-pass's lower skirt on the RF, if the format has one.
+    rf_highpass: Option<Fir>,
     cycles_per_line: (u64, u64),
     scheme: PhaseScheme,
     burst_level: f64,
@@ -100,6 +108,10 @@ impl Playback {
             white_v: levels.white_v,
             chroma,
             secam: SecamPath::new(fs, raster, format),
+            rf_highpass: format
+                .chroma
+                .rf_highpass_hz
+                .map(|hz| Fir::highpass(fs, hz, RF_HIGHPASS_TRANSITION_HZ, RF_HIGHPASS_ATTEN_DB)),
             cycles_per_line: format.chroma.cycles_per_line,
             scheme: format.chroma.scheme,
             burst_level: format.chroma.burst_level,
@@ -163,10 +175,23 @@ impl Playback {
         rayon::join(|| self.luma(&eq), || self.under(lines, &eq))
     }
 
+    /// `rf` through the playback chroma band-pass's lower skirt (as it is on formats without one).
+    fn chroma_rf<'a>(&self, rf: &'a [f32]) -> Cow<'a, [f32]> {
+        match &self.rf_highpass {
+            Some(hp) => {
+                let mut out = vec![0.0; rf.len()];
+                hp.apply(rf, &mut out, &mut FirScratch::default());
+                Cow::Owned(out)
+            }
+            None => Cow::Borrowed(rf),
+        }
+    }
+
     /// The colour-under band of `rf`: down to baseband against the carrier, through the
     /// chroma low-pass and back up (SECAM's through its band-pass; nothing on B/W).
     fn under(&self, lines: &Lines, rf: &[f32]) -> Vec<f32> {
         let mut scratch = FirScratch::default();
+        let rf = &*self.chroma_rf(rf);
         if let Some(s) = &self.secam {
             return s.under_band(rf);
         }
@@ -233,6 +258,7 @@ impl Playback {
         if self.killed {
             return None;
         }
+        let rf = &*self.chroma_rf(rf);
         if let Some(s) = &self.secam {
             // FM chroma: no phase scheme, comb, CNR or APC (its hue doesn't hang on its phase).
             return Some(s.play(lines, rf, offsets, |x| {

@@ -9,8 +9,9 @@
 //!
 //! Every track carries one of the four ATF tracking pilots (101, 117, 163 and 147 kHz in
 //! turn) and the AFM audio carrier (1.5 MHz, unmodulated here), recorded into the RF with the
-//! picture at about −25 and −18 dB against the luma carrier (approximate levels): they leak
-//! into the picture through the FM and colour-under filters, more on a misaligned deck.
+//! picture at about −25 and −18 dB against the luma carrier (approximate levels): the AFM leaks
+//! into the picture through the FM and colour-under filters, more on a misaligned deck; the
+//! playback chroma band-pass ([`PILOT_CUT_HZ`]) takes the pilots out of the colour.
 //!
 //! The emphasis curves, the sub-emphasis, the filters, the heads, the noise (and ME tape's
 //! +1.5 dB), Video8's clips, Hi8's dark clip and the head-switch line are approximate values,
@@ -66,6 +67,13 @@ pub const ATF_HZ: [f64; 4] = [101.02e3, 117.19e3, 162.76e3, 146.48e3];
 
 /// The ATF pilots' level against the luma FM's: about −25 dB (approximate).
 pub const ATF_LEVEL: f64 = 0.056;
+
+/// The playback chroma band-pass's lower edge, Hz (−6 dB): it takes the ATF pilots out of the
+/// colour-under before the chroma is converted up (the Sanyo VM-RZ1P's "Playback Chroma BPF"
+/// removes "the Y-FM, AFM and ATF signals"; its values aren't known, this one is approximate:
+/// a modest skirt, as an LC filter would give). The 1H/2H comb doesn't cancel the pilots:
+/// they aren't at half-line offsets from the colour-under.
+pub const PILOT_CUT_HZ: f64 = 0.2e6;
 
 /// The level-dependent emphasis: τ and the shelf's height (vhs-decode's 11.58 dB), full boost
 /// for small detail and half of it for large edges, as on VHS.
@@ -154,6 +162,7 @@ fn eight_mm(
         burst_level: 0.1,
         comb_lines,
         secam: (lines == 625).then_some(SECAM),
+        rf_highpass_hz: Some(PILOT_CUT_HZ),
     };
     // NTSC's tracks and speeds, and PAL's; the head switch as VHS's, 6.5 H before the vertical
     // sync.

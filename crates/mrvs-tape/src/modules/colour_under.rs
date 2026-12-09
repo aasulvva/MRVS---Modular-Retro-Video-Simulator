@@ -558,7 +558,8 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             "atf",
             "ATF pilot level",
             "Scales the ATF tracking pilots (101–163 kHz, one per track) recorded under the \
-             colour (1: nominal; more: a deck recording them too hot; 0: none).",
+             colour (1: nominal; more: a deck recording them too hot; 0: none). The playback \
+             chroma band-pass takes them out, so even too hot they hardly show.",
             TAPE,
             (0.0, 4.0, Unit::None),
             d.atf,
@@ -1592,17 +1593,18 @@ fn guide(p: &mut [ParamSpec]) {
     if p.iter().any(|s| s.id == "atf") {
         hint(p, &["atf"], |s| {
             s.looks_like(
-                "Fine diagonal colour stripes, plainest in dark and grey areas, changing from \
-                 field to field.",
+                "Nothing to speak of: at most a trace of fine diagonal colour stripes, far \
+                 below the tape's colour noise.",
             )
             .cause(
                 "The tracking pilots are recorded on the same track as the picture, below the \
-                 colour-under; what the colour filter leaves of them comes out as colour.",
+                 colour-under; the playback chroma band-pass takes them out before the colour \
+                 is converted up, and what it leaves comes out as colour.",
             )
             .guide(&[
-                (1.0, "the format's own: hard to see"),
-                (2.0, "faint stripes in the darks"),
-                (4.0, "colour stripes over the dark areas"),
+                (1.0, "the format's own: invisible"),
+                (2.0, "still invisible"),
+                (4.0, "invisible on a still picture"),
             ])
         });
     }
