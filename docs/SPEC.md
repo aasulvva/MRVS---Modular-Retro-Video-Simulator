@@ -420,8 +420,13 @@ VHS's (SECAM as MESECAM, approximate). Copies can also go over U-matic's **dub l
 the played-back luma and the colour-under band as it came off the tape, which the next deck records as it is. The chroma
 skips the Y/C split and the conversion up to the subcarrier and back, so three generations keep about 2.5–3 dB more of
 it at 0.5 MHz than over composite; each tape's noise still builds. The link carries no TBC (refused with a dubbing TBC),
-and the deck's noise reduction, picture control and DOC aren't on it. Presets: Low Band industrial, High Band broadcast
-(PAL), SP broadcast, played without a TBC, a dub over the dub link. The emphasis gain, filters, heads, clips and noise
+and the deck's noise reduction, picture control and DOC aren't on it. The *deck format* (`deck`: the tape's band, the
+default, or a Low Band, High Band or SP deck) plays the final tape on a deck of another band, as real decks allowed:
+High Band and SP decks switch down to Low Band, a PAL SP deck (BVU-950P) plays High Band too, and a Low Band deck plays
+a High Band tape in black and white (its demodulator clamped to the sync tip, it finds no colour-under at 688 kHz;
+softer through its low-pass). SP on a Low or High Band deck, and High Band decks on NTSC, are hypothetical. Presets:
+Low Band industrial, High Band broadcast (PAL), SP broadcast, played without a TBC, a dub over the dub link, a High
+Band tape on a Low Band deck (PAL). The emphasis gain, filters, heads, clips and noise
 are approximate.
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the

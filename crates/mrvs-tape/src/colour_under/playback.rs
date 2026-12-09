@@ -21,6 +21,11 @@ const EQ_TAPS: usize = 255;
 /// takes out, and the limit, V (at baseband, U/V).
 const CNR_SHARE: f32 = 0.5;
 const CNR_LIMIT_V: f32 = 0.02;
+/// The sync-tip clamp (on a deck playing another parameter set's tape): where it measures the
+/// tip, as shares of the sync pulse from 0H (inside equalising pulses too), and the one-pole
+/// smoothing of its reading from line to line.
+const CLAMP_WINDOW: (f64, f64) = (0.2, 0.4);
+const CLAMP_SMOOTHING: f32 = 0.25;
 
 pub(super) struct Playback {
     raster: Raster,
@@ -42,6 +47,10 @@ pub(super) struct Playback {
     cnr: bool,
     /// The chroma's delay against the luma, samples.
     chroma_delay: f64,
+    /// The sync-tip clamp's window, samples from 0H (see [`Playback::reading`]).
+    clamp: Option<std::ops::Range<usize>>,
+    /// The colour killer has turned the colour off (see [`Playback::reading`]).
+    killed: bool,
 }
 
 impl Playback {
@@ -101,7 +110,24 @@ impl Playback {
             },
             cnr: settings.cnr,
             chroma_delay: settings.chroma_delay_s * fs,
+            clamp: None,
+            killed: false,
         }
+    }
+
+    /// The deck plays a tape `recorded` on another parameter set (U-matic: a deck of one band
+    /// playing another's tape). It clamps the demodulated luma to the sync tip, line by line
+    /// (the carriers sit elsewhere, so the demodulator's levels are off); and if the
+    /// colour-under isn't at its own frequency, its colour killer finds no burst and turns the
+    /// colour off.
+    pub fn reading(mut self, recorded: &ColourUnderFormat) -> Playback {
+        let fs_mhz = self.raster.fs_mhz();
+        let sync_us = self.raster.timing().sync_us;
+        let at = |share: f64| (share * sync_us * fs_mhz).round() as usize;
+        let (start, end) = (at(CLAMP_WINDOW.0), at(CLAMP_WINDOW.1));
+        self.clamp = Some(start..end.max(start + 1));
+        self.killed = recorded.chroma.cycles_per_line != self.cycles_per_line;
+        self
     }
 
     /// Y and C (volts, RF rate) from what the head read. `offsets` are the lines' timing
@@ -187,6 +213,9 @@ impl Playback {
             core::mem::swap(&mut a, &mut b);
         }
         self.emphasis.de(&a, &mut b);
+        if let Some(window) = &self.clamp {
+            clamp_to_tip(&mut b, self.raster.samples_per_line() as usize, window);
+        }
         let span = self.white_v - self.tip_v;
         for v in &mut b {
             *v = (self.tip_v + f64::from(*v) * span) as f32;
@@ -201,6 +230,9 @@ impl Playback {
         offsets: &[f64],
         hue_turns: &[f64],
     ) -> Option<Vec<f32>> {
+        if self.killed {
+            return None;
+        }
         if let Some(s) = &self.secam {
             // FM chroma: no phase scheme, comb, CNR or APC (its hue doesn't hang on its phase).
             return Some(s.play(lines, rf, offsets, |x| {
@@ -283,6 +315,22 @@ impl Playback {
             }
         }
         Some(out)
+    }
+}
+
+/// The sync-tip clamp on the demodulated luma (0 at the tip, 1 at white): each line moved so
+/// its tip, the mean over `window` (samples from 0H), smoothed from line to line, sits at 0.
+fn clamp_to_tip(x: &mut [f32], spl: usize, window: &std::ops::Range<usize>) {
+    let mut tip: Option<f32> = None;
+    for line in x.chunks_exact_mut(spl) {
+        let w = &line[window.clone()];
+        let level = w.iter().sum::<f32>() / w.len() as f32;
+        let t = match tip {
+            Some(t) => t + CLAMP_SMOOTHING * (level - t),
+            None => level,
+        };
+        tip = Some(t);
+        line.iter_mut().for_each(|v| *v -= t);
     }
 }
 

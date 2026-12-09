@@ -146,7 +146,8 @@ impl Family {
         match self {
             Family::Video8 | Family::Hi8 => EIGHT_MM_DECKS,
             Family::Betamax | Family::EdBeta => BETA_DECKS,
-            Family::Vhs | Family::Svhs | Family::Umatic => DECKS,
+            Family::Vhs | Family::Svhs => DECKS,
+            Family::Umatic => UMATIC_DECKS,
         }
     }
 
@@ -299,6 +300,13 @@ const BETA_DECKS: &[EnumOption] = &[
 const DECKS: &[EnumOption] = &[
     opt("vhs", "VHS deck"),
     opt("svhs", "S-VHS deck (in VHS mode)"),
+];
+
+const UMATIC_DECKS: &[EnumOption] = &[
+    opt("tape", "A deck of the tape's band"),
+    opt("low", "Low Band deck"),
+    opt("high", "High Band deck (PAL BVU: also plays Low Band)"),
+    opt("sp", "SP deck (plays Low Band; on PAL, High Band too)"),
 ];
 
 const EIGHT_MM_DECKS: &[EnumOption] = &[
@@ -648,6 +656,13 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
                 "A Betamax deck, or an ED Beta deck playing the Beta tape: an ED Beta deck has an \
                  S-Video output and link, and takes the ED Beta deck class's Y/C split and noise \
                  reduction."
+            } else if family == Family::Umatic {
+                "The deck that plays the final tape (earlier dub generations play on decks of the \
+                 tape's band). High Band and SP decks switch down to play Low Band, and PAL SP \
+                 decks (BVU-950P) play High Band too. A Low Band deck plays a High Band tape in \
+                 black and white: its demodulator is clamped to the sync tip, but it finds no \
+                 colour-under where it looks, and its low-pass and de-emphasis are Low Band's. \
+                 SP on a Low or High Band deck is hypothetical."
             } else {
                 "A VHS deck, or an S-VHS deck playing the VHS tape: an S-VHS deck has an S-Video \
                  output and link, and takes the S-VHS deck class's Y/C split and noise \
@@ -843,7 +858,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         "afm" => family.eight_mm() || family.beta(),
         "atf" => family.eight_mm(),
         "superbeta" | "hifi" => family == Family::Betamax,
-        "deck" => family.yc_name().is_some(),
+        "deck" => family.yc_name().is_some() || family == Family::Umatic,
         _ => true,
     };
     p.retain(|s| only(s.id));
@@ -1066,6 +1081,8 @@ pub struct Spec {
     pub beta: BetaRecording,
     /// U-matic's band.
     pub band: UmaticBand,
+    /// The band of the U-matic deck that plays the final tape (`None`: the tape's).
+    pub umatic_deck: Option<UmaticBand>,
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
@@ -1157,6 +1174,15 @@ pub fn spec(family: Family, params: &Params) -> Spec {
                 _ => UmaticBand::Low,
             },
             _ => UmaticBand::Low,
+        },
+        umatic_deck: match family {
+            Family::Umatic => match params.enum_id("deck") {
+                "low" => Some(UmaticBand::Low),
+                "high" => Some(UmaticBand::High),
+                "sp" => Some(UmaticBand::Sp),
+                _ => None,
+            },
+            _ => None,
         },
         settings: DeckSettings {
             comb: family != Family::Umatic && params.bool("comb"),
@@ -1261,6 +1287,14 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
             input.line_standard
         ));
     };
+    let played = match spec.family {
+        Family::Umatic => {
+            let band = umatic_played(spec.band, spec.umatic_deck, lines, spec.hypothetical)
+                .map_err(ModuleError::InvalidInput)?;
+            umatic(lines, input.color_system, band).expect("the tape's line count")
+        }
+        _ => format.clone(),
+    };
     let speed = speed_of(&format, spec)?;
     // The recording's format has S-Video (S-VHS, Hi8, ED Beta), or its Y/C format's deck plays it.
     let svideo = format.svideo_out || spec.yc_deck || spec.hypothetical;
@@ -1297,12 +1331,48 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
     Ok(Machine::new(
         input,
         &format,
+        &played,
         speed,
         &spec.settings,
         &spec.deck,
         &spec.dub,
         output,
     )?)
+}
+
+/// The band a U-matic deck of band `deck` (`None`: the tape's) plays a `tape` band recording
+/// in on `lines`: High Band and SP decks switch down to Low Band, and an SP deck plays High Band
+/// (PAL's BVU-950P); a Low Band deck plays High Band as Low Band (in B/W). SP on a Low or High
+/// Band deck, and a High Band deck on 525 lines, are refused unless `hypothetical`.
+fn umatic_played(
+    tape: UmaticBand,
+    deck: Option<UmaticBand>,
+    lines: u32,
+    hypothetical: bool,
+) -> Result<UmaticBand, String> {
+    let Some(deck) = deck else {
+        return Ok(tape);
+    };
+    if deck == UmaticBand::High && lines == 525 && !hypothetical {
+        return Err(
+            "U-matic had no High Band decks on 525 lines (set hypothetical to allow it)".into(),
+        );
+    }
+    use UmaticBand::{High, Low, Sp};
+    Ok(match (tape, deck) {
+        (Low, _) => Low,
+        (High, Low) => Low,
+        (High, _) => High,
+        (Sp, Sp) => Sp,
+        (Sp, deck) if hypothetical => deck,
+        (Sp, _) => {
+            return Err(
+                "U-matic SP tapes don't play on Low or High Band decks (set \
+                        hypothetical to allow it)"
+                    .into(),
+            );
+        }
+    })
 }
 
 fn speed_of<'a>(
@@ -1725,6 +1795,7 @@ mod tests {
                 hq: false,
                 beta: BetaRecording::default(),
                 band: UmaticBand::Low,
+                umatic_deck: None,
                 settings: DeckSettings {
                     condition: typical(Family::Vhs),
                     chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
@@ -1771,6 +1842,7 @@ mod tests {
                 hq: true,
                 beta: BetaRecording::default(),
                 band: UmaticBand::Low,
+                umatic_deck: None,
                 settings: DeckSettings {
                     comb: false,
                     noise: 0.5,

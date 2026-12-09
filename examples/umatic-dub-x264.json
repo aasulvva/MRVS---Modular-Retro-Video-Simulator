@@ -80,6 +80,7 @@
         "chroma_delay": 100.0,
         "clog": 0.0,
         "crosstalk": 1.0,
+        "deck": "tape",
         "doc": "auto",
         "dropout_length": 15.0,
         "dropouts": 2.0,

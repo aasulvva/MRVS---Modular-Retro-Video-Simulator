@@ -787,7 +787,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## U-matic (`format.umatic`)
 
-A U-matic deck recording its input and playing it back: luma FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, 5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), tracks kept apart by guard bands instead of the heads' azimuth (no crosstalk, no phase scheme, no comb), the tape's head losses, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through DOC, TBC and noise reduction by deck class, from an industrial deck to a broadcast BVU. NTSC (525) and PAL (625), up to 10 generations.
+A U-matic deck recording its input and playing it back: luma FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, 5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), tracks kept apart by guard bands instead of the heads' azimuth (no crosstalk, no phase scheme, no comb), the tape's head losses, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through DOC, TBC and noise reduction by deck class, from an industrial deck to a broadcast BVU. The final tape can play on a deck of another band (a Low Band deck plays High Band in black and white). NTSC (525) and PAL (625), up to 10 generations.
 
 ### Track crosstalk (`crosstalk`)
 
@@ -860,6 +860,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | SP, broadcast deck (`sp_broadcast`) | An SP recording on a broadcast deck with a full TBC: U-matic at its best, an ENG camera's tape of the late 1980s. |
 | Played without a TBC (`no_tbc`) | An old Low Band tape on a tired industrial deck without a TBC: the top of the picture flags sideways, the head switch tears the bottom lines, verticals wobble. |
 | Copy to another U-matic deck (`dub`) | A Low Band tape copied once to another U-matic deck over the dub link (Y/688), as edit suites did: the noise builds, but the colour stays under and keeps more of its detail than over composite. |
+| High Band tape on a Low Band deck (`hb_on_lb`) | A PAL High Band (BVU) tape played on an industrial Low Band deck: the deck finds no colour-under where it looks, so the picture is black and white, and softer through the Low Band deck's low-pass. Needs a 625-line (PAL) input. |
 
 
 <a id="format-minidv"></a>
