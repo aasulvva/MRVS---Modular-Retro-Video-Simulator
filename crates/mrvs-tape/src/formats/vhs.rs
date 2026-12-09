@@ -36,6 +36,7 @@ fn speed(
         tape_mm_s,
         track_um,
         overlap_um,
+        guard_um: 0.0,
         cnr_db: CNR_SP_DB + 10.0 * libm::log10(track_um / sp_track_um),
         real,
     }

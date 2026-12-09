@@ -190,6 +190,7 @@ fn eight_mm(
         tape_mm_s: sp_mm_s / divide,
         track_um: sp_um / divide,
         overlap_um,
+        guard_um: 0.0,
         cnr_db: cnr_db - 10.0 * libm::log10(divide),
         real: true,
     };

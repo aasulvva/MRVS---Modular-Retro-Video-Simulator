@@ -2,8 +2,8 @@
 //! and playing it back, around the colour-under engine ([`crate::colour_under`]) and the shared
 //! deck ([`crate::deck`]): the tape's condition, the deck's tier, the transport, heads and
 //! generations of dubbing. Each module ([`super::vhs`], [`super::svhs`], [`super::video8`],
-//! [`super::hi8`], [`super::betamax`], [`super::ed_beta`]) is a [`Family`] here with its own
-//! descriptor and presets.
+//! [`super::hi8`], [`super::betamax`], [`super::ed_beta`], [`super::umatic`]) is a [`Family`]
+//! here with its own descriptor and presets.
 
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
 use crate::formats::betamax::{BetaRecording, betamax, ed_beta};
 use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
+use crate::formats::umatic::{UmaticBand, umatic};
 use crate::formats::vhs::vhs;
 
 const SPEEDS: &[EnumOption] = &[
@@ -50,9 +51,20 @@ const ED_BETA_SPEEDS: &[EnumOption] = &[
     opt("beta2", "Beta II (the usual speed)"),
 ];
 
+const UMATIC_SPEEDS: &[EnumOption] = &[opt("std", "Standard (U-matic's one speed)")];
+
+const UMATIC_BANDS: &[EnumOption] = &[
+    opt("low", "Low Band (the original: about 250 lines)"),
+    opt(
+        "high",
+        "High Band (PAL broadcast: about 330 lines; hypothetical on NTSC)",
+    ),
+    opt("sp", "SP (Superior Performance, 1986: about 340 lines)"),
+];
+
 /// The format family a deck module records: VHS (`format.vhs`), S-VHS (`format.svhs`), Video8
-/// (`format.video8`), Hi8 (`format.hi8`), Betamax (`format.betamax`) or ED Beta
-/// (`format.ed_beta`).
+/// (`format.video8`), Hi8 (`format.hi8`), Betamax (`format.betamax`), ED Beta
+/// (`format.ed_beta`) or U-matic (`format.umatic`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     Vhs,
@@ -61,6 +73,7 @@ pub enum Family {
     Hi8,
     Betamax,
     EdBeta,
+    Umatic,
 }
 
 impl Family {
@@ -72,6 +85,7 @@ impl Family {
             Family::Hi8 => "Hi8",
             Family::Betamax => "Betamax",
             Family::EdBeta => "ED Beta",
+            Family::Umatic => "U-matic",
         }
     }
 
@@ -95,7 +109,7 @@ impl Family {
             Family::Vhs => Some("S-VHS"),
             Family::Video8 => Some("Hi8"),
             Family::Betamax => Some("ED Beta"),
-            Family::Svhs | Family::Hi8 | Family::EdBeta => None,
+            Family::Svhs | Family::Hi8 | Family::EdBeta | Family::Umatic => None,
         }
     }
 
@@ -104,13 +118,18 @@ impl Family {
             Family::Video8 | Family::Hi8 => EIGHT_MM_SPEEDS,
             Family::Betamax => BETA_SPEEDS,
             Family::EdBeta => ED_BETA_SPEEDS,
+            Family::Umatic => UMATIC_SPEEDS,
             Family::Vhs | Family::Svhs => SPEEDS,
         }
     }
 
-    /// The usual speed: SP, or Beta II.
+    /// The usual speed: SP, Beta II, or U-matic's one.
     fn default_speed(self) -> &'static str {
-        if self.beta() { "beta2" } else { "sp" }
+        match self {
+            Family::Betamax | Family::EdBeta => "beta2",
+            Family::Umatic => "std",
+            _ => "sp",
+        }
     }
 
     fn tiers(self) -> &'static [EnumOption] {
@@ -119,6 +138,7 @@ impl Family {
             Family::Svhs => SVHS_TIERS,
             Family::Hi8 => HI8_TIERS,
             Family::EdBeta => ED_BETA_TIERS,
+            Family::Umatic => UMATIC_TIERS,
         }
     }
 
@@ -126,7 +146,7 @@ impl Family {
         match self {
             Family::Video8 | Family::Hi8 => EIGHT_MM_DECKS,
             Family::Betamax | Family::EdBeta => BETA_DECKS,
-            Family::Vhs | Family::Svhs => DECKS,
+            Family::Vhs | Family::Svhs | Family::Umatic => DECKS,
         }
     }
 
@@ -143,6 +163,7 @@ impl Family {
             Family::Vhs => OUTPUTS,
             Family::Video8 => VIDEO8_OUTPUTS,
             Family::Betamax => BETA_OUTPUTS,
+            Family::Umatic => UMATIC_OUTPUTS,
             Family::Svhs | Family::Hi8 | Family::EdBeta => YC_OUTPUTS,
         }
     }
@@ -152,6 +173,7 @@ impl Family {
             Family::Vhs => LINKS,
             Family::Video8 => VIDEO8_LINKS,
             Family::Betamax => BETA_LINKS,
+            Family::Umatic => UMATIC_LINKS,
             Family::Svhs | Family::Hi8 | Family::EdBeta => YC_LINKS,
         }
     }
@@ -205,6 +227,11 @@ const BETA_OUTPUTS: &[EnumOption] = &[
     ),
 ];
 
+const UMATIC_OUTPUTS: &[EnumOption] = &[
+    opt("composite", "Composite (U-matic decks' video out)"),
+    opt("svideo", "S-Video (hypothetical: U-matic decks had none)"),
+];
+
 const YC_OUTPUTS: &[EnumOption] = &[
     opt("composite", "Composite"),
     opt("svideo", "S-Video (the decks' main output)"),
@@ -246,6 +273,21 @@ const ED_BETA_TIERS: &[EnumOption] = &[
     opt(
         "pro",
         "Professional (edit-deck class: 2H comb, DOC, full TBC, digital NR)",
+    ),
+];
+
+const UMATIC_TIERS: &[EnumOption] = &[
+    opt(
+        "consumer",
+        "Industrial (VO-2600 class: notch Y/C, DOC, no TBC)",
+    ),
+    opt(
+        "prosumer",
+        "Industrial edit (VO-5850 class: 1H comb, DOC, line TBC, light NR)",
+    ),
+    opt(
+        "pro",
+        "Broadcast (BVU-800/950 class: 2H comb, DOC, full TBC, light NR)",
     ),
 ];
 
@@ -342,12 +384,17 @@ const BETA_LINKS: &[EnumOption] = &[
     ),
 ];
 
+const UMATIC_LINKS: &[EnumOption] = &[
+    opt("composite", "Composite"),
+    opt("svideo", "S-Video (hypothetical: U-matic decks had none)"),
+];
+
 const YC_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
 
 /// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS, Hi8 and
 /// ED Beta decks were the better-built ones, and their sharper verticals show jitter more: their
-/// transport defaults are the transport scale's "Good deck" level (VHS's and Video8's are
-/// "Ordinary").
+/// transport defaults are the transport scale's "Good deck" level (VHS's, Video8's and
+/// U-matic's are "Ordinary": U-matic's flagging and tearing without a TBC is part of its look).
 pub(crate) fn typical(family: Family) -> Condition {
     let vhs = Condition {
         dropouts_per_s: 2.0,
@@ -364,7 +411,7 @@ pub(crate) fn typical(family: Family) -> Condition {
         clog: 0.0,
     };
     match family {
-        Family::Vhs | Family::Video8 | Family::Betamax => vhs,
+        Family::Vhs | Family::Video8 | Family::Betamax | Family::Umatic => vhs,
         Family::Svhs | Family::Hi8 | Family::EdBeta => Condition {
             jitter_ns: 10.0,
             wow_us: 0.5,
@@ -396,6 +443,16 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             TAPE,
             family.speeds(),
             family.default_speed(),
+        ),
+        choice(
+            "band",
+            "Band",
+            "The luma band: Low Band, the original; High Band (BVU, PAL), its carriers 1 MHz \
+             higher, for sharper detail; or SP, higher still on better tape. On 525 lines \
+             (NTSC) High Band needs hypothetical.",
+            TAPE,
+            UMATIC_BANDS,
+            "low",
         ),
         choice(
             "tape_type",
@@ -458,7 +515,13 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         advanced(float(
             "crosstalk",
             "Track crosstalk",
-            "Scales what the head picks up from the neighbouring tracks (0: none).",
+            if family == Family::Umatic {
+                "Scales what the head picks up from the neighbouring tracks: nothing on \
+                 U-matic, whose guard bands keep them apart (off-track heads still read the \
+                 neighbour: see the tracking error)."
+            } else {
+                "Scales what the head picks up from the neighbouring tracks (0: none)."
+            },
             TAPE,
             (0.0, 4.0, Unit::None),
             d.crosstalk,
@@ -609,7 +672,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
                     "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction \
                      (an ED Beta deck's classes as on format.ed_beta)."
                 }
-                Family::Svhs | Family::Hi8 | Family::EdBeta => {
+                Family::Svhs | Family::Hi8 | Family::EdBeta | Family::Umatic => {
                     "The deck's class, which sets its Y/C split, DOC, TBC and noise reduction."
                 }
             },
@@ -691,6 +754,11 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
                      on PAL, and colour systems ED Beta didn't record (PAL-M, PAL-60, NTSC-4.43 \
                      and the like)."
                 }
+                Family::Umatic => {
+                    "Allows what real U-matic never did: High Band on NTSC, an S-Video output \
+                     or link, and colour systems U-matic didn't record (PAL-60, NTSC-4.43 and \
+                     the like)."
+                }
             },
             DECK,
             false,
@@ -762,10 +830,15 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         ),
     ];
     // VHS has HQ; VHS, Video8 and Betamax the deck format; S-VHS and 8 mm the tape type;
-    // Betamax SuperBeta and the Hi-Fi deck (ED Beta always records the Hi-Fi carriers).
+    // Betamax SuperBeta and the Hi-Fi deck (ED Beta always records the Hi-Fi carriers);
+    // U-matic its band, no speed (it had one) and no playback comb.
     let only = |id: &str| match id {
-        "tape_type" => !matches!(family, Family::Vhs) && !family.beta(),
+        "speed" => family != Family::Umatic,
+        "band" => family == Family::Umatic,
+        "tape_type" => !matches!(family, Family::Vhs | Family::Umatic) && !family.beta(),
         "hq" => family == Family::Vhs,
+        // U-matic's guard bands leave no colour crosstalk for a comb to cancel.
+        "comb" => family != Family::Umatic,
         "afm" => family.eight_mm() || family.beta(),
         "atf" => family.eight_mm(),
         "superbeta" | "hifi" => family == Family::Betamax,
@@ -990,6 +1063,8 @@ pub struct Spec {
     pub hq: bool,
     /// Betamax's SuperBeta and Hi-Fi deck.
     pub beta: BetaRecording,
+    /// U-matic's band.
+    pub band: UmaticBand,
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
@@ -1013,7 +1088,7 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         || (family.yc_name().is_some()
             && matches!(params.enum_id("deck"), "svhs" | "hi8" | "ed_beta"));
     let tape = match family {
-        Family::Vhs | Family::Betamax | Family::EdBeta => Tape::Standard,
+        Family::Vhs | Family::Betamax | Family::EdBeta | Family::Umatic => Tape::Standard,
         _ => match params.enum_id("tape_type") {
             "vhs" => Tape::Et,
             "mp" => Tape::Mp,
@@ -1062,7 +1137,11 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         family,
         yc_deck,
         tape,
-        speed: params.enum_id("speed").to_owned(),
+        speed: if family == Family::Umatic {
+            "std".to_owned()
+        } else {
+            params.enum_id("speed").to_owned()
+        },
         svideo_out: params.enum_id("output") == "svideo",
         hypothetical: params.bool("hypothetical"),
         hq,
@@ -1070,8 +1149,16 @@ pub fn spec(family: Family, params: &Params) -> Spec {
             superbeta: family == Family::Betamax && params.bool("superbeta"),
             hifi: family == Family::Betamax && params.bool("hifi"),
         },
+        band: match family {
+            Family::Umatic => match params.enum_id("band") {
+                "high" => UmaticBand::High,
+                "sp" => UmaticBand::Sp,
+                _ => UmaticBand::Low,
+            },
+            _ => UmaticBand::Low,
+        },
         settings: DeckSettings {
-            comb: params.bool("comb"),
+            comb: family != Family::Umatic && params.bool("comb"),
             noise: params.f64("noise"),
             crosstalk: params.f64("crosstalk"),
             condition: Condition {
@@ -1158,6 +1245,14 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
             betamax(lines, input.color_system, spec.beta)
         }
         Family::EdBeta => ed_beta(lines, input.color_system),
+        Family::Umatic => {
+            if spec.band == UmaticBand::High && lines == 525 && !spec.hypothetical {
+                return refuse(
+                    "U-matic had no High Band on 525 lines (set hypothetical to allow it)".into(),
+                );
+            }
+            umatic(lines, input.color_system, spec.band)
+        }
     };
     let Some(format) = format else {
         return refuse(format!(
@@ -1270,10 +1365,16 @@ impl Module for DeckModule {
     }
 }
 
-/// The speed and the deck's class are the key modes; the dubbing settings apply to copies; the
-/// typical ranges of real tapes and decks.
+/// The speed (U-matic's band) and the deck's class are the key modes; the dubbing settings
+/// apply to copies; the typical ranges of real tapes and decks.
 pub(crate) fn hints(p: &mut [ParamSpec]) {
-    hint(p, &["speed", "tier", "generations"], |s| s.key());
+    // U-matic has a band instead of a speed.
+    let speed = if p.iter().any(|s| s.id == "band") {
+        "band"
+    } else {
+        "speed"
+    };
+    hint(p, &[speed, "tier", "generations"], |s| s.key());
     hint(p, &["dub_link", "dub_tbc"], |s| {
         s.only_when(When::Above("generations", 1.0))
     });
@@ -1609,6 +1710,7 @@ mod tests {
                 hypothetical: false,
                 hq: false,
                 beta: BetaRecording::default(),
+                band: UmaticBand::Low,
                 settings: DeckSettings {
                     condition: typical(Family::Vhs),
                     chroma_delay_s: CHROMA_DELAY_NS * 1e-9,
@@ -1654,6 +1756,7 @@ mod tests {
                 hypothetical: true,
                 hq: true,
                 beta: BetaRecording::default(),
+                band: UmaticBand::Low,
                 settings: DeckSettings {
                     comb: false,
                     noise: 0.5,

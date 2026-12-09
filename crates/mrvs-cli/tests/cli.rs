@@ -624,7 +624,9 @@ fn modules_lists_every_type() {
         one.contains("format.vhs  VHS") && !one.contains("format.dvd"),
         "{one}"
     );
-    assert!(fails(&["modules", "format.umatic"]).contains("no module type `format.umatic`"));
+    assert!(
+        fails(&["modules", "format.quadruplex"]).contains("no module type `format.quadruplex`")
+    );
     let json: serde_json::Value = serde_json::from_str(&ok(&["modules", "--json"])).unwrap();
     let modules = json["modules"].as_array().unwrap();
     let ids: Vec<&str> = modules
@@ -662,6 +664,7 @@ fn modules_lists_every_type() {
             "format.minidv",
             "format.svhs",
             "format.svcd",
+            "format.umatic",
             "format.vhs",
             "format.vcd",
             "format.video8",

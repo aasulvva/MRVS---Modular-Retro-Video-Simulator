@@ -406,6 +406,19 @@ the Y/C deck classes as S-VHS's and Hi8's ("Good deck" transport defaults). ED B
 and other colour systems need *hypothetical*. Presets: Beta I on an EDV-9000-class deck, Beta II, an aged metal tape,
 an S-Video edit dub. Few ED Beta recordings have been measured: past the carriers, its values are uncertain.
 
+**U-matic** (`format.umatic`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the same module on U-matic's parameters (Sony, 1971;
+carriers and colour-under frequencies from vhs-decode). *Band* replaces the speed (U-matic had one, 95.3 mm/s): Low Band
+(3.8–5.4 MHz, the default; −6 dB near 3.3 MHz, about 250 lines), High Band (4.8–6.4 MHz, a PAL format: hypothetical on
+NTSC; near 4.1 MHz) and SP (5.6–7.2 MHz; near 4.35 MHz). The chroma sits under at 43.75 fH on NTSC, 43.875 fH on PAL Low
+Band and 59.125 fH (924 kHz) on PAL High Band and SP. Its tracks are kept apart by **guard bands**, not azimuth: no
+crosstalk, no phase scheme and no comb, and a tracking error first only loses level (noise) before the head reaches the
+neighbour (85 µm tracks and 52 µm guards on NTSC; about 95 + 70 µm on PAL Low Band, 125 + 40 µm on PAL High Band and SP:
+approximate). SNR: Low Band about Betamax's at Beta II, High Band 1 dB and SP 2 dB better. Deck classes: industrial
+(VO-2600: notch, no TBC), industrial edit (VO-5850: line TBC) and broadcast (BVU-800/950: full TBC); "Ordinary"
+transport defaults (flagging and tearing without a TBC). Composite only (S-Video hypothetical). Real colour systems as
+VHS's (SECAM as MESECAM, approximate). Presets: Low Band industrial, High Band broadcast (PAL), SP broadcast, played
+without a TBC, a dub. The emphasis gain, filters, heads, clips and noise are approximate.
+
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
 converted to 720 × 480 4:1:1 (525/60) or 720 × 576 4:2:0 with DV's line-sequential chroma (625/50), BT.601, bottom
@@ -567,7 +580,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | **P1** | S-VHS | Analog tape | Shared engine, VHS family |
 | | Video8 / Hi8 | Analog tape | Shared engine |
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine; Betamax and ED Beta done (#29) |
-| | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine |
+| | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine; format.umatic done, the dub (Y/688 kHz) link to come (#30) |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream on DV tape, its dropouts breaking the picture up to the next I-picture; done (#32) |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; done (#33) |

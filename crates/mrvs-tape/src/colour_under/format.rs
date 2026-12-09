@@ -173,8 +173,11 @@ pub struct Speed {
     pub name: &'static str,
     /// Linear tape speed, mm/s.
     pub tape_mm_s: f64,
-    /// Video track width (pitch), µm.
+    /// Video track width, µm (the pitch, with no guard band).
     pub track_um: f64,
+    /// The unrecorded guard band between neighbouring tracks, µm (U-matic's; 0 on the
+    /// azimuth formats, whose tracks touch).
+    pub guard_um: f64,
     /// How far the playing head reaches over the neighbouring track, µm: the crosstalk's
     /// width, and its level as a fraction of the track.
     pub overlap_um: f64,
