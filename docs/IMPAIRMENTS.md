@@ -859,7 +859,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | High Band, broadcast deck (`hb_broadcast`) | A PAL High Band (BVU) news recording played on a broadcast deck with a full TBC: sharper, and steady. Needs a 625-line (PAL) input: High Band was a PAL format. |
 | SP, broadcast deck (`sp_broadcast`) | An SP recording on a broadcast deck with a full TBC: U-matic at its best, an ENG camera's tape of the late 1980s. |
 | Played without a TBC (`no_tbc`) | An old Low Band tape on a tired industrial deck without a TBC: the top of the picture flags sideways, the head switch tears the bottom lines, verticals wobble. |
-| Copy to another U-matic deck (`dub`) | A Low Band tape copied once over composite to another U-matic deck: the colour smears and the noise builds. |
+| Copy to another U-matic deck (`dub`) | A Low Band tape copied once to another U-matic deck over the dub link (Y/688), as edit suites did: the noise builds, but the colour stays under and keeps more of its detail than over composite. |
 
 
 <a id="format-minidv"></a>

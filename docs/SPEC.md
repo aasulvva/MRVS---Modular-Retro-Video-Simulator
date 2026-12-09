@@ -416,8 +416,13 @@ neighbour (85 µm tracks and 52 µm guards on NTSC; about 95 + 70 µm on PAL Low
 approximate). SNR: Low Band about Betamax's at Beta II, High Band 1 dB and SP 2 dB better. Deck classes: industrial
 (VO-2600: notch, no TBC), industrial edit (VO-5850: line TBC) and broadcast (BVU-800/950: full TBC); "Ordinary"
 transport defaults (flagging and tearing without a TBC). Composite only (S-Video hypothetical). Real colour systems as
-VHS's (SECAM as MESECAM, approximate). Presets: Low Band industrial, High Band broadcast (PAL), SP broadcast, played
-without a TBC, a dub. The emphasis gain, filters, heads, clips and noise are approximate.
+VHS's (SECAM as MESECAM, approximate). Copies can also go over U-matic's **dub link** (*dubbing link* `dub`, Y/688 kHz):
+the played-back luma and the colour-under band as it came off the tape, which the next deck records as it is. The chroma
+skips the Y/C split and the conversion up to the subcarrier and back, so three generations keep about 2.5–3 dB more of
+it at 0.5 MHz than over composite; each tape's noise still builds. The link carries no TBC (refused with a dubbing TBC),
+and the deck's noise reduction, picture control and DOC aren't on it. Presets: Low Band industrial, High Band broadcast
+(PAL), SP broadcast, played without a TBC, a dub over the dub link. The emphasis gain, filters, heads, clips and noise
+are approximate.
 
 **miniDV** and **Digital8** (`format.minidv`, `format.digital8`, `[DIGITAL-VIDEO]` → `[DIGITAL-VIDEO]` and `[RAW-VIDEO]`): the
 DV engine with DV25 (IEC 61834), FFmpeg's `dvvideo`. Digital8 is the same bitstream on Hi8/Video8 tape. Input is
@@ -580,7 +585,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 | **P1** | S-VHS | Analog tape | Shared engine, VHS family |
 | | Video8 / Hi8 | Analog tape | Shared engine |
 | | Betamax (Beta I/II/III, SuperBeta) | Analog tape | Shared engine; Betamax and ED Beta done (#29) |
-| | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine; format.umatic done, the dub (Y/688 kHz) link to come (#30) |
+| | U-Matic (Low Band / High Band / SP) | Analog tape | Shared engine; format.umatic with the dub (Y/688 kHz) link: done (#30) |
 | | DVCAM / DVCPRO / DVCPRO50 / DVCPRO HD | Digital tape | DV infrastructure (FFmpeg encodes all of them); done (#31) |
 | | HDV (1080i / 720p) | Digital tape | FFmpeg MPEG-2 (MP@H-14, MP@HL for 720p60) as a transport stream on DV tape, its dropouts breaking the picture up to the next I-picture; done (#32) |
 | | Video CD / Super Video CD | Disc | FFmpeg MPEG-1 / MPEG-2 on the DVD's disc model with a CD's geometry and CIRC; done (#33) |

@@ -120,8 +120,8 @@ fn presets() -> Vec<Preset> {
 
 #[cfg(test)]
 mod tests {
+    use crate::deck::DubLink;
     use mrvs_core::module::Registry;
-    use mrvs_core::signal::SignalForm;
 
     use super::super::colour_under::{Spec, Tape, spec, typical};
     use super::*;
@@ -146,7 +146,7 @@ mod tests {
         let c = &s.settings.condition;
         assert_eq!(*c, typical(Family::Svhs));
         assert_eq!((c.jitter_ns, c.wow_us, c.switch_skew_us), (10.0, 0.5, 0.5));
-        assert_eq!(s.dub.link, SignalForm::Composite);
+        assert_eq!(s.dub.link, DubLink::Composite);
         let base = s.settings.condition.dropouts_per_s;
         let et = spec_of(&[("tape_type", e("vhs")), ("tier", e("pro"))]);
         assert_eq!(et.tape, Tape::Et);

@@ -126,6 +126,55 @@ impl Playback {
         (y, c.unwrap_or_else(|| vec![0.0; rf.len()]))
     }
 
+    /// The dub pair (U-matic's Y/688 output) from what the head read: the luma as
+    /// [`Playback::process`] gives it, and the colour-under band as heterodyned off the tape,
+    /// at its tape level: no rotation undone, comb, CNR, ACC or APC (the next deck records it
+    /// as it is, so the timing error it carries stays in step with the luma's sync).
+    pub fn dub(&self, lines: &Lines, rf: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let mut scratch = FirScratch::default();
+        let mut eq = vec![0.0; rf.len()];
+        self.eq.apply(rf, &mut eq, &mut scratch);
+        rayon::join(|| self.luma(&eq), || self.under(lines, &eq))
+    }
+
+    /// The colour-under band of `rf`: down to baseband against the carrier, through the
+    /// chroma low-pass and back up (SECAM's through its band-pass; nothing on B/W).
+    fn under(&self, lines: &Lines, rf: &[f32]) -> Vec<f32> {
+        let mut scratch = FirScratch::default();
+        if let Some(s) = &self.secam {
+            return s.under_band(rf);
+        }
+        let Some((_, lpf)) = &self.chroma else {
+            return vec![0.0; rf.len()];
+        };
+        let spl = lines.spl;
+        let mut u0 = vec![0.0; rf.len()];
+        let mut v0 = vec![0.0; rf.len()];
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let base = n * spl;
+            for i in 0..spl {
+                let (s, c) = sin_cos_turns(under_turns(self.cycles_per_line, abs, i, spl) as f32);
+                let x = 2.0 * rf[base + i];
+                u0[base + i] = x * s;
+                v0[base + i] = x * c;
+            }
+        }
+        let mut u = vec![0.0; rf.len()];
+        let mut v = vec![0.0; rf.len()];
+        lpf.apply(&u0, &mut u, &mut scratch);
+        lpf.apply(&v0, &mut v, &mut scratch);
+        for n in 0..lines.count() {
+            let abs = lines.abs(n);
+            let base = n * spl;
+            for i in 0..spl {
+                let (s, c) = sin_cos_turns(under_turns(self.cycles_per_line, abs, i, spl) as f32);
+                u0[base + i] = u[base + i] * s + v[base + i] * c;
+            }
+        }
+        u0
+    }
+
     fn luma(&self, rf: &[f32]) -> Vec<f32> {
         let mut scratch = FirScratch::default();
         let mut a = vec![0.0; rf.len()];
