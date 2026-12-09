@@ -1,7 +1,8 @@
 //! U-matic (#30) on the colour-under engine: luma −6 dB near 3.2 MHz (about 250 lines) on Low
 //! Band and near 4.2 MHz (about 330 lines) on High Band and SP, on NTSC and PAL; the chroma; SNR
 //! about Betamax's on Low Band, better on High Band and SP; the guard bands (a small tracking
-//! error reads none of the neighbour, no comb needed); the bars; refusals; locked checksums.
+//! error reads none of the neighbour, no comb needed); the bars; the dub link (Y/688) against
+//! composite over generations; refusals; locked checksums.
 
 use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
@@ -9,6 +10,7 @@ use mrvs_core::standards::ColorSystem;
 use mrvs_measure::Line;
 use mrvs_measure::measure::{component_vectors, multiburst_response, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, Condition, DeckSettings};
+use mrvs_tape::deck::{DubLink, DubSpec, Machine, Tier};
 use mrvs_tape::formats::umatic::{UmaticBand, umatic};
 use mrvs_video::pattern::Channel;
 
@@ -229,6 +231,136 @@ fn bars_survive_the_round_trip() {
     }
 }
 
+/// Low Band, 3 generations over `link` (the last deck's S-Video out, decoded): the chroma
+/// multiburst's 0.5 MHz packet against the bars decoded directly (dB), and the chroma's SNR on
+/// a grey field (Pb and Pr's noise to 1.5 MHz, dB).
+fn three_generations(source: (&str, &str, &str), link: &str) -> (f64, f64) {
+    let r = registry();
+    let decode = [("form", e("ypbpr"))];
+    let dubbed = deck(&[("generations", ParamValue::Int(3)), ("dub_link", e(link))]);
+    let quiet = {
+        let mut p = dubbed.clone();
+        p.push(("noise", ParamValue::Float(0.0)));
+        p
+    };
+    let g = geometry(AnalogFormat::composite(system_of(source), 4));
+    let response = |steps: &[Step]| {
+        let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 5, steps);
+        multiburst_response(&g, Channel::Chroma, &lines(out.last().unwrap(), 1))
+    };
+    let direct = response(&[(A2A, &decode)]);
+    let taped = response(&[(UMATIC, &quiet), (A2A, &decode)]);
+    let flat = [("pattern", e("flat")), ("flat_y", ParamValue::Float(0.5))];
+    let out = chain(&r, source, &flat, 5, &[(UMATIC, &dubbed), (A2A, &decode)]);
+    let field = out.last().unwrap();
+    let n = field.line_count();
+    let noise = |ch: usize| {
+        let l: Vec<Line> = (40..n - 20)
+            .map(|k| Line::from_field(field, ch, k))
+            .collect();
+        snr(&l, 10.0, 45.0, 1.5).unweighted_db
+    };
+    (taped[0].1 - direct[0].1, (noise(1) + noise(2)) / 2.0)
+}
+
+/// The acceptance: over three generations the dub link, which keeps the chroma under, loses
+/// less of the chroma's bandwidth than composite (Y/C split, the chroma down to baseband and up
+/// again at each copy) and picks up a little less chroma noise (each tape's own noise in the
+/// colour-under band builds either way: about 0.8 dB better on NTSC, 0.2 dB on PAL).
+#[test]
+fn dub_link_keeps_the_chroma() {
+    for source in [NTSC_Y_C, PAL_Y_C] {
+        let (c_bw, c_snr) = three_generations(source, "composite");
+        let (d_bw, d_snr) = three_generations(source, "dub");
+        println!(
+            "{} U-matic Low Band, 3 generations: chroma at 0.5 MHz {c_bw:+.2} dB composite, \
+             {d_bw:+.2} dB dub; chroma SNR {c_snr:.2} dB composite, {d_snr:.2} dB dub",
+            source.0
+        );
+        assert!(d_bw >= c_bw + 1.0, "{d_bw} against {c_bw}");
+        assert!(d_snr > c_snr + 0.1, "{d_snr} against {c_snr}");
+    }
+}
+
+/// One generation doesn't use the link: the output is the same whichever is set.
+#[test]
+fn one_generation_ignores_the_link() {
+    let r = registry();
+    let run = |link: &str| {
+        let params = deck(&[("dub_link", e(link)), ("noise", ParamValue::Float(1.0))]);
+        let out = chain(
+            &r,
+            PAL_Y_C,
+            &[("pattern", e("smpte_bars"))],
+            3,
+            &[(UMATIC, &params)],
+        );
+        checksum(&out)
+    };
+    let composite = run("composite");
+    assert_eq!(run("dub"), composite);
+    assert_eq!(run("svideo"), composite);
+}
+
+/// Three generations over the dub link with a worn tape and transport: the same with 1 and 7
+/// threads, and locked.
+#[test]
+fn dub_link_is_deterministic() {
+    let r = registry();
+    let input = chain(&r, NTSC_Y_C, &[("pattern", e("smpte_bars"))], 4, &[]);
+    let format = umatic(525, Some(ColorSystem::NtscM), UmaticBand::Low).unwrap();
+    let settings = DeckSettings {
+        condition: Condition {
+            dropouts_per_s: 100.0,
+            dropout_us: 10.0,
+            jitter_ns: 50.0,
+            wow_us: 2.0,
+            tension_us: 1.0,
+            tracking: 0.2,
+            head_wear: 0.3,
+            ..Condition::default()
+        },
+        ..DeckSettings::default()
+    };
+    let dub = DubSpec {
+        generations: 3,
+        link: DubLink::Dub,
+        ..DubSpec::default()
+    };
+    let run = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut m = Machine::new(
+                    *input[0].format(),
+                    &format,
+                    &format.speeds[0],
+                    &settings,
+                    &Tier::Prosumer.deck(),
+                    &dub,
+                    SignalForm::Composite,
+                )
+                .unwrap();
+                let seeder = Seeder::new(42, mrvs_core::graph::NodeId(3));
+                let mut out = Vec::new();
+                for f in &input {
+                    out.extend(m.push(f.clone(), &seeder).unwrap());
+                }
+                out.extend(m.finish(&seeder).unwrap());
+                assert_eq!(out.len(), input.len());
+                checksum(&out)
+            })
+    };
+    let (a, b) = (run(1), run(7));
+    println!("dub link checksum {a:#018x}");
+    assert_eq!(a, b);
+    assert_eq!(a, DUB_CHECKSUM);
+}
+
+const DUB_CHECKSUM: u64 = 0x51b6_9f94_8a98_0db6;
+
 fn configure(
     r: &Registry,
     params: &[(&str, ParamValue)],
@@ -288,6 +420,13 @@ fn routes_and_refusals() {
         }
     }
     assert!(r.params_for(UMATIC, None, &[("speed", e("sp"))]).is_err());
+    // The dub link takes no TBC; only U-matic has one.
+    let dub = [("generations", ParamValue::Int(2)), ("dub_link", e("dub"))];
+    assert!(configure(&r, &dub, pal).is_ok());
+    let with_tbc = [dub[0].clone(), dub[1].clone(), ("dub_tbc", e("full"))];
+    let err = configure(&r, &with_tbc, pal).unwrap_err();
+    assert!(err.contains("a TBC can't take the dub link"), "{err}");
+    assert!(r.params_for(VHS, None, &dub).is_err());
     // Every preset configures on PAL; those not PAL-only on NTSC too.
     for p in &r.get(UMATIC).unwrap().presets {
         let params = r.params_for(UMATIC, Some(p.id), &[]).unwrap();

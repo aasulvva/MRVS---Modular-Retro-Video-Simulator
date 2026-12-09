@@ -208,6 +208,13 @@ impl SecamPath {
         a
     }
 
+    /// The colour-under band of what the head read, at its tape level (the dub output's).
+    pub fn under_band(&self, rf: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0; rf.len()];
+        self.under.apply(rf, &mut out, &mut FirScratch::default());
+        out
+    }
+
     /// What the head read back to SECAM chroma (volts), the oscillator at each sample's actual
     /// time (`offsets`, samples at the RF rate), the colour-under band delayed by `delay`
     /// samples first.
@@ -380,6 +387,18 @@ impl Record {
         if let Some(under) = under {
             rf.iter_mut().zip(&under).for_each(|(r, u)| *r += u);
         }
+        for tone in &self.tones {
+            self.add_tone(lines, tone, &mut rf);
+        }
+        rf
+    }
+
+    /// The RF written to the track from a dub pair (another deck's Y/688 output): the luma
+    /// through the record path, the colour-under band (at its tape level) straight onto the
+    /// track, with no Y/C split, chroma low-pass, ACC or APC; plus the format's tones.
+    pub fn process_dub(&self, lines: &Lines, y: &[f32], under: &[f32]) -> Vec<f32> {
+        let mut rf = self.luma(lines, y);
+        rf.iter_mut().zip(under).for_each(|(r, u)| *r += u);
         for tone in &self.tones {
             self.add_tone(lines, tone, &mut rf);
         }

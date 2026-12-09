@@ -251,6 +251,8 @@ fn every_example_renders() {
             "betamax-beta2-x264" => (Some(s420), dir.join("betamax.mkv"), "h264", 60),
             // 480i NTSC S-Video through an ED Beta deck at Beta II, digitised: 29.97 fps.
             "ed-beta-beta2-x264" => (Some(s420), dir.join("ed-beta.mkv"), "h264", 60),
+            // 576i PAL composite through U-matic Low Band, dubbed once over the dub link.
+            "umatic-dub-x264" => (Some(s420), dir.join("umatic.mkv"), "h264", FRAMES),
             "web-x264" => (Some(s420), dir.join("web.mp4"), "h264", FRAMES),
             // A 625 Video CD (the clip is 25 fps), with the disc's own stream beside the picture.
             "vcd-mpg" => (Some(s420), dir.join("vcd.mkv"), "h264", FRAMES),
@@ -284,7 +286,8 @@ fn every_example_renders() {
             | "video8-sp-x264"
             | "hi8-sp-x264"
             | "betamax-beta2-x264"
-            | "ed-beta-beta2-x264" => 2 * want,
+            | "ed-beta-beta2-x264"
+            | "umatic-dub-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -319,7 +322,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 24);
+    assert_eq!(count, 25);
 }
 
 #[test]
@@ -343,6 +346,7 @@ fn examples_are_saved_canonically() {
         "pal-to-ntsc-analog-x264",
         "pal-to-ntsc-x264",
         "svhs-sp-x264",
+        "umatic-dub-x264",
         "vcd-mpg",
         "vhs-ep-worn-x264",
         "vhs-mesecam-x264",

@@ -102,6 +102,11 @@ pub const EXAMPLES: &[Example] = &[
         json: include_str!("../../../examples/svhs-sp-x264.json"),
     },
     Example {
+        file: "umatic-dub-x264.json",
+        title: "U-matic Low Band dubbed over Y/688, PAL composite",
+        json: include_str!("../../../examples/umatic-dub-x264.json"),
+    },
+    Example {
         file: "vcd-mpg.json",
         title: "Video CD, with the disc's MPG",
         json: include_str!("../../../examples/vcd-mpg.json"),

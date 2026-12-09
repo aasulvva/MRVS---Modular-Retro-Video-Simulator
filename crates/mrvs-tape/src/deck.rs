@@ -2,7 +2,7 @@
 //! dropout compensator, built-in TBC, luma noise reduction (field-recursive, and VHS HQ's
 //! line-recursive YNR) and picture control, and generations
 //! (each copy recorded from the last one's playback over a composite or S-Video link, with an
-//! optional TBC on the link).
+//! optional TBC on the link, or over U-matic's dub link).
 //!
 //! Every format module shares this: the engine (`ColourUnder` so far) only records and plays
 //! back S-Video.
@@ -136,13 +136,25 @@ const YNR_LIMIT_V: f32 = 0.02;
 const PICTURE_SPLIT_HZ: f64 = 1.8e6;
 const PICTURE_CORING_V: f32 = 0.006;
 
+/// The link between the decks when dubbing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DubLink {
+    Composite,
+    SVideo,
+    /// U-matic's dub connector (Y/688): the played-back luma and the colour-under band as it
+    /// came off the tape. The chroma stays under, so each copy skips the conversion up to the
+    /// subcarrier and back down, the Y/C split, and the record's chroma low-pass and ACC; the
+    /// deck's noise reduction, picture control, DOC and TBC are not on it.
+    Dub,
+}
+
 /// Dubbing: how many generations, and how each copy is fed from the last one's playback.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DubSpec {
     /// 1: the recording itself; 2: a copy of it; up to 10.
     pub generations: u32,
-    /// The link between the decks: composite or S-Video.
-    pub link: SignalForm,
+    /// The link between the decks.
+    pub link: DubLink,
     /// A TBC on the link: an external one (`mrvs_video::tbc`) on the composite or S-Video
     /// signal. A full one locks to the burst, which on a colour-under deck's output (crystal
     /// chroma, jittering sync) corrects the timing only to the nearest subcarrier cycle, as
@@ -154,7 +166,7 @@ impl Default for DubSpec {
     fn default() -> Self {
         DubSpec {
             generations: 1,
-            link: SignalForm::Composite,
+            link: DubLink::Composite,
             tbc: TbcMode::None,
         }
     }
@@ -315,9 +327,12 @@ struct Stage {
     splitter: Option<YcSplitter>,
     engine: ColourUnder,
     post: Post,
-    /// The form this stage hands on, and the TBC on the link to the next deck.
+    /// The form this stage hands on (S-Video for the dub pair), and the TBC on the link to the
+    /// next deck.
     form: SignalForm,
     link_tbc: Option<Tbc>,
+    /// Hands on the dub pair, straight from the engine.
+    dub: bool,
 }
 
 impl Stage {
@@ -351,6 +366,9 @@ impl Stage {
     }
 
     fn emit(&mut self, field: &AnalogField, seeder: &Seeder) -> Result<AnalogField, CoreError> {
+        if self.dub {
+            return self.engine.process(field, seeder);
+        }
         let played = self.post.apply(self.engine.process(field, seeder)?);
         let mut out = match self.form {
             SignalForm::Composite => to_composite(&played)?,
@@ -377,7 +395,8 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// `output` is the last deck's output form (composite or S-Video).
+    /// `output` is the last deck's output form (composite or S-Video). The dub link takes no
+    /// TBC: `dub.tbc` is ignored on it.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         input: AnalogFormat,
@@ -391,9 +410,13 @@ impl Machine {
         let generations = dub.generations.clamp(1, 10);
         let mut stages = Vec::new();
         let mut feed = input;
+        // Whether the feed is a dub pair.
+        let mut feed_dub = false;
         for g in 0..generations {
             let last = g + 1 == generations;
+            let dub_out = !last && dub.link == DubLink::Dub;
             let splitter = match feed.form {
+                _ if feed_dub => None,
                 SignalForm::Composite => Some(YcSplitter::new(
                     feed,
                     deck.separation,
@@ -414,11 +437,16 @@ impl Machine {
                 tbc: deck.tbc,
                 ..settings.clone()
             };
-            let engine = ColourUnder::new(svideo, format, speed, &settings, g)?;
+            let engine =
+                ColourUnder::new(svideo, format, speed, &settings, g)?.with_dub(feed_dub, dub_out);
             let post = Post::new(svideo, deck)?;
-            let form = if last { output } else { dub.link };
+            let form = match (last, dub.link) {
+                (true, _) => output,
+                (false, DubLink::Composite) => SignalForm::Composite,
+                (false, DubLink::SVideo | DubLink::Dub) => SignalForm::SVideo,
+            };
             let handed = AnalogFormat { form, ..feed };
-            let link_tbc = match (last, dub.tbc) {
+            let link_tbc = match (last || dub_out, dub.tbc) {
                 (true, _) | (_, TbcMode::None) => None,
                 (false, mode) => Some(Tbc::new(
                     handed,
@@ -434,8 +462,10 @@ impl Machine {
                 post,
                 form,
                 link_tbc,
+                dub: dub_out,
             });
             feed = handed;
+            feed_dub = dub_out;
         }
         Ok(Machine {
             waiting: vec![Vec::new(); stages.len() - 1],

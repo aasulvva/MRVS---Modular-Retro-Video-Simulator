@@ -951,6 +951,18 @@ refuses High Band on 525 lines without *hypothetical*. CNR per band and line cou
 0.5 and 0.75 MHz packets); the SNRs; no neighbour's chroma on track or 0.2 off track, plenty
 0.7 off; the bars per band; the refusals and two checksums.
 
+The dub link (`deck::DubLink::Dub`, `dub_link: dub`, U-matic only; refused with a `dub_tbc`): in `Machine::new` every
+deck but the last hands on the dub pair, its engine built with `ColourUnder::with_dub(input, output)`. On output the
+engine skips the built-in TBC (the timing stays as played) and `Playback::dub` gives the luma as usual and the
+colour-under band heterodyned down, through the chroma low-pass and back up on the same carrier, at its tape level (no
+rotation undone, comb, CNR, ACC or APC); the field's dropout map is cleared (the defects are in the picture now) and
+`Post` is skipped. On input `Record::process_dub` takes the luma through its path and adds the band to the FM as it is
+(no Y/C split, chroma low-pass, ACC or APC). The pair is handed on as S-Video at the input's rate (the band is far
+below its Nyquist), not at the RF rate. Being line-locked on the tape, the band keeps in step with the luma's sync,
+so only the last deck's playback puts the chroma back on a stable subcarrier, from the offsets of every generation.
+`tests/umatic.rs`: three Low Band generations keep 2.6–2.8 dB more chroma at 0.5 MHz than over composite, and 0.2–0.8 dB
+better chroma SNR on a grey field; one generation is the same whatever the link; a dub checksum.
+
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the

@@ -19,7 +19,7 @@ use mrvs_video::modules::settings::{advanced, boolean, choice, float, integer};
 use mrvs_video::tbc::TbcMode;
 
 use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPLIER};
-use crate::deck::{DeckSpec, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
+use crate::deck::{DeckSpec, DubLink, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
 use crate::formats::betamax::{BetaRecording, betamax, ed_beta};
 use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
@@ -387,6 +387,7 @@ const BETA_LINKS: &[EnumOption] = &[
 const UMATIC_LINKS: &[EnumOption] = &[
     opt("composite", "Composite"),
     opt("svideo", "S-Video (hypothetical: U-matic decks had none)"),
+    opt("dub", "Dub (Y/688 kHz): the chroma stays under"),
 ];
 
 const YC_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
@@ -1185,10 +1186,10 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         deck,
         dub: DubSpec {
             generations: params.i64("generations").clamp(1, 10) as u32,
-            link: if params.enum_id("dub_link") == "svideo" {
-                SignalForm::SVideo
-            } else {
-                SignalForm::Composite
+            link: match params.enum_id("dub_link") {
+                "svideo" => DubLink::SVideo,
+                "dub" => DubLink::Dub,
+                _ => DubLink::Composite,
             },
             tbc: tbc_mode(params.enum_id("dub_tbc")),
         },
@@ -1270,10 +1271,23 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
     if spec.svideo_out && !svideo {
         return refuse(format!("{name} decks had no S-Video output ({allow})"));
     }
-    if spec.dub.generations > 1 && spec.dub.link == SignalForm::SVideo && !svideo {
+    let dubbing = spec.dub.generations > 1;
+    if dubbing && spec.dub.link == DubLink::SVideo && !svideo {
         return refuse(format!(
             "{name} decks had no S-Video link to dub over ({allow})"
         ));
+    }
+    if dubbing && spec.dub.link == DubLink::Dub {
+        if spec.family != Family::Umatic {
+            return refuse(format!("{name} decks had no dub link (U-matic's Y/688)"));
+        }
+        if spec.dub.tbc != TbcMode::None {
+            return refuse(
+                "a TBC can't take the dub link's Y/688 (set the dubbing TBC to none, or dub over \
+                 composite)"
+                    .into(),
+            );
+        }
     }
     let output = if spec.svideo_out {
         SignalForm::SVideo
@@ -1781,7 +1795,7 @@ mod tests {
                 },
                 dub: DubSpec {
                     generations: 3,
-                    link: SignalForm::SVideo,
+                    link: DubLink::SVideo,
                     tbc: TbcMode::Full,
                 },
             }

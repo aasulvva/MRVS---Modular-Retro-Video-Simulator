@@ -94,13 +94,14 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "dub",
             name: "Copy to another U-matic deck",
-            description: "A Low Band tape copied once over composite to another U-matic deck: \
-                          the colour smears and the noise builds.",
+            description: "A Low Band tape copied once to another U-matic deck over the dub \
+                          link (Y/688), as edit suites did: the noise builds, but the colour \
+                          stays under and keeps more of its detail than over composite.",
             values: vec![
                 ("band", e("low")),
                 ("tier", e("consumer")),
                 ("generations", ParamValue::Int(2)),
-                ("dub_link", e("composite")),
+                ("dub_link", e("dub")),
             ],
         },
     ]

@@ -165,6 +165,10 @@ pub struct ColourUnder {
     reference: TrackingLoop,
     /// The previous field's recorded RF: the neighbouring track.
     previous: Option<Vec<f32>>,
+    /// Takes a dub pair in (see [`ColourUnder::with_dub`]).
+    dub_in: bool,
+    /// Hands a dub pair on.
+    dub_out: bool,
 }
 
 impl ColourUnder {
@@ -247,7 +251,20 @@ impl ColourUnder {
             tbc: settings.tbc,
             reference: TrackingLoop::with_time_constant(LINE_TBC_LINES),
             previous: None,
+            dub_in: false,
+            dub_out: false,
         })
+    }
+
+    /// U-matic's dub link (Y/688): `input`, the field's second channel is another deck's
+    /// colour-under band (its dub output) instead of chroma on the subcarrier, recorded as it
+    /// is; `output`, the deck hands on such a pair, its timing as played (the built-in TBC
+    /// can't take it) and the dropouts left in the picture (the next deck's detector can't
+    /// see them).
+    pub fn with_dub(mut self, input: bool, output: bool) -> ColourUnder {
+        self.dub_in = input;
+        self.dub_out = output;
+        self
     }
 
     pub fn format(&self) -> AnalogFormat {
@@ -268,7 +285,11 @@ impl ColourUnder {
             head: head_of(field.field_index()),
         };
         let (y, c) = rayon::join(|| self.up(field.channel(0)), || self.up(field.channel(1)));
-        let rf = self.record.process(&lines, &y, &c);
+        let rf = if self.dub_in {
+            self.record.process_dub(&lines, &y, &c)
+        } else {
+            self.record.process(&lines, &y, &c)
+        };
         let imp = self.impairments.field(&lines, seeder);
         let played = self
             .channel
@@ -281,6 +302,7 @@ impl ColourUnder {
             .map(|(o, tau)| f64::from(*o) + tau * self.fs_in)
             .collect();
         match self.tbc {
+            _ if self.dub_out => {}
             TbcMode::None => {}
             TbcMode::Line => offsets
                 .iter_mut()
@@ -289,9 +311,12 @@ impl ColourUnder {
         }
         let ratio = self.spl_rf as f64 / self.spl_in as f64;
         let rf_offsets: Vec<f64> = offsets.iter().map(|o| o * ratio).collect();
-        let (y, c) = self
-            .playback
-            .process(&lines, &played, &rf_offsets, &imp.hue_turns);
+        let (y, c) = if self.dub_out {
+            self.playback.dub(&lines, &played)
+        } else {
+            self.playback
+                .process(&lines, &played, &rf_offsets, &imp.hue_turns)
+        };
         let mut out = AnalogField::new(self.input, field.field_index())?;
         let (y, c) = rayon::join(|| self.down(&y), || self.down(&c));
         out.channel_mut(0).copy_from_slice(&y);
@@ -299,6 +324,10 @@ impl ColourUnder {
         out.copy_playback_from(field);
         for (o, v) in out.timing_offsets_mut().iter_mut().zip(&offsets) {
             *o = *v as f32;
+        }
+        if self.dub_out {
+            out.clear_dropouts();
+            return Ok(out);
         }
         // The detector's flags, at the input's rate, line by line.
         let (spl_rf, spl_in) = (self.spl_rf, self.spl_in);
