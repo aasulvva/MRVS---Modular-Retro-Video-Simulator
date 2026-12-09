@@ -396,11 +396,14 @@ pub struct Machine {
 
 impl Machine {
     /// `output` is the last deck's output form (composite or S-Video). The dub link takes no
-    /// TBC: `dub.tbc` is ignored on it.
+    /// TBC: `dub.tbc` is ignored on it. `played` is the parameter set of the deck that plays
+    /// the final tape (`format` again for a deck of the tape's own); the earlier generations
+    /// play on decks of the tape's.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         input: AnalogFormat,
         format: &ColourUnderFormat,
+        played: &ColourUnderFormat,
         speed: &Speed,
         settings: &DeckSettings,
         deck: &DeckSpec,
@@ -437,8 +440,11 @@ impl Machine {
                 tbc: deck.tbc,
                 ..settings.clone()
             };
-            let engine =
+            let mut engine =
                 ColourUnder::new(svideo, format, speed, &settings, g)?.with_dub(feed_dub, dub_out);
+            if last {
+                engine = engine.played_on(played);
+            }
             let post = Post::new(svideo, deck)?;
             let form = match (last, dub.link) {
                 (true, _) => output,

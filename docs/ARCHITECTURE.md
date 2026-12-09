@@ -934,7 +934,7 @@ runs on `formats::betamax::ed_beta(lines, system)`: Betamax's set with a Hi-Fi d
 (measured ≈ 5.8), chroma −3 dB at 0.45–0.55 MHz, Beta II SNR 0.3–2.0 dB above S-VHS SP and Beta I 2 dB above that, the
 comb, the AFM's cost (none), the bars, an ED Beta deck playing Betamax, the refusals and two checksums.
 
-`format.umatic` (`modules::umatic`, `Family::Umatic`, not Y/C, no `deck`) runs on `formats::umatic::umatic(lines,
+`format.umatic` (`modules::umatic`, `Family::Umatic`, not Y/C) runs on `formats::umatic::umatic(lines,
 system, band)` with `band: low|high|sp` (`Spec.band: UmaticBand`) in place of `speed`, whose one `Speed` is `std`.
 Carriers 3.8–5.4 / 4.8–6.4 / 5.6–7.2 MHz, linear emphasis (τ 600 ns on Low Band, 800 ns otherwise, 10.8 dB),
 low-passes 3.7 / 4.8 / 4.6 MHz; chroma (175, 4) on 525, (351, 8) on PAL Low Band and (473, 8) on PAL High Band and
@@ -949,6 +949,27 @@ refuses High Band on 525 lines without *hypothetical*. CNR per band and line cou
 (≈ 4.1, 4.35); chroma −3 dB at 0.35–0.45 MHz on Low Band (≈ 0.41, its two 0.5 MHz filters) and 0.45–0.55 on
 High Band and SP (≈ 0.51, 0.6 MHz ones); the SNRs; no neighbour's chroma on track or 0.2 off track, plenty
 0.7 off; the bars per band; the refusals and two checksums.
+
+**Playing on another band's deck** (#181): `format.umatic`'s `deck: tape|low|high|sp` (`UMATIC_DECKS`,
+`Spec.umatic_deck: Option<UmaticBand>`, `None` = the tape's band) is the deck that plays the final tape only; earlier
+dub generations play on decks of the tape's band, so a mismatch never meets the dub link. `umatic_played(tape, deck,
+lines, hypothetical)` picks the band the deck plays in: Low Band tapes play as Low Band on every deck (HB and SP decks
+switch down), High Band plays as High Band on HB and SP decks (the BVU-950P) and as Low Band on an LB deck, SP only on
+an SP deck (on LB or HB decks refused without *hypothetical*, else played in the deck's band); an HB deck on 525 lines
+is refused without *hypothetical*. `machine()` hands `umatic(lines, system, played)` to `Machine::new`'s `played`
+(other families hand `format` again), and the last generation calls `ColourUnder::played_on(played)`: a no-op when it
+equals the recording's set, else `Playback::new` on the deck's set (the RF rate, raster and settings are kept in
+`ColourUnder` for this) plus `Playback::reading(recorded)`. Record, channel, impairments and heads stay the tape's
+(U-matic's bands differ in heads only by `wear_scale`: approximate). `reading` turns on two things: a **sync-tip
+clamp** after de-emphasis (each line's mean over 20–40 % of the sync pulse from 0H, inside equalising pulses too,
+smoothed with a one-pole of 0.25 per line, is moved to the tip: every band has a 1.6 MHz deviation, so this brings
+back the levels the LB demodulator's centre shifts), and a **colour killer** when the recorded `cycles_per_line`
+isn't the deck's (no burst where it looks: no chroma, so an HB tape on an LB deck plays in B/W on PAL; NTSC's bands
+all sit at 688 kHz and keep their colour). What stays wrong is physical: the tape's 800 ns pre-emphasis against the
+LB deck's 600 ns de-emphasis (about +1.2 dB at 0.5 MHz) and the LB 3.7 MHz low-pass. A future SQPB (#170) or
+multi-standard deck (#172) can reuse `played_on`/`reading`. Preset `hb_on_lb`. `tests/umatic.rs`: an LB tape on LB,
+HB and SP decks renders bit-identical; an HB tape on an LB deck has no chroma, bar luma within 0.03, sync tip and
+blanking within 0.02 V of the HB deck, −6 dB between 2.9 and 3.5 MHz; the refusals; a third checksum.
 
 The dub link (`deck::DubLink::Dub`, `dub_link: dub`, U-matic only; refused with a `dub_tbc`): in `Machine::new` every
 deck but the last hands on the dub pair, its engine built with `ColourUnder::with_dub(input, output)`. On output the

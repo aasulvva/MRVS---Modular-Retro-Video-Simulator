@@ -388,6 +388,7 @@ fn deterministic_checksum() {
                 let mut m = Machine::new(
                     *input[0].format(),
                     &format,
+                    &format,
                     &speed,
                     &settings,
                     &deck,

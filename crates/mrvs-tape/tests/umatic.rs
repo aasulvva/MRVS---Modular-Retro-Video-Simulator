@@ -25,8 +25,19 @@ const BANDS: [(&str, UmaticBand); 3] = [
 
 /// The luma response at `freqs` (MHz) from the sweep, through U-matic in `band`.
 fn sweep(source: (&str, &str, &str), band: &str, freqs: &[f64]) -> Vec<(f64, f64)> {
+    sweep_with(source, &[("band", e(band))], freqs)
+}
+
+/// The luma response at `freqs` (MHz) from the sweep, through U-matic set by `extra`.
+fn sweep_with(
+    source: (&str, &str, &str),
+    extra: &[(&'static str, ParamValue)],
+    freqs: &[f64],
+) -> Vec<(f64, f64)> {
     let r = registry();
-    let params = deck(&[("noise", ParamValue::Float(0.0)), ("band", e(band))]);
+    let mut extra = extra.to_vec();
+    extra.push(("noise", ParamValue::Float(0.0)));
+    let params = deck(&extra);
     let out = chain(
         &r,
         source,
@@ -214,6 +225,83 @@ fn bars_survive_the_round_trip() {
     }
 }
 
+/// A Low Band tape plays the same on a High Band or SP deck (they switch down to Low Band).
+#[test]
+fn sp_deck_plays_low_band_as_low_band() {
+    let r = registry();
+    let run = |deck_band: &str| {
+        let params = deck(&[("band", e("low")), ("deck", e(deck_band))]);
+        let out = chain(
+            &r,
+            PAL_Y_C,
+            &[("pattern", e("smpte_bars"))],
+            3,
+            &[(UMATIC, &params)],
+        );
+        checksum(&out)
+    };
+    let own = run("tape");
+    assert_eq!(run("low"), own);
+    assert_eq!(run("high"), own);
+    assert_eq!(run("sp"), own);
+}
+
+/// A PAL High Band tape on a Low Band deck: no colour (the colour-under is at 924 kHz, the deck
+/// looks at 688 kHz), the levels held by the sync-tip clamp, and the Low Band deck's narrower
+/// luma.
+#[test]
+fn low_band_deck_plays_high_band_in_black_and_white() {
+    let r = registry();
+    let decode = [("form", e("ypbpr"))];
+    let quiet = |deck_band: &'static str| {
+        deck(&[
+            ("noise", ParamValue::Float(0.0)),
+            ("band", e("high")),
+            ("deck", e(deck_band)),
+        ])
+    };
+    let (own, low) = (quiet("tape"), quiet("low"));
+    let fields = |steps: &[Step]| chain(&r, PAL_Y_C, &[("pattern", e("smpte_bars"))], 4, steps);
+    let g = geometry(AnalogFormat::composite(ColorSystem::Pal, 4));
+    let vectors = |field: &AnalogField| component_vectors(&g, field, field.line_count() / 2, 7);
+    let want = fields(&[(UMATIC, &own), (A2A, &decode)]);
+    let got = fields(&[(UMATIC, &low), (A2A, &decode)]);
+    let (want, got) = (want.last().unwrap(), got.last().unwrap());
+    for (k, (a, b)) in vectors(got).iter().zip(&vectors(want)).enumerate() {
+        println!(
+            "bar {k}: luma {:.3} (HB deck {:.3}), chroma {:.3} (HB deck {:.3})",
+            a.luma,
+            b.luma,
+            a.amplitude(),
+            b.amplitude()
+        );
+        assert!(a.amplitude() < 0.01, "bar {k}: {:.3}", a.amplitude());
+        assert!((a.luma - b.luma).abs() < 0.03, "bar {k} luma");
+    }
+    // The sync tip and blanking (the S-Video out's luma, before the decoder), mid-field.
+    let raw = |steps: &[Step]| {
+        let out = fields(steps);
+        let field = out.last().unwrap();
+        let raster = mrvs_video::raster::Raster::new(*field.format()).unwrap();
+        let spl = raster.samples_per_line() as usize;
+        let n = field.line_count() as usize / 2;
+        let at = |us: f64| field.channel(0)[n * spl + (us * raster.fs_mhz()) as usize];
+        (at(2.0), at(9.0))
+    };
+    let ((tip, blank), (tip_hb, blank_hb)) = (raw(&[(UMATIC, &low)]), raw(&[(UMATIC, &own)]));
+    println!("sync tip {tip:.3} V (HB deck {tip_hb:.3}), blanking {blank:.3} V ({blank_hb:.3})");
+    assert!((tip - tip_hb).abs() < 0.02 && (blank - blank_hb).abs() < 0.02);
+    // The Low Band deck's low-pass: −6 dB where Low Band's is (2.9–3.5 MHz), below High Band's
+    // (above 3.9). The tape's 800 ns pre-emphasis against the deck's 600 ns de-emphasis lifts
+    // the lows a little.
+    let freqs = [0.5, 1.0, 2.0, 2.9, 3.5, 3.9];
+    let swept = sweep_with(PAL_Y_C, &[("band", e("high")), ("deck", e("low"))], &freqs);
+    println!("HB tape on an LB deck: {swept:?}");
+    let at = |f: f64| swept.iter().find(|(m, _)| *m == f).unwrap().1;
+    assert!(at(0.5).abs() < 2.0 && at(1.0).abs() < 1.5, "{swept:?}");
+    assert!(at(2.9) > -6.0 && at(3.5) < -6.0, "{swept:?}");
+}
+
 /// Low Band, 3 generations over `link` (the last deck's S-Video out, decoded): the chroma
 /// multiburst's 0.5 MHz packet against the bars decoded directly (dB), and the chroma's SNR on
 /// a grey field (Pb and Pr's noise to 1.5 MHz, dB).
@@ -319,6 +407,7 @@ fn dub_link_is_deterministic() {
                 let mut m = Machine::new(
                     *input[0].format(),
                     &format,
+                    &format,
                     &format.speeds[0],
                     &settings,
                     &Tier::Prosumer.deck(),
@@ -389,7 +478,7 @@ fn routes_and_refusals() {
         ..pal
     };
     assert_eq!(
-        configure(&r, &[yc[0].clone(), hypothetical], pal).unwrap(),
+        configure(&r, &[yc[0].clone(), hypothetical.clone()], pal).unwrap(),
         svideo
     );
     // PAL-M, PAL-N and SECAM (as MESECAM) are real; no speed.
@@ -410,19 +499,38 @@ fn routes_and_refusals() {
     let err = configure(&r, &with_tbc, pal).unwrap_err();
     assert!(err.contains("a TBC can't take the dub link"), "{err}");
     assert!(r.params_for(VHS, None, &dub).is_err());
+    // Decks of another band: SP tapes only on SP decks, High Band decks only on 625 lines.
+    for deck_band in ["low", "high"] {
+        let params = [("band", e("sp")), ("deck", e(deck_band))];
+        let err = configure(&r, &params, pal).unwrap_err();
+        assert!(
+            err.contains("SP tapes don't play on Low or High Band decks"),
+            "{err}"
+        );
+        let params = [params[0].clone(), params[1].clone(), hypothetical.clone()];
+        assert!(configure(&r, &params, pal).is_ok(), "{deck_band}");
+    }
+    let hb_deck = [("band", e("low")), ("deck", e("high"))];
+    let err = configure(&r, &hb_deck, ntsc).unwrap_err();
+    assert!(err.contains("no High Band decks on 525 lines"), "{err}");
+    let with = [hb_deck[0].clone(), hb_deck[1].clone(), hypothetical.clone()];
+    assert!(configure(&r, &with, ntsc).is_ok());
+    assert!(configure(&r, &[("band", e("high")), ("deck", e("sp"))], pal).is_ok());
+    assert!(configure(&r, &[("band", e("low")), ("deck", e("sp"))], ntsc).is_ok());
     // Every preset configures on PAL; those not PAL-only on NTSC too.
     for p in &r.get(UMATIC).unwrap().presets {
         let params = r.params_for(UMATIC, Some(p.id), &[]).unwrap();
         for input in [ntsc, pal] {
             let mut m = r.instantiate(UMATIC, &params).unwrap();
             let ok = m.configure(&[SignalFormat::AnalogVideo(input)]).is_ok();
-            assert_eq!(ok, input == pal || p.id != "hb_broadcast", "{}", p.id);
+            let pal_only = matches!(p.id, "hb_broadcast" | "hb_on_lb");
+            assert_eq!(ok, input == pal || !pal_only, "{}", p.id);
         }
     }
 }
 
-/// Noise on, the same with 1 and 7 threads.
-fn checksum_of(format: &ColourUnderFormat) -> u64 {
+/// Noise on, the same with 1 and 7 threads; the tape on `format`, played on a deck for `played`.
+fn checksum_of(format: &ColourUnderFormat, played: &ColourUnderFormat) -> u64 {
     let r = registry();
     let source = if format.lines == 625 {
         PAL_Y_C
@@ -443,7 +551,8 @@ fn checksum_of(format: &ColourUnderFormat) -> u64 {
                     &DeckSettings::default(),
                     0,
                 )
-                .unwrap();
+                .unwrap()
+                .played_on(played);
                 let seeder = Seeder::new(42, mrvs_core::graph::NodeId(3));
                 let out: Vec<AnalogField> = input
                     .iter()
@@ -460,9 +569,18 @@ fn checksum_of(format: &ColourUnderFormat) -> u64 {
 
 #[test]
 fn deterministic_checksums() {
-    let n = checksum_of(&umatic(525, Some(ColorSystem::NtscM), UmaticBand::Low).unwrap());
-    let p = checksum_of(&umatic(625, Some(ColorSystem::Pal), UmaticBand::High).unwrap());
-    assert_eq!((n, p), CHECKSUMS);
+    let lb = umatic(525, Some(ColorSystem::NtscM), UmaticBand::Low).unwrap();
+    let n = checksum_of(&lb, &lb);
+    let hb = umatic(625, Some(ColorSystem::Pal), UmaticBand::High).unwrap();
+    let p = checksum_of(&hb, &hb);
+    // A High Band tape on a Low Band deck.
+    let lb_625 = umatic(625, Some(ColorSystem::Pal), UmaticBand::Low).unwrap();
+    let m = checksum_of(&hb, &lb_625);
+    assert_eq!((n, p, m), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x1fd0_c297_9a3e_b44c, 0x96f5_113b_ed7e_b9b5);
+const CHECKSUMS: (u64, u64, u64) = (
+    0x1fd0_c297_9a3e_b44c,
+    0x96f5_113b_ed7e_b9b5,
+    0x9fd2_7273_924f_eebe,
+);

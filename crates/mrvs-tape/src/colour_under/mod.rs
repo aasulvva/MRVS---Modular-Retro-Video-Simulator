@@ -169,6 +169,13 @@ pub struct ColourUnder {
     dub_in: bool,
     /// Hands a dub pair on.
     dub_out: bool,
+    /// The RF rate, Hz, raster and settings the playback was built from (to rebuild it for
+    /// another deck: see [`ColourUnder::played_on`]).
+    fs: f64,
+    raster: Raster,
+    settings: DeckSettings,
+    /// The parameter set the tape was recorded on.
+    recorded: ColourUnderFormat,
 }
 
 impl ColourUnder {
@@ -253,7 +260,25 @@ impl ColourUnder {
             previous: None,
             dub_in: false,
             dub_out: false,
+            fs,
+            raster,
+            settings: settings.clone(),
+            recorded: format.clone(),
         })
+    }
+
+    /// The tape plays on a deck built for `deck`, another parameter set of the same format
+    /// (U-matic: another band). The recording, channel and impairments stay the tape's; the
+    /// head stays the recording's (approximate: U-matic's bands differ there only in wear).
+    /// Where `deck` differs from the recording, the deck clamps its demodulated luma to the
+    /// sync tip, and kills the colour if the colour-under isn't where it looks for it.
+    pub fn played_on(mut self, deck: &ColourUnderFormat) -> ColourUnder {
+        if *deck == self.recorded {
+            return self;
+        }
+        self.playback =
+            Playback::new(self.fs, &self.raster, deck, &self.settings).reading(&self.recorded);
+        self
     }
 
     /// U-matic's dub link (Y/688): `input`, the field's second channel is another deck's

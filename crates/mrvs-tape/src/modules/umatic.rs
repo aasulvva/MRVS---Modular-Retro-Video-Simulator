@@ -22,8 +22,9 @@ pub fn descriptor() -> ModuleDescriptor {
                       crosstalk, no phase scheme, no comb), the tape's head losses, noise and \
                       dropouts, the transport's timing errors, head wear and clogging, and \
                       playback through DOC, TBC and noise reduction by deck class, from an \
-                      industrial deck to a broadcast BVU. NTSC (525) and PAL (625), up to 10 \
-                      generations.",
+                      industrial deck to a broadcast BVU. The final tape can play on a deck \
+                      of another band (a Low Band deck plays High Band in black and white). \
+                      NTSC (525) and PAL (625), up to 10 generations.",
         params: {
             let mut p = params(Family::Umatic);
             hints(&mut p);
@@ -104,6 +105,19 @@ fn presets() -> Vec<Preset> {
                 ("dub_link", e("dub")),
             ],
         },
+        Preset {
+            id: "hb_on_lb",
+            name: "High Band tape on a Low Band deck",
+            description: "A PAL High Band (BVU) tape played on an industrial Low Band deck: \
+                          the deck finds no colour-under where it looks, so the picture is \
+                          black and white, and softer through the Low Band deck's low-pass. \
+                          Needs a 625-line (PAL) input.",
+            values: vec![
+                ("band", e("high")),
+                ("deck", e("low")),
+                ("tier", e("consumer")),
+            ],
+        },
     ]
 }
 
@@ -141,7 +155,17 @@ mod tests {
         assert_eq!(s.settings.condition, typical(Family::Vhs));
         assert_eq!(spec_of(&[("band", e("high"))]).band, UmaticBand::High);
         assert_eq!(spec_of(&[("band", e("sp"))]).band, UmaticBand::Sp);
-        // No speed, tape type, deck format, HQ, tones or Betamax switches.
+        assert_eq!(s.umatic_deck, None);
+        for (id, band) in [
+            ("low", UmaticBand::Low),
+            ("high", UmaticBand::High),
+            ("sp", UmaticBand::Sp),
+        ] {
+            assert_eq!(spec_of(&[("deck", e(id))]).umatic_deck, Some(band));
+        }
+        // A U-matic deck isn't another format's Y/C deck.
+        assert!(!spec_of(&[("deck", e("high"))]).yc_deck);
+        // No speed, tape type, HQ, tones or Betamax switches.
         let r = registry();
         let ids: Vec<&str> = r
             .get(TYPE_ID)
@@ -150,11 +174,10 @@ mod tests {
             .iter()
             .map(|p| p.id)
             .collect();
-        assert!(ids.contains(&"band"));
+        assert!(ids.contains(&"band") && ids.contains(&"deck"));
         for absent in [
             "speed",
             "tape_type",
-            "deck",
             "hq",
             "afm",
             "atf",
