@@ -7,9 +7,7 @@ use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
 use mrvs_core::standards::{ColorSystem, LineStandard};
 use mrvs_measure::Line;
-use mrvs_measure::measure::{
-    component_vectors, minus_3db, multiburst_response, snr, sweep_response,
-};
+use mrvs_measure::measure::{component_vectors, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, DeckSettings};
 use mrvs_tape::formats::svhs::{SvhsTape, svhs};
 use mrvs_video::pattern::Channel;
@@ -51,32 +49,16 @@ fn luma_response_matches_svhs() {
 #[test]
 fn chroma_matches_vhs() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
     let quiet = deck(&[("noise", ParamValue::Float(0.0))]);
     for source in [NTSC_Y_C, PAL_Y_C, PAL_M_Y_C] {
-        let response = |steps: &[Step]| {
-            let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-            let field = out.last().unwrap();
-            let g = geometry(AnalogFormat::composite(system_of(source), 4));
-            multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-        };
-        let direct = response(&[(A2A, &decode)]);
-        let bandwidth = |module| {
-            let taped = response(&[(module, &quiet), (A2A, &decode)]);
-            let relative: Vec<(f64, f64)> = direct
-                .iter()
-                .zip(&taped)
-                .map(|((f, d), (_, t))| (*f, t - d))
-                .collect();
-            minus_3db(&relative).expect("a −3 dB point")
-        };
+        let bandwidth = |module| chroma_minus_3db(&r, source, &[(module, &quiet)]);
         let (s, v) = (bandwidth(SVHS), bandwidth(VHS));
         println!(
             "{} chroma bandwidth: S-VHS {s:.3} MHz, VHS {v:.3} MHz",
             source.0
         );
-        assert!((0.4..=0.6).contains(&s), "{s} MHz");
-        assert!((s - v).abs() <= 0.05, "{s} against {v}");
+        assert!(CHROMA_BANDWIDTH.contains(&s), "{s} MHz");
+        assert!((s - v).abs() <= 0.02, "{s} against {v}");
     }
 }
 

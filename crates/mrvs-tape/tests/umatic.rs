@@ -66,38 +66,21 @@ fn luma_response() {
     }
 }
 
-/// The chroma's response at 0.5 MHz against the same bars decoded directly: the multiburst's
-/// lowest packet. Its steps (0.5, 0.75 MHz) are too coarse for a −3 dB point: the response falls
-/// 20 dB or more between them.
+/// The chroma's −3 dB point from the chroma sweep: Low Band's two 0.5 MHz filters (−6 dB each
+/// there) put it near 0.4 MHz, High Band's and SP's 0.6 MHz ones near 0.5 MHz.
 #[test]
 fn chroma_bandwidth() {
     let r = registry();
-    let decode = [("form", e("ypbpr"))];
-    // Low Band's two 0.5 MHz filters (−6 dB each there), High Band's and SP's 0.6 MHz ones.
     for (band, range) in [
-        ("low", -14.0..=-6.0),
-        ("high", -4.5..=-1.5),
-        ("sp", -4.5..=-1.5),
+        ("low", 0.35..=0.45),
+        ("high", CHROMA_BANDWIDTH),
+        ("sp", CHROMA_BANDWIDTH),
     ] {
         let quiet = deck(&[("noise", ParamValue::Float(0.0)), ("band", e(band))]);
         for source in [NTSC_Y_C, PAL_Y_C] {
-            let response = |steps: &[Step]| {
-                let out = chain(&r, source, &[("pattern", e("chroma_multiburst"))], 3, steps);
-                let field = out.last().unwrap();
-                let g = geometry(AnalogFormat::composite(system_of(source), 4));
-                multiburst_response(&g, Channel::Chroma, &lines(field, 1))
-            };
-            let (direct, taped) = (
-                response(&[(A2A, &decode)]),
-                response(&[(UMATIC, &quiet), (A2A, &decode)]),
-            );
-            let (mhz, db) = (direct[0].0, taped[0].1 - direct[0].1);
-            println!(
-                "{} U-matic {band} chroma at {mhz} MHz: {db:+.2} dB",
-                source.0
-            );
-            assert_eq!(mhz, 0.5);
-            assert!(range.contains(&db), "{band} {db} dB");
+            let bw = chroma_minus_3db(&r, source, &[(UMATIC, &quiet)]);
+            println!("{} U-matic {band} chroma bandwidth {bw:.3} MHz", source.0);
+            assert!(range.contains(&bw), "{band} {bw} MHz");
         }
     }
 }

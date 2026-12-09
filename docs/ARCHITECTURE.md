@@ -904,7 +904,7 @@ to the RF phase-continuous in absolute time, scaled by `DeckSettings::{afm, atf}
 neighbour-track read carries the previous field's pilot, and the leaks come through the playback FM high-pass and the
 chroma low-pass.
 `tests/eight_mm.rs` holds the acceptance (−6 dB between 2.8 and 3.4 MHz on Video8 and between 4.6 and 5.4 MHz on
-Hi8, NTSC and PAL; chroma −3 dB at 0.4–0.6 MHz on both; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
+Hi8, NTSC and PAL; chroma −3 dB at 0.45–0.55 MHz on both, ATF off; SP SNR 42–46 dB on Video8 and 43–47 dB on Hi8, ME 1 dB
 better, LP 2 dB worse), the comb, the tones' leaks (SNR 0.5 dB at most at nominal; level 4 raises the luma or chroma
 error over twice), the bars, the refusals and two checksums. The tone levels, the emphasis curves, sub-emphasis,
 filters, heads, noise, ME's figures, Video8's clips, Hi8's dark clip and the head switch are approximate.
@@ -923,7 +923,7 @@ Beta II's (45.1 dB on 525, 42.9 on 625) plus 10·log10 of the track width agains
 `Some("ED Beta")`: the `deck: beta|ed_beta` parameter, and the S-Video refusals name it.
 `tests/betamax.rs` holds the acceptance (the comb cancels the crosstalk to under a tenth on NTSC Beta III and PAL;
 −6 dB between 2.8 and 3.4 MHz, 3.4 and 4.0 on SuperBeta (measured ≈ 3.55), 2.5 and 3.1 on Hi-Fi, NTSC and PAL; chroma −3 dB at
-0.4–0.6 MHz; Beta II SNR 0.3–2.5 dB above VHS SP, Beta I 2 dB above II, Beta III 1 dB below), the AFM leak, the bars,
+0.45–0.55 MHz; Beta II SNR 0.3–2.5 dB above VHS SP, Beta I 2 dB above II, Beta III 1 dB below), the AFM leak, the bars,
 the refusals and two checksums.
 
 `format.ed_beta` (`modules::ed_beta`, `Family::EdBeta`, a Y/C family: S-Video, the Y/C tiers, "Good deck" transport)
@@ -931,7 +931,7 @@ runs on `formats::betamax::ed_beta(lines, system)`: Betamax's set with a Hi-Fi d
 6.8–9.3 MHz (low-passes 6.4 MHz, FM high-pass 2.5, demod half band 5.0, clips 2.2 / −0.9), S-VHS's heads with
 `wear_scale` 0.85, and Beta I and II only, at a Beta II CNR of 46.0 dB (525) / 45.9 (625). `real_system` is NTSC and
 525-line B/W only. Everything past the carriers is uncertain. `tests/ed_beta.rs`: −6 dB between 5.4 and 6.0 MHz
-(measured ≈ 5.8), chroma −3 dB at 0.4–0.6 MHz, Beta II SNR 0.3–2.0 dB above S-VHS SP and Beta I 2 dB above that, the
+(measured ≈ 5.8), chroma −3 dB at 0.45–0.55 MHz, Beta II SNR 0.3–2.0 dB above S-VHS SP and Beta I 2 dB above that, the
 comb, the AFM's cost (none), the bars, an ED Beta deck playing Betamax, the refusals and two checksums.
 
 `format.umatic` (`modules::umatic`, `Family::Umatic`, not Y/C, no `deck`) runs on `formats::umatic::umatic(lines,
@@ -946,9 +946,8 @@ the old 1 − x and x exactly (unit test `guard_band_tracking`). `overlap_um` 0:
 refuses High Band on 525 lines without *hypothetical*. CNR per band and line count (48.0 / 51.5 / 53.3 dB on 525,
 47.1 / 51.8 / 53.6 on 625) puts Low Band's SNR on Betamax Beta II's, High Band's 1 dB and SP's 2 dB above.
 `tests/umatic.rs`: −6 dB between 2.9 and 3.5 MHz on Low Band (measured ≈ 3.35), 3.9 and 4.5 on High Band and SP
-(≈ 4.1, 4.35); the chroma at 0.5 MHz, the multiburst's lowest packet (Low Band ≈ −10 dB through its two
-0.5 MHz filters, High Band and SP ≈ −3 dB through 0.6 MHz ones: `minus_3db` can't resolve the drop between the
-0.5 and 0.75 MHz packets); the SNRs; no neighbour's chroma on track or 0.2 off track, plenty
+(≈ 4.1, 4.35); chroma −3 dB at 0.35–0.45 MHz on Low Band (≈ 0.41, its two 0.5 MHz filters) and 0.45–0.55 on
+High Band and SP (≈ 0.51, 0.6 MHz ones); the SNRs; no neighbour's chroma on track or 0.2 off track, plenty
 0.7 off; the bars per band; the refusals and two checksums.
 
 The dub link (`deck::DubLink::Dub`, `dub_link: dub`, U-matic only; refused with a `dub_tbc`): in `Machine::new` every
@@ -963,7 +962,7 @@ so only the last deck's playback puts the chroma back on a stable subcarrier, fr
 `tests/umatic.rs`: three Low Band generations keep 2.6–2.8 dB more chroma at 0.5 MHz than over composite, and 0.2–0.8 dB
 better chroma SNR on a grey field; one generation is the same whatever the link; a dub checksum.
 
-`mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma bandwidth 0.4–0.6 MHz, SP
+`mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma −3 dB at 0.45–0.55 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the
 detail enhancer lifting small detail about 4 dB at 2 MHz and large detail under 1 dB; the YNR raising the SNR by
