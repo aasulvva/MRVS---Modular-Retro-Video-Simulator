@@ -1,0 +1,10 @@
+#!/bin/sh
+# The MRVS AppImage's entry point.
+#   MRVS-….AppImage [PIPELINE.json]   opens the GUI
+#   MRVS-….AppImage mrvs ARGS…        runs the CLI, e.g. `mrvs render pipeline.json -i in.mp4`
+here=$(dirname "$(readlink -f "$0")")
+if [ "${1:-}" = mrvs ]; then
+    shift
+    exec "$here/usr/bin/mrvs" "$@"
+fi
+exec "$here/usr/bin/mrvs-gui" "$@"

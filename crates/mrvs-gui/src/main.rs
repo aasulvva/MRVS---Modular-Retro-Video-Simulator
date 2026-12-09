@@ -1,5 +1,8 @@
 //! `mrvs-gui [PIPELINE.json]`: the MRVS graphical pipeline editor.
 
+// A release build on Windows opens no console window beside the GUI.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
@@ -8,6 +11,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("MRVS")
             .with_app_id("mrvs-gui")
+            .with_icon(mrvs_gui::icon())
             .with_inner_size([1440.0, 880.0])
             .with_min_inner_size([800.0, 500.0]),
         ..Default::default()

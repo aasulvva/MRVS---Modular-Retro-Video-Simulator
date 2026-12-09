@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MRVS
+GenericName=Retro video simulator
+Comment=Modular Retro Video Simulator: build and render pipelines of period video formats
+Exec=mrvs-gui %f
+Icon=mrvs-gui
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupWMClass=mrvs-gui

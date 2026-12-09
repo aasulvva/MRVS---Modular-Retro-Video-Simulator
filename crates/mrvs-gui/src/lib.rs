@@ -29,3 +29,38 @@ pub mod preview_panel;
 pub mod render;
 pub mod render_dialog;
 pub mod scopes;
+
+/// The window icon: `packaging/icons/mrvs.png` (drawn by `make_icon.py` there), built in.
+pub fn icon() -> egui::IconData {
+    let png = include_bytes!("../../../packaging/icons/mrvs.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&png[..]))
+        .read_info()
+        .expect("the built-in icon is a valid PNG");
+    let size = reader
+        .output_buffer_size()
+        .expect("the icon fits in memory");
+    let mut rgba = vec![0; size];
+    let info = reader
+        .next_frame(&mut rgba)
+        .expect("the built-in icon is a valid PNG");
+    assert!(
+        info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight,
+        "the built-in icon is 8-bit RGBA"
+    );
+    rgba.truncate(info.buffer_size());
+    egui::IconData {
+        rgba,
+        width: info.width,
+        height: info.height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn icon_decodes() {
+        let icon = super::icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+}

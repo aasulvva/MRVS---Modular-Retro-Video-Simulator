@@ -29,9 +29,24 @@ Pipelines are built in a node-graph GUI and can be rendered from the command lin
 - [Architecture](docs/ARCHITECTURE.md): stack, signal model, shared engines and references
 - [Development setup](docs/DEVELOPMENT.md): toolchain, FFmpeg and everyday commands
 
+## Download
+
+Builds for each release are on the [Releases](https://github.com/aasulvva/MRVS---Modular-Retro-Video-Simulator/releases) page:
+
+- **Windows** (`mrvs-…-windows-x86_64.zip`): unzip anywhere and run `mrvs-gui.exe`, or `mrvs.exe` from a terminal.
+  FFmpeg is included.
+- **Linux AppImage** (`MRVS-…-x86_64.AppImage`): make it executable and run it to open the GUI; `./MRVS-….AppImage mrvs
+  render pipeline.json -i in.mp4` runs the CLI. FFmpeg is included. Needs glibc 2.35 or newer (Ubuntu 22.04 and later).
+- **Linux tarball** (`mrvs-…-linux-x86_64.tar.gz`): `bin/mrvs` and `bin/mrvs-gui` for the FFmpeg 8.x your distribution
+  provides. Some codec options need a GPL FFmpeg with libx264 and libx265: `mrvs info` lists any encoder that is missing,
+  and the GUI greys out codecs your FFmpeg lacks. Fedora's `ffmpeg-free` has neither; RPM Fusion's `ffmpeg` has both.
+
+The bundled FFmpeg is a GPL build; each archive's `FFMPEG.md` says where its exact source is and how it was configured,
+and `THIRD-PARTY-LICENSES.html` lists the Rust crates built in.
+
 ## Quick start
 
-With Rust, libclang and FFmpeg 8.1 development files installed (see [DEVELOPMENT.md](docs/DEVELOPMENT.md)):
+To build from source instead: with Rust, libclang and FFmpeg 8.1 development files installed (see [DEVELOPMENT.md](docs/DEVELOPMENT.md)):
 
 ```bash
 cargo run -p mrvs-cli -- info

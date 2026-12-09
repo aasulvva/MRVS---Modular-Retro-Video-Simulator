@@ -151,6 +151,26 @@ generations (`deterministic_checksum` in `crates/mrvs-tape/tests/deck.rs`), MESE
 `crates/mrvs-digital/tests/damage.rs`) and the DVD's (`the_damage_is_locked` in `crates/mrvs-digital/tests/disc.rs`).
 A change to their output means updating them too: the tests print the new value.
 
+## Releasing
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the Windows zip
+(`packaging/package-windows.ps1`) and the Linux tarball and AppImage (`packaging/package-linux.sh`), runs each on a
+runner with no FFmpeg (`mrvs info`, a render of `examples/bars-x264.json`) and drafts a GitHub release with them and
+`SHA256SUMS`. Pull requests that touch packaging run the same workflow without the release.
+
+1. Set `version` in the root `Cargo.toml` and run `cargo check` to update `Cargo.lock`; merge that to `main`.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z` (the workflow fails if the tag and `Cargo.toml` disagree).
+3. Review the draft release, try the artifacts, publish it.
+
+The packaging scripts also run locally, with `cargo-about` (`cargo install cargo-about --features cli`) and the BtbN
+FFmpeg build that CI uses: set `FFMPEG_DIR`, `FFMPEG_RELEASE` and `FFMPEG_BUILD` as `.github/actions/install-ffmpeg`
+does, then `packaging/package-linux.sh dist`. They build into `target/dist`.
+
+The pinned FFmpeg build is the `release` and `build` defaults in `.github/actions/install-ffmpeg/action.yml`, used by
+CI and releases alike; bump it together with `ffmpeg-the-third`. The window and AppImage icon is
+`packaging/icons/mrvs.png` (`packaging/icons/make_icon.py` draws it). Rust crates' licences come from `cargo-about`
+(`about.toml`): keep its `accepted` list in step with `deny.toml`.
+
 ## Layout
 
 ```
