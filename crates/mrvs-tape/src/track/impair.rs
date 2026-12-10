@@ -35,6 +35,18 @@ const CLOG_EPISODE_S: f64 = 0.5;
 /// What a clogged head still reads.
 pub(crate) const CLOG_GAIN: f32 = 0.01;
 
+/// The shape of the deck's speed fluctuations for the generation tagged `generation_tag` (see
+/// [`generation_tag`](super::generation_tag)), unscaled: the video reads it as a timing error
+/// ([`Condition::wow_us`]), the linear audio track as wow and flutter, so the two move together.
+/// The phases are fixed for the whole tape (not a field's): drawn from a generator no field uses.
+pub(crate) fn transport(seeder: &Seeder, generation_tag: u32) -> Transport {
+    let mut rng = seeder
+        .stream(TIMEBASE_STREAM | generation_tag)
+        .field_rng(u64::MAX);
+    let phases: Vec<f64> = WOW.iter().map(|_| f64::from(uniform(&mut rng))).collect();
+    Transport::new(&WOW, &phases)
+}
+
 /// The tape's condition and the deck's mechanical errors. The default is a perfect tape on a
 /// perfect deck: nothing.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -225,19 +237,18 @@ impl Impairments {
         }
     }
 
+    /// The transport's fluctuations, as [`transport`] gives them for this generation.
+    pub fn transport(&self, seeder: &Seeder) -> Transport {
+        transport(seeder, self.generation_tag)
+    }
+
     /// The deck's timing error of each line, s.
     fn timing(&self, lines: &Lines, seeder: &Seeder, switch: usize) -> Vec<f64> {
         let c = &self.condition;
         let count = lines.count();
         let mut out = vec![0.0; count];
         let tb = self.seeder(seeder, TIMEBASE_STREAM);
-        let transport = {
-            // Phases fixed for the whole tape (not a field's): drawn from a generator no field
-            // uses.
-            let mut rng = tb.field_rng(u64::MAX);
-            let phases: Vec<f64> = WOW.iter().map(|_| f64::from(uniform(&mut rng))).collect();
-            Transport::new(&WOW, &phases)
-        };
+        let transport = self.transport(seeder);
         for (n, t) in out.iter_mut().enumerate() {
             let time = lines.abs(n) as f64 / self.f_h;
             let mut tau = 0.0;
