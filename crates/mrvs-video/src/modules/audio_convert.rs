@@ -1,8 +1,9 @@
 //! `convert.audio_adc` and `convert.audio_dac`: ideal converters between `[ANALOG-AUDIO]` and
-//! `[DIGITAL-AUDIO]` (#94), aligned as EBU R68 has it (0 dBu is −18 dBFS, so full scale is
-//! +18 dBu). The ADC clips at full scale and quantises, with TPDF dither if asked; the DAC maps
-//! samples back to volts. Neither filters or resamples: the clock is the same on both sides. A
-//! period converter's own faults are #105's.
+//! `[DIGITAL-AUDIO]` (#94), at an [`Alignment`] (#202): EBU R68 (0 dBu is −18 dBFS, so full scale
+//! is +18 dBu), SMPTE RP155 (+4 dBu is −20 dBFS, full scale +24 dBu) or consumer (full scale
+//! 2 V r.m.s.). The ADC clips at full scale and quantises, with TPDF dither if asked; the DAC maps
+//! samples back to volts and tags its output with the alignment. Neither filters or resamples:
+//! the clock is the same on both sides. A period converter's own faults are #105's.
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use mrvs_core::module::{
     Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, Params, PortSpec,
     Ports,
 };
-use mrvs_core::signal::audio::full_scale_peak_volts;
+use mrvs_core::signal::audio::Alignment;
 use mrvs_core::signal::{
     AnalogAudioFormat, AudioBlock, DigitalAudioFormat, Signal, SignalFormat, SignalKind,
 };
@@ -27,6 +28,35 @@ const BITS: &[mrvs_core::module::EnumOption] = &[
     opt("20", "20-bit"),
     opt("24", "24-bit"),
 ];
+
+const ALIGNMENTS: &[mrvs_core::module::EnumOption] = &[
+    opt("ebu_r68", "EBU R68 (−18 dBFS = 0 dBu)"),
+    opt("smpte_rp155", "SMPTE RP155 (−20 dBFS = +4 dBu)"),
+    opt("consumer", "Consumer (full scale 2 V r.m.s.)"),
+];
+
+/// The `alignment` setting of an audio converter (also the video ADC's and DAC's audio, #201):
+/// which analog level digital full scale is. Read it with [`alignment`].
+pub fn alignment_param() -> ParamSpec {
+    choice(
+        "alignment",
+        "Alignment",
+        "The level standard: which analog level digital full scale is. EBU R68 (European \
+         broadcast): 0 dBu is −18 dBFS, full scale +18 dBu. SMPTE RP155 (North American \
+         broadcast): +4 dBu is −20 dBFS, full scale +24 dBu. Consumer: full scale is 2 V r.m.s. \
+         (about +8.2 dBu), as a CD or DVD player's output; use it to feed a VHS, Betamax or 8mm \
+         deck, whose linear track saturates around +6 dBu: at a broadcast alignment a file \
+         mastered near 0 dBFS reaches it 12 dB or more too hot and clips.",
+        "Converter",
+        ALIGNMENTS,
+        Alignment::EbuR68.id(),
+    )
+}
+
+/// The [`alignment_param`] set in `params` (EBU R68 if it isn't one).
+pub fn alignment(params: &Params) -> Alignment {
+    Alignment::from_id(params.enum_id("alignment")).unwrap_or_default()
+}
 
 fn adc_params() -> Vec<ParamSpec> {
     vec![
@@ -47,6 +77,7 @@ fn adc_params() -> Vec<ParamSpec> {
             "Converter",
             true,
         ),
+        alignment_param(),
     ]
 }
 
@@ -55,8 +86,9 @@ pub fn adc_descriptor() -> ModuleDescriptor {
         type_id: ADC_TYPE_ID,
         name: "Audio ADC",
         category: Category::Converter,
-        description: "Analog audio to PCM, as an ideal converter: 0 dBu becomes −18 dBFS (EBU \
-                      R68), anything above +18 dBu clips at full scale, and samples are \
+        description: "Analog audio to PCM, as an ideal converter at the alignment set (EBU R68: \
+                      0 dBu becomes −18 dBFS and anything above +18 dBu clips at full scale; \
+                      SMPTE RP155: full scale +24 dBu; consumer: 2 V r.m.s.), with samples \
                       quantised to the bits set, with or without dither. Same sample rate.",
         params: adc_params(),
         presets: Vec::new(),
@@ -65,6 +97,7 @@ pub fn adc_descriptor() -> ModuleDescriptor {
             Ok(Box::new(AudioAdc {
                 bits: params.enum_id("bits").parse().unwrap_or(16),
                 dither: params.bool("dither"),
+                alignment: alignment(params),
                 output: None,
             }))
         },
@@ -76,25 +109,33 @@ pub fn dac_descriptor() -> ModuleDescriptor {
         type_id: DAC_TYPE_ID,
         name: "Audio DAC",
         category: Category::Converter,
-        description: "PCM to analog audio, as an ideal converter: −18 dBFS becomes 0 dBu (EBU \
-                      R68), full scale +18 dBu. Same sample rate.",
-        params: Vec::new(),
+        description: "PCM to analog audio, as an ideal converter at the alignment set (EBU R68: \
+                      −18 dBFS becomes 0 dBu, full scale +18 dBu; SMPTE RP155: full scale \
+                      +24 dBu; consumer: 2 V r.m.s., as a CD or DVD player). Same sample rate.",
+        params: vec![alignment_param()],
         presets: Vec::new(),
         macros: Vec::new(),
-        factory: |_| Ok(Box::new(AudioDac { output: None })),
+        factory: |params: &Params| {
+            Ok(Box::new(AudioDac {
+                alignment: alignment(params),
+                output: None,
+            }))
+        },
     }
 }
 
-/// Quantises `block` (volts) to `format`: full scale at [`full_scale_peak_volts`], TPDF dither of
-/// ±1 step from `rng` per channel if `dither`, clipped to the two's-complement range.
+/// Quantises `block` (volts) to `format`: full scale at `alignment`'s
+/// [`full_scale_peak_volts`](Alignment::full_scale_peak_volts), TPDF dither of ±1 step from
+/// `rng` per channel if `dither`, clipped to the two's-complement range.
 pub fn quantise(
     block: &AudioBlock<AnalogAudioFormat>,
     format: DigitalAudioFormat,
+    alignment: Alignment,
     dither: bool,
     ctx: &Context,
 ) -> Result<AudioBlock<DigitalAudioFormat>, ModuleError> {
     let lsb = format.lsb();
-    let scale = 1.0 / (full_scale_peak_volts() * lsb);
+    let scale = 1.0 / (alignment.full_scale_peak_volts() * lsb);
     let (low, high) = (-1.0 / lsb, 1.0 / lsb - 1.0);
     let mut out = AudioBlock::new(format, block.block_index())?;
     for c in 0..block.channel_count() {
@@ -112,12 +153,14 @@ pub fn quantise(
     Ok(out)
 }
 
-/// `block` (PCM) in volts: full scale at [`full_scale_peak_volts`].
+/// `block` (PCM) in volts: full scale at `alignment`'s
+/// [`full_scale_peak_volts`](Alignment::full_scale_peak_volts).
 pub fn to_volts(
     block: &AudioBlock<DigitalAudioFormat>,
     format: AnalogAudioFormat,
+    alignment: Alignment,
 ) -> Result<AudioBlock<AnalogAudioFormat>, ModuleError> {
-    let scale = full_scale_peak_volts();
+    let scale = alignment.full_scale_peak_volts();
     let mut out = AudioBlock::new(format, block.block_index())?;
     for c in 0..block.channel_count() {
         for (o, s) in out.channel_mut(c).iter_mut().zip(block.channel(c)) {
@@ -130,6 +173,7 @@ pub fn to_volts(
 struct AudioAdc {
     bits: u8,
     dither: bool,
+    alignment: Alignment,
     output: Option<DigitalAudioFormat>,
 }
 
@@ -165,13 +209,14 @@ impl Module for AudioAdc {
         let format = self.output.expect("configured");
         out.push(
             0,
-            Signal::DigitalAudio(quantise(block, format, self.dither, ctx)?),
+            Signal::DigitalAudio(quantise(block, format, self.alignment, self.dither, ctx)?),
         );
         Ok(())
     }
 }
 
 struct AudioDac {
+    alignment: Alignment,
     output: Option<AnalogAudioFormat>,
 }
 
@@ -189,7 +234,7 @@ impl Module for AudioDac {
                 "one [DIGITAL-AUDIO] input".into(),
             ));
         };
-        let output = AnalogAudioFormat::new(input.clock);
+        let output = AnalogAudioFormat::new(input.clock).with_alignment(Some(self.alignment));
         self.output = Some(output);
         Ok(vec![SignalFormat::AnalogAudio(output)])
     }
@@ -207,7 +252,10 @@ impl Module for AudioDac {
             ));
         };
         let format = self.output.expect("configured");
-        out.push(0, Signal::AnalogAudio(to_volts(block, format)?));
+        out.push(
+            0,
+            Signal::AnalogAudio(to_volts(block, format, self.alignment)?),
+        );
         Ok(())
     }
 }
@@ -263,7 +311,7 @@ mod tests {
     #[test]
     fn line_up_is_minus_18_dbfs() {
         let f = DigitalAudioFormat::new(clock(), 16);
-        let d = quantise(&sine(0.0, 2), f, false, &ctx()).unwrap();
+        let d = quantise(&sine(0.0, 2), f, Alignment::EbuR68, false, &ctx()).unwrap();
         let (high, _) = peak(&d);
         let dbfs = 20.0 * libm::log10(f64::from(high));
         assert!((dbfs - LINE_UP_DBFS).abs() < 0.01, "{dbfs}");
@@ -279,7 +327,7 @@ mod tests {
     #[test]
     fn full_scale_clips() {
         let f = DigitalAudioFormat::new(clock(), 16);
-        let d = quantise(&sine(24.0, 0), f, false, &ctx()).unwrap();
+        let d = quantise(&sine(24.0, 0), f, Alignment::EbuR68, false, &ctx()).unwrap();
         assert_eq!(peak(&d), ((1.0 - f.lsb()) as f32, -1.0));
     }
 
@@ -289,7 +337,7 @@ mod tests {
     fn dither_is_seeded_hiss() {
         let f = DigitalAudioFormat::new(clock(), 16);
         let silence = AudioBlock::new(AnalogAudioFormat::new(clock()), 4).unwrap();
-        let a = quantise(&silence, f, true, &ctx()).unwrap();
+        let a = quantise(&silence, f, Alignment::EbuR68, true, &ctx()).unwrap();
         let rms = libm::sqrt(
             a.channel(0)
                 .iter()
@@ -298,28 +346,77 @@ mod tests {
                 / a.len() as f64,
         );
         assert!((0.4..0.6).contains(&rms), "{rms} steps");
-        assert_eq!(a, quantise(&silence, f, true, &ctx()).unwrap());
+        assert_eq!(
+            a,
+            quantise(&silence, f, Alignment::EbuR68, true, &ctx()).unwrap()
+        );
         assert_ne!(a.channel(0), a.channel(1));
         let next = AudioBlock::new(AnalogAudioFormat::new(clock()), 5).unwrap();
         assert_ne!(
             a.channel(0)[..100],
-            quantise(&next, f, true, &ctx()).unwrap().channel(0)[..100]
+            quantise(&next, f, Alignment::EbuR68, true, &ctx())
+                .unwrap()
+                .channel(0)[..100]
         );
-        let off = quantise(&silence, f, false, &ctx()).unwrap();
+        let off = quantise(&silence, f, Alignment::EbuR68, false, &ctx()).unwrap();
         assert!(off.channel(0).iter().all(|v| *v == 0.0));
     }
 
-    /// The DAC undoes the ADC to within half a step.
+    /// At each alignment, a sine half a dB under its full scale reads −0.5 dBFS.
+    #[test]
+    fn alignments_set_full_scale() {
+        let f = DigitalAudioFormat::new(clock(), 24);
+        for a in Alignment::ALL {
+            let d = quantise(&sine(a.full_scale_dbu() - 0.5, 0), f, a, false, &ctx()).unwrap();
+            let dbfs = 20.0 * libm::log10(f64::from(peak(&d).0));
+            assert!((dbfs + 0.5).abs() < 0.01, "{a}: {dbfs}");
+        }
+    }
+
+    /// At each alignment the DAC undoes the ADC to within half a step.
     #[test]
     fn round_trip() {
         let f = DigitalAudioFormat::new(clock(), 24);
         let input = sine(6.0, 1);
-        let d = quantise(&input, f, false, &ctx()).unwrap();
-        let back = to_volts(&d, AnalogAudioFormat::new(clock())).unwrap();
-        let step = f.lsb() * full_scale_peak_volts();
-        for (a, b) in input.channel(1).iter().zip(back.channel(1)) {
-            assert!(f64::from((a - b).abs()) <= 0.5 * step + 1e-9, "{a} {b}");
+        for a in Alignment::ALL {
+            let d = quantise(&input, f, a, false, &ctx()).unwrap();
+            let back = to_volts(&d, AnalogAudioFormat::new(clock()), a).unwrap();
+            let step = f.lsb() * a.full_scale_peak_volts();
+            for (x, y) in input.channel(1).iter().zip(back.channel(1)) {
+                assert!(
+                    f64::from((x - y).abs()) <= 0.5 * step + 1e-6,
+                    "{a}: {x} {y}"
+                );
+            }
         }
+    }
+
+    /// EBU R68 is sample for sample what the converters did before #202, when its full scale
+    /// was the only one.
+    #[test]
+    fn ebu_r68_is_unchanged() {
+        let before = core::f64::consts::SQRT_2 * dbu_to_volts(18.0);
+        let f = DigitalAudioFormat::new(clock(), 16);
+        let input = sine(3.0, 7);
+        let d = quantise(&input, f, Alignment::EbuR68, true, &ctx()).unwrap();
+        let mut rng = ctx().seeder.rng(7, 0);
+        for (o, v) in d.channel(0).iter().zip(input.channel(0)) {
+            let dither = f64::from(uniform(&mut rng)) - f64::from(uniform(&mut rng));
+            let steps = libm::round(f64::from(*v) / (before * f.lsb()) + dither)
+                .clamp(-1.0 / f.lsb(), 1.0 / f.lsb() - 1.0);
+            assert_eq!(*o, (steps * f.lsb()) as f32);
+        }
+        let back = to_volts(&d, AnalogAudioFormat::new(clock()), Alignment::EbuR68).unwrap();
+        for (o, s) in back.channel(0).iter().zip(d.channel(0)) {
+            assert_eq!(*o, (f64::from(*s) * before) as f32);
+        }
+    }
+
+    /// The parameter defaults to EBU R68, as graphs saved before #202 were.
+    #[test]
+    fn alignment_defaults_to_ebu_r68() {
+        let params = Params::defaults(&dac_descriptor().params);
+        assert_eq!(alignment(&params), Alignment::EbuR68);
     }
 
     /// The modules take their own kind and keep the clock.
@@ -329,6 +426,7 @@ mod tests {
         let mut adc = AudioAdc {
             bits: 20,
             dither: true,
+            alignment: Alignment::Consumer,
             output: None,
         };
         let out = adc.configure(std::slice::from_ref(&analog)).unwrap();
@@ -339,8 +437,14 @@ mod tests {
                 20
             ))]
         );
-        let mut dac = AudioDac { output: None };
-        assert_eq!(dac.configure(&out).unwrap(), std::slice::from_ref(&analog));
+        let mut dac = AudioDac {
+            alignment: Alignment::Consumer,
+            output: None,
+        };
+        let tagged = SignalFormat::AnalogAudio(
+            AnalogAudioFormat::new(clock()).with_alignment(Some(Alignment::Consumer)),
+        );
+        assert_eq!(dac.configure(&out).unwrap(), [tagged]);
         assert!(adc.configure(&out).is_err());
         assert!(dac.configure(&[analog]).is_err());
     }

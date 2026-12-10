@@ -8,8 +8,7 @@ use mrvs_core::module::{
     When, hint,
 };
 use mrvs_core::signal::audio::{
-    AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout, DigitalAudioFormat,
-    full_scale_peak_volts,
+    Alignment, AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout, DigitalAudioFormat,
 };
 use mrvs_core::signal::{Signal, SignalFormat};
 use rand_core::Rng as _;
@@ -332,7 +331,11 @@ impl PatternAudio {
             None => {
                 let mut block = AudioBlock::new(AnalogAudioFormat::new(clock), k)?;
                 for c in 0..block.channel_count() {
-                    fill(c, block.channel_mut(c), full_scale_peak_volts());
+                    fill(
+                        c,
+                        block.channel_mut(c),
+                        Alignment::EbuR68.full_scale_peak_volts(),
+                    );
                 }
                 Signal::AnalogAudio(block)
             }
