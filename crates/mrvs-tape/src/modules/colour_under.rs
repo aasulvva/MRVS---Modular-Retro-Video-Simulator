@@ -12,7 +12,8 @@ use mrvs_core::module::{
     Params, PortSpec, Ports, Setup, Unit, When, check_av_formats, hint, levels, row,
 };
 use mrvs_core::signal::{
-    AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm, SignalFormat, SignalKind,
+    Alignment, AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm, SignalFormat,
+    SignalKind,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 use mrvs_video::decode::Separation;
@@ -1361,6 +1362,7 @@ pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>
         audio_in: false,
         audio_out: false,
         audio: None,
+        notices: Vec::new(),
     }))
 }
 
@@ -1547,6 +1549,25 @@ struct DeckModule {
     audio_out: bool,
     /// The linear audio, when its output is taken.
     audio: Option<AudioMachine>,
+    notices: Vec<String>,
+}
+
+/// The notice for audio from a DAC at `alignment` on a consumer deck's `track`: a broadcast
+/// alignment puts digital full scale far over the track's maximum output level (#202).
+fn alignment_notice(family: Family, track: &LinearTrack, alignment: Alignment) -> Option<String> {
+    if family == Family::Umatic || !alignment.is_broadcast() {
+        return None;
+    }
+    let full_scale = alignment.full_scale_dbu();
+    Some(format!(
+        "the audio comes from a DAC at {alignment}: full scale is {full_scale:+.0} dBu, \
+         {:.0} dB over the {} track's maximum output level ({:+.0} dBu), so a digital source \
+         mastered near 0 dBFS clips on the tape; a consumer source is the DAC's Consumer \
+         alignment (2 V r.m.s.)",
+        full_scale - track.mol_db,
+        track.name,
+        track.mol_db
+    ))
 }
 
 impl Module for DeckModule {
@@ -1575,6 +1596,10 @@ impl Module for DeckModule {
         self.audio_out = connections.output(1);
     }
 
+    fn notices(&self) -> Vec<String> {
+        self.notices.clone()
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let (input, audio) = match inputs {
             [SignalFormat::AnalogVideo(input)] if !self.audio_in => (input, None),
@@ -1583,7 +1608,7 @@ impl Module for DeckModule {
                 audio @ SignalFormat::AnalogAudio(a),
             ] if self.audio_in => {
                 check_av_formats(video, audio)?;
-                (input, Some(a.clock))
+                (input, Some(*a))
             }
             _ => {
                 return Err(ModuleError::InvalidInput(
@@ -1597,8 +1622,12 @@ impl Module for DeckModule {
         let output = m.format();
         self.machine = Some(m);
         let mut outputs = vec![SignalFormat::AnalogVideo(output)];
+        self.notices.clear();
         if let (Some(spec), Some(track)) = (&self.spec.audio, &track) {
-            let clock = audio.unwrap_or_else(|| {
+            let alignment = audio.and_then(|a| a.alignment);
+            self.notices
+                .extend(alignment.and_then(|a| alignment_notice(self.spec.family, track, a)));
+            let clock = audio.map(|a| a.clock).unwrap_or_else(|| {
                 AudioClock::new(
                     SILENCE_RATE,
                     ChannelLayout::Mono,
@@ -1609,9 +1638,10 @@ impl Module for DeckModule {
                 track,
                 &spec.condition,
                 self.spec.dub.generations,
-                audio.map(|c| c.layout),
+                audio.map(|a| a.clock.layout),
                 clock,
-            );
+            )
+            .with_alignment(alignment);
             outputs.push(SignalFormat::AnalogAudio(a.format()));
             self.audio = self.audio_out.then_some(a);
         }
