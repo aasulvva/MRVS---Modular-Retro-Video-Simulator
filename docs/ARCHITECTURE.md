@@ -1025,11 +1025,25 @@ comes with its first format; `direct_fm::reference` is a 1-inch-C-like set (525:
   clips, `fm::FmModulator`, an optional high-pass.
 - **Medium:** `Medium::Tape { head, writing_speed_m_s, speed }` reads through the shared `track` channel and
   impairments (`Condition`); `Recording::Field { heads, head_switch_lines }` puts one field on each track, head
-  `field_index % heads`, the previous field being the neighbouring track. LaserDisc's optical medium comes with #35,
-  the segmented recording (quadruplex's banding) and the machine's TBC (`DirectFmSettings::tbc`, the real
-  `mrvs_video::tbc::Tbc`) with #34's second part.
+  `field_index % heads`, the previous field being the neighbouring track. LaserDisc's optical medium comes with #35.
+- **Segmented recording** (quadruplex): `Recording::Segmented { heads, lines_per_segment, switch_transient_us }`.
+  Absolute line l is read by head ⌊l / lines_per_segment⌋ mod heads, the switch falling in the H blanking ahead of
+  each segment's first line, so a fractional segment drifts from field to field (NTSC quad: 960 passes/s, ≈16.39
+  lines; 625: 15.625). The neighbouring track is the RF a pass earlier. Each head's gain, spacing and timing are drawn
+  once per generation (seeder stream "TH") as Gaussians of `DirectFmSettings::heads` (`HeadMatch`: r.m.s. spreads
+  1 dB, 0.03 µm, 10 ns, times `mismatch`; 0 is perfectly matched heads); each head reads through its own response
+  filter, and `scallop_db` lowers the RF towards both ends of each pass. On FM the gain shows as noise (no TBC can
+  take it out), the timing as a step at each band, and the spacing barely at all (a symmetric tilt of the sidebands
+  cancels to first order). The switch transient is a raised-cosine dip of the RF to −20 dB at the start of the front
+  porch (a noise burst; a hole would spin the demodulator's phase into sync-like spikes that fool the TBC's slicer).
+  The field's head-switch skew and transient (`Condition::switch_*`) don't apply; a clog takes out head 1's bands.
 - **Playback:** the head equaliser, `fm::QuadratureDemod` (the carrier's centre ± `demod_half_band_hz`), low-pass,
   de-emphasis, volts. Timing offsets and the dropout map pass through and gain the machine's own.
+- **TBC:** `DirectFmSettings::tbc` (default `Some(TbcSpec::default())`: full, velocity compensation, DOC, sync
+  regeneration) runs the real `mrvs_video::tbc::Tbc` on each played field; its burst `Auto` reads the direct burst.
+  It takes the jitter, wow and the heads' timing out to the noise floor (under 1 ns) and fills the flagged dropouts.
+  Without velocity compensation each head's timing step leaves a hue ramp along the line before its band. `None`
+  leaves every timing error in the output (a broken machine's look).
 - **Moiré** is not painted on: the chroma rides on the FM, and where a lower sideband f_c − n·f_sc falls below 0 Hz it
   folds back up to n·f_sc − f_c, inside the demodulator's band, and beats against the carrier at |2·f_c − n·f_sc|.
   With f_c under 3·f_sc (PAL on the 1-inch carriers; NTSC on quadruplex's low band) the third-order sideband's beat
@@ -1039,7 +1053,12 @@ comes with its first format; `direct_fm::reference` is a 1-inch-C-like set (525:
 `mrvs-tape/tests/direct_fm.rs` holds the acceptance (NTSC and PAL: luma SNR over 50 dB with no noise or impairments;
 bars within 0.002 in luma, 1% and 0.5° in chroma), moiré (PAL on the reference set and NTSC on a low band: a beat at
 |2·f_c − 3·f_sc| within 0.1 MHz, 1.4–2 mV on a saturated field, under a quarter at half saturation or with the
-carrier up, none on grey), the refusals and a checksum.
+carrier up, none on grey), the refusals and a checksum without the TBC. On a quadruplex-like segmenting of the
+reference set (four heads): the timing bands at the segment period (all its variance explained by the segment, under
+0.75 at 1.37× the period) and the heads' noise differs through the TBC, both gone with matched heads; the TBC takes
+185 ns of jitter and wow down to under 5 ns, field and segmented; hue ramps of 8–10° at the bands without velocity
+compensation, none with; dropouts flagged and concealed (226–499 mV r.m.s. in them bare, 11–13 mV filled); and a
+segmented checksum with every impairment and the TBC.
 
 ### DV engine (`mrvs_digital::dv`)
 `DvEngine` is a DV deck: it records `[DIGITAL-VIDEO]` frames as DIF frames and plays them back. A `DvSpec` sets the

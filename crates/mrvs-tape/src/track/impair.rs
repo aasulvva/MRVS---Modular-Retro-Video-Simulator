@@ -33,7 +33,7 @@ const APC_LINES: f64 = 4.0;
 /// How long a clog lasts on average, s.
 const CLOG_EPISODE_S: f64 = 0.5;
 /// What a clogged head still reads.
-const CLOG_GAIN: f32 = 0.01;
+pub(crate) const CLOG_GAIN: f32 = 0.01;
 
 /// The tape's condition and the deck's mechanical errors. The default is a perfect tape on a
 /// perfect deck: nothing.
@@ -319,7 +319,7 @@ impl Impairments {
     }
 
     /// Whether head 1 is clogged during this field.
-    fn clogged(&mut self, lines: &Lines, seeder: &Seeder) -> bool {
+    pub fn clogged(&mut self, lines: &Lines, seeder: &Seeder) -> bool {
         let share = self.condition.clog.clamp(0.0, 0.99);
         if share <= 0.0 {
             return false;

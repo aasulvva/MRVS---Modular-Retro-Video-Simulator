@@ -40,6 +40,20 @@ pub(crate) struct Channel {
     generation_tag: u32,
 }
 
+/// The head's response (`head` already worn) as a filter.
+pub(crate) fn head_fir(fs: f64, head: &HeadModel, writing_speed_m_s: f64) -> Fir {
+    Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| {
+        head_response(head, writing_speed_m_s, f)
+    })
+}
+
+/// `rf` through a head's response.
+pub(crate) fn read(head: &Fir, rf: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0; rf.len()];
+    head.apply(rf, &mut out, &mut FirScratch::default());
+    out
+}
+
 impl Channel {
     pub fn new(
         fs: f64,
@@ -51,7 +65,7 @@ impl Channel {
     ) -> Channel {
         let v = writing_speed_m_s;
         let h = &settings.condition.worn(head);
-        let head = Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| head_response(h, v, f));
+        let head = head_fir(fs, h, v);
         let crosstalk = Fir::from_response(fs, HEAD_TAPS, HEAD_ATTEN_DB, |f| {
             head_response(h, v, f) * azimuth_loss(h, speed.overlap_um, v, f)
         });
@@ -85,17 +99,29 @@ impl Channel {
         imp: &FieldImpairments,
         seeder: &Seeder,
     ) -> Vec<f32> {
+        let out = read(&self.head, rf);
+        self.finish(lines, out, neighbour, imp, seeder)
+    }
+
+    /// [`Channel::play`] after the head's response: `out` is what the head read of its own
+    /// track.
+    pub fn finish(
+        &self,
+        lines: &Lines,
+        mut out: Vec<f32>,
+        neighbour: Option<&[f32]>,
+        imp: &FieldImpairments,
+        seeder: &Seeder,
+    ) -> Vec<f32> {
         let mut scratch = FirScratch::default();
-        let mut out = vec![0.0; rf.len()];
-        self.head.apply(rf, &mut out, &mut scratch);
         if let Some(main) = &imp.main {
             out.iter_mut().zip(main).for_each(|(o, g)| *o *= g);
         }
         if let Some(n) = neighbour {
-            let mut x = vec![0.0; rf.len()];
-            let len = n.len().min(rf.len());
+            let mut x = vec![0.0; out.len()];
+            let len = n.len().min(out.len());
             x[..len].copy_from_slice(&n[..len]);
-            let mut y = vec![0.0; rf.len()];
+            let mut y = vec![0.0; out.len()];
             if self.crosstalk_level > 0.0 {
                 // The overlap is a sliver of the neighbour's track: the dropouts, clogs and
                 // tracking of this one don't touch it.
