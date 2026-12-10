@@ -28,6 +28,8 @@ pub enum Unit {
     Samples,
     Seconds,
     Degrees,
+    /// Sixtieths of a degree (a head's azimuth error).
+    ArcMinutes,
     Multiplier,
     Metres,
     Millimetres,
@@ -55,6 +57,7 @@ impl Unit {
             Unit::Samples => "samples",
             Unit::Seconds => "s",
             Unit::Degrees => "°",
+            Unit::ArcMinutes => "′",
             Unit::Multiplier => "×",
             Unit::Metres => "m",
             Unit::Millimetres => "mm",

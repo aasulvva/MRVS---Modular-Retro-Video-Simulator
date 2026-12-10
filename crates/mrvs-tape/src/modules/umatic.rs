@@ -24,14 +24,15 @@ pub fn descriptor() -> ModuleDescriptor {
                       playback through DOC, TBC and noise reduction by deck class, from an \
                       industrial deck to a broadcast BVU. The final tape can play on a deck \
                       of another band (a Low Band deck plays High Band in black and white). \
-                      NTSC (525) and PAL (625), up to 10 generations.",
+                      NTSC (525) and PAL (625), up to 10 generations. The sound goes on the \
+                      two linear audio tracks.",
         params: {
             let mut p = params(Family::Umatic);
             hints(&mut p);
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Umatic),
         factory: |p| factory(Family::Umatic, p),
     }
 }
@@ -59,6 +60,7 @@ fn presets() -> Vec<Preset> {
                 ("tier", e("pro")),
                 ("jitter", f(10.0)),
                 ("wow", f(0.5)),
+                ("audio_flutter", f(0.1)),
                 ("switch_skew", f(0.5)),
             ],
         },
@@ -72,6 +74,7 @@ fn presets() -> Vec<Preset> {
                 ("tier", e("pro")),
                 ("jitter", f(10.0)),
                 ("wow", f(0.5)),
+                ("audio_flutter", f(0.1)),
                 ("switch_skew", f(0.5)),
             ],
         },
@@ -88,6 +91,7 @@ fn presets() -> Vec<Preset> {
                 ("switch_skew", f(4.0)),
                 ("jitter", f(60.0)),
                 ("wow", f(3.0)),
+                ("audio_flutter", f(0.5)),
                 ("dropouts", f(8.0)),
                 ("head_wear", f(0.3)),
             ],

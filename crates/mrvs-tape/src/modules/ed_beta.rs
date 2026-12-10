@@ -20,14 +20,15 @@ pub fn descriptor() -> ModuleDescriptor {
                       lines); S-Video out, the ED Beta decks' comb Y/C split, TBC and \
                       digital noise reduction by deck class. Beta I and Beta II speeds on NTSC \
                       (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta \
-                      recordings have been measured: its figures are uncertain.",
+                      recordings have been measured: its figures are uncertain. The sound goes \
+                      on Betamax's linear audio track (mono, or stereo with Dolby B).",
         params: {
             let mut p = params(Family::EdBeta);
             hints(&mut p);
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::EdBeta),
         factory: |p| factory(Family::EdBeta, p),
     }
 }
@@ -48,6 +49,7 @@ fn presets() -> Vec<Preset> {
                 ("dropouts", f(0.5)),
                 ("jitter", f(5.0)),
                 ("wow", f(0.3)),
+                ("audio_flutter", f(0.1)),
                 ("switch_skew", f(0.3)),
             ],
         },

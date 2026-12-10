@@ -309,7 +309,7 @@ fn configure(
         .configure(&[SignalFormat::AnalogVideo(input)])
         .map_err(|e| e.to_string())?;
     match &out[..] {
-        [SignalFormat::AnalogVideo(f)] => Ok(*f),
+        [SignalFormat::AnalogVideo(f), ..] => Ok(*f),
         other => panic!("{other:?}"),
     }
 }

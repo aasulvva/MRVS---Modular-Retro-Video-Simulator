@@ -23,14 +23,15 @@ pub fn descriptor() -> ModuleDescriptor {
                       transport's timing errors, head wear and clogging, and playback through \
                       the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III \
                       on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck \
-                      plays the tape with S-Video out.",
+                      plays the tape with S-Video out. The sound goes on the linear audio track \
+                      (mono, or stereo with Dolby B).",
         params: {
             let mut p = params(Family::Betamax);
             hints(&mut p);
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Betamax),
         factory: |p| factory(Family::Betamax, p),
     }
 }
@@ -68,6 +69,7 @@ fn presets() -> Vec<Preset> {
                 ("tier", e("prosumer")),
                 ("jitter", f(10.0)),
                 ("wow", f(0.5)),
+                ("audio_flutter", f(0.15)),
                 ("switch_skew", f(0.5)),
             ],
         },
@@ -85,6 +87,7 @@ fn presets() -> Vec<Preset> {
                 ("head_wear", f(0.4)),
                 ("jitter", f(50.0)),
                 ("wow", f(3.0)),
+                ("audio_flutter", f(0.7)),
                 ("switch_skew", f(2.5)),
             ],
         },

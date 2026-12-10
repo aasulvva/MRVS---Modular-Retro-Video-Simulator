@@ -76,6 +76,8 @@
       "type": "format.umatic",
       "label": "U-matic",
       "params": {
+        "audio_azimuth": 0.0,
+        "audio_flutter": 0.15,
         "band": "low",
         "chroma_delay": 100.0,
         "clog": 0.0,

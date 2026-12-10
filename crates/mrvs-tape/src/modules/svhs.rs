@@ -20,14 +20,15 @@ pub fn descriptor() -> ModuleDescriptor {
                       sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS \
                       decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, \
                       LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up \
-                      to 10 generations.",
+                      to 10 generations. The sound goes on VHS's linear audio track (mono, or \
+                      stereo with Dolby B).",
         params: {
             let mut p = params(Family::Svhs);
             hints(&mut p);
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Svhs),
         factory: |p| factory(Family::Svhs, p),
     }
 }
@@ -40,13 +41,16 @@ fn presets() -> Vec<Preset> {
             id: "studio_sp",
             name: "Fresh S-VHS tape on a professional deck",
             description: "A new S-VHS tape recorded and played at SP on an edit deck with a full \
-                          TBC and noise reduction: about as good as S-VHS gets.",
+                          TBC and noise reduction: about as good as S-VHS gets, with stereo linear \
+                          sound (Dolby B).",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("pro")),
+                ("audio_track", e("stereo")),
                 ("dropouts", f(0.2)),
                 ("jitter", f(10.0)),
                 ("wow", f(0.3)),
+                ("audio_flutter", f(0.1)),
                 ("switch_skew", f(0.3)),
                 ("chroma_delay", f(0.0)),
             ],
@@ -99,6 +103,7 @@ fn presets() -> Vec<Preset> {
                 ("dropouts", f(3.0)),
                 ("jitter", f(45.0)),
                 ("wow", f(2.5)),
+                ("audio_flutter", f(0.6)),
                 ("switch_skew", f(2.5)),
             ],
         },

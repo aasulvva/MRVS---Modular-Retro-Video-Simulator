@@ -11,7 +11,9 @@ use mrvs_core::module::{
     Outputs, ParamHints, ParamKind, ParamSpec, ParamValue, Params, PathRole, PortSpec, Ports,
     Preset, Setup, Unit, When, check_av_formats, hint,
 };
-use mrvs_core::signal::{DigitalAudioFormat, FrameFormat, Signal, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    AudioBlock, AudioClock, DigitalAudioFormat, FrameFormat, Signal, SignalFormat, SignalKind,
+};
 
 use super::frame_span;
 use crate::{
@@ -587,6 +589,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         plan: None,
         writer: None,
         pair: None,
+        join: None,
     }))
 }
 
@@ -619,6 +622,74 @@ struct VideoFileOutput {
     writer: Option<VideoFileWriter>,
     /// Frames and their audio blocks, written in pairs, when the graph's audio is used.
     pair: Option<AvPair>,
+    /// Audio in a block per field, joined into a block per frame first.
+    join: Option<Join>,
+}
+
+/// Audio cut in blocks a whole number of times as often as the frames it goes with (an analog
+/// chain's: a block per field), joined that many at a time into a block per frame. The blocks
+/// of a frame cover exactly its samples, as a block per frame would have.
+struct Join {
+    n: u64,
+    /// The joined blocks' format: the input's at the frame rate.
+    format: DigitalAudioFormat,
+    held: Vec<AudioBlock<DigitalAudioFormat>>,
+}
+
+impl Join {
+    /// The join for `audio` going with `video`, when its blocks come a whole number of times
+    /// (two or more) as often as the frames.
+    fn of(video: &SignalFormat, audio: &SignalFormat) -> Option<Join> {
+        let (SignalFormat::DigitalVideo(_), SignalFormat::DigitalAudio(format)) = (video, audio)
+        else {
+            return None;
+        };
+        let ratio = format.clock.block_rate.div(video.unit_rate());
+        (ratio.den() == 1 && ratio.num() >= 2).then(|| Join {
+            n: ratio.num() as u64,
+            format: DigitalAudioFormat {
+                clock: AudioClock {
+                    block_rate: video.unit_rate(),
+                    ..format.clock
+                },
+                ..*format
+            },
+            held: Vec::new(),
+        })
+    }
+
+    /// Takes a block; returns its frame's block once the frame's last has come.
+    fn push(&mut self, unit: &Signal) -> Result<Option<Arc<Signal>>, ModuleError> {
+        let Signal::DigitalAudio(block) = unit else {
+            return Err(ModuleError::InvalidInput(format!(
+                "a {} unit on the audio input",
+                unit.kind()
+            )));
+        };
+        if self.held.is_empty() && block.block_index() % self.n != 0 {
+            return Err(ModuleError::InvalidInput(format!(
+                "audio block {} starts part of the way through a frame ({} blocks to a frame)",
+                block.block_index(),
+                self.n
+            )));
+        }
+        self.held.push(block.clone());
+        if (self.held.len() as u64) < self.n {
+            return Ok(None);
+        }
+        let frame = self.held[0].block_index() / self.n;
+        let channels = (0..block.channel_count())
+            .map(|c| {
+                self.held
+                    .iter()
+                    .flat_map(|b| b.channel(c).iter().copied())
+                    .collect()
+            })
+            .collect();
+        self.held.clear();
+        let joined = AudioBlock::from_channels(self.format, frame, channels)?;
+        Ok(Some(Arc::new(Signal::DigitalAudio(joined))))
+    }
 }
 
 impl Module for VideoFileOutput {
@@ -680,15 +751,20 @@ impl Module for VideoFileOutput {
         let mut notices = Vec::new();
         let audio = match (self.audio, wired) {
             (Some(codec), Some(audio)) if !self.file_audio => {
-                check_av_formats(video, audio)?;
+                let join = Join::of(video, audio);
+                if join.is_none() {
+                    check_av_formats(video, audio)?;
+                }
                 let SignalFormat::DigitalAudio(audio) = audio else {
                     return Err(ModuleError::InvalidInput(format!(
                         "the audio input takes [DIGITAL-AUDIO], not {}",
                         audio.kind()
                     )));
                 };
-                check_graph_audio(container, codec, audio)?;
-                PlannedAudio::Graph(*audio, codec)
+                let audio = join.as_ref().map_or(*audio, |j| j.format);
+                check_graph_audio(container, codec, &audio)?;
+                self.join = join;
+                PlannedAudio::Graph(audio, codec)
             }
             (codec, wired) => {
                 if wired.is_some() {
@@ -745,9 +821,16 @@ impl Module for VideoFileOutput {
                 _ => Ok(()),
             };
         };
-        match port {
-            0 => pair.push_video(input)?,
-            _ => pair.push_audio(input)?,
+        match (port, &mut self.join) {
+            (0, _) => pair.push_video(input)?,
+            (_, None) => pair.push_audio(input)?,
+            // A frame's last field block completes it; a part frame at the end (a field
+            // the video didn't make a frame of) is left out.
+            (_, Some(join)) => {
+                if let Some(block) = join.push(&input)? {
+                    pair.push_audio(block)?;
+                }
+            }
         }
         while let Some((video, audio)) = self
             .pair
