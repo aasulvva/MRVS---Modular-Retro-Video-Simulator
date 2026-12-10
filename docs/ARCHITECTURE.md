@@ -40,7 +40,7 @@ crates/
                  their source modules, SECAM, and the RF modulator and receiver
   mrvs-measure   measurements, the response harness and golden snapshots (a dev-dependency for tests)
   mrvs-io        FFmpeg decode/encode/mux, audio in and out of the graph, and pass-through
-  mrvs-tape      analog tape engines (colour-under so far; component CTDM and direct FM to come), the tape's
+  mrvs-tape      analog tape engines (colour-under and direct FM so far; component CTDM to come), the tape's
                  and the deck's impairments, the deck around an engine (Y/C split, DOC, TBC, NR, picture
                  control, generations), per-format parameter sets (VHS, S-VHS, Video8, Hi8, Betamax, ED Beta, U-matic) and their format
                  modules
@@ -814,7 +814,8 @@ field is one track, recorded by head `field_index % 2`, and the previous field's
   US 4,881,134: one head's tracks lag 90° a line, the other's as recorded; with 40⅛ fH the crosstalk turns 180° every
   two lines, and a 2H comb cancels it), `Invert` ("PI": NTSC Video8, Hi8 and Betamax: one head's tracks
   inverted on every other line, so the crosstalk alternates line by line and a 1H comb cancels it) and `None`.
-- **Tape and heads:** one FIR (`Fir::from_response`) for the gap loss sinc(g·f/v) times the spacing loss
+- **Tape and heads** (shared with the direct-FM engine in `mrvs_tape::track`: `HeadModel`, `Speed`, the channel,
+  `Condition` and the impairments, the AGC and the playback equaliser): one FIR (`Fir::from_response`) for the gap loss sinc(g·f/v) times the spacing loss
   e^(−2π·d·f/v); the neighbour's RF through the same plus the azimuth loss sinc(w·tan 2θ·f/v) of the overlap w, at
   the overlap's fraction of the track; white Gaussian noise at the speed's CNR (in 1 MHz, carrier r.m.s. 1/√2),
   seeded per field and line (stream `TN`). Narrower tracks lose 10·log10 of the width in CNR; FM gives the noise its
@@ -1008,6 +1009,37 @@ used tape; the crosstalk it leaves, against PAL's comb; a checksum) and the pres
 flagged and filled, the head switch's line and skew, jitter that follows its setting and a full TBC removes, the
 hue error the APC leaves, tracking bands, clogs, wear, noise reduction, generations (a little under 10·log10 N of
 noise: each copy's filters trim the last one's high-frequency noise), copies keeping their colour, and a checksum.
+
+### Direct-FM engine (`mrvs_tape::direct_fm`)
+The engine for the formats that frequency-modulate the whole composite signal, with no colour-under: LaserDisc (#35),
+1-inch A/B/C (#46) and quadruplex (#47), each a `DirectFmFormat` (data only: sync-tip and white carriers, record and
+playback low-passes, an optional linear emphasis shelf (`emphasis::LinearEmphasis`), clips, an optional FM high-pass,
+the equaliser's top and the demodulator's band, a `Medium` and a `Recording`). There is no module yet: the first
+comes with its first format; `direct_fm::reference` is a 1-inch-C-like set (525: 7.06–10.0 MHz, 4.2 MHz; 625:
+7.16–8.9 MHz, 5.5 MHz; head, emphasis and CNR approximate) for the engine's tests only.
+- **Input:** composite with embedded sync, 525 or 625 lines (240p/288p too), any colour system: QAM, SECAM and B/W
+  are all baseband to the FM. S-Video, component, RF and HD are refused.
+- **Rate:** the RF runs at 4 × 13.5 MHz (or the input's rate if higher), line-locked, as the colour-under engine's
+  (`DirectFmSettings::rf_multiplier` 2 for a fast preview, where the higher carriers' upper sidebands alias).
+- **Record:** low-pass, the shared sync-depth AGC, deviation units (0 at the sync tip, 1 at white), pre-emphasis,
+  clips, `fm::FmModulator`, an optional high-pass.
+- **Medium:** `Medium::Tape { head, writing_speed_m_s, speed }` reads through the shared `track` channel and
+  impairments (`Condition`); `Recording::Field { heads, head_switch_lines }` puts one field on each track, head
+  `field_index % heads`, the previous field being the neighbouring track. LaserDisc's optical medium comes with #35,
+  the segmented recording (quadruplex's banding) and the machine's TBC (`DirectFmSettings::tbc`, the real
+  `mrvs_video::tbc::Tbc`) with #34's second part.
+- **Playback:** the head equaliser, `fm::QuadratureDemod` (the carrier's centre ± `demod_half_band_hz`), low-pass,
+  de-emphasis, volts. Timing offsets and the dropout map pass through and gain the machine's own.
+- **Moiré** is not painted on: the chroma rides on the FM, and where a lower sideband f_c − n·f_sc falls below 0 Hz it
+  folds back up to n·f_sc − f_c, inside the demodulator's band, and beats against the carrier at |2·f_c − n·f_sc|.
+  With f_c under 3·f_sc (PAL on the 1-inch carriers; NTSC on quadruplex's low band) the third-order sideband's beat
+  sits in the video band and changes with the picture's level (f_c follows it); it falls with the cube of the chroma's
+  saturation and leaves the band when the carrier goes up (NTSC 1-inch's 7.06–10 MHz folds it below the demodulator).
+
+`mrvs-tape/tests/direct_fm.rs` holds the acceptance (NTSC and PAL: luma SNR over 50 dB with no noise or impairments;
+bars within 0.002 in luma, 1% and 0.5° in chroma), moiré (PAL on the reference set and NTSC on a low band: a beat at
+|2·f_c − 3·f_sc| within 0.1 MHz, 1.4–2 mV on a saturated field, under a quarter at half saturation or with the
+carrier up, none on grey), the refusals and a checksum.
 
 ### DV engine (`mrvs_digital::dv`)
 `DvEngine` is a DV deck: it records `[DIGITAL-VIDEO]` frames as DIF frames and plays them back. A `DvSpec` sets the
@@ -1575,7 +1607,7 @@ emphasis, track model) for one of them.
 |---|---|---|
 | **Colour-under (heterodyne)** (`mrvs_tape::colour_under`; VHS, S-VHS, Video8, Hi8, Betamax, ED Beta, U-matic so far) | VHS, S-VHS, Betamax, Video8, Hi8, U-Matic, Philips VCR, Video 2000 | Y/C split → luma pre-emphasis → FM modulation → chroma heterodyned down to the format's colour-under frequency, with a per-line phase-shift or phase-inversion pattern → tape channel (head gap and spacing loss, noise, azimuth crosstalk, dropouts, timebase error, tracking) → playback: FM demodulation, de-emphasis, chroma heterodyned back up with a crosstalk-cancelling comb, head-switch point, optional NR, sharpening and DOC |
 | **Component (CTDM)** | Betacam, Betacam SP | Y track by FM. R-Y and B-Y are time-compressed 2:1, multiplexed on a second track by FM, then expanded on playback |
-| **Direct FM** | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
+| **Direct FM** (`mrvs_tape::direct_fm`; the engine so far, no format yet) | LaserDisc, 1-inch A/B/C, Quadruplex | The whole composite signal is frequency-modulated. Segmented formats add per-head gain, frequency response and timing differences (banding) |
 | **MPEG-family digital** (`mrvs_digital::mpeg`; DVD, VCD, SVCD and HDV so far) | DVD, VCD, SVCD, HDV, IMX, Betacam SX, XDCAM, XDCAM EX, D-VHS | FFmpeg `mpeg2video` or `mpeg1video` under the format's rules (rate control, VBV, GOP, two passes, soft pulldown) → damage in the medium's real unit (DVD and CD: sectors on the CLV spiral, scratches, rot, RS-PC blocks or CIRC; HDV: the transport stream's packets in sync blocks along DV tracks, DV's bursts and clogs, a 16-track outer code) → FFmpeg decode with error concealment, pictures matched by timestamp, damaged ones decoded through or frozen |
 | **DV-family digital** (`mrvs_digital::dv`) | miniDV, Digital8, DVCAM, DVCPRO, DVCPRO50, DVCPRO HD | FFmpeg `dvvideo` → DIF-block damage (bursts along tracks, C2 correction, head clogs) → MRVS's own concealment on the DIF stream (lost video segments replaced by the previous frame's, flagged in STA, as decks do) → FFmpeg decode |
 | **Generic intra-DCT** | Digital Betacam, HDCAM, HDCAM SR | An MRVS codec: 8×8 DCT, frame/field adaptive, fixed bit budget per segment, with each format's raster, subsampling, bit depth and compression ratio |

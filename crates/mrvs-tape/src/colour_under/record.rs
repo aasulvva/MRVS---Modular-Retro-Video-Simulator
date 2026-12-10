@@ -9,19 +9,14 @@ use mrvs_video::raster::Raster;
 
 use mrvs_core::standards::ColorSystem as System;
 
-use super::{
-    ColourUnderFormat, DeckSettings, Detail, Lines, PhaseScheme, RecordedTone, ToneKind, qam,
-    under_turns,
-};
+use super::{ColourUnderFormat, DeckSettings, Detail, PhaseScheme, RecordedTone, ToneKind, qam};
+use crate::track::{Lines, MAX_GAIN, agc_gain, under_turns};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
 pub(super) const LUMA_TRANSITION_HZ: f64 = 1.5e6;
 pub(super) const FM_TRANSITION_HZ: f64 = 1.4e6;
 pub(super) const CHROMA_TRANSITION_HZ: f64 = 0.4e6;
 pub(super) const ATTEN_DB: f64 = 60.0;
-
-/// How far the AGC and ACC may change the level, either way.
-const MAX_GAIN: f64 = 4.0;
 
 /// The record APC's time constant, lines.
 const RECORD_APC_LINES: f64 = 20.0;
@@ -419,40 +414,9 @@ impl Record {
         }
     }
 
-    /// The AGC's gain: the sync's mean depth below blanking against nominal, over the field's
-    /// H-sync lines.
-    fn agc_gain(&self, lines: &Lines, y: &[f32]) -> f64 {
-        let t = self.raster.timing();
-        let fs_mhz = self.raster.fs_mhz();
-        let at = |us: f64| (us * fs_mhz) as usize;
-        let tip = at(1.0)..at(t.sync_us - 0.8);
-        let porch = at(t.sync_us + 0.3)..at(t.sync_us + 0.3 + (t.back_porch_us - 0.6).min(1.0));
-        let (mut depth, mut count) = (0.0, 0usize);
-        for n in 0..lines.count() {
-            let frame_line = self
-                .raster
-                .frame_line(lines.field.field_in_frame(), n as u32);
-            if !self.raster.has_hsync(frame_line) {
-                continue;
-            }
-            let line = &y[n * lines.spl..(n + 1) * lines.spl];
-            let mean = |r: std::ops::Range<usize>| {
-                let len = r.len().max(1);
-                line[r].iter().map(|v| f64::from(*v)).sum::<f64>() / len as f64
-            };
-            depth += mean(porch.clone()) - mean(tip.clone());
-            count += 1;
-        }
-        let nominal = -self.tip_v;
-        if count == 0 || depth / (count as f64) < nominal / MAX_GAIN / 4.0 {
-            return 1.0;
-        }
-        (nominal / (depth / count as f64)).clamp(1.0 / MAX_GAIN, MAX_GAIN)
-    }
-
     fn luma(&self, lines: &Lines, y: &[f32]) -> Vec<f32> {
         let mut scratch = FirScratch::default();
-        let gain = self.agc_gain(lines, y);
+        let gain = agc_gain(&self.raster, lines, y, self.tip_v);
         let mut a = vec![0.0; y.len()];
         self.luma_lowpass.apply(y, &mut a, &mut scratch);
         let span = self.white_v - self.tip_v;

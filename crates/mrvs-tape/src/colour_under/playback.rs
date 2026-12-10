@@ -6,19 +6,18 @@ use std::borrow::Cow;
 use mrvs_dsp::emphasis::{LinearEmphasis, NonLinearEmphasis};
 use mrvs_dsp::fir::{Fir, FirScratch};
 use mrvs_dsp::fm::{DemodScratch, QuadratureDemod};
-use mrvs_dsp::math::{from_db, sin_cos_turns};
+use mrvs_dsp::math::sin_cos_turns;
 use mrvs_video::encode::v_switch;
 use mrvs_video::raster::Raster;
 
-use super::channel::head_response;
 use super::record::{
     ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, LUMA_TRANSITION_HZ, Qam, SecamPath, emphasis,
     fm_map, rotate,
 };
-use super::{ColourUnderFormat, DeckSettings, Lines, PhaseScheme, under_turns};
+use super::{ColourUnderFormat, DeckSettings, PhaseScheme};
+use crate::track::head::equaliser;
+use crate::track::{Lines, under_turns};
 
-/// The equaliser's taps.
-const EQ_TAPS: usize = 255;
 /// The chroma noise reduction: how much of the (limited) difference from the line before it
 /// takes out, and the limit, V (at baseband, U/V).
 const CNR_SHARE: f32 = 0.5;
@@ -69,20 +68,7 @@ impl Playback {
         settings: &DeckSettings,
     ) -> Playback {
         let l = &format.luma;
-        let v = format.writing_speed_m_s;
-        let max = from_db(format.head.eq_max_db);
-        let top = l.eq_top_hz;
-        let eq = Fir::from_response(fs, EQ_TAPS, ATTEN_DB, |f| {
-            let taper = if f <= top {
-                1.0
-            } else if f >= 1.5 * top {
-                0.0
-            } else {
-                let x = (f - top) / (0.5 * top);
-                0.5 * (1.0 + libm::cos(core::f64::consts::PI * x))
-            };
-            (1.0 / head_response(&format.head, v, f).max(1e-6)).min(max) * taper
-        });
+        let eq = equaliser(fs, &format.head, format.writing_speed_m_s, l.eq_top_hz);
         let centre = (l.sync_tip_hz + l.white_hz) / 2.0;
         let levels = raster.format().levels;
         let chroma = Qam::new(raster).map(|q| {

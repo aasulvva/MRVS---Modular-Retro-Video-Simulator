@@ -30,17 +30,15 @@
 //! are S-Video at the input's rate; the deck modules ([`crate::modules::colour_under`]) split
 //! composite and sum the output.
 
-mod channel;
 pub mod format;
-mod impair;
 mod playback;
 mod record;
 
+pub use crate::track::Condition;
 pub use format::{
     ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
     SecamUnder, Speed, ToneKind, head_of,
 };
-pub use impair::Condition;
 
 use mrvs_core::error::CoreError;
 use mrvs_core::module::Seeder;
@@ -51,8 +49,9 @@ use mrvs_dsp::resample::Interpolator;
 use mrvs_video::raster::Raster;
 use mrvs_video::tbc::TbcMode;
 
-use channel::Channel;
-use impair::Impairments;
+use crate::track::channel::{Channel, ChannelSettings};
+use crate::track::impair::Impairments;
+use crate::track::{Lines, flag_dropouts, generation_tag, resample_field};
 use playback::Playback;
 use record::Record;
 
@@ -108,38 +107,6 @@ impl Default for DeckSettings {
             atf: 1.0,
         }
     }
-}
-
-/// What a field's lines need from the field: where they are in the stream and which head.
-pub(crate) struct Lines<'a> {
-    pub field: &'a AnalogField,
-    /// Samples per line at the RF rate.
-    pub spl: usize,
-    pub head: u8,
-}
-
-impl Lines<'_> {
-    pub fn count(&self) -> usize {
-        self.field.line_count() as usize
-    }
-
-    pub fn abs(&self, n: usize) -> u64 {
-        self.field.absolute_line(n as u32)
-    }
-}
-
-/// The colour-under carrier's phase in turns at sample `i` of absolute line `abs`, exactly:
-/// (p/q)·(abs + i/spl) cycles, modulo 1.
-pub(crate) fn under_turns((p, q): (u64, u64), abs: u64, i: usize, spl: usize) -> f64 {
-    let den = u128::from(q) * spl as u128;
-    let num = u128::from(p) * (u128::from(abs) * spl as u128 + i as u128);
-    (num % den) as f64 / den as f64
-}
-
-/// What a generation's seeder streams are or'ed with (generation 0: nothing, so its streams are
-/// the plain tags).
-fn generation_tag(generation: u32) -> u32 {
-    generation << 16
 }
 
 /// The QAM colour system the chroma path works in, or `None` for B/W.
@@ -241,7 +208,18 @@ impl ColourUnder {
             spl_in,
             spl_rf,
             record: Record::new(fs, &raster, format, settings),
-            channel: Channel::new(fs, format, speed, settings, tag),
+            channel: Channel::new(
+                fs,
+                &format.head,
+                format.writing_speed_m_s,
+                speed,
+                ChannelSettings {
+                    condition: &settings.condition,
+                    noise: settings.noise,
+                    crosstalk: settings.crosstalk,
+                },
+                tag,
+            ),
             impairments: Impairments::new(
                 &settings.condition,
                 fs,
@@ -355,63 +333,24 @@ impl ColourUnder {
             return Ok(out);
         }
         // The detector's flags, at the input's rate, line by line.
-        let (spl_rf, spl_in) = (self.spl_rf, self.spl_in);
-        for span in &imp.dropouts {
-            let mut at = span.start;
-            while at < span.end {
-                let line = at / spl_rf;
-                let end = span.end.min((line + 1) * spl_rf);
-                let to_in = |s: usize| ((s - line * spl_rf) * spl_in / spl_rf) as u32;
-                let (a, b) = (to_in(at), to_in(end - 1) + 1);
-                out.add_dropout(line as u32, a..b.min(spl_in as u32))?;
-                at = end;
-            }
-        }
+        flag_dropouts(&mut out, &imp.dropouts, self.spl_rf, self.spl_in)?;
         Ok(out)
     }
 
     /// A whole field's channel from the input's rate to the RF's.
     fn up(&self, x: &[f32]) -> Vec<f32> {
-        if self.spl_rf == self.spl_in {
-            return x.to_vec();
-        }
-        let mut out = vec![0.0; x.len() / self.spl_in * self.spl_rf];
-        let ratio = self.spl_rf as f64 / self.spl_in as f64;
-        self.interp.resample(x, ratio, 0.0, &mut out);
-        out
+        resample_field(&self.interp, x, self.spl_in, self.spl_rf)
     }
 
     /// And back.
     fn down(&self, x: &[f32]) -> Vec<f32> {
-        if self.spl_rf == self.spl_in {
-            return x.to_vec();
-        }
-        let mut out = vec![0.0; x.len() / self.spl_rf * self.spl_in];
-        let ratio = self.spl_in as f64 / self.spl_rf as f64;
-        self.interp.resample(x, ratio, 0.0, &mut out);
-        out
+        resample_field(&self.interp, x, self.spl_rf, self.spl_in)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn colour_under_phase_is_exact() {
-        // VHS PAL: 40⅛ cycles a line, so each line starts 45° on from the one before.
-        let spl = 3456;
-        for abs in [0u64, 1, 7, 1_000_003] {
-            let t = under_turns((321, 8), abs, 0, spl);
-            let want = (abs % 8) as f64 * 0.125;
-            assert!((t - want).abs() < 1e-12, "{abs}: {t}");
-        }
-        // Halfway along a line: 20 1/16 cycles on.
-        let t = under_turns((321, 8), 0, spl / 2, spl);
-        assert!((t - 0.0625).abs() < 1e-12, "{t}");
-        // NTSC: 40 whole cycles a line, so every line starts at 0.
-        assert_eq!(under_turns((40, 1), 12345, 0, 3432), 0.0);
-    }
 
     #[test]
     fn phase_schemes() {
