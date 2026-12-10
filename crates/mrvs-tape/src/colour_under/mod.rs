@@ -51,7 +51,7 @@ use mrvs_video::tbc::TbcMode;
 
 use crate::track::channel::{Channel, ChannelSettings};
 use crate::track::impair::Impairments;
-use crate::track::{Lines, generation_tag};
+use crate::track::{Lines, flag_dropouts, generation_tag, resample_field};
 use playback::Playback;
 use record::Record;
 
@@ -333,41 +333,18 @@ impl ColourUnder {
             return Ok(out);
         }
         // The detector's flags, at the input's rate, line by line.
-        let (spl_rf, spl_in) = (self.spl_rf, self.spl_in);
-        for span in &imp.dropouts {
-            let mut at = span.start;
-            while at < span.end {
-                let line = at / spl_rf;
-                let end = span.end.min((line + 1) * spl_rf);
-                let to_in = |s: usize| ((s - line * spl_rf) * spl_in / spl_rf) as u32;
-                let (a, b) = (to_in(at), to_in(end - 1) + 1);
-                out.add_dropout(line as u32, a..b.min(spl_in as u32))?;
-                at = end;
-            }
-        }
+        flag_dropouts(&mut out, &imp.dropouts, self.spl_rf, self.spl_in)?;
         Ok(out)
     }
 
     /// A whole field's channel from the input's rate to the RF's.
     fn up(&self, x: &[f32]) -> Vec<f32> {
-        if self.spl_rf == self.spl_in {
-            return x.to_vec();
-        }
-        let mut out = vec![0.0; x.len() / self.spl_in * self.spl_rf];
-        let ratio = self.spl_rf as f64 / self.spl_in as f64;
-        self.interp.resample(x, ratio, 0.0, &mut out);
-        out
+        resample_field(&self.interp, x, self.spl_in, self.spl_rf)
     }
 
     /// And back.
     fn down(&self, x: &[f32]) -> Vec<f32> {
-        if self.spl_rf == self.spl_in {
-            return x.to_vec();
-        }
-        let mut out = vec![0.0; x.len() / self.spl_rf * self.spl_in];
-        let ratio = self.spl_in as f64 / self.spl_rf as f64;
-        self.interp.resample(x, ratio, 0.0, &mut out);
-        out
+        resample_field(&self.interp, x, self.spl_rf, self.spl_in)
     }
 }
 

@@ -147,7 +147,7 @@ in `crates/mrvs-video/tests/standards.rs`) and the analog standards converter (`
 generations (`deterministic_checksum` in `crates/mrvs-tape/tests/deck.rs`), MESECAM (`mesecam_checksum` in
 `crates/mrvs-tape/tests/vhs.rs`) S-VHS (`deterministic_checksum` in `crates/mrvs-tape/tests/svhs.rs`), Video8 and Hi8
 (`deterministic_checksums` in `crates/mrvs-tape/tests/eight_mm.rs`), Betamax, ED Beta and U-matic (`deterministic_checksums` in
-`crates/mrvs-tape/tests/betamax.rs`, `crates/mrvs-tape/tests/ed_beta.rs` and `crates/mrvs-tape/tests/umatic.rs`), the DV tape's damage (`the_damage_is_locked` in
+`crates/mrvs-tape/tests/betamax.rs`, `crates/mrvs-tape/tests/ed_beta.rs` and `crates/mrvs-tape/tests/umatic.rs`), the direct-FM engine (`deterministic_checksum` in `crates/mrvs-tape/tests/direct_fm.rs`), the DV tape's damage (`the_damage_is_locked` in
 `crates/mrvs-digital/tests/damage.rs`) and the DVD's (`the_damage_is_locked` in `crates/mrvs-digital/tests/disc.rs`).
 A change to their output means updating them too: the tests print the new value.
 

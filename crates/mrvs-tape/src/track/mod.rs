@@ -10,7 +10,9 @@ pub(crate) mod impair;
 pub use head::{HeadModel, Speed};
 pub use impair::Condition;
 
+use mrvs_core::error::CoreError;
 use mrvs_core::signal::AnalogField;
+use mrvs_dsp::resample::Interpolator;
 use mrvs_video::raster::Raster;
 
 /// How far the record side's AGC (and the colour-under ACC) may change the level, either way.
@@ -76,6 +78,38 @@ pub(crate) fn agc_gain(raster: &Raster, lines: &Lines, y: &[f32], tip_v: f64) ->
         return 1.0;
     }
     (nominal / (depth / count as f64)).clamp(1.0 / MAX_GAIN, MAX_GAIN)
+}
+
+/// A whole field's channel `x` from `from` samples per line to `to`.
+pub(crate) fn resample_field(interp: &Interpolator, x: &[f32], from: usize, to: usize) -> Vec<f32> {
+    if from == to {
+        return x.to_vec();
+    }
+    let mut out = vec![0.0; x.len() / from * to];
+    interp.resample(x, to as f64 / from as f64, 0.0, &mut out);
+    out
+}
+
+/// The deck's dropout detector: flags `spans` (RF samples over the field, `spl_rf` a line) in
+/// `out`'s dropout map, at its rate (`spl_in` a line), line by line.
+pub(crate) fn flag_dropouts(
+    out: &mut AnalogField,
+    spans: &[std::ops::Range<usize>],
+    spl_rf: usize,
+    spl_in: usize,
+) -> Result<(), CoreError> {
+    for span in spans {
+        let mut at = span.start;
+        while at < span.end {
+            let line = at / spl_rf;
+            let end = span.end.min((line + 1) * spl_rf);
+            let to_in = |s: usize| ((s - line * spl_rf) * spl_in / spl_rf) as u32;
+            let (a, b) = (to_in(at), to_in(end - 1) + 1);
+            out.add_dropout(line as u32, a..b.min(spl_in as u32))?;
+            at = end;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
