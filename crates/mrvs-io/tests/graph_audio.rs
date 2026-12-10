@@ -467,8 +467,10 @@ fn field_blocks_join_into_frames() {
 
 /// A flash-and-beep pattern on `standard` (625 or 525), 24-bit mono at 48 kHz, through a
 /// standards converter (`convert`) or straight to an MKV: analog (the analog converter, then the
-/// ADCs) or digital (the digital converter). The file and its frame rate.
+/// ADCs) or digital (the digital converter). The file (in a folder of its own for each `test`,
+/// as tests run at once) and its frame rate.
 fn flash_and_beep(
+    test: &str,
     r: &Registry,
     analog: bool,
     standard: &str,
@@ -476,7 +478,7 @@ fn flash_and_beep(
     range: Option<TimeRange>,
 ) -> (PathBuf, Rational) {
     let name = format!(
-        "graph-audio-convert-{}-{standard}-{convert}-{}",
+        "graph-audio-{test}-{}-{standard}-{convert}-{}",
         if analog { "analog" } else { "digital" },
         range.is_some()
     );
@@ -571,8 +573,8 @@ fn audio_through_the_standards_converters() {
     for analog in [false, true] {
         for standard in ["625", "525"] {
             let case = format!("{} {standard}", if analog { "analog" } else { "digital" });
-            let (straight, _) = flash_and_beep(&r, analog, standard, false, None);
-            let (file, fps) = flash_and_beep(&r, analog, standard, true, None);
+            let (straight, _) = flash_and_beep("convert", &r, analog, standard, false, None);
+            let (file, fps) = flash_and_beep("convert", &r, analog, standard, true, None);
             let (_, direct) = read_audio(&straight, ChannelLayout::Mono);
             let (rate, converted) = read_audio(&file, ChannelLayout::Mono);
             assert_eq!(rate, 48_000);
@@ -617,8 +619,8 @@ fn ranged_audio_through_a_converter() {
         start: 0.2,
         end: Some(0.5),
     };
-    let (straight, _) = flash_and_beep(&r, false, "625", false, None);
-    let (file, fps) = flash_and_beep(&r, false, "625", true, Some(range));
+    let (straight, _) = flash_and_beep("convert-ranged", &r, false, "625", false, None);
+    let (file, fps) = flash_and_beep("convert-ranged", &r, false, "625", true, Some(range));
     let (_, direct) = read_audio(&straight, ChannelLayout::Mono);
     let (_, converted) = read_audio(&file, ChannelLayout::Mono);
     let n = frame_count(&file);
