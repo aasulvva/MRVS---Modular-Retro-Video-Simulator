@@ -10,11 +10,12 @@ use mrvs_dsp::noise::{gaussian_pair, uniform};
 use mrvs_dsp::transport::Transport;
 
 use super::Lines;
+use super::head::HeadModel;
 
 /// Seeder streams ("TD", "TT", "TC").
-pub(super) const DROPOUT_STREAM: u32 = 0x5444;
-pub(super) const TIMEBASE_STREAM: u32 = 0x5454;
-pub(super) const CLOG_STREAM: u32 = 0x5443;
+pub(crate) const DROPOUT_STREAM: u32 = 0x5444;
+pub(crate) const TIMEBASE_STREAM: u32 = 0x5454;
+pub(crate) const CLOG_STREAM: u32 = 0x5443;
 
 /// The share of the field at its top and bottom (the tape's edges) that edge damage hits.
 const EDGE_SHARE: f64 = 0.06;
@@ -67,8 +68,8 @@ pub struct Condition {
 
 impl Condition {
     /// The head model worn by `head_wear`.
-    pub(super) fn worn(&self, head: &super::HeadModel) -> super::HeadModel {
-        super::HeadModel {
+    pub(crate) fn worn(&self, head: &HeadModel) -> HeadModel {
+        HeadModel {
             gap_um: head.gap_um + 0.15 * head.wear_scale * self.head_wear,
             spacing_um: head.spacing_um + 0.25 * head.wear_scale * self.head_wear,
             ..head.clone()
@@ -77,7 +78,7 @@ impl Condition {
 }
 
 /// What the tape and the deck do to one field.
-pub(super) struct FieldImpairments {
+pub(crate) struct FieldImpairments {
     /// The deck's own timing error of each line, s (positive: late).
     pub timing_s: Vec<f64>,
     /// The chroma's hue error each line, turns: what the APC doesn't follow of the timing.
@@ -91,13 +92,13 @@ pub(super) struct FieldImpairments {
     pub dropouts: Vec<std::ops::Range<usize>>,
 }
 
-pub(super) struct Impairments {
+pub(crate) struct Impairments {
     condition: Condition,
     /// The RF's sample rate and line rate, Hz.
     fs: f64,
     f_h: f64,
     fields_per_s: f64,
-    /// The colour-under frequency, Hz.
+    /// The colour-under frequency, Hz (0: none, as on direct FM).
     f_under: f64,
     /// The head switch, lines before the end of the field.
     switch_before_end: f64,

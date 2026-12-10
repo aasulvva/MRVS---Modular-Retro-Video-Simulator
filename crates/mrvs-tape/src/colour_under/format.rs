@@ -1,6 +1,8 @@
 //! The parameter set of a colour-under format on one line standard: everything the engine needs,
 //! so a new format is data only.
 
+pub use crate::track::{HeadModel, Speed};
+
 /// How the chroma's phase is turned line by line on each head's tracks, so the azimuth-proof
 /// chroma crosstalk from the neighbouring track cancels in the playback comb.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,43 +154,6 @@ pub struct SecamUnder {
     /// The chroma's amplitude on the tape at the bell's centre (M0), relative to the FM
     /// carrier's.
     pub level: f64,
-}
-
-/// The video heads.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HeadModel {
-    /// Gap length, µm (gap loss sinc(g·f/v)).
-    pub gap_um: f64,
-    /// Head-to-tape spacing, µm (spacing loss e^(−2π·d·f/v), 54.6·d/λ dB).
-    pub spacing_um: f64,
-    /// Azimuth either side of the track's normal, degrees.
-    pub azimuth_deg: f64,
-    /// The playback equaliser's largest boost, dB.
-    pub eq_max_db: f64,
-    /// How much worn-out heads (`head_wear` 1) lengthen the gap and the spacing, against VHS's
-    /// 0.15 and 0.25 µm: formats with shorter wavelengths scale it down so wear looks alike.
-    pub wear_scale: f64,
-}
-
-/// A tape speed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Speed {
-    pub id: &'static str,
-    pub name: &'static str,
-    /// Linear tape speed, mm/s.
-    pub tape_mm_s: f64,
-    /// Video track width, µm (the pitch, with no guard band).
-    pub track_um: f64,
-    /// The unrecorded guard band between neighbouring tracks, µm (U-matic's; 0 on the
-    /// azimuth formats, whose tracks touch).
-    pub guard_um: f64,
-    /// How far the playing head reaches over the neighbouring track, µm: the crosstalk's
-    /// width, and its level as a fraction of the track.
-    pub overlap_um: f64,
-    /// RF carrier-to-noise in a 1 MHz band, dB.
-    pub cnr_db: f64,
-    /// Whether the real format had this speed on this standard (others need "hypothetical").
-    pub real: bool,
 }
 
 /// What a tone recorded with the picture is for.
