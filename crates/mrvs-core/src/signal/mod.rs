@@ -13,8 +13,8 @@ use crate::Rational;
 
 pub use analog::{AnalogField, AnalogFormat, Dropout, SignalForm, SyncType};
 pub use audio::{
-    AnalogAudioFormat, AudioBlock, AudioClock, AudioFormat, ChannelLayout, DigitalAudioFormat,
-    Recut,
+    Alignment, AnalogAudioFormat, AudioBlock, AudioClock, AudioFormat, ChannelLayout,
+    DigitalAudioFormat, Recut,
 };
 pub use digital::{
     ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame, FrameFormat,
