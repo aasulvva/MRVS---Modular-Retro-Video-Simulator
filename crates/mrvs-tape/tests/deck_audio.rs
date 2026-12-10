@@ -346,3 +346,48 @@ fn audio_leaves_the_video_alone() {
     };
     assert_eq!(video(true), video(false));
 }
+
+/// Audio re-cut by the analog standards converter (#199) pairs with its fields on a deck: PAL
+/// with tone, converted to NTSC, recorded with its sound.
+#[test]
+fn a_converted_chain_records_its_audio() {
+    let r = registry();
+    let mut g = Graph::new();
+    let source = g.add_node(
+        PATTERN,
+        "Pattern",
+        r.params_for(
+            PATTERN,
+            None,
+            &[
+                ("standard", e("625")),
+                ("system", e("pal")),
+                ("tone", e("lineup")),
+                ("duration_s", ParamValue::Float(0.1)),
+            ],
+        )
+        .unwrap(),
+    );
+    let converter = "convert.standards_converter";
+    let c = g.add_node(
+        converter,
+        "Converter",
+        r.params_for(converter, None, &[]).unwrap(),
+    );
+    let deck = g.add_node(VHS, "VHS", r.params_for(VHS, None, &clean(&[])).unwrap());
+    g.connect(source, 0, c, 0).unwrap();
+    g.connect(source, 1, c, 1).unwrap();
+    g.connect(c, 0, deck, 0).unwrap();
+    g.connect(c, 1, deck, 1).unwrap();
+    let captured = capture_port(&r, g, deck, 1, SignalKind::AnalogAudio, None);
+    let blocks = captured.analog_audio();
+    let indices: Vec<u64> = blocks.iter().map(|b| b.block_index()).collect();
+    // The deck pairs each field with its block by index, so the blocks run on from 0 with the
+    // converted fields (whole NTSC frames: eight fields from 0.1 s of PAL).
+    assert_eq!(indices, (0..8).collect::<Vec<_>>());
+    assert!(
+        blocks
+            .iter()
+            .all(|b| b.clock().block_rate == mrvs_core::Rational::NTSC_FIELD)
+    );
+}

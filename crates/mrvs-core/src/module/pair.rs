@@ -71,7 +71,8 @@ pub fn check_av_formats(video: &SignalFormat, audio: &SignalFormat) -> Result<()
     if video.unit_rate() != audio.unit_rate() {
         return Err(ModuleError::InvalidInput(format!(
             "the audio's blocks come at {}/s, the video's units at {}/s: they must be cut to the \
-             video they go with (an Audio Conform re-cuts audio to another rate)",
+             video they go with (wire the audio through a standards converter with its video, \
+             or re-cut it at another speed with an Audio Conform)",
             audio.unit_rate(),
             video.unit_rate()
         )));

@@ -11,7 +11,7 @@ use common::{decode_audio, scratch, write_wav_pcm, ycbcr};
 use mrvs_core::Rational;
 use mrvs_core::graph::{BuildOptions, Graph, RunOptions};
 use mrvs_core::module::{ParamValue, Registry, TimeRange};
-use mrvs_core::signal::{ChannelLayout, Frame, Scan, Subsampling};
+use mrvs_core::signal::{AudioClock, ChannelLayout, Frame, Scan, Subsampling};
 use mrvs_io::{
     AudioReader, AudioSettings, AudioSource, Container, EncoderSettings, Input, InputOverrides,
     VideoTrack, Writer,
@@ -463,4 +463,175 @@ fn field_blocks_join_into_frames() {
                 .expect("the beeps");
         assert!(offset.abs() < 1e-5, "{standard}: {offset}");
     }
+}
+
+/// A flash-and-beep pattern on `standard` (625 or 525), 24-bit mono at 48 kHz, through a
+/// standards converter (`convert`) or straight to an MKV: analog (the analog converter, then the
+/// ADCs) or digital (the digital converter). The file (in a folder of its own for each `test`,
+/// as tests run at once) and its frame rate.
+fn flash_and_beep(
+    test: &str,
+    r: &Registry,
+    analog: bool,
+    standard: &str,
+    convert: bool,
+    range: Option<TimeRange>,
+) -> (PathBuf, Rational) {
+    let name = format!(
+        "graph-audio-{test}-{}-{standard}-{convert}-{}",
+        if analog { "analog" } else { "digital" },
+        range.is_some()
+    );
+    let output = scratch(&name).join("out.mkv");
+    let mut g = Graph::new();
+    let tone = [
+        ("pattern", e("flash")),
+        ("tone", e("beep")),
+        ("flash_period_s", ParamValue::Float(0.2)),
+        ("audio_channels", e("mono")),
+        ("duration_s", ParamValue::Float(0.52)),
+    ];
+    let (pattern, values, converter) = if analog {
+        let system = if standard == "625" { "pal" } else { "ntsc_m" };
+        let mut v = vec![("standard", e(standard)), ("system", e(system))];
+        v.extend(tone.iter().cloned());
+        (
+            "input.analog_test_pattern",
+            v,
+            "convert.standards_converter",
+        )
+    } else {
+        let raster = if standard == "625" { "576i" } else { "480i" };
+        let mut v = vec![("raster", e(raster)), ("audio_bits", e("24"))];
+        v.extend(tone.iter().cloned());
+        ("input.test_pattern", v, "utility.standards_converter")
+    };
+    let src = g.add_node(
+        pattern,
+        "Pattern",
+        r.params_for(pattern, None, &values).unwrap(),
+    );
+    let dst = g.add_node(
+        "output.video_file",
+        "Output",
+        r.params_for(
+            "output.video_file",
+            None,
+            &[("path", path(&output)), ("speed", e("ultrafast"))],
+        )
+        .unwrap(),
+    );
+    // The video and audio ends to carry on from.
+    let (mut video, mut audio) = ((src, 0), (src, 1));
+    if convert {
+        let c = g.add_node(
+            converter,
+            "Converter",
+            r.params_for(converter, None, &[]).unwrap(),
+        );
+        g.connect(src, 0, c, 0).unwrap();
+        g.connect(src, 1, c, 1).unwrap();
+        (video, audio) = ((c, 0), (c, 1));
+    }
+    if analog {
+        let adc = g.add_node(
+            "convert.adc",
+            "ADC",
+            r.params_for("convert.adc", None, &[]).unwrap(),
+        );
+        let audio_adc = g.add_node(
+            "convert.audio_adc",
+            "Audio ADC",
+            // Undithered: the dither follows the blocks, which the converter re-cuts.
+            r.params_for(
+                "convert.audio_adc",
+                None,
+                &[("bits", e("24")), ("dither", ParamValue::Bool(false))],
+            )
+            .unwrap(),
+        );
+        g.connect(video.0, video.1, adc, 0).unwrap();
+        g.connect(audio.0, audio.1, audio_adc, 0).unwrap();
+        (video, audio) = ((adc, 0), (audio_adc, 0));
+    }
+    g.connect(video.0, video.1, dst, 0).unwrap();
+    g.connect(audio.0, audio.1, dst, 1).unwrap();
+    render(&g, r, range);
+    let rate = match (standard == "625") != convert {
+        true => Rational::integer(25),
+        false => Rational::NTSC_FRAME,
+    };
+    (output, rate)
+}
+
+/// #199's acceptance: audio through each standards converter, both ways, is as long as the video
+/// to the sample, keeps every sample (the converted file's audio is the straight render's, then
+/// silence to the end of the last frame), and its beeps land on the source's flashes.
+#[test]
+fn audio_through_the_standards_converters() {
+    let r = registry();
+    for analog in [false, true] {
+        for standard in ["625", "525"] {
+            let case = format!("{} {standard}", if analog { "analog" } else { "digital" });
+            let (straight, _) = flash_and_beep("convert", &r, analog, standard, false, None);
+            let (file, fps) = flash_and_beep("convert", &r, analog, standard, true, None);
+            let (_, direct) = read_audio(&straight, ChannelLayout::Mono);
+            let (rate, converted) = read_audio(&file, ChannelLayout::Mono);
+            assert_eq!(rate, 48_000);
+            let n = frame_count(&file);
+            let clock = AudioClock::new(48_000, ChannelLayout::Mono, fps);
+            assert_eq!(converted[0].len() as u64, clock.first_sample(n), "{case}");
+            let common = converted[0].len().min(direct[0].len());
+            assert!(common > 20_000, "{case}: {common}");
+            assert_eq!(converted[0][..common], direct[0][..common], "{case}");
+            assert!(converted[0][common..].iter().all(|&x| x == 0.0), "{case}");
+            // The flashes (every 0.2 s from the start, on whole units), and the beep fills one.
+            let (unit, units_per_s) = match (analog, standard) {
+                (true, "625") => (0.02, 50.0),
+                (true, _) => (1001.0 / 60_000.0, 60_000.0 / 1001.0),
+                (false, "625") => (0.04, 25.0),
+                (false, _) => (1001.0 / 30_000.0, 30_000.0 / 1001.0),
+            };
+            let flashes: Vec<f64> = [1.0, 2.0]
+                .iter()
+                .map(|m: &f64| (m * 0.2 * units_per_s - 1e-6).ceil() / units_per_s)
+                .collect();
+            let offset = mrvs_measure::audio::av_offset(
+                &converted[0],
+                48_000.0,
+                &flashes,
+                1000.0,
+                unit,
+                0.05,
+            )
+            .expect("the beeps");
+            assert!(offset.abs() < 1e-5, "{case}: {offset}");
+        }
+    }
+}
+
+/// A ranged render through the digital converter: the audio starts with the range's first frame
+/// and is as long as the converted video.
+#[test]
+fn ranged_audio_through_a_converter() {
+    let r = registry();
+    let range = TimeRange {
+        start: 0.2,
+        end: Some(0.5),
+    };
+    let (straight, _) = flash_and_beep("convert-ranged", &r, false, "625", false, None);
+    let (file, fps) = flash_and_beep("convert-ranged", &r, false, "625", true, Some(range));
+    let (_, direct) = read_audio(&straight, ChannelLayout::Mono);
+    let (_, converted) = read_audio(&file, ChannelLayout::Mono);
+    let n = frame_count(&file);
+    let clock = AudioClock::new(48_000, ChannelLayout::Mono, fps);
+    let first = range.first_unit(fps);
+    assert_eq!(
+        converted[0].len() as u64,
+        clock.first_sample(first + n) - clock.first_sample(first)
+    );
+    // From 0.2 s in the source, sample for sample.
+    let from = 9_600;
+    let common = converted[0].len().min(direct[0].len() - from);
+    assert_eq!(converted[0][..common], direct[0][from..from + common]);
 }

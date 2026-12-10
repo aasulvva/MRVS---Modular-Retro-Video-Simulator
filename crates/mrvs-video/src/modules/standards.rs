@@ -1,14 +1,22 @@
 //! `utility.standards_converter`: 50 ↔ 59.94 Hz standards conversion of `[DIGITAL-VIDEO]` frames
 //! (SPEC §2.6), around [`StandardsConverter`]. Frames go in in order; the output keeps the
 //! running time, so it has about 6/5 (or 5/6) as many.
+//!
+//! The optional audio input (#199), cut at the frame rate or a whole multiple of it (an analog
+//! chain's field blocks), goes out re-cut at the same speed into a block per output frame
+//! ([`Recut`]) and padded with silence to the last frame. Every method takes each output frame
+//! from the source at its own time, so the audio needs no delay. A ranged render's blocks count
+//! from the range's first frame at the output rate, where the DAC starts its fields.
 
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint,
+    Category, Connections, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup, TimeRange, Unit, When, hint,
 };
-use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    AudioClock, ChannelLayout, DigitalAudioFormat, Recut, Signal, SignalFormat, SignalKind,
+};
 
 use super::opt;
 use super::settings::{advanced, choice, integer};
@@ -143,7 +151,8 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Converts between 50 Hz (625 lines) and 59.94 Hz (525 lines), field by \
                       field, as period converters did: drop/repeat judders, field blending \
                       leaves a double image on motion, and motion compensation keeps moving \
-                      objects whole. The running time is kept.",
+                      objects whole. The running time is kept, and audio wired in goes out \
+                      with the video, re-cut to the new frame rate at the same speed.",
         params: {
             let mut p = params();
             hints(&mut p);
@@ -190,12 +199,27 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(StandardsModule {
         spec: standards_spec(params),
         converter: None,
+        range: None,
+        audio_in: false,
+        audio_out: false,
+        recut: None,
+        first_block: 0,
+        frames_out: 0,
     }))
 }
 
 struct StandardsModule {
     spec: StandardsSpec,
     converter: Option<StandardsConverter>,
+    range: Option<TimeRange>,
+    audio_in: bool,
+    audio_out: bool,
+    /// The audio re-cut to the output's frames.
+    recut: Option<Recut<DigitalAudioFormat>>,
+    /// The first output frame's index, which its audio block takes.
+    first_block: u64,
+    /// Frames sent so far.
+    frames_out: u64,
 }
 
 impl StandardsModule {
@@ -203,6 +227,7 @@ impl StandardsModule {
         let c = self.converter.as_mut().expect("configured");
         while let Some(frame) = c.pop()? {
             out.push(0, Signal::DigitalVideo(frame));
+            self.frames_out += 1;
         }
         Ok(())
     }
@@ -211,30 +236,98 @@ impl StandardsModule {
 impl Module for StandardsModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
-            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
+            inputs: vec![
+                PortSpec::new("in", SignalKind::DigitalVideo),
+                PortSpec::optional("audio", SignalKind::DigitalAudio),
+            ],
+            outputs: vec![
+                PortSpec::new("out", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
         }
     }
 
+    fn setup(&mut self, setup: &Setup) {
+        self.range = setup.range;
+    }
+
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(1);
+        self.audio_out = connections.output(1);
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::DigitalVideo(input)] = inputs else {
-            return Err(ModuleError::InvalidInput(
-                "one [DIGITAL-VIDEO] input".into(),
-            ));
+        let (input, audio) = match inputs {
+            [SignalFormat::DigitalVideo(input)] if !self.audio_in => (input, None),
+            [
+                SignalFormat::DigitalVideo(input),
+                SignalFormat::DigitalAudio(a),
+            ] if self.audio_in => {
+                let ratio = a.clock.block_rate.div(input.frame_rate);
+                if ratio.den() != 1 || ratio.num() < 1 {
+                    return Err(ModuleError::InvalidInput(format!(
+                        "the audio's blocks come at {}/s, the frames at {}/s: they must be cut \
+                         to the video they go with, a block per frame or per field",
+                        a.clock.block_rate, input.frame_rate
+                    )));
+                }
+                (input, Some(*a))
+            }
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "a [DIGITAL-VIDEO] input, and [DIGITAL-AUDIO] on the audio input if wired"
+                        .into(),
+                ));
+            }
         };
+        if self.audio_out && audio.is_none() {
+            return Err(ModuleError::InvalidInput(
+                "the audio output is wired but the audio input isn't: wire the audio in too".into(),
+            ));
+        }
         let c = StandardsConverter::new(*input, &self.spec)?;
         let output = c.output();
         self.converter = Some(c);
-        Ok(vec![SignalFormat::DigitalVideo(output)])
+        let rate = output.frame_rate;
+        let format = match audio {
+            Some(a) => DigitalAudioFormat {
+                clock: AudioClock {
+                    block_rate: rate,
+                    ..a.clock
+                },
+                ..a
+            },
+            None => {
+                DigitalAudioFormat::new(AudioClock::new(48_000, ChannelLayout::Stereo, rate), 24)
+            }
+        };
+        self.first_block = self.range.map_or(0, |r| r.first_unit(rate));
+        self.recut = audio.map(|_| Recut::new(format, self.first_block));
+        Ok(vec![
+            SignalFormat::DigitalVideo(output),
+            SignalFormat::DigitalAudio(format),
+        ])
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         _: &Context,
     ) -> Result<(), ModuleError> {
+        if port == 1 {
+            let (Signal::DigitalAudio(block), Some(recut)) = (&*input, &mut self.recut) else {
+                return Err(ModuleError::InvalidInput(format!(
+                    "a {} unit on the audio input",
+                    input.kind()
+                )));
+            };
+            for b in recut.push(block)? {
+                out.push(1, Signal::DigitalAudio(b));
+            }
+            return Ok(());
+        }
         let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected a [DIGITAL-VIDEO] frame".into(),
@@ -246,7 +339,14 @@ impl Module for StandardsModule {
 
     fn finish(&mut self, out: &mut Outputs, _: &Context) -> Result<(), ModuleError> {
         self.converter.as_mut().expect("configured").finish();
-        self.drain(out)
+        self.drain(out)?;
+        let end = self.first_block + self.frames_out;
+        if let Some(recut) = &mut self.recut {
+            for b in recut.finish_to(end)? {
+                out.push(1, Signal::DigitalAudio(b));
+            }
+        }
+        Ok(())
     }
 }
 

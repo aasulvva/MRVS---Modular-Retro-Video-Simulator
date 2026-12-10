@@ -12,7 +12,7 @@ use mrvs_core::module::{
     Preset, Setup, Unit, When, check_av_formats, hint,
 };
 use mrvs_core::signal::{
-    AudioBlock, AudioClock, DigitalAudioFormat, FrameFormat, Signal, SignalFormat, SignalKind,
+    AudioClock, DigitalAudioFormat, FrameFormat, Recut, Signal, SignalFormat, SignalKind,
 };
 
 use super::frame_span;
@@ -633,7 +633,8 @@ struct Join {
     n: u64,
     /// The joined blocks' format: the input's at the frame rate.
     format: DigitalAudioFormat,
-    held: Vec<AudioBlock<DigitalAudioFormat>>,
+    /// Started at the first block's frame.
+    recut: Option<Recut<DigitalAudioFormat>>,
 }
 
 impl Join {
@@ -654,41 +655,37 @@ impl Join {
                 },
                 ..*format
             },
-            held: Vec::new(),
+            recut: None,
         })
     }
 
     /// Takes a block; returns its frame's block once the frame's last has come.
-    fn push(&mut self, unit: &Signal) -> Result<Option<Arc<Signal>>, ModuleError> {
+    fn push(&mut self, unit: &Signal) -> Result<Vec<Arc<Signal>>, ModuleError> {
         let Signal::DigitalAudio(block) = unit else {
             return Err(ModuleError::InvalidInput(format!(
                 "a {} unit on the audio input",
                 unit.kind()
             )));
         };
-        if self.held.is_empty() && block.block_index() % self.n != 0 {
-            return Err(ModuleError::InvalidInput(format!(
-                "audio block {} starts part of the way through a frame ({} blocks to a frame)",
-                block.block_index(),
-                self.n
-            )));
-        }
-        self.held.push(block.clone());
-        if (self.held.len() as u64) < self.n {
-            return Ok(None);
-        }
-        let frame = self.held[0].block_index() / self.n;
-        let channels = (0..block.channel_count())
-            .map(|c| {
-                self.held
-                    .iter()
-                    .flat_map(|b| b.channel(c).iter().copied())
-                    .collect()
-            })
-            .collect();
-        self.held.clear();
-        let joined = AudioBlock::from_channels(self.format, frame, channels)?;
-        Ok(Some(Arc::new(Signal::DigitalAudio(joined))))
+        let (n, format) = (self.n, self.format);
+        let recut = match &mut self.recut {
+            Some(recut) => recut,
+            None if block.block_index() % n != 0 => {
+                return Err(ModuleError::InvalidInput(format!(
+                    "audio block {} starts part of the way through a frame ({n} blocks to a \
+                     frame)",
+                    block.block_index(),
+                )));
+            }
+            None => self
+                .recut
+                .insert(Recut::new(format, block.block_index() / n)),
+        };
+        Ok(recut
+            .push(block)?
+            .into_iter()
+            .map(|b| Arc::new(Signal::DigitalAudio(b)))
+            .collect())
     }
 }
 
@@ -827,7 +824,7 @@ impl Module for VideoFileOutput {
             // A frame's last field block completes it; a part frame at the end (a field
             // the video didn't make a frame of) is left out.
             (_, Some(join)) => {
-                if let Some(block) = join.push(&input)? {
+                for block in join.push(&input)? {
                     pair.push_audio(block)?;
                 }
             }
