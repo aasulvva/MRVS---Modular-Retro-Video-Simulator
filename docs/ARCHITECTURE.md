@@ -95,8 +95,11 @@ block, TS packet or DVD sector), before decoding.
   second for `[ANALOG-VIDEO]` and interlaced material, frames per second otherwise), so a format pins its pairing.
 - **`[DIGITAL-AUDIO]`** is PCM: ±1.0 is 0 dBFS (full scale), every sample a whole number of steps of its bit depth
   (8 to 24), never beyond full scale. **`[ANALOG-AUDIO]`** is volts, with headroom above line-up for analog stages
-  to saturate into. The two are aligned as in EBU R68: line-up is 0 dBu (`DBU_VOLTS` = 0.7746 V r.m.s.) and
-  −18 dBFS (`LINE_UP_DBFS`), so full scale is +18 dBu, 8.72 V peak (`full_scale_peak_volts`).
+  to saturate into. A converter maps one to the other at an **`Alignment`**: EBU R68 (line-up 0 dBu, `DBU_VOLTS`
+  = 0.7746 V r.m.s., is −18 dBFS, so full scale is +18 dBu, 8.72 V peak), SMPTE RP155 (+4 dBu is −20 dBFS, full
+  scale +24 dBu) or consumer (full scale 2 V r.m.s.); `Alignment::full_scale_peak_volts` is the scale.
+  `AnalogAudioFormat::alignment` is the alignment of the DAC that made the volts (`None` if none did): analog
+  stages pass it on, and a consumer deck reads it to warn of a broadcast-aligned source.
 - **Cadence:** block *k* starts at sample `first_sample(k) = round(k · sample_rate / block_rate)` (half up, exact in
   `i128` from the rate's fraction) and is `first_sample(k + 1) − first_sample(k)` long. Being closed-form, it can't
   drift: 48 kHz at 29.97 is 1602, 1601, 1602, 1601, 1602 (SMPTE 272M), 44.1 kHz at 29.97 is 147 147 samples per
@@ -104,7 +107,7 @@ block, TS packet or DVD sector), before decoding.
 - **Blocks carry absolute positions** (`block_index`, `first_sample`), as an `[ANALOG-VIDEO]` field carries its
   `field_index`: a ranged run's audio starts at the range's first unit, and seeds hang on node, block and channel
   (`ctx.seeder.rng(block_index, channel)`).
-- The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at the R68 alignment; the
+- The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at their alignment; the
   ADC clips at full scale and quantises, with TPDF dither seeded per block and channel.
 - The conform (`mrvs_video::modules::audio_conform`) changes the block rate: output sample *n* is from input
   position *n · out_rate / in_rate*, counted from the stream's start (`RateConverter::starting_at`, or the

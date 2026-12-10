@@ -179,6 +179,24 @@
         "two_pass": false,
         "vbv_buffer": 1.0
       }
+    },
+    {
+      "id": 5,
+      "type": "convert.audio_dac",
+      "label": "Audio DAC",
+      "params": {
+        "alignment": "consumer"
+      }
+    },
+    {
+      "id": 6,
+      "type": "convert.audio_adc",
+      "label": "Audio ADC",
+      "params": {
+        "alignment": "consumer",
+        "bits": "16",
+        "dither": true
+      }
     }
   ],
   "edges": [
@@ -194,6 +212,16 @@
     },
     {
       "from": {
+        "node": 0,
+        "port": 1
+      },
+      "to": {
+        "node": 5,
+        "port": 0
+      }
+    },
+    {
+      "from": {
         "node": 1,
         "port": 0
       },
@@ -214,12 +242,42 @@
     },
     {
       "from": {
+        "node": 2,
+        "port": 1
+      },
+      "to": {
+        "node": 6,
+        "port": 0
+      }
+    },
+    {
+      "from": {
         "node": 3,
         "port": 0
       },
       "to": {
         "node": 4,
         "port": 0
+      }
+    },
+    {
+      "from": {
+        "node": 5,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 1
+      }
+    },
+    {
+      "from": {
+        "node": 6,
+        "port": 0
+      },
+      "to": {
+        "node": 4,
+        "port": 1
       }
     }
   ],
@@ -244,6 +302,14 @@
       "4": {
         "x": 1480.0,
         "y": 80.0
+      },
+      "5": {
+        "x": 400.0,
+        "y": 240.0
+      },
+      "6": {
+        "x": 1120.0,
+        "y": 240.0
       }
     }
   }

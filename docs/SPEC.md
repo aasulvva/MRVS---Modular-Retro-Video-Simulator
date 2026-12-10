@@ -26,7 +26,10 @@ Modules connect through typed ports. A connection between incompatible ports is 
 | `[DIGITAL-AUDIO]` | PCM audio: a sample rate (32, 44.1 or 48 kHz, or any rate from 8 to 192 kHz), mono or stereo, 8 to 24 bits. Full scale (0 dBFS) is the largest sample; nothing goes beyond it. |
 | `[ANALOG-AUDIO]` | An audio waveform in volts, at a sample rate as above, with headroom above line-up for analog stages to overload into. |
 
-**Audio alignment:** EBU R68: line-up is 0 dBu (0.775 V r.m.s.) and −18 dBFS, so full scale is +18 dBu.
+**Audio alignment:** the level a converter puts digital full scale at, set on the Audio ADC and DAC: EBU R68 (the
+default: line-up is 0 dBu, 0.775 V r.m.s., and −18 dBFS, so full scale is +18 dBu), SMPTE RP155 (+4 dBu is
+−20 dBFS, full scale +24 dBu) or consumer (full scale 2 V r.m.s., about +8.2 dBu, as a CD or DVD player's output).
+`[ANALOG-AUDIO]` a DAC made carries its alignment, and analog stages pass it on.
 
 **Audio blocks:** audio travels in blocks, one per unit of the video it goes with (a field, or a frame for
 progressive and `[DIGITAL-VIDEO]` video), so a module that takes both gets them in step. Block *k* starts at sample
@@ -293,11 +296,14 @@ Any video file FFmpeg can decode is a valid input.
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
 - **DAC** (`convert.dac`, `[DIGITAL-VIDEO]` → `[ANALOG-VIDEO]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
 - **Audio ADC** (`convert.audio_adc`, `[ANALOG-AUDIO]` → `[DIGITAL-AUDIO]`): an ideal converter at the same sample
-  rate: 0 dBu becomes −18 dBFS, anything above +18 dBu clips at full scale, and samples are quantised to 16, 20 or
-  24 bits, with triangular (TPDF) dither of ±1 step (on by default) or none. A period converter's own faults are
-  added on top of it (v0.4).
-- **Audio DAC** (`convert.audio_dac`, `[DIGITAL-AUDIO]` → `[ANALOG-AUDIO]`): the inverse, ideal: −18 dBFS becomes
-  0 dBu.
+  rate, at the **alignment** set (above): at EBU R68, 0 dBu becomes −18 dBFS and anything above +18 dBu clips at
+  full scale. Samples are quantised to 16, 20 or 24 bits, with triangular (TPDF) dither of ±1 step (on by default)
+  or none. A period converter's own faults are added on top of it (v0.4).
+- **Audio DAC** (`convert.audio_dac`, `[DIGITAL-AUDIO]` → `[ANALOG-AUDIO]`): the inverse, ideal, at the alignment
+  set: at EBU R68 −18 dBFS becomes 0 dBu. Its output carries the alignment, so a consumer deck downstream (VHS,
+  S-VHS, Betamax, ED Beta, 8mm; not U-matic) fed at EBU R68 or SMPTE RP155 shows a notice: a file mastered near
+  0 dBFS reaches it 12 dB or more over its linear track's maximum output level, and clips. Consumer alignment
+  feeds such a deck within a few dB of it.
 - **TBC / Frame Sync** (`utility.tbc`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
   - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
   - **Burst timing:** *direct* (time the lines from the burst: broadcast, cameras, direct-colour VTRs), *heterodyne* (from sync, with a colour corrector that keeps the hue steady: VHS, Video8/Hi8, U-matic, Betamax playback, whose colour comes back on a crystal-stable subcarrier) or *auto* (the default: decided per field from whether the bursts move with the lines). Timing a deck's lines from its burst snaps them to whole subcarrier cycles: a jagged picture, as with a real TBC left in direct mode.
