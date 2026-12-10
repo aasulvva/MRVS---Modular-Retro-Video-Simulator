@@ -352,6 +352,107 @@ impl<F: AudioFormat> AudioBlock<F> {
     }
 }
 
+/// Audio re-cut into blocks at another rate at the same speed (#199): the samples pass through
+/// unchanged, only the cuts between blocks move. A standards converter re-cuts its audio to the
+/// video it puts out, and the output joins field blocks into frames with it.
+///
+/// Output block `first_block` begins at the first input block's first sample, and the blocks
+/// after it follow on: block `k` takes the clock's [`block_len`](AudioClock::block_len) of `k`.
+#[derive(Debug, Clone)]
+pub struct Recut<G> {
+    format: G,
+    next_block: u64,
+    /// Samples taken in and not yet sent out, per channel.
+    pending: Vec<Vec<f32>>,
+    /// The first sample the next input block must have, once one has come.
+    next_in: Option<u64>,
+}
+
+impl<G: AudioFormat> Recut<G> {
+    /// Re-cuts into blocks of `format`'s clock, numbered from `first_block`.
+    pub fn new(format: G, first_block: u64) -> Self {
+        Recut {
+            format,
+            next_block: first_block,
+            pending: vec![Vec::new(); format.clock().channels()],
+            next_in: None,
+        }
+    }
+
+    pub fn format(&self) -> &G {
+        &self.format
+    }
+
+    /// The index the next output block will have.
+    pub fn next_block(&self) -> u64 {
+        self.next_block
+    }
+
+    /// Takes a block; returns every output block it completes.
+    pub fn push<F: AudioFormat>(
+        &mut self,
+        block: &AudioBlock<F>,
+    ) -> Result<Vec<AudioBlock<G>>, CoreError> {
+        let (from, to) = (block.clock(), self.format.clock());
+        if from.sample_rate != to.sample_rate || from.layout != to.layout {
+            return Err(incompatible(format!(
+                "audio at {} can't be re-cut to {} (only the blocks' rate may change)",
+                from.short(),
+                to.short()
+            )));
+        }
+        if let Some(want) = self.next_in
+            && block.first_sample() != want
+        {
+            return Err(invalid(format!(
+                "audio block {} starts at sample {}, not {want}: the audio skips or repeats",
+                block.block_index(),
+                block.first_sample()
+            )));
+        }
+        self.next_in = Some(block.first_sample() + block.len() as u64);
+        for (pending, channel) in self.pending.iter_mut().zip(block.channels()) {
+            pending.extend_from_slice(channel);
+        }
+        let mut out = Vec::new();
+        while self.pending[0].len() >= self.format.clock().block_len(self.next_block) {
+            out.push(self.take(self.next_block)?);
+        }
+        Ok(out)
+    }
+
+    /// The blocks left before `end_block`, the last of them padded with silence when the input
+    /// ran out; samples past them are dropped. (Where the video runs on past the audio's end.)
+    pub fn finish_to(&mut self, end_block: u64) -> Result<Vec<AudioBlock<G>>, CoreError> {
+        let mut out = Vec::new();
+        while self.next_block < end_block {
+            let len = self.format.clock().block_len(self.next_block);
+            for pending in &mut self.pending {
+                if pending.len() < len {
+                    pending.resize(len, 0.0);
+                }
+            }
+            out.push(self.take(self.next_block)?);
+        }
+        for pending in &mut self.pending {
+            pending.clear();
+        }
+        Ok(out)
+    }
+
+    /// Output block `k` from the front of the pending samples.
+    fn take(&mut self, k: u64) -> Result<AudioBlock<G>, CoreError> {
+        let len = self.format.clock().block_len(k);
+        let channels = self
+            .pending
+            .iter_mut()
+            .map(|p| p.drain(..len).collect())
+            .collect();
+        self.next_block = k + 1;
+        AudioBlock::from_channels(self.format, k, channels)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,5 +574,98 @@ mod tests {
             AnalogAudioFormat::new(clock(44_100, Rational::integer(50))).short(),
             "44.1 kHz stereo"
         );
+    }
+
+    /// Blocks `range` of a ramp (sample `n` of channel `c` is `n + c / 2`) at `rate`.
+    fn ramp(rate: Rational, range: core::ops::Range<u64>) -> Vec<AudioBlock<DigitalAudioFormat>> {
+        let f = DigitalAudioFormat::new(clock(48_000, rate), 24);
+        range
+            .map(|k| {
+                let mut b = AudioBlock::new(f, k).unwrap();
+                let first = b.first_sample();
+                for c in 0..2 {
+                    for (i, x) in b.channel_mut(c).iter_mut().enumerate() {
+                        *x = (first + i as u64) as f32 + c as f32 / 2.0;
+                    }
+                }
+                b
+            })
+            .collect()
+    }
+
+    fn recut(
+        input: &[AudioBlock<DigitalAudioFormat>],
+        rate: Rational,
+        first: u64,
+    ) -> (Recut<AnalogAudioFormat>, Vec<AudioBlock<AnalogAudioFormat>>) {
+        let mut r = Recut::new(AnalogAudioFormat::new(clock(48_000, rate)), first);
+        let out = input.iter().flat_map(|b| r.push(b).unwrap()).collect();
+        (r, out)
+    }
+
+    fn joined<F: AudioFormat>(blocks: &[AudioBlock<F>], c: usize) -> Vec<f32> {
+        blocks.iter().flat_map(|b| b.channel(c).to_vec()).collect()
+    }
+
+    #[test]
+    fn recut_keeps_every_sample() {
+        let fields = |r: Rational| r.mul(Rational::integer(2));
+        for (from, to) in [
+            (fields(Rational::integer(25)), Rational::NTSC_FIELD),
+            (Rational::NTSC_FIELD, fields(Rational::integer(25))),
+            (Rational::integer(50), Rational::integer(25)),
+            (Rational::NTSC_FRAME, Rational::integer(25)),
+        ] {
+            let input = ramp(from, 0..120);
+            let (mut r, mut out) = recut(&input, to, 0);
+            let whole = joined(&input, 1);
+            let cut: Vec<f32> = joined(&out, 1);
+            assert_eq!(cut[..], whole[..cut.len()], "{from} → {to}");
+            for (k, b) in out.iter().enumerate() {
+                assert_eq!(b.block_index(), k as u64);
+                assert_eq!(b.len(), b.clock().block_len(k as u64));
+            }
+            // Padded on to a block past the input's end.
+            let end = r.next_block() + 2;
+            out.extend(r.finish_to(end).unwrap());
+            let cut = joined(&out, 0);
+            assert_eq!(cut.len() as u64, out[0].clock().first_sample(end));
+            assert_eq!(cut[whole.len() - 1], (whole.len() - 1) as f32);
+            assert!(cut[whole.len()..].iter().all(|&x| x == 0.0));
+        }
+    }
+
+    #[test]
+    fn recut_from_a_ranged_start() {
+        // Field blocks from 100 on, re-cut into frames numbered from 50: the same samples.
+        let input = ramp(Rational::integer(50), 100..110);
+        let (_, out) = recut(&input, Rational::integer(25), 50);
+        assert_eq!(out.len(), 5);
+        assert_eq!(out[0].block_index(), 50);
+        assert_eq!(out[0].channel(0)[0], input[0].first_sample() as f32);
+        // Numbered from 0 instead (a converter whose video counts from 0): the samples still
+        // start at the input's first.
+        let (_, out) = recut(&input, Rational::NTSC_FIELD, 0);
+        assert_eq!(out[0].channel(0)[0], input[0].first_sample() as f32);
+        assert_eq!(out[0].first_sample(), 0);
+    }
+
+    #[test]
+    fn recut_refuses() {
+        let input = ramp(Rational::integer(50), 0..4);
+        let mut r = Recut::new(
+            AnalogAudioFormat::new(clock(44_100, Rational::integer(25))),
+            0,
+        );
+        assert!(r.push(&input[0]).is_err());
+        let mut r = Recut::new(
+            AnalogAudioFormat::new(clock(48_000, Rational::integer(25))),
+            0,
+        );
+        r.push(&input[0]).unwrap();
+        assert!(r.push(&input[2]).is_err());
+        assert!(r.push(&input[0]).is_err());
+        assert_eq!(r.push(&input[1]).unwrap().len(), 1);
+        assert!(r.finish_to(1).unwrap().is_empty());
     }
 }
