@@ -111,6 +111,19 @@ block, TS packet or DVD sector), before decoding.
   `Stretcher`), so a ranged run joins the same stream. It emits block *k* once it has its samples (a block or two
   late: the kernel's and the segments' lookahead) and never more blocks than it was given; `finish` feeds silence
   for the last ones. The output is rounded to the input's bits.
+- The audio line (`signal.audio_line`, `mrvs_video::modules::audio_line`, #98) is the analog cable between two
+  machines, `[ANALOG-AUDIO]` in and out. In order: polarity; capacitive crosstalk (each side leaks into the other
+  through a first-order high-pass with its corner at 20 kHz, scaled to the separation set at 1 kHz, so it rises
+  6 dB an octave through the band); the channels (stereo, or mono: (L + R)/2, left or right, which makes the
+  output's layout mono); the gain (sending nominal − receiving nominal + trim, consumer −10 dBV = −7.78 dBu, pro
+  +4 dBu); the low cut (a bilinear first-order high-pass, pre-warped at its corner) and high cut (a matched-z
+  first-order low-pass: an impulse-invariant pole and zeros fitted to the analog magnitude at dc, fs/4 and Nyquist,
+  within 0.5 dB to 0.75 of Nyquist where a bilinear one falls away); a soft clip at the input's headroom; hum
+  (`noise::Hum`, phase from the stream's sample 0, the same on both sides) and white noise seeded per block and
+  channel. Hum and noise are levels below line-up as the meters read them (noise in the 22 Hz–22 kHz band), so the
+  settings read back within 0.5 dB. Neutral stages are skipped, so the defaults copy the blocks bit for bit; the
+  filters run sample by sample, so how the stream is cut into blocks changes nothing, and a ranged run settles
+  within its first block.
 
 ### Modules and execution
 - **Modules** (`mrvs_core::module::Module`) are stateful stream processors with typed ports. Each one:
