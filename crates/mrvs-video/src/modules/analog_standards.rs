@@ -14,15 +14,24 @@
 //!   sync is new: the input's timing errors and dropouts are not carried over.
 //!
 //! Like A2A, it adds no errors of its own beyond the decode, the store and the re-encode.
+//!
+//! The optional audio input (#199) goes out with the video: on the same lines untouched, across
+//! line counts re-cut at the same speed into a block per output field ([`Recut`]), numbered from
+//! 0 as the fields are, and padded with silence to the last field. Every method takes each output
+//! field from the source at that field's time, so the audio needs no delay.
 
 use std::sync::Arc;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
+    Category, Connections, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError,
+    Outputs, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, check_av_formats,
+    hint, levels, row,
 };
-use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    AnalogAudioFormat, AnalogField, AnalogFormat, AudioClock, ChannelLayout, Recut, Signal,
+    SignalForm, SignalFormat, SignalKind,
+};
 use mrvs_core::standards::{ColorSystem, LineStandard};
 
 use super::a2a::{self, A2a, FORMS, SYNCS, Stage};
@@ -354,7 +363,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       digital field store (drop/repeat, field blend or motion-compensated, or \
                       optically: a camera filming a monitor) and encodes on the other standard, \
                       with new sync. Composite, S-Video or \
-                      component out; RF is received first.",
+                      component out; RF is received first. Audio wired in goes out with the \
+                      video, re-cut to the new field rate at the same speed.",
         params: params(),
         presets: presets(),
         macros: vec![optical_macro(), super::settings::tuner_macro()],
@@ -399,6 +409,9 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(ConverterModule {
         settings: settings(params)?,
         path: None,
+        audio_in: false,
+        audio_out: false,
+        recut: None,
     }))
 }
 
@@ -426,6 +439,8 @@ struct Conversion {
     optical: Option<Optical>,
     renderer: AnalogRenderer,
     stage: Stage,
+    /// Fields sent so far.
+    fields_out: u64,
 }
 
 impl Conversion {
@@ -486,6 +501,7 @@ impl Conversion {
             optical,
             renderer,
             stage,
+            fields_out: 0,
         })
     }
 
@@ -527,6 +543,7 @@ impl Conversion {
                 self.stage.process(&field, ctx)?
             };
             out.push(0, Signal::AnalogVideo(field));
+            self.fields_out += 1;
         }
         Ok(())
     }
@@ -541,22 +558,129 @@ enum Path {
 struct ConverterModule {
     settings: Settings,
     path: Option<Path>,
+    audio_in: bool,
+    audio_out: bool,
+    /// Across line counts, the audio re-cut to the output's fields.
+    recut: Option<Recut<AnalogAudioFormat>>,
+}
+
+impl ConverterModule {
+    fn audio(&mut self, input: Arc<Signal>, out: &mut Outputs) -> Result<(), ModuleError> {
+        let Signal::AnalogAudio(block) = &*input else {
+            return Err(ModuleError::InvalidInput(format!(
+                "a {} unit on the audio input",
+                input.kind()
+            )));
+        };
+        match &mut self.recut {
+            // The same lines: field for field, as the video.
+            None => out.push_shared(1, input),
+            Some(recut) => {
+                for b in recut.push(block)? {
+                    out.push(1, Signal::AnalogAudio(b));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Module for ConverterModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
-            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
+            inputs: vec![
+                PortSpec::new("in", SignalKind::AnalogVideo),
+                PortSpec::optional("audio", SignalKind::AnalogAudio),
+            ],
+            outputs: vec![
+                PortSpec::new("out", SignalKind::AnalogVideo),
+                PortSpec::new("audio", SignalKind::AnalogAudio),
+            ],
         }
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(1);
+        self.audio_out = connections.output(1);
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::AnalogVideo(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
+        let (input, audio) = match inputs {
+            [SignalFormat::AnalogVideo(input)] if !self.audio_in => (input, None),
+            [
+                video @ SignalFormat::AnalogVideo(input),
+                audio @ SignalFormat::AnalogAudio(a),
+            ] if self.audio_in => {
+                check_av_formats(video, audio)?;
+                (input, Some(*a))
+            }
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "an [ANALOG-VIDEO] input, and [ANALOG-AUDIO] on the audio input if wired"
+                        .into(),
+                ));
+            }
         };
+        if self.audio_out && audio.is_none() {
+            return Err(ModuleError::InvalidInput(
+                "the audio output is wired but the audio input isn't: wire the audio in too".into(),
+            ));
+        }
+        let mut outputs = self.configure_video(&inputs[..1], *input)?;
+        let rate = outputs[0].unit_rate();
+        let clock = AudioClock {
+            block_rate: rate,
+            ..audio.map_or(AudioClock::new(48_000, ChannelLayout::Mono, rate), |a| {
+                a.clock
+            })
+        };
+        let format = AnalogAudioFormat::new(clock);
+        self.recut = match (&self.path, audio) {
+            (Some(Path::Convert(_)), Some(_)) => Some(Recut::new(format, 0)),
+            _ => None,
+        };
+        outputs.push(SignalFormat::AnalogAudio(format));
+        Ok(outputs)
+    }
+
+    fn process(
+        &mut self,
+        port: usize,
+        input: Arc<Signal>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        if port == 1 {
+            return self.audio(input, out);
+        }
+        self.process_video(input, out, ctx)
+    }
+
+    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        match self.path.as_mut().expect("configured") {
+            Path::Transcode(a2a) => a2a.finish(out, ctx),
+            Path::Convert(c) => {
+                c.finish(out, ctx)?;
+                if let Some(recut) = &mut self.recut {
+                    for b in recut.finish_to(c.fields_out)? {
+                        out.push(1, Signal::AnalogAudio(b));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl ConverterModule {
+    /// The video's path and output format.
+    fn configure_video(
+        &mut self,
+        inputs: &[SignalFormat],
+        input: AnalogFormat,
+    ) -> Result<Vec<SignalFormat>, ModuleError> {
         let s = &self.settings;
-        let target = target_system(s.a2a.encoder.system, input);
+        let target = target_system(s.a2a.encoder.system, &input);
         if target.supports(input.line_standard) {
             let mut a2a = A2a::new(a2a::Settings {
                 encoder: EncoderSpec {
@@ -569,21 +693,20 @@ impl Module for ConverterModule {
             self.path = Some(Path::Transcode(Box::new(a2a)));
             return Ok(out);
         }
-        let c = Conversion::new(*input, target, s)?;
+        let c = Conversion::new(input, target, s)?;
         let out = c.stage.format();
         self.path = Some(Path::Convert(Box::new(c)));
         Ok(vec![SignalFormat::AnalogVideo(out)])
     }
 
-    fn process(
+    fn process_video(
         &mut self,
-        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         match self.path.as_mut().expect("configured") {
-            Path::Transcode(a2a) => a2a.process(port, input, out, ctx),
+            Path::Transcode(a2a) => a2a.process(0, input, out, ctx),
             Path::Convert(c) => {
                 let Signal::AnalogVideo(field) = &*input else {
                     return Err(ModuleError::InvalidInput(
@@ -592,13 +715,6 @@ impl Module for ConverterModule {
                 };
                 c.push(field, out, ctx)
             }
-        }
-    }
-
-    fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
-        match self.path.as_mut().expect("configured") {
-            Path::Transcode(a2a) => a2a.finish(out, ctx),
-            Path::Convert(c) => c.finish(out, ctx),
         }
     }
 }

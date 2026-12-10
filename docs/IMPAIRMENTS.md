@@ -2761,7 +2761,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Analog Standards Converter (`convert.standards_converter`)
 
-Converts an analog signal between NTSC, PAL and SECAM. On the same lines it transcodes the colour (decode, then encode again) and keeps every field; between 525/59.94 and 625/50 it decodes, converts the fields in a digital field store (drop/repeat, field blend or motion-compensated, or optically: a camera filming a monitor) and encodes on the other standard, with new sync. Composite, S-Video or component out; RF is received first.
+Converts an analog signal between NTSC, PAL and SECAM. On the same lines it transcodes the colour (decode, then encode again) and keeps every field; between 525/59.94 and 625/50 it decodes, converts the fields in a digital field store (drop/repeat, field blend or motion-compensated, or optically: a camera filming a monitor) and encodes on the other standard, with new sync. Composite, S-Video or component out; RF is received first. Audio wired in goes out with the video, re-cut to the new field rate at the same speed.
 
 ### Monitor phosphor decay (`phosphor_ms`)
 
