@@ -26,7 +26,7 @@ pub fn descriptor() -> ModuleDescriptor {
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Hi8),
         factory: |p| factory(Family::Hi8, p),
     }
 }

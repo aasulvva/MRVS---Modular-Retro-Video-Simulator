@@ -8,10 +8,12 @@
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Context, EnumOption, Macro, Module, ModuleError, Outputs, ParamSpec, Params, PortSpec, Ports,
-    Setup, Unit, When, hint, levels, row,
+    Connections, Context, EnumOption, Macro, Module, ModuleError, Outputs, ParamSpec, ParamValue,
+    Params, PortSpec, Ports, Setup, Unit, When, check_av_formats, hint, levels, row,
 };
-use mrvs_core::signal::{AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm, SignalFormat, SignalKind,
+};
 use mrvs_core::standards::{ColorSystem, LineStandard};
 use mrvs_video::decode::Separation;
 use mrvs_video::modules::opt;
@@ -25,6 +27,7 @@ use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::umatic::{UmaticBand, umatic};
 use crate::formats::vhs::vhs;
+use crate::linear_audio::{AudioCondition, AudioMachine, Layout, LinearTrack};
 
 const SPEEDS: &[EnumOption] = &[
     opt("sp", "SP (standard play)"),
@@ -101,6 +104,23 @@ impl Family {
 
     fn eight_mm(self) -> bool {
         matches!(self, Family::Video8 | Family::Hi8)
+    }
+
+    /// Whether the format has a linear audio track (8 mm's sound is AFM, #100).
+    fn linear_audio(self) -> bool {
+        !self.eight_mm()
+    }
+
+    /// Whether the linear track can be mono or stereo (U-matic's is two tracks).
+    fn audio_layouts(self) -> bool {
+        self.linear_audio() && self != Family::Umatic
+    }
+
+    /// A typical deck's weighted flutter on the linear track, %: the transport scale's value at
+    /// the deck's default level ([`typical`]): "Ordinary" 0.3 %, the Y/C formats' "Good deck"
+    /// 0.2 % (the track sets' own figures, [`LinearTrack::flutter`], are within that span).
+    fn audio_flutter(self) -> f64 {
+        if self.yc() { 0.2 } else { 0.3 }
     }
 
     /// The Y/C format whose decks also play this one (the `deck` parameter's), if it has one.
@@ -400,6 +420,15 @@ const UMATIC_LINKS: &[EnumOption] = &[
 
 const YC_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
 
+const AUDIO_TRACKS: &[EnumOption] = &[
+    opt("mono", "Mono (one track)"),
+    opt("stereo", "Stereo (two tracks, Dolby B)"),
+];
+
+/// How many of the tape's dropouts reach the linear audio track at its edge, before the edge
+/// damage: its wavelengths are hundreds of times the video's, so most specks pass unheard.
+const AUDIO_DROPOUT_SHARE: f64 = 0.05;
+
 /// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS, Hi8 and
 /// ED Beta decks were the better-built ones, and their sharper verticals show jitter more: their
 /// transport defaults are the transport scale's "Good deck" level (VHS's, Video8's and
@@ -439,6 +468,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
     const HEADS: &str = "Heads";
     const DECK: &str = "Deck";
     const DUB: &str = "Dubbing";
+    const AUDIO: &str = "Audio";
     let d = DeckSettings::default();
     let t = typical(family);
     let yc = family.yc();
@@ -820,6 +850,41 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             DECK,
             d.comb,
         )),
+        choice(
+            "audio_track",
+            "Audio track",
+            "The linear audio track: one wide mono track, or two narrow stereo ones in the same \
+             space, with Dolby B (each half as wide: about 4.5 dB more hiss before the Dolby).",
+            AUDIO,
+            AUDIO_TRACKS,
+            "mono",
+        ),
+        boolean(
+            "audio_nr",
+            "Audio noise reduction",
+            "The stereo track's Dolby B, both ways (off: the hiss comes up, the top end stays \
+             flat).",
+            AUDIO,
+            true,
+        ),
+        float(
+            "audio_flutter",
+            "Audio flutter",
+            "The linear track's wow and flutter, weighted peak (the sound moves with the \
+             tape's speed; the video's wow above is the same fluctuation's timing error).",
+            AUDIO,
+            (0.0, 10.0, Unit::Percent),
+            family.audio_flutter(),
+        ),
+        advanced(float(
+            "audio_azimuth",
+            "Audio head azimuth",
+            "The audio head's tilt against the one that recorded the tape: the top end cancels \
+             across the track's width (a wide mono track loses more than a narrow stereo one).",
+            AUDIO,
+            (0.0, 60.0, Unit::ArcMinutes),
+            0.0,
+        )),
         integer(
             "generations",
             "Generations",
@@ -860,6 +925,8 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         "atf" => family.eight_mm(),
         "superbeta" | "hifi" => family == Family::Betamax,
         "deck" => family.yc_name().is_some() || family == Family::Umatic,
+        "audio_track" | "audio_nr" => family.audio_layouts(),
+        "audio_flutter" | "audio_azimuth" => family.linear_audio(),
         _ => true,
     };
     p.retain(|s| only(s.id));
@@ -868,7 +935,7 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
 
 /// Simple mode's scales (#142): the tape, the transport and the heads, 0 pristine to 7
 /// ruined, in the value guides' words. Level 2, 2 and 0 are the defaults.
-pub(crate) fn macros() -> Vec<Macro> {
+pub(crate) fn macros(family: Family) -> Vec<Macro> {
     vec![
         Macro {
             id: "tape",
@@ -926,8 +993,13 @@ pub(crate) fn macros() -> Vec<Macro> {
         Macro {
             id: "transport",
             name: "Transport",
-            description: "The deck's mechanics: jitter, wow and flutter, head-switch skew, tape \
-                          tension and tracking.",
+            description: if family.linear_audio() {
+                "The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, \
+                 tracking and the sound's flutter."
+            } else {
+                "The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and \
+                 tracking."
+            },
             levels: levels([
                 (
                     "Studio",
@@ -964,19 +1036,21 @@ pub(crate) fn macros() -> Vec<Macro> {
                      bottom third torn.",
                 ),
             ]),
-            params: TRANSPORT_MACRO,
-            values: |p, level| {
-                const ROWS: [[f64; 6]; 8] = [
-                    [5.0, 0.2, 0.3, 0.0, 0.0, 0.0],
-                    [10.0, 0.5, 0.5, 0.0, 0.0, 0.0],
-                    [25.0, 1.0, 1.0, 0.0, 0.0, 0.0],
-                    [40.0, 2.0, 2.0, 1.0, 0.3, 0.1],
-                    [60.0, 4.0, 3.0, 2.0, 0.5, 0.2],
-                    [80.0, 7.0, 5.0, 4.0, 0.7, 0.3],
-                    [100.0, 12.0, 8.0, 8.0, 0.75, 0.35],
-                    [200.0, 20.0, 12.0, 15.0, 0.8, 0.4],
-                ];
-                row(p, TRANSPORT_MACRO, &ROWS[level])
+            params: if family.linear_audio() {
+                TRANSPORT_AUDIO_MACRO
+            } else {
+                TRANSPORT_MACRO
+            },
+            values: if family.linear_audio() {
+                |p, level| row(p, TRANSPORT_AUDIO_MACRO, &TRANSPORT_ROWS[level])
+            } else {
+                |p, level| {
+                    row(
+                        p,
+                        TRANSPORT_MACRO,
+                        &TRANSPORT_ROWS[level][..TRANSPORT_MACRO.len()],
+                    )
+                }
             },
         },
         Macro {
@@ -1028,6 +1102,27 @@ const TRANSPORT_MACRO: &[&str] = &[
     "tension",
     "tracking",
     "tracking_slant",
+];
+/// The transport macro on a deck with a linear audio track: its flutter too.
+const TRANSPORT_AUDIO_MACRO: &[&str] = &[
+    "jitter",
+    "wow",
+    "switch_skew",
+    "tension",
+    "tracking",
+    "tracking_slant",
+    "audio_flutter",
+];
+/// The transport macro's levels: [`TRANSPORT_AUDIO_MACRO`]'s values.
+const TRANSPORT_ROWS: [[f64; 7]; 8] = [
+    [5.0, 0.2, 0.3, 0.0, 0.0, 0.0, 0.05],
+    [10.0, 0.5, 0.5, 0.0, 0.0, 0.0, 0.2],
+    [25.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.3],
+    [40.0, 2.0, 2.0, 1.0, 0.3, 0.1, 0.5],
+    [60.0, 4.0, 3.0, 2.0, 0.5, 0.2, 0.8],
+    [80.0, 7.0, 5.0, 4.0, 0.7, 0.3, 1.2],
+    [100.0, 12.0, 8.0, 8.0, 0.75, 0.35, 2.0],
+    [200.0, 20.0, 12.0, 15.0, 0.8, 0.4, 3.0],
 ];
 const HEADS_MACRO: &[&str] = &["head_wear", "clog", "crosstalk"];
 
@@ -1087,6 +1182,26 @@ pub struct Spec {
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
+    /// The linear audio track (`None`: the format has none).
+    pub audio: Option<AudioSpec>,
+}
+
+/// The linear audio track's settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioSpec {
+    pub layout: Layout,
+    pub condition: AudioCondition,
+}
+
+impl AudioSpec {
+    /// The track the deck records on `lines` at `speed`.
+    fn track(&self, family: Family, lines: u32, speed: &crate::colour_under::Speed) -> LinearTrack {
+        match family {
+            Family::Umatic => LinearTrack::umatic(lines, speed),
+            Family::Betamax | Family::EdBeta => LinearTrack::betamax(lines, speed, self.layout),
+            _ => LinearTrack::vhs(lines, speed, self.layout),
+        }
+    }
 }
 
 fn tbc_mode(id: &str) -> TbcMode {
@@ -1149,9 +1264,24 @@ pub fn spec(family: Family, params: &Params) -> Spec {
     let dropout_scale = tape.dropout_scale();
     // The recorded tones' levels (8 mm's AFM and ATF, Beta Hi-Fi's AFM; VHS has none).
     let tone_level = |id: &str| match params.get(id) {
-        Some(mrvs_core::module::ParamValue::Float(v)) => *v,
+        Some(ParamValue::Float(v)) => *v,
         _ => 1.0,
     };
+    let audio = family.linear_audio().then(|| AudioSpec {
+        layout: match params.get("audio_track") {
+            Some(ParamValue::Enum(id)) if id == "stereo" => Layout::Stereo,
+            _ => Layout::Mono,
+        },
+        condition: AudioCondition {
+            flutter: params.f64("audio_flutter") / 100.0,
+            azimuth_arcmin: params.f64("audio_azimuth"),
+            edge_dropouts_per_s: params.f64("dropouts")
+                * dropout_scale
+                * AUDIO_DROPOUT_SHARE
+                * (0.5 + params.f64("edge_damage")),
+            nr: !matches!(params.get("audio_nr"), Some(ParamValue::Bool(false))),
+        },
+    });
     Spec {
         family,
         yc_deck,
@@ -1220,6 +1350,7 @@ pub fn spec(family: Family, params: &Params) -> Spec {
             },
             tbc: tbc_mode(params.enum_id("dub_tbc")),
         },
+        audio,
     }
 }
 
@@ -1227,10 +1358,17 @@ pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>
     Ok(Box::new(DeckModule {
         spec: spec(family, params),
         machine: None,
+        audio_in: false,
+        audio_out: false,
+        audio: None,
     }))
 }
 
-fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
+/// The deck for `input`, and its linear audio track (if the format has one).
+fn machine(
+    input: AnalogFormat,
+    spec: &Spec,
+) -> Result<(Machine, Option<LinearTrack>), ModuleError> {
     let refuse = |why: String| Err(ModuleError::InvalidInput(why));
     let name = spec.family.name();
     if !matches!(input.form, SignalForm::Composite | SignalForm::SVideo) {
@@ -1329,7 +1467,7 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
     } else {
         SignalForm::Composite
     };
-    Ok(Machine::new(
+    let machine = Machine::new(
         input,
         &format,
         &played,
@@ -1338,7 +1476,12 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<Machine, ModuleError> {
         &spec.deck,
         &spec.dub,
         output,
-    )?)
+    )?;
+    let track = spec
+        .audio
+        .as_ref()
+        .map(|a| a.track(spec.family, lines, speed));
+    Ok((machine, track))
 }
 
 /// The band a U-matic deck of band `deck` (`None`: the tape's) plays a `tape` band recording
@@ -1393,50 +1536,125 @@ fn speed_of<'a>(
     Ok(speed)
 }
 
+/// The sample rate a deck plays its linear track at when no audio is wired in.
+const SILENCE_RATE: u32 = 48_000;
+
 struct DeckModule {
     spec: Spec,
     machine: Option<Machine>,
+    /// Whether audio is wired in, and whether anything takes the deck's.
+    audio_in: bool,
+    audio_out: bool,
+    /// The linear audio, when its output is taken.
+    audio: Option<AudioMachine>,
 }
 
 impl Module for DeckModule {
     fn ports(&self) -> Ports {
-        Ports {
+        let mut ports = Ports {
             inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
             outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
+        };
+        if self.spec.audio.is_some() {
+            ports
+                .inputs
+                .push(PortSpec::optional("audio", SignalKind::AnalogAudio));
+            ports
+                .outputs
+                .push(PortSpec::new("audio", SignalKind::AnalogAudio));
         }
+        ports
     }
 
     fn setup(&mut self, setup: &Setup) {
         self.spec.settings.rf_multiplier = setup.quality.multiplier(RF_MULTIPLIER);
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(1);
+        self.audio_out = connections.output(1);
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::AnalogVideo(input)] = inputs else {
-            return Err(ModuleError::InvalidInput(
-                "one [ANALOG-VIDEO] input (composite or S-Video)".into(),
-            ));
+        let (input, audio) = match inputs {
+            [SignalFormat::AnalogVideo(input)] if !self.audio_in => (input, None),
+            [
+                video @ SignalFormat::AnalogVideo(input),
+                audio @ SignalFormat::AnalogAudio(a),
+            ] if self.audio_in => {
+                check_av_formats(video, audio)?;
+                (input, Some(a.clock))
+            }
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "an [ANALOG-VIDEO] input (composite or S-Video), and [ANALOG-AUDIO] on \
+                     the audio input if wired"
+                        .into(),
+                ));
+            }
         };
-        let m = machine(*input, &self.spec)?;
+        let (m, track) = machine(*input, &self.spec)?;
         let output = m.format();
         self.machine = Some(m);
-        Ok(vec![SignalFormat::AnalogVideo(output)])
+        let mut outputs = vec![SignalFormat::AnalogVideo(output)];
+        if let (Some(spec), Some(track)) = (&self.spec.audio, &track) {
+            let clock = audio.unwrap_or_else(|| {
+                AudioClock::new(
+                    SILENCE_RATE,
+                    ChannelLayout::Mono,
+                    input.line_standard.field_rate(),
+                )
+            });
+            let a = AudioMachine::new(
+                track,
+                &spec.condition,
+                self.spec.dub.generations,
+                audio.map(|c| c.layout),
+                clock,
+            );
+            outputs.push(SignalFormat::AnalogAudio(a.format()));
+            self.audio = self.audio_out.then_some(a);
+        }
+        Ok(outputs)
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
+        if port == 1 {
+            let Signal::AnalogAudio(block) = &*input else {
+                return Err(ModuleError::InvalidInput(
+                    "expected an [ANALOG-AUDIO] block".into(),
+                ));
+            };
+            if let Some(audio) = &mut self.audio {
+                for b in audio.push(block.block_index(), block.channels(), &ctx.seeder)? {
+                    out.push(1, Signal::AnalogAudio(b));
+                }
+            }
+            return Ok(());
+        }
         let machine = self.machine.as_mut().expect("configured");
         let Signal::AnalogVideo(field) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
+        let index = field.field_index();
         for f in machine.push(field, &ctx.seeder)? {
             out.push(0, Signal::AnalogVideo(f));
+        }
+        // Nothing wired in: the deck records silence, a block per field.
+        if !self.audio_in
+            && let Some(audio) = &mut self.audio
+        {
+            for b in audio.push(index, &[], &ctx.seeder)? {
+                out.push(1, Signal::AnalogAudio(b));
+            }
         }
         Ok(())
     }
@@ -1445,6 +1663,11 @@ impl Module for DeckModule {
         let machine = self.machine.as_mut().expect("configured");
         for f in machine.finish(&ctx.seeder)? {
             out.push(0, Signal::AnalogVideo(f));
+        }
+        if let Some(audio) = &mut self.audio {
+            for b in audio.finish(&ctx.seeder)? {
+                out.push(1, Signal::AnalogAudio(b));
+            }
         }
         Ok(())
     }
@@ -1478,6 +1701,17 @@ pub(crate) fn hints(p: &mut [ParamSpec]) {
     hint(p, &["head_wear"], |s| s.typical(0.0, 0.5));
     hint(p, &["clog"], |s| s.typical(0.0, 0.1));
     hint(p, &["chroma_delay"], |s| s.typical(0.0, 200.0));
+    if p.iter().any(|s| s.id == "audio_track") {
+        hint(p, &["audio_nr"], |s| {
+            s.only_when(When::Is("audio_track", &["stereo"]))
+        });
+    }
+    if p.iter().any(|s| s.id == "audio_flutter") {
+        hint(p, &["audio_flutter"], |s| s.typical(0.05, 1.0));
+        hint(p, &["audio_azimuth"], |s| {
+            s.special(0.0, "none").typical(0.0, 10.0)
+        });
+    }
     // Betamax records the AFM only on a Hi-Fi deck.
     if p.iter().any(|s| s.id == "hifi") {
         hint(p, &["afm"], |s| s.only_when(When::Is("hifi", &["true"])));
@@ -1805,6 +2039,15 @@ mod tests {
                 },
                 deck: Tier::Consumer.deck(),
                 dub: DubSpec::default(),
+                audio: Some(AudioSpec {
+                    layout: Layout::Mono,
+                    condition: AudioCondition {
+                        flutter: 0.003,
+                        azimuth_arcmin: 0.0,
+                        edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                        nr: true,
+                    },
+                }),
             }
         );
         let e = |s: &str| ParamValue::Enum(s.into());
@@ -1829,6 +2072,10 @@ mod tests {
                     ("dub_tbc", e("full")),
                     ("hq", ParamValue::Bool(true)),
                     ("chroma_delay", ParamValue::Float(-50.0)),
+                    ("audio_track", e("stereo")),
+                    ("audio_nr", ParamValue::Bool(false)),
+                    ("audio_flutter", ParamValue::Float(0.5)),
+                    ("audio_azimuth", ParamValue::Float(4.0)),
                 ],
             )
             .unwrap();
@@ -1872,6 +2119,15 @@ mod tests {
                     link: DubLink::SVideo,
                     tbc: TbcMode::Full,
                 },
+                audio: Some(AudioSpec {
+                    layout: Layout::Stereo,
+                    condition: AudioCondition {
+                        flutter: 0.005,
+                        azimuth_arcmin: 4.0,
+                        edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                        nr: false,
+                    },
+                }),
             }
         );
         // An S-VHS deck playing VHS: its classes, HQ's CNR and YNR as the tier gives them.

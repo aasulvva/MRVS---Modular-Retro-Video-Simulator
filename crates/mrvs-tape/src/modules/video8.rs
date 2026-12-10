@@ -29,7 +29,7 @@ pub fn descriptor() -> ModuleDescriptor {
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Video8),
         factory: |p| factory(Family::Video8, p),
     }
 }

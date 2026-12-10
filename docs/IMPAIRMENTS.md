@@ -41,7 +41,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 
 ## VHS (`format.vhs`)
 
-A VHS deck (IEC 60774) recording its input and playing it back: luma FM-modulated with level-dependent emphasis, chroma heterodyned down to the colour-under carrier with the 90°-per-line phase shift, the tape's head losses, track crosstalk, noise and dropouts, the transport's timing errors, tracking, head wear and clogging, and playback through the crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), the HQ option, up to 10 generations.
+A VHS deck (IEC 60774) recording its input and playing it back: luma FM-modulated with level-dependent emphasis, chroma heterodyned down to the colour-under carrier with the 90°-per-line phase shift, the tape's head losses, track crosstalk, noise and dropouts, the transport's timing errors, tracking, head wear and clogging, and playback through the crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), the HQ option, up to 10 generations. The sound goes on the linear audio track (mono, or stereo with Dolby B).
 
 ### Dropouts (`dropouts`)
 
@@ -330,18 +330,18 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
 | 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
 
-**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, tracking and the sound's flutter.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.05 % |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.2 % |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.3 % |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1, Audio flutter 0.5 % |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2, Audio flutter 0.8 % |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3, Audio flutter 1.2 % |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35, Audio flutter 2 % |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4, Audio flutter 3 % |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 
@@ -360,7 +360,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Preset | What it recreates |
 |---|---|
-| Fresh SP tape on a professional deck (`studio_sp`) | A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets. |
+| Fresh SP tape on a professional deck (`studio_sp`) | A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B). |
 | Home recording, SP (`home_sp`) | An off-air recording at SP on an ordinary home deck: soft, a little noisy, the odd dropout. |
 | Home recording, EP (NTSC) (`home_ep`) | A six-hour EP recording on a home deck: noisier and softer, with more crosstalk and dropouts. |
 | VHS HQ deck, SP (`hq_sp`) | An SP recording on a better HQ deck: crisper edges and less noise than a plain deck. |
@@ -379,7 +379,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## S-VHS (`format.svhs`)
 
-An S-VHS deck (IEC 60774-3) recording its input and playing it back: VHS's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.4–7.0 MHz (about 5 MHz of luma, over 400 lines) and a sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up to 10 generations.
+An S-VHS deck (IEC 60774-3) recording its input and playing it back: VHS's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.4–7.0 MHz (about 5 MHz of luma, over 400 lines) and a sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up to 10 generations. The sound goes on VHS's linear audio track (mono, or stereo with Dolby B).
 
 Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
 
@@ -400,18 +400,18 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
 | 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
 
-**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, tracking and the sound's flutter.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.05 % |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.2 % |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.3 % |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1, Audio flutter 0.5 % |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2, Audio flutter 0.8 % |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3, Audio flutter 1.2 % |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35, Audio flutter 2 % |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4, Audio flutter 3 % |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 
@@ -430,7 +430,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Preset | What it recreates |
 |---|---|
-| Fresh S-VHS tape on a professional deck (`studio_sp`) | A new S-VHS tape recorded and played at SP on an edit deck with a full TBC and noise reduction: about as good as S-VHS gets. |
+| Fresh S-VHS tape on a professional deck (`studio_sp`) | A new S-VHS tape recorded and played at SP on an edit deck with a full TBC and noise reduction: about as good as S-VHS gets, with stereo linear sound (Dolby B). |
 | Home S-VHS recording, SP (`home_sp`) | An SP recording on a home S-VHS deck, out over S-Video: sharper than VHS, with VHS's colour. |
 | S-VHS editing deck with TBC and NR, SP (`jvc_deck`) | A JVC-style S-VHS editing deck: 2H comb, line TBC and digital noise reduction. |
 | S-VHS ET (on VHS tape), SP (`et`) | S-VHS recorded on an ordinary VHS tape: the detail is there, with more noise and dropouts and a lower white clip. |
@@ -627,7 +627,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Betamax (`format.betamax`)
 
-A Betamax deck recording its input and playing it back: luma FM-modulated at 3.6–4.8 MHz (NTSC; 3.8–5.2 MHz on PAL and Beta Hi-Fi decks, 4.75–6.15 MHz on SuperBeta; about 3 MHz of luma), chroma under at about 688 kHz with the line-by-line phase scheme ("PI" on NTSC, a track offset on PAL) that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck plays the tape with S-Video out.
+A Betamax deck recording its input and playing it back: luma FM-modulated at 3.6–4.8 MHz (NTSC; 3.8–5.2 MHz on PAL and Beta Hi-Fi decks, 4.75–6.15 MHz on SuperBeta; about 3 MHz of luma), chroma under at about 688 kHz with the line-by-line phase scheme ("PI" on NTSC, a track offset on PAL) that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck plays the tape with S-Video out. The sound goes on the linear audio track (mono, or stereo with Dolby B).
 
 ### AFM carrier level (`afm`)
 
@@ -667,18 +667,18 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
 | 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
 
-**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, tracking and the sound's flutter.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.05 % |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.2 % |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.3 % |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1, Audio flutter 0.5 % |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2, Audio flutter 0.8 % |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3, Audio flutter 1.2 % |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35, Audio flutter 2 % |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4, Audio flutter 3 % |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 
@@ -708,7 +708,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## ED Beta (`format.ed_beta`)
 
-An ED Beta deck (Sony, 1988) recording its input and playing it back: Betamax's colour-under chroma, transport and Hi-Fi carriers, with the luma FM raised to 6.8–9.3 MHz on metal tape (about 5.8 MHz of luma, some 460 lines); S-Video out, the ED Beta decks' comb Y/C split, TBC and digital noise reduction by deck class. Beta I and Beta II speeds on NTSC (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta recordings have been measured: its figures are uncertain.
+An ED Beta deck (Sony, 1988) recording its input and playing it back: Betamax's colour-under chroma, transport and Hi-Fi carriers, with the luma FM raised to 6.8–9.3 MHz on metal tape (about 5.8 MHz of luma, some 460 lines); S-Video out, the ED Beta decks' comb Y/C split, TBC and digital noise reduction by deck class. Beta I and Beta II speeds on NTSC (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta recordings have been measured: its figures are uncertain. The sound goes on Betamax's linear audio track (mono, or stereo with Dolby B).
 
 ### AFM carrier level (`afm`)
 
@@ -748,18 +748,18 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
 | 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
 
-**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, tracking and the sound's flutter.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.05 % |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.2 % |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.3 % |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1, Audio flutter 0.5 % |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2, Audio flutter 0.8 % |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3, Audio flutter 1.2 % |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35, Audio flutter 2 % |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4, Audio flutter 3 % |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 
@@ -788,7 +788,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## U-matic (`format.umatic`)
 
-A U-matic deck recording its input and playing it back: luma FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, 5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), tracks kept apart by guard bands instead of the heads' azimuth (no crosstalk, no phase scheme, no comb), the tape's head losses, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through DOC, TBC and noise reduction by deck class, from an industrial deck to a broadcast BVU. The final tape can play on a deck of another band (a Low Band deck plays High Band in black and white). NTSC (525) and PAL (625), up to 10 generations.
+A U-matic deck recording its input and playing it back: luma FM-modulated at 3.8–5.4 MHz on Low Band (4.8–6.4 MHz on High Band, 5.6–7.2 MHz on SP; about 3.2 MHz of luma on Low Band, 4.2 MHz on the others), chroma under at about 688 kHz (924 kHz on PAL High Band and SP), tracks kept apart by guard bands instead of the heads' azimuth (no crosstalk, no phase scheme, no comb), the tape's head losses, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through DOC, TBC and noise reduction by deck class, from an industrial deck to a broadcast BVU. The final tape can play on a deck of another band (a Low Band deck plays High Band in black and white). NTSC (525) and PAL (625), up to 10 generations. The sound goes on the two linear audio tracks.
 
 ### Track crosstalk (`crosstalk`)
 
@@ -826,18 +826,18 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | 6 Badly shedding | Two streaks in most frames, some across the picture; blotchy colour. | Dropouts 50, Dropout length 50 µs, Edge damage 8 ×, Tape noise 4 |
 | 7 Ruined | Several streaks in every frame, the edges a band of them; heavy grain. | Dropouts 150, Dropout length 80 µs, Edge damage 15 ×, Tape noise 7 |
 
-**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension and tracking.
+**Transport** (`transport`): The deck's mechanics: jitter, wow and flutter, head-switch skew, tape tension, tracking and the sound's flutter.
 
 | Level | What you see | Settings |
 |---|---|---|
-| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0 |
-| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1 |
-| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2 |
-| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3 |
-| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35 |
-| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4 |
+| 0 Studio | A broadcast transport: straight verticals, a steady picture. | Jitter 5 ns, Wow and flutter 0.2 µs, Head-switch skew 0.3 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.05 % |
+| 1 Good deck | A good deck: straight verticals, no visible sway. | Jitter 10 ns, Wow and flutter 0.5 µs, Head-switch skew 0.5 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.2 % |
+| 2 Ordinary | An ordinary deck: a faint shimmer on verticals, the last line ragged. | Jitter 25 ns, Wow and flutter 1 µs, Head-switch skew 1 µs, Tape tension error 0 µs, Tracking error 0, Tracking slant 0, Audio flutter 0.3 % |
+| 3 Tired | Verticals shimmer, a slight lean; the tracking a little off, not yet visible. | Jitter 40 ns, Wow and flutter 2 µs, Head-switch skew 2 µs, Tape tension error 1 µs, Tracking error 0.3, Tracking slant 0.1, Audio flutter 0.5 % |
+| 4 Worn | Ragged verticals, a slow sway, the top of the picture bending a little. | Jitter 60 ns, Wow and flutter 4 µs, Head-switch skew 3 µs, Tape tension error 2 µs, Tracking error 0.5, Tracking slant 0.2, Audio flutter 0.8 % |
+| 5 Poor | Ragged verticals, a sway, a bend at the top and a band of noise at the bottom. | Jitter 80 ns, Wow and flutter 7 µs, Head-switch skew 5 µs, Tape tension error 4 µs, Tracking error 0.7, Tracking slant 0.3, Audio flutter 1.2 % |
+| 6 Bad | Ragged verticals with streaks of wrong colour, a clear bend at the top, the bottom torn. | Jitter 100 ns, Wow and flutter 12 µs, Head-switch skew 8 µs, Tape tension error 8 µs, Tracking error 0.75, Tracking slant 0.35, Audio flutter 2 % |
+| 7 Ruined | Frayed verticals, the colour in streaks of wrong hue, bent hard at the top, the bottom third torn. | Jitter 200 ns, Wow and flutter 20 µs, Head-switch skew 12 µs, Tape tension error 15 µs, Tracking error 0.8, Tracking slant 0.4, Audio flutter 3 % |
 
 **Heads** (`heads`): The video heads: their wear, clogging and the crosstalk they pick up.
 

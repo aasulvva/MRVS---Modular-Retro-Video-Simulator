@@ -78,6 +78,10 @@
       "type": "format.svhs",
       "label": "S-VHS",
       "params": {
+        "audio_azimuth": 0.0,
+        "audio_flutter": 0.2,
+        "audio_nr": true,
+        "audio_track": "mono",
         "chroma_delay": 100.0,
         "clog": 0.0,
         "comb": true,

@@ -17,6 +17,7 @@
 //! repeatable. A block that doesn't follow the last one restarts the chain. The output is late by [`LinearAudio::latency`] samples.
 
 mod channel;
+mod deck;
 pub mod params;
 
 use mrvs_core::module::Seeder;
@@ -32,6 +33,7 @@ use mrvs_dsp::tape::Saturation;
 use mrvs_dsp::transport::{Transport, WowFlutter};
 
 use self::channel::{Channel, Nr, Shared, in_place};
+pub use self::deck::AudioMachine;
 pub use self::params::{AudioHead, Layout, LinearTrack, NoiseReduction, SnrRef};
 use crate::track::generation_tag;
 use crate::track::impair::transport;

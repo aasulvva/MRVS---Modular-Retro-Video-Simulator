@@ -21,14 +21,15 @@ pub fn descriptor() -> ModuleDescriptor {
                       errors, tracking, head wear and clogging, and playback through the \
                       crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
                       SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), \
-                      the HQ option, up to 10 generations.",
+                      the HQ option, up to 10 generations. The sound goes on the linear audio \
+                      track (mono, or stereo with Dolby B).",
         params: {
             let mut p = params(Family::Vhs);
             hints(&mut p);
             p
         },
         presets: presets(),
-        macros: macros(),
+        macros: macros(Family::Vhs),
         factory: |p| factory(Family::Vhs, p),
     }
 }
@@ -40,13 +41,15 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "studio_sp",
             name: "Fresh SP tape on a professional deck",
-            description: "A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets.",
+            description: "A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B).",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("pro")),
+                ("audio_track", e("stereo")),
                 ("dropouts", f(0.2)),
                 ("jitter", f(10.0)),
                 ("wow", f(0.3)),
+                ("audio_flutter", f(0.1)),
                 ("switch_skew", f(0.3)),
                 ("chroma_delay", f(0.0)),
             ],
@@ -108,6 +111,7 @@ fn presets() -> Vec<Preset> {
                 ("tracking_slant", f(0.3)),
                 ("jitter", f(40.0)),
                 ("wow", f(3.0)),
+                ("audio_flutter", f(0.7)),
                 ("switch_skew", f(3.0)),
                 ("tension", f(2.0)),
             ],
@@ -155,6 +159,7 @@ fn presets() -> Vec<Preset> {
                 ("speed", e("sp")),
                 ("tier", e("consumer")),
                 ("wow", f(8.0)),
+                ("audio_flutter", f(1.5)),
                 ("jitter", f(80.0)),
                 ("tension", f(5.0)),
                 ("switch_skew", f(4.0)),
@@ -178,6 +183,7 @@ fn presets() -> Vec<Preset> {
                 ("tracking_slant", f(0.2)),
                 ("jitter", f(50.0)),
                 ("wow", f(2.0)),
+                ("audio_flutter", f(0.5)),
             ],
         },
         Preset {
@@ -192,6 +198,7 @@ fn presets() -> Vec<Preset> {
                 ("dropouts", f(3.0)),
                 ("jitter", f(45.0)),
                 ("wow", f(2.5)),
+                ("audio_flutter", f(0.6)),
                 ("switch_skew", f(2.5)),
             ],
         },
