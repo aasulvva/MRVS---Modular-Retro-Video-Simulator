@@ -386,3 +386,81 @@ fn speed_up_through_a_conform() {
         assert!((f - want).abs() < 0.5, "{method}: {f} Hz");
     }
 }
+
+/// An analog chain's audio (a block per field) joins into a block per frame at the output, as
+/// long as the video, on 625 and 525 lines (800 or 801 samples a field, 1601 or 1602 a frame),
+/// and the pattern's beeps land with its flashes.
+#[test]
+fn field_blocks_join_into_frames() {
+    let r = registry();
+    for (standard, system, frames) in [("625", "pal", 55u64), ("525", "ntsc_m", 66)] {
+        let dir = scratch(&format!("graph-audio-fields-{standard}"));
+        let output = dir.join("out.mkv");
+        let mut g = Graph::new();
+        let fps = if standard == "625" {
+            25.0
+        } else {
+            30_000.0 / 1001.0
+        };
+        let src = g.add_node(
+            "input.analog_test_pattern",
+            "Pattern",
+            r.params_for(
+                "input.analog_test_pattern",
+                None,
+                &[
+                    ("standard", e(standard)),
+                    ("system", e(system)),
+                    ("pattern", e("flash")),
+                    ("tone", e("beep")),
+                    ("audio_channels", e("mono")),
+                    (
+                        "duration_s",
+                        ParamValue::Float((frames as f64 - 0.25) / fps),
+                    ),
+                ],
+            )
+            .unwrap(),
+        );
+        let adc = g.add_node(
+            "convert.adc",
+            "ADC",
+            r.params_for("convert.adc", None, &[]).unwrap(),
+        );
+        let audio_adc = g.add_node(
+            "convert.audio_adc",
+            "Audio ADC",
+            r.params_for("convert.audio_adc", None, &[("bits", e("24"))])
+                .unwrap(),
+        );
+        let dst = g.add_node(
+            "output.video_file",
+            "Output",
+            r.params_for(
+                "output.video_file",
+                None,
+                &[("path", path(&output)), ("speed", e("ultrafast"))],
+            )
+            .unwrap(),
+        );
+        g.connect(src, 0, adc, 0).unwrap();
+        g.connect(adc, 0, dst, 0).unwrap();
+        g.connect(src, 1, audio_adc, 0).unwrap();
+        g.connect(audio_adc, 0, dst, 1).unwrap();
+        render(&g, &r, None);
+        let (rate, channels) = read_audio(&output, ChannelLayout::Mono);
+        assert_eq!(rate, 48_000);
+        let n = frame_count(&output);
+        assert_eq!(n, frames, "{standard}");
+        let samples = (n as f64 * 48_000.0 / fps).round() as usize;
+        assert_eq!(channels[0].len(), samples, "{standard}");
+        // PAL's flashes fall on whole seconds (fields 50 and 100).
+        if standard != "625" {
+            continue;
+        }
+        let offset =
+            mrvs_measure::audio::av_offset(&channels[0], 48_000.0, &[1.0, 2.0], 1000.0, 0.02, 0.05)
+                .expect("the beeps");
+        assert!(offset.abs() < 1e-5, "{standard}: {offset}");
+    }
+}

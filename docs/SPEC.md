@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2) and a conform to another video rate for sped-up film (§2.6); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The formats' own audio tracks follow (v0.4) |
+| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2) and a conform to another video rate for sped-up film (§2.6); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The tape decks with a linear audio track carry it there (§2.4); the Hi-Fi, AFM and PCM tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -323,6 +323,23 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 - Digital formats convert their input automatically to the format's native raster, subsampling and colour space.
 - Each format implements the real system: its modulation and carriers, colour-under or component recording, its codec and bitrates, and its line standards. Where a real format did not exist in a standard (for example a PAL-only format), the module refuses that standard unless a "hypothetical" override is set.
 - **Analog tape settings:** tape speed where the format had several (for example VHS SP/LP/EP), generations (dubbing), tape wear and dropouts, head wear and clogging, tracking error, and the deck's tier, which sets its TBC, comb filter and noise reduction.
+- **Linear audio track** (#99; VHS, S-VHS, Betamax, ED Beta and U-matic; 8 mm had none, its sound is AFM, #100): the
+  deck has an optional `audio` input and an `audio` output, both `[ANALOG-AUDIO]`. The sound is recorded on the
+  stationary audio head's track and played back: record and playback equalisation (cassette Type I's 3180/120 µs on
+  VHS and Betamax, NAB's 3180/90 µs on U-matic), saturation (3% third harmonic at the maximum output level), the
+  head's gap, spacing and azimuth losses as wavelengths (so LP and EP lose their top end from the speed alone), the
+  neighbouring track's crosstalk, wow and flutter, edge dropouts, hiss scaled by track width and speed, the control
+  track's buzz, and Dolby B on the stereo track. The flutter follows the same transport fluctuation, with the same
+  phases, as the video's wow for each generation, at its own amplitude. Each generation re-records the track on its
+  own deck. Unwired, the deck records silence, so the output plays the track's hiss and buzz (48 kHz, a block per
+  field); wired, the audio must come in blocks at the field rate, and keeps its sample rate. Stereo into a mono track
+  is mixed half and half; mono into a stereo track goes on both. The output is put back in time with the picture
+  (the chain's latency taken off). Parameters (group *Audio*): *audio track* (mono, or stereo on two narrow tracks
+  with Dolby B; U-matic's two tracks are fixed), *audio noise reduction*, *audio flutter* (weighted peak %; the
+  transport scale sets it too) and, advanced, the audio head's *azimuth* error (arc minutes). The tape's dropouts
+  and edge damage set the edge dropouts. Typical figures: VHS SP mono about 60 Hz–10 kHz and 43 dB (NTSC), LP and
+  EP about 7 and 6 kHz; Betamax about 10 kHz at Beta I; U-matic 50 Hz–15 kHz and 46 dB. They are spec-sheet
+  figures of the period's decks, recalled rather than checked against the IEC documents.
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
 **VHS** (`format.vhs`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
@@ -627,7 +644,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
   - **x264's profile is a ceiling:** the encoder writes the lowest the stream needs, and the `ultrafast` speed turns off the tools that need High (it writes Constrained Baseline).
   - **x265 field coding** codes each field as its own half-height picture at the field rate (`interlace=tff|bff`). FFmpeg 8.1 decodes such files as separate fields and containers report the field size; MRVS's Digital Video Source weaves them back into frames, but other players may show half-height pictures, so x265 codes woven by default.
   - **Two passes** (x264, x265 at a target bitrate) keep the frames in a temporary file between the passes; the file is written at the end.
-  - **Audio:** with the audio input wired, the graph's audio, encoded in the container's own codec: PCM in MKV, MOV and MXF (16-bit, or 24-bit from deeper audio and always in MXF), bit for bit; AAC in MP4. It starts with the first frame, a ranged render's included, and holds sync to the sample. Unwired, or with *file*, the source file's audio: copied when the container takes it, otherwise converted the same way. *PCM* and *AAC* force that codec (a source file already in it is copied); *none* writes no audio. Its block rate must be the video's frame rate, and MXF takes 48 kHz only: what a container or codec can't take is refused before anything is written, with what to set on the source.
+  - **Audio:** with the audio input wired, the graph's audio, encoded in the container's own codec: PCM in MKV, MOV and MXF (16-bit, or 24-bit from deeper audio and always in MXF), bit for bit; AAC in MP4. It starts with the first frame, a ranged render's included, and holds sync to the sample. Unwired, or with *file*, the source file's audio: copied when the container takes it, otherwise converted the same way. *PCM* and *AAC* force that codec (a source file already in it is copied); *none* writes no audio. Its block rate must be the video's frame rate or a whole multiple of it (an analog chain's audio, a block per field, is joined into a block per frame), and MXF takes 48 kHz only: what a container or codec can't take is refused before anything is written, with what to set on the source.
   - **Presets:** Lossless (x264 QP 0), Archive (ProRes 422 HQ), High quality (x264 CRF 16, auto profile: High 4:2:2 for 4:2:2 material), Web (x264 CRF 20, High, 4:2:0 8-bit), Small (x265 CRF 24, 10-bit: Main 10). Defaults: x264, auto profile, CRF 18, speed slow, keyframes every 2 s. Pipeline files from before format 2 stored the preset's name; they are upgraded to its values (rounding as before, not dithering).
   - **Missing encoders** (`ffmpeg-free` has no x264 or x265) are refused when the pipeline is built, before anything is written, with how to get them; the GUI (#24) disables the codec with that message (`VideoCodec::available`).
   - **Full raster:** to keep blanking and sync for analysis, digitise with the ADC's full-raster area; the output writes whatever raster it is given (a size the coded subsampling can't divide is refused with the reason).
@@ -710,7 +727,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
 ## 4. Out of scope for now
 
 CRT display simulation, and real-time capture or playback hardware. (Audio simulation, once here, is being built
-for v0.4: the signals and converters first, then the linear and hi-fi tracks, AFM and PCM.)
+for v0.4: the signals and converters first, then the linear tracks (done), the hi-fi tracks, AFM and PCM.)
 
 ## 5. Open questions
 
