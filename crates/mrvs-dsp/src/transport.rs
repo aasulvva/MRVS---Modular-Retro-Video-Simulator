@@ -149,6 +149,13 @@ impl WowFlutter {
         }
     }
 
+    /// Starts the stream at sample `first` (time `first / fs`) rather than zero, so a stream that
+    /// begins part-way reads the transport where the whole stream would.
+    pub fn starting_at(mut self, first: u64) -> Self {
+        self.taken = first;
+        self
+    }
+
     pub fn transport(&self) -> &Transport {
         &self.transport
     }
@@ -231,6 +238,25 @@ mod tests {
         for n in (1000..19_000).step_by(97) {
             let at = n as f64 - lat + t.displacement(n as f64 / FS) * FS;
             assert!((whole[n] - ip.sample_at(&input, at)).abs() < 1e-5, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_late_start_reads_the_transport_where_the_whole_stream_would() {
+        let t = Transport::new(&[(4.0, 1.0)], &[0.25]).with_weighted_flutter(0.01);
+        let input: Vec<f32> = (0..20_000)
+            .map(|n| libm::sin(n as f64 * 0.13) as f32)
+            .collect();
+        let mut whole = vec![0.0; input.len()];
+        WowFlutter::new(FS, t.clone()).process(&input, &mut whole);
+        let start = 7000;
+        let mut late = vec![0.0; input.len() - start];
+        WowFlutter::new(FS, t)
+            .starting_at(start as u64)
+            .process(&input[start..], &mut late);
+        // Equal once the late stream's history has filled.
+        for n in 1000..late.len() {
+            assert!((late[n] - whole[start + n]).abs() < 1e-6, "{n}");
         }
     }
 
