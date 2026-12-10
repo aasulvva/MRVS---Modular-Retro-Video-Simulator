@@ -27,6 +27,19 @@ pub enum Recording {
         /// The head switch, in lines before the end of each field.
         head_switch_lines: f64,
     },
+    /// Each field across many short tracks (quadruplex): `heads` heads take turns, each pass
+    /// writing and reading `lines_per_segment` lines. Absolute line l is read by head
+    /// ⌊l / lines_per_segment⌋ mod `heads`; the switch falls in the H blanking ahead of the
+    /// first line of each segment. With a fractional segment the bands drift from field to
+    /// field (NTSC quad: 960 passes a second, ≈16.4 lines). Each head has its own gain, response
+    /// and timing ([`super::HeadMatch`]): banding.
+    Segmented {
+        heads: u8,
+        lines_per_segment: f64,
+        /// The RF dips while the heads change, µs (at the start of the front porch, at most half
+        /// of it).
+        switch_transient_us: f64,
+    },
 }
 
 /// A direct-FM format on one line standard: the whole composite signal frequency-modulates the

@@ -12,6 +12,13 @@
 //!    the deck's condition ([`Condition`]).
 //! 3. **Playback** (`playback`): an equaliser undoes the nominal head losses, the FM is
 //!    demodulated, low-passed and de-emphasised, back to composite.
+//! 4. **TBC** ([`DirectFmSettings::tbc`]): the machine's own time-base corrector
+//!    (`mrvs_video::tbc`), on by default as on every broadcast machine, takes out the timing
+//!    error and fills the flagged dropouts. Without it the timing errors stay in the output.
+//!
+//! A field is either one track ([`Recording::Field`], 1-inch B and C) or many short ones
+//! ([`Recording::Segmented`], quadruplex): there the heads take turns every few lines, each with
+//! its own gain, response and timing ([`HeadMatch`]), and the picture comes back in bands.
 //!
 //! The chroma rides on the FM like any other part of the signal, so the FM's sidebands do to
 //! it what they did on the real machines: where the chroma's second-order lower sideband sits
@@ -25,6 +32,7 @@
 pub mod format;
 mod playback;
 mod record;
+mod segments;
 
 pub use crate::track::{Condition, HeadModel, Speed};
 pub use format::{DirectFmFormat, Medium, Recording, reference};
@@ -35,13 +43,14 @@ use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SyncType};
 use mrvs_core::standards::{LineStandard, SampleRate};
 use mrvs_dsp::resample::Interpolator;
 use mrvs_video::raster::Raster;
-use mrvs_video::tbc::TbcSpec;
+use mrvs_video::tbc::{Tbc, TbcSpec};
 
 use crate::track::channel::{Channel, ChannelSettings};
 use crate::track::impair::Impairments;
 use crate::track::{Lines, flag_dropouts, generation_tag, resample_field};
 use playback::Playback;
 use record::Record;
+use segments::Segments;
 
 /// The RF's sample rate multiplier (× 13.5 MHz) unless the input's is higher.
 pub const RF_MULTIPLIER: u32 = 4;
@@ -60,8 +69,42 @@ pub struct DirectFmSettings {
     /// then alias).
     pub rf_multiplier: u32,
     /// The machine's TBC (`None`: the timing errors stay in the output, a broken machine's
-    /// look). Not applied yet: #34's second part runs it.
+    /// look). It reads the burst as arriving with its line (a direct signal).
     pub tbc: Option<TbcSpec>,
+    /// How far a segmented machine's heads are from each other (ignored on
+    /// [`Recording::Field`]).
+    pub heads: HeadMatch,
+}
+
+/// How far a segmented machine's heads are from each other ([`Recording::Segmented`]). Each
+/// head's gain, spacing and timing are drawn once per tape copy (generation) as Gaussians of
+/// these r.m.s. spreads, times `mismatch`. On FM the gain shows as noise, the spacing as a
+/// different response (the chroma's level and phase through the FM sidebands), the timing as a
+/// step at each band that a TBC takes out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeadMatch {
+    /// Scales the spreads (0: perfectly matched heads, no banding).
+    pub mismatch: f64,
+    /// The heads' RF gain, r.m.s. dB.
+    pub gain_db: f64,
+    /// The heads' spacing, r.m.s. µm.
+    pub spacing_um: f64,
+    /// The heads' timing, r.m.s. ns.
+    pub timing_ns: f64,
+    /// Scalloping: the RF falls by this towards both ends of each pass, dB (0: flat).
+    pub scallop_db: f64,
+}
+
+impl Default for HeadMatch {
+    fn default() -> Self {
+        HeadMatch {
+            mismatch: 1.0,
+            gain_db: 1.0,
+            spacing_um: 0.03,
+            timing_ns: 10.0,
+            scallop_db: 0.0,
+        }
+    }
 }
 
 impl Default for DirectFmSettings {
@@ -72,6 +115,7 @@ impl Default for DirectFmSettings {
             condition: Condition::default(),
             rf_multiplier: RF_MULTIPLIER,
             tbc: Some(TbcSpec::default()),
+            heads: HeadMatch::default(),
         }
     }
 }
@@ -89,7 +133,12 @@ pub struct DirectFm {
     interp: Interpolator,
     /// The input's sample rate, Hz.
     fs_in: f64,
+    /// [`Recording::Field`]'s heads (1 when segmented).
     heads: u8,
+    /// [`Recording::Segmented`]'s heads.
+    segments: Option<Segments>,
+    tbc: Option<Tbc>,
+    generation_tag: u32,
     /// The previous field's recorded RF: the neighbouring track.
     previous: Option<Vec<f32>>,
 }
@@ -147,10 +196,47 @@ impl DirectFm {
             writing_speed_m_s,
             speed,
         } = &format.medium;
-        let Recording::Field {
-            heads,
-            head_switch_lines,
-        } = format.recording;
+        let (heads, head_switch_lines, segments) = match format.recording {
+            Recording::Field {
+                heads,
+                head_switch_lines,
+            } => (heads, head_switch_lines, None),
+            Recording::Segmented {
+                heads,
+                lines_per_segment,
+                switch_transient_us,
+            } => {
+                if !(lines_per_segment.is_finite() && lines_per_segment >= 1.0) {
+                    return Err(CoreError::Incompatible(format!(
+                        "{}: a segment needs at least 1 line",
+                        format.name
+                    )));
+                }
+                // The transient starts the front porch, as far ahead of the next line's sync
+                // edge as it can be (the playback filters smear it).
+                let fs_mhz = raster.fs_mhz();
+                let porch = raster.timing().front_porch_us;
+                let width = switch_transient_us.clamp(0.0, porch / 2.0);
+                let start = spl_rf - (porch * fs_mhz) as usize;
+                let len = (width * fs_mhz) as usize;
+                let segments = Segments::new(
+                    heads,
+                    lines_per_segment,
+                    (len > 0).then_some(start..(start + len).min(spl_rf)),
+                    settings.condition.worn(head),
+                    *writing_speed_m_s,
+                    fs,
+                    &settings.heads,
+                );
+                // The head switch's skew and transient are the segments'.
+                (1, 0.0, Some(segments))
+            }
+        };
+        let tbc = settings
+            .tbc
+            .as_ref()
+            .map(|spec| Tbc::new(input, spec))
+            .transpose()?;
         Ok(DirectFm {
             input,
             spl_in,
@@ -182,6 +268,9 @@ impl DirectFm {
             interp: Interpolator::new(),
             fs_in: input.sample_rate.hz().to_f64(),
             heads: heads.max(1),
+            segments,
+            tbc,
+            generation_tag: tag,
             previous: None,
         })
     }
@@ -192,7 +281,7 @@ impl DirectFm {
 
     /// Records `field` (composite) and plays it back. The output keeps the input's timing
     /// offsets and dropout map, plus the machine's own: its timing error, and the dropouts its
-    /// detector flags.
+    /// detector flags. Then the TBC, if any, corrects the timing and fills the dropouts.
     pub fn process(
         &mut self,
         field: &AnalogField,
@@ -205,10 +294,21 @@ impl DirectFm {
         };
         let x = resample_field(&self.interp, field.channel(0), self.spl_in, self.spl_rf);
         let rf = self.record.process(&lines, &x);
-        let imp = self.impairments.field(&lines, seeder);
-        let played = self
-            .channel
-            .play(&lines, &rf, self.previous.as_deref(), &imp, seeder);
+        let mut imp = self.impairments.field(&lines, seeder);
+        let played = match &mut self.segments {
+            None => self
+                .channel
+                .play(&lines, &rf, self.previous.as_deref(), &imp, seeder),
+            Some(s) => {
+                s.draw(seeder, self.generation_tag);
+                let clogged = self.impairments.clogged(&lines, seeder);
+                let read = s.read(&lines, &rf, clogged);
+                s.retime(&lines, &mut imp.timing_s);
+                let neighbour = s.neighbour(self.previous.as_deref(), &rf, lines.spl);
+                self.channel
+                    .finish(&lines, read, Some(&neighbour), &imp, seeder)
+            }
+        };
         self.previous = Some(rf);
         let y = self.playback.process(&played);
         let mut out = AnalogField::new(self.input, field.field_index())?;
@@ -223,7 +323,10 @@ impl DirectFm {
             *o += (tau * self.fs_in) as f32;
         }
         flag_dropouts(&mut out, &imp.dropouts, self.spl_rf, self.spl_in)?;
-        Ok(out)
+        Ok(match &mut self.tbc {
+            Some(tbc) => tbc.process(&out),
+            None => out,
+        })
     }
 }
 
