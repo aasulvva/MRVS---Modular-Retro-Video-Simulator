@@ -10,8 +10,8 @@ use mrvs_core::module::{
 };
 use mrvs_core::signal::audio::DBU_VOLTS;
 use mrvs_core::signal::{
-    AnalogAudioFormat, AnalogFormat, AudioBlock, AudioClock, ChannelLayout, Signal, SignalFormat,
-    SignalKind,
+    Alignment, AnalogAudioFormat, AnalogFormat, AudioBlock, AudioClock, ChannelLayout, Signal,
+    SignalFormat, SignalKind,
 };
 use mrvs_core::standards::ColorSystem;
 use mrvs_measure::audio::{Detector, Weighting, av_offset, frequency_response, level_dbfs};
@@ -390,4 +390,56 @@ fn a_converted_chain_records_its_audio() {
             .iter()
             .all(|b| b.clock().block_rate == mrvs_core::Rational::NTSC_FIELD)
     );
+}
+
+/// What `module` (default settings) says when audio tagged `alignment` is wired in, and the
+/// alignment its audio output carries on.
+fn alignment_notices(module: &str, alignment: Option<Alignment>) -> Vec<String> {
+    let r = registry();
+    let p = r.params_for(module, None, &[]).unwrap();
+    let mut m = r.instantiate(module, &p).unwrap();
+    m.setup(&Setup::default());
+    m.connect(&Connections {
+        inputs: vec![true, true],
+        outputs: vec![true, true],
+    });
+    let video = SignalFormat::AnalogVideo(pal());
+    let audio = AnalogAudioFormat::new(AudioClock::new(
+        48_000,
+        ChannelLayout::Stereo,
+        video.unit_rate(),
+    ))
+    .with_alignment(alignment);
+    let formats = m
+        .configure(&[video, SignalFormat::AnalogAudio(audio)])
+        .unwrap();
+    let SignalFormat::AnalogAudio(out) = formats[1] else {
+        panic!("{formats:?}");
+    };
+    assert_eq!(out.alignment, alignment, "{module}");
+    m.notices()
+}
+
+/// A consumer deck fed by a DAC at a broadcast alignment says its full scale lands far over the
+/// linear track's maximum output level (#202); a consumer-aligned DAC, audio from no DAC, or a
+/// U-matic (a broadcast machine) say nothing.
+#[test]
+fn a_broadcast_dac_into_a_consumer_deck_gets_a_notice() {
+    let ebu = alignment_notices("format.vhs", Some(Alignment::EbuR68));
+    assert_eq!(ebu.len(), 1, "{ebu:?}");
+    assert!(
+        ebu[0].contains("+18 dBu") && ebu[0].contains("12 dB over"),
+        "{}",
+        ebu[0]
+    );
+    let smpte = alignment_notices("format.betamax", Some(Alignment::SmpteRp155));
+    assert_eq!(smpte.len(), 1, "{smpte:?}");
+    for (module, alignment) in [
+        ("format.vhs", Some(Alignment::Consumer)),
+        ("format.vhs", None),
+        ("format.umatic", Some(Alignment::EbuR68)),
+    ] {
+        let n = alignment_notices(module, alignment);
+        assert!(n.is_empty(), "{module} {alignment:?}: {n:?}");
+    }
 }

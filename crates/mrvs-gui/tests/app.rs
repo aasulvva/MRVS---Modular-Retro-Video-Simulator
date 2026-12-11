@@ -91,7 +91,7 @@ fn click_node(harness: &mut Harness<'_, MrvsApp>, label: &str) {
 fn an_example_opens_from_any_directory() {
     assert!(!PathBuf::from("examples/vhs-sp-x264.json").exists());
     let harness = app(Some("examples/vhs-sp-x264.json"));
-    assert_eq!(harness.state().document().graph().nodes().count(), 5);
+    assert_eq!(harness.state().document().graph().nodes().count(), 7);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn the_examples_menu_opens_an_example() {
     harness.run_steps(2);
     harness.get_by_label("VHS SP, PAL composite").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().document().graph().nodes().count(), 5);
+    assert_eq!(harness.state().document().graph().nodes().count(), 7);
 }
 
 /// Steps the app (in real time: the live check and renders run on threads) until `done`.
@@ -458,7 +458,8 @@ fn ports_show_the_negotiated_formats() {
     );
 }
 
-/// The VHS SP example with a test pattern for its source, so it previews without a file.
+/// The VHS SP example with a test pattern for its source, so it previews without a file. The
+/// pattern's audio is already analog: it goes into the deck without the Audio DAC.
 fn pattern_pipeline() -> PathBuf {
     let example = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -469,6 +470,21 @@ fn pattern_pipeline() -> PathBuf {
     let source = &mut json["nodes"][0];
     source["type"] = "input.analog_test_pattern".into();
     source["params"] = serde_json::json!({ "standard": "625", "system": "pal", "duration_s": 1.0 });
+    let dac = json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "convert.audio_dac")
+        .unwrap()["id"]
+        .clone();
+    let edges = json["edges"].as_array_mut().unwrap();
+    let to = edges.iter().find(|e| e["from"]["node"] == dac).unwrap()["to"].clone();
+    edges.retain(|e| e["from"]["node"] != dac && e["to"]["node"] != dac);
+    edges.push(serde_json::json!({ "from": { "node": 0, "port": 1 }, "to": to }));
+    json["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|n| n["id"] != dac);
     let path = scratch("preview").join("pattern.json");
     std::fs::write(&path, json.to_string()).unwrap();
     path

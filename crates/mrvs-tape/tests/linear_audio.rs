@@ -1,15 +1,20 @@
 //! The linear audio track's engine (#99): band, noise, noise reduction, saturation, flutter and
 //! determinism, against the parameter sets' figures.
 
+use mrvs_core::Rational;
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::audio::DBU_VOLTS;
+use mrvs_core::signal::{
+    Alignment, AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout, DigitalAudioFormat,
+};
 use mrvs_measure::audio::{
     Detector, FLUTTER_TONE_HZ, Weighting, frequency_response, level_dbfs, thd, wow_flutter,
 };
 use mrvs_tape::colour_under::Speed;
 use mrvs_tape::formats::{betamax, umatic, vhs};
 use mrvs_tape::linear_audio::{AudioCondition, Layout, LinearAudio, LinearTrack};
+use mrvs_video::modules::audio_convert::to_volts;
 
 const FS: f64 = 48_000.0;
 /// Blocks of 1600 samples (30 a second).
@@ -231,4 +236,37 @@ fn same_seed_same_output() {
     assert_eq!(a, b);
     let checksum: f64 = a.iter().flatten().map(|v| f64::from(*v).abs()).sum();
     assert!(checksum.is_finite() && checksum > 0.0);
+}
+
+/// A 0 dBFS sine through a consumer-aligned DAC (full scale 2 V r.m.s.) lands on a VHS linear
+/// track within 3 dB of its maximum output level; through an EBU R68 DAC (full scale +18 dBu)
+/// it lands 12 dB over and the track crushes it (#202).
+#[test]
+fn a_consumer_dac_feeds_vhs_near_its_mol() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
+    let condition = AudioCondition {
+        nr: false,
+        ..AudioCondition::default()
+    };
+    let clock = AudioClock::new(48_000, ChannelLayout::Mono, Rational::integer(1));
+    let format = DigitalAudioFormat::new(clock, 24);
+    let sine = (0..48_000)
+        .map(|n| (std::f64::consts::TAU * 1000.0 * f64::from(n) / FS).sin() as f32)
+        .collect();
+    let pcm = AudioBlock::from_channels(format, 0, vec![sine]).unwrap();
+    let through = |alignment: Alignment| {
+        let volts = to_volts(&pcm, AnalogAudioFormat::new(clock), alignment).unwrap();
+        let y = run(&track, &condition, &[volts.channel(0).to_vec()]);
+        let level = level_dbfs(&y[0][4800..], FS, Weighting::Unweighted, Detector::Rms);
+        (level - mol_dbfs(&track), thd(&y[0][4800..], FS, 1000.0, 5))
+    };
+    let (consumer, consumer_thd) = through(Alignment::Consumer);
+    let (ebu, ebu_thd) = through(Alignment::EbuR68);
+    println!(
+        "re MOL: consumer {consumer:+.2} dB ({:.1}% THD), EBU R68 {ebu:+.2} dB ({:.1}% THD)",
+        100.0 * consumer_thd,
+        100.0 * ebu_thd
+    );
+    assert!(consumer.abs() <= 3.0, "{consumer}");
+    assert!(ebu > 5.0 && ebu_thd > 0.2, "{ebu} {ebu_thd}");
 }

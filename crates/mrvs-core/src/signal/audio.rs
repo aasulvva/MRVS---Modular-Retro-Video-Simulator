@@ -13,8 +13,11 @@
 //! **Levels.** `[DIGITAL-AUDIO]` samples are `f32` with ±1.0 at full scale (0 dBFS, a sine whose
 //! peaks touch it, as AES17 has it), quantised to the format's bits and never beyond full scale.
 //! `[ANALOG-AUDIO]` samples are volts; above the line-up level is headroom for an analog stage to
-//! saturate into. The two are aligned as EBU R68 has it: line-up, 0 dBu (0.775 V r.m.s.), is
-//! −18 dBFS, so full scale is +18 dBu.
+//! saturate into. A converter maps one to the other at an [`Alignment`]: EBU R68 (line-up, 0 dBu
+//! or 0.775 V r.m.s., is −18 dBFS, so full scale is +18 dBu), SMPTE RP155 (+4 dBu is −20 dBFS,
+//! full scale +24 dBu) or a consumer player's (full scale 2 V r.m.s., about +8.2 dBu). An
+//! `[ANALOG-AUDIO]` stream a DAC made carries its alignment in its format, so a deck downstream
+//! can tell what level full scale arrives at.
 
 use std::fmt;
 
@@ -40,11 +43,84 @@ pub fn dbfs_to_scale(dbfs: f64) -> f64 {
     libm::pow(10.0, dbfs / 20.0)
 }
 
-/// The peak volts of an analog sine at digital full scale: +18 dBu, about 8.7 V. Converters map
-/// `[ANALOG-AUDIO]` volts to `[DIGITAL-AUDIO]` samples by it.
-pub fn full_scale_peak_volts() -> f64 {
-    core::f64::consts::SQRT_2 * dbu_to_volts(LINE_UP_DBU + FULL_SCALE_DBFS - LINE_UP_DBFS)
+/// The level standard a converter between `[ANALOG-AUDIO]` and `[DIGITAL-AUDIO]` works to: which
+/// analog level digital full scale is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Alignment {
+    /// EBU R68: 0 dBu is −18 dBFS, so full scale is +18 dBu (European broadcast).
+    #[default]
+    EbuR68,
+    /// SMPTE RP155: +4 dBu is −20 dBFS, so full scale is +24 dBu (North American broadcast).
+    SmpteRp155,
+    /// A consumer player's line output (CD, DVD): full scale is 2 V r.m.s., about +8.2 dBu.
+    Consumer,
 }
+
+impl Alignment {
+    pub const ALL: [Alignment; 3] = [
+        Alignment::EbuR68,
+        Alignment::SmpteRp155,
+        Alignment::Consumer,
+    ];
+
+    /// The parameter value: `ebu_r68`, `smpte_rp155`, `consumer`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Alignment::EbuR68 => "ebu_r68",
+            Alignment::SmpteRp155 => "smpte_rp155",
+            Alignment::Consumer => "consumer",
+        }
+    }
+
+    /// The alignment with parameter value `id`, if there is one.
+    pub fn from_id(id: &str) -> Option<Alignment> {
+        Alignment::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// `EBU R68`, `SMPTE RP155`, `consumer`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Alignment::EbuR68 => "EBU R68",
+            Alignment::SmpteRp155 => "SMPTE RP155",
+            Alignment::Consumer => "consumer",
+        }
+    }
+
+    /// Whether this is a broadcast studio's alignment (EBU R68 or SMPTE RP155), with full scale
+    /// far above a consumer machine's line level.
+    pub fn is_broadcast(self) -> bool {
+        self != Alignment::Consumer
+    }
+
+    /// Full scale, as the r.m.s. level of a sine whose peaks touch it, in dBu.
+    pub fn full_scale_dbu(self) -> f64 {
+        match self {
+            Alignment::EbuR68 => LINE_UP_DBU + FULL_SCALE_DBFS - LINE_UP_DBFS,
+            Alignment::SmpteRp155 => 4.0 + FULL_SCALE_DBFS + 20.0,
+            Alignment::Consumer => 20.0 * libm::log10(CONSUMER_FULL_SCALE_VOLTS / DBU_VOLTS),
+        }
+    }
+
+    /// The peak volts of an analog sine at digital full scale: about 8.7 V at EBU R68, 17.4 V at
+    /// SMPTE RP155 and 2.83 V for a consumer player. Converters map `[ANALOG-AUDIO]` volts to
+    /// `[DIGITAL-AUDIO]` samples by it.
+    pub fn full_scale_peak_volts(self) -> f64 {
+        let rms = match self {
+            Alignment::Consumer => CONSUMER_FULL_SCALE_VOLTS,
+            _ => dbu_to_volts(self.full_scale_dbu()),
+        };
+        core::f64::consts::SQRT_2 * rms
+    }
+}
+
+impl fmt::Display for Alignment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A consumer player's full scale, volts r.m.s. (the CD's 2 V).
+const CONSUMER_FULL_SCALE_VOLTS: f64 = 2.0;
 
 /// How many channels, and which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -212,11 +288,22 @@ impl fmt::Display for DigitalAudioFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnalogAudioFormat {
     pub clock: AudioClock,
+    /// The alignment of the DAC that made these volts from PCM, if one did (analog stages pass
+    /// it on): what level digital full scale arrives at.
+    pub alignment: Option<Alignment>,
 }
 
 impl AnalogAudioFormat {
     pub fn new(clock: AudioClock) -> Self {
-        AnalogAudioFormat { clock }
+        AnalogAudioFormat {
+            clock,
+            alignment: None,
+        }
+    }
+
+    /// The same, from a DAC at `alignment` (or from none).
+    pub fn with_alignment(self, alignment: Option<Alignment>) -> Self {
+        AnalogAudioFormat { alignment, ..self }
     }
 
     /// `48 kHz stereo`.
@@ -237,7 +324,12 @@ impl AudioFormat for AnalogAudioFormat {
 
 impl fmt::Display for AnalogAudioFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}, {}", self.short(), self.clock.blocks_text())
+        if let Some(a) = self.alignment {
+            write!(f, "{}, {a}", self.short())?;
+        } else {
+            write!(f, "{}", self.short())?;
+        }
+        write!(f, ", {}", self.clock.blocks_text())
     }
 }
 
@@ -540,9 +632,30 @@ mod tests {
     fn levels() {
         // Line-up (0 dBu) is −18 dBFS: a 0 dBu sine's peak, against full scale.
         let line_up_peak = core::f64::consts::SQRT_2 * dbu_to_volts(0.0);
-        let fs = line_up_peak / full_scale_peak_volts();
+        let fs = line_up_peak / Alignment::EbuR68.full_scale_peak_volts();
         assert!((20.0 * libm::log10(fs) - LINE_UP_DBFS).abs() < 1e-12);
-        assert!((full_scale_peak_volts() - 8.7).abs() < 0.05);
+        // Bit for bit what the fixed EBU R68 constant was before #202.
+        assert_eq!(
+            Alignment::EbuR68.full_scale_peak_volts(),
+            core::f64::consts::SQRT_2 * dbu_to_volts(18.0)
+        );
+        // Each alignment's full scale, as its standard states it.
+        let dbu = |a: Alignment| {
+            20.0 * libm::log10(a.full_scale_peak_volts() / core::f64::consts::SQRT_2 / DBU_VOLTS)
+        };
+        assert!((dbu(Alignment::EbuR68) - 18.0).abs() < 0.01);
+        assert!((dbu(Alignment::SmpteRp155) - 24.0).abs() < 0.01);
+        assert!((dbu(Alignment::Consumer) - 8.24).abs() < 0.01);
+        let rp155_line_up = core::f64::consts::SQRT_2 * dbu_to_volts(4.0)
+            / Alignment::SmpteRp155.full_scale_peak_volts();
+        assert!((20.0 * libm::log10(rp155_line_up) + 20.0).abs() < 1e-9);
+        let consumer = Alignment::Consumer.full_scale_peak_volts() / core::f64::consts::SQRT_2;
+        assert!((consumer - 2.0).abs() < 1e-12);
+        for a in Alignment::ALL {
+            assert_eq!(Alignment::from_id(a.id()), Some(a));
+            assert!((dbu(a) - a.full_scale_dbu()).abs() < 1e-9);
+        }
+        assert!((Alignment::EbuR68.full_scale_peak_volts() - 8.7).abs() < 0.05);
         assert!((dbfs_to_scale(-6.0) - 0.501).abs() < 1e-3);
         let f = DigitalAudioFormat::new(clock(48_000, Rational::integer(25)), 16);
         assert_eq!(f.lsb(), 1.0 / 32768.0);

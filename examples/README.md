@@ -27,7 +27,7 @@ their audio through the graph.
 | `vcd-mpg.json` | Two outputs: the source on a Video CD (MPEG-1 SIF at a constant 1.15 Mbit/s, 352 × 288 or 352 × 240 by its rate), played back from a handled disc (three fine scratches, which CIRC corrects) by a player sending a TV 576i or 480i (each SIF line in both fields), as lossless H.264 in MKV (`Output`); and the disc's own MPEG-1 system stream in the Video CD's 2324-byte sectors, written by the Raw Digital Output as a `.mpg` with the source's audio (as 224 kbit/s MP2 at 44.1 kHz, unless it already is) (`MPG`) | anything |
 | `vhs-ep-worn-x264.json` | The source as 480i NTSC composite, dubbed once (second generation) on a consumer deck from a worn EP tape: dropouts, wavy verticals, head-switch skew, worn heads and tracking noise at the bottom; digitised by the ADC, lossless H.264 in MKV | anything |
 | `vhs-mesecam-x264.json` | The source as 576i SECAM composite, recorded and played back on VHS SP as MESECAM, digitised by the ADC, lossless H.264 in MKV | anything |
-| `vhs-sp-x264.json` | The source as 576i PAL composite, recorded and played back on VHS SP, digitised by the ADC, lossless H.264 in MKV | anything |
+| `vhs-sp-x264.json` | The source as 576i PAL composite, recorded and played back on VHS SP, digitised by the ADC, lossless H.264 in MKV; its audio through an Audio DAC at consumer alignment (full scale 2 V r.m.s., so a loud file meets the linear track near its maximum output level), the VHS linear track and a 16-bit Audio ADC, as PCM | anything |
 | `web-x264.json` | H.264 High (4:2:0 8-bit), CRF 20, in MP4 | anything (converted to 4:2:0 8-bit) |
 
 The Video File Output converts what its profile can't store (4:2:0 into ProRes 422, 4:2:2 into

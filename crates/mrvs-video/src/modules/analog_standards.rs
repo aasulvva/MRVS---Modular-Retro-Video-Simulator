@@ -634,7 +634,7 @@ impl Module for ConverterModule {
                 a.clock
             })
         };
-        let format = AnalogAudioFormat::new(clock);
+        let format = AnalogAudioFormat::new(clock).with_alignment(audio.and_then(|a| a.alignment));
         self.recut = match (&self.path, audio) {
             (Some(Path::Convert(_)), Some(_)) => Some(Recut::new(format, 0)),
             _ => None,

@@ -38,7 +38,9 @@
       "id": 1,
       "type": "convert.audio_dac",
       "label": "DAC",
-      "params": {}
+      "params": {
+        "alignment": "ebu_r68"
+      }
     },
     {
       "id": 2,
@@ -65,6 +67,7 @@
       "type": "convert.audio_adc",
       "label": "ADC",
       "params": {
+        "alignment": "ebu_r68",
         "bits": "24",
         "dither": true
       }

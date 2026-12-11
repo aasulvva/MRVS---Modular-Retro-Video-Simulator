@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 use mrvs_core::error::CoreError;
 use mrvs_core::module::Seeder;
-use mrvs_core::signal::{AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout};
+use mrvs_core::signal::{Alignment, AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout};
 
 use super::{AudioCondition, LinearAudio, LinearTrack};
 
@@ -67,6 +67,13 @@ impl AudioMachine {
             blocks_out: 0,
             next_sample: 0,
         }
+    }
+
+    /// The same, playing back audio a DAC at `alignment` made (or none did): the output says
+    /// so, as the line it plays back to carries the same levels.
+    pub fn with_alignment(mut self, alignment: Option<Alignment>) -> AudioMachine {
+        self.output = self.output.with_alignment(alignment);
+        self
     }
 
     pub fn format(&self) -> AnalogAudioFormat {

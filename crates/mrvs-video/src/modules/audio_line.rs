@@ -830,7 +830,8 @@ impl Module for AudioLine {
         let [SignalFormat::AnalogAudio(input)] = inputs else {
             return Err(ModuleError::InvalidInput("one [ANALOG-AUDIO] input".into()));
         };
-        let line = Line::new(&self.settings, input.clock);
+        let mut line = Line::new(&self.settings, input.clock);
+        line.output = line.output.with_alignment(input.alignment);
         let output = line.output;
         self.states = line.states();
         self.line = Some(line);
