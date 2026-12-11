@@ -392,11 +392,18 @@ fn a_converted_chain_records_its_audio() {
     );
 }
 
-/// What `module` (default settings) says when audio tagged `alignment` is wired in, and the
-/// alignment its audio output carries on.
-fn alignment_notices(module: &str, alignment: Option<Alignment>) -> Vec<String> {
+/// What `module` (default settings but `set`) says when audio tagged `alignment` is wired in,
+/// and the alignment its audio output carries on.
+fn alignment_notices(
+    module: &str,
+    set: &[(&str, ParamValue)],
+    alignment: Option<Alignment>,
+) -> Vec<String> {
     let r = registry();
-    let p = r.params_for(module, None, &[]).unwrap();
+    let mut p = r.params_for(module, None, &[]).unwrap();
+    for (id, v) in set {
+        p.set(id, v.clone()).unwrap();
+    }
     let mut m = r.instantiate(module, &p).unwrap();
     m.setup(&Setup::default());
     m.connect(&Connections {
@@ -420,26 +427,45 @@ fn alignment_notices(module: &str, alignment: Option<Alignment>) -> Vec<String> 
     m.notices()
 }
 
-/// A consumer deck fed by a DAC at a broadcast alignment says its full scale lands far over the
-/// linear track's maximum output level (#202); a consumer-aligned DAC, audio from no DAC, or a
-/// U-matic (a broadcast machine) say nothing.
+/// A consumer deck at a manual record level fed by a DAC at a broadcast alignment says its full
+/// scale lands far over the linear track's maximum output level (#202), counting the record
+/// level; with the ALC on (the default: it compresses, not clips), a consumer-aligned DAC, audio
+/// from no DAC, a record level that brings full scale under the maximum, or a U-matic (a
+/// broadcast machine), it says nothing.
 #[test]
 fn a_broadcast_dac_into_a_consumer_deck_gets_a_notice() {
-    let ebu = alignment_notices("format.vhs", Some(Alignment::EbuR68));
+    let manual = [("audio_alc", ParamValue::Bool(false))];
+    let ebu = alignment_notices("format.vhs", &manual, Some(Alignment::EbuR68));
     assert_eq!(ebu.len(), 1, "{ebu:?}");
     assert!(
         ebu[0].contains("+18 dBu") && ebu[0].contains("12 dB over"),
         "{}",
         ebu[0]
     );
-    let smpte = alignment_notices("format.betamax", Some(Alignment::SmpteRp155));
+    let hotter = [
+        ("audio_alc", ParamValue::Bool(false)),
+        ("audio_level", ParamValue::Float(3.0)),
+    ];
+    let ebu = alignment_notices("format.vhs", &hotter, Some(Alignment::EbuR68));
+    assert!(
+        ebu.len() == 1 && ebu[0].contains("+21 dBu") && ebu[0].contains("15 dB over"),
+        "{ebu:?}"
+    );
+    let smpte = alignment_notices("format.betamax", &manual, Some(Alignment::SmpteRp155));
     assert_eq!(smpte.len(), 1, "{smpte:?}");
-    for (module, alignment) in [
-        ("format.vhs", Some(Alignment::Consumer)),
-        ("format.vhs", None),
-        ("format.umatic", Some(Alignment::EbuR68)),
+    let trimmed = [
+        ("audio_alc", ParamValue::Bool(false)),
+        ("audio_level", ParamValue::Float(-14.0)),
+    ];
+    for (module, set, alignment) in [
+        ("format.vhs", &[][..], Some(Alignment::EbuR68)),
+        ("format.betamax", &[][..], Some(Alignment::SmpteRp155)),
+        ("format.vhs", &manual[..], Some(Alignment::Consumer)),
+        ("format.vhs", &manual[..], None),
+        ("format.vhs", &trimmed[..], Some(Alignment::EbuR68)),
+        ("format.umatic", &[][..], Some(Alignment::EbuR68)),
     ] {
-        let n = alignment_notices(module, alignment);
-        assert!(n.is_empty(), "{module} {alignment:?}: {n:?}");
+        let n = alignment_notices(module, set, alignment);
+        assert!(n.is_empty(), "{module} {set:?} {alignment:?}: {n:?}");
     }
 }

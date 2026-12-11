@@ -317,9 +317,10 @@ Analog Video Source, a player's line output (below)
   or none. A period converter's own faults are added on top of it (v0.4).
 - **Audio DAC** (`convert.audio_dac`, `[DIGITAL-AUDIO]` → `[ANALOG-AUDIO]`): the inverse, ideal, at the alignment
   set: at EBU R68 −18 dBFS becomes 0 dBu. Its output carries the alignment, so a consumer deck downstream (VHS,
-  S-VHS, Betamax, ED Beta, 8mm; not U-matic) fed at EBU R68 or SMPTE RP155 shows a notice: a file mastered near
-  0 dBFS reaches it 12 dB or more over its linear track's maximum output level, and clips. Consumer alignment
-  feeds such a deck within a few dB of it.
+  S-VHS, Betamax, ED Beta, 8mm; not U-matic) fed at EBU R68 or SMPTE RP155 with its ALC off (#203) shows a notice:
+  a file mastered near 0 dBFS reaches it 12 dB or more (plus the record level) over its linear track's maximum
+  output level, and clips. With the ALC on, the deck turns it down instead: no notice. Consumer alignment feeds
+  such a deck within a few dB of it.
 - **TBC / Frame Sync** (`utility.tbc`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`, *addition*): time-base correction. Real tape playback looks very different with and without one, so it is a separate module rather than a hidden setting. It takes composite, S-Video and component (SD and 240p/288p, not RF or HD).
   - **Mode:** none (pass through); a **line TBC**, as in high-end S-VHS decks, which takes out line-to-line jitter and head-switch skew from the sync but follows the slow wander (flutter, vertical instability) against a slow reference; or a **full TBC / frame sync**, which re-clocks everything to a fixed reference, reading the sync and then the burst for sub-nanosecond timing.
   - **Burst timing:** *direct* (time the lines from the burst: broadcast, cameras, direct-colour VTRs), *heterodyne* (from sync, with a colour corrector that keeps the hue steady: VHS, Video8/Hi8, U-matic, Betamax playback, whose colour comes back on a crystal-stable subcarrier) or *auto* (the default: decided per field from whether the bursts move with the lines). Timing a deck's lines from its burst snaps them to whole subcarrier cycles: a jagged picture, as with a real TBC left in direct mode.
@@ -352,14 +353,20 @@ Each camera module simulates a typical camera or camcorder of its period and tie
   VHS and Betamax, NAB's 3180/90 µs on U-matic), saturation (3% third harmonic at the maximum output level), the
   head's gap, spacing and azimuth losses as wavelengths (so LP and EP lose their top end from the speed alone), the
   neighbouring track's crosstalk, wow and flutter, edge dropouts, hiss scaled by track width and speed, the control
-  track's buzz, and Dolby B on the stereo track. The flutter follows the same transport fluctuation, with the same
+  track's buzz, and Dolby B on the stereo track. Ahead of it all (#203) is the record level: on the consumer decks
+  (VHS, S-VHS, Betamax, ED Beta) an automatic level control by default, a peak-reading gain (10 ms attack, 2 s
+  release) holding the peaks 4 dB under the maximum output level, within −30 to +26 dB of gain, one gain for both
+  stereo tracks so the image holds; it pumps on dynamic material and breathes the noise floor up in pauses. With it
+  off (U-matic's default, and the VHS and S-VHS pro edit deck presets), a manual record level trims the input
+  (0 dB: line-up at the reference level, unchanged sample for sample). The flutter follows the same transport fluctuation, with the same
   phases, as the video's wow for each generation, at its own amplitude. Each generation re-records the track on its
   own deck. Unwired, the deck records silence, so the output plays the track's hiss and buzz (48 kHz, a block per
   field); wired, the audio must come in blocks at the field rate, and keeps its sample rate. Stereo into a mono track
   is mixed half and half; mono into a stereo track goes on both. The output is put back in time with the picture
   (the chain's latency taken off). Parameters (group *Audio*): *audio track* (mono, or stereo on two narrow tracks
   with Dolby B; U-matic's two tracks are fixed), *audio noise reduction*, *audio flutter* (weighted peak %; the
-  transport scale sets it too) and, advanced, the audio head's *azimuth* error (arc minutes). The tape's dropouts
+  transport scale sets it too), *audio ALC*, *record level* (dB, ALC off) and, advanced, the audio head's *azimuth*
+  error (arc minutes) and the ALC's *attack* (ms), *release* (s) and *target* (dB re the maximum output level). The tape's dropouts
   and edge damage set the edge dropouts. Typical figures: VHS SP mono about 60 Hz–10 kHz and 43 dB (NTSC), LP and
   EP about 7 and 6 kHz; Betamax about 10 kHz at Beta I; U-matic 50 Hz–15 kHz and 46 dB. They are spec-sheet
   figures of the period's decks, recalled rather than checked against the IEC documents.

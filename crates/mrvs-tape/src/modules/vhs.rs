@@ -41,11 +41,12 @@ fn presets() -> Vec<Preset> {
         Preset {
             id: "studio_sp",
             name: "Fresh SP tape on a professional deck",
-            description: "A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B).",
+            description: "A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B) at a manual record level.",
             values: vec![
                 ("speed", e("sp")),
                 ("tier", e("pro")),
                 ("audio_track", e("stereo")),
+                ("audio_alc", ParamValue::Bool(false)),
                 ("dropouts", f(0.2)),
                 ("jitter", f(10.0)),
                 ("wow", f(0.3)),

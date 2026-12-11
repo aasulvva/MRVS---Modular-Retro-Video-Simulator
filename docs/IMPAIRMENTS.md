@@ -313,6 +313,34 @@ The share of the time one head is clogged. A clog lasts about half a second, and
 ![Head clog at 0.7](impairments/format-vhs-clog.jpg)
 *Head clog at 0.7.*
 
+### Audio ALC (`audio_alc`)
+
+The automatic level control: it rides the record level to hold the loudest peaks a few dB under the track's maximum output level (off: the record level below sets it by hand).
+
+**Looks like:** Every source comes off the tape at about the same loudness, but squashed: the level pumps down on each loud sound and the background breathes back up behind it, and in pauses the hiss and the source's own noise rise until something louder comes along.
+
+**Cause:** The consumer decks had no record level control: a peak-reading ALC turned the level down quickly when the sound got loud and let it back up slowly when it got quiet, so a hot source never overloaded the tape.
+
+*default true*
+
+### Record level (`audio_level`)
+
+The manual record level: a trim ahead of the record chain, 0 dB putting line-up (0 dBu) at the track's reference level.
+
+**Looks like:** Set too hot, the loud passages turn dull and gritty as the tape saturates (the top end goes first, then the peaks distort); set too low, the hiss sits close under the programme.
+
+**Cause:** A manual record level: the operator set it by the deck's meters, and a source much hotter or quieter than line-up wasn't always caught.
+
+*default 0 dB · typical -6–6 dB*
+
+| Value | What you see |
+|---|---|
+| -12 dB | far too low: hiss over quiet passages |
+| -6 dB | a little low: a touch more hiss |
+| 0 dB | line-up: peaks well under the tape's maximum |
+| 6 dB | hot: loud peaks start to saturate |
+| 12 dB | far too hot: dull, distorted peaks |
+
 ### Simple mode
 
 Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
@@ -360,7 +388,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Preset | What it recreates |
 |---|---|
-| Fresh SP tape on a professional deck (`studio_sp`) | A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B). |
+| Fresh SP tape on a professional deck (`studio_sp`) | A new tape recorded and played at SP on an edit deck with a TBC: about as good as VHS gets, with stereo linear sound (Dolby B) at a manual record level. |
 | Home recording, SP (`home_sp`) | An off-air recording at SP on an ordinary home deck: soft, a little noisy, the odd dropout. |
 | Home recording, EP (NTSC) (`home_ep`) | A six-hour EP recording on a home deck: noisier and softer, with more crosstalk and dropouts. |
 | VHS HQ deck, SP (`hq_sp`) | An SP recording on a better HQ deck: crisper edges and less noise than a plain deck. |
@@ -381,7 +409,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 An S-VHS deck (IEC 60774-3) recording its input and playing it back: VHS's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.4–7.0 MHz (about 5 MHz of luma, over 400 lines) and a sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up to 10 generations. The sound goes on VHS's linear audio track (mono, or stereo with Dolby B).
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 
@@ -430,7 +458,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 | Preset | What it recreates |
 |---|---|
-| Fresh S-VHS tape on a professional deck (`studio_sp`) | A new S-VHS tape recorded and played at SP on an edit deck with a full TBC and noise reduction: about as good as S-VHS gets, with stereo linear sound (Dolby B). |
+| Fresh S-VHS tape on a professional deck (`studio_sp`) | A new S-VHS tape recorded and played at SP on an edit deck with a full TBC and noise reduction: about as good as S-VHS gets, with stereo linear sound (Dolby B) at a manual record level. |
 | Home S-VHS recording, SP (`home_sp`) | An SP recording on a home S-VHS deck, out over S-Video: sharper than VHS, with VHS's colour. |
 | S-VHS editing deck with TBC and NR, SP (`jvc_deck`) | A JVC-style S-VHS editing deck: 2H comb, line TBC and digital noise reduction. |
 | S-VHS ET (on VHS tape), SP (`et`) | S-VHS recorded on an ordinary VHS tape: the detail is there, with more noise and dropouts and a lower white clip. |
@@ -648,7 +676,7 @@ Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded under
 ![AFM carrier level at 4, with Beta Hi-Fi deck true](impairments/format-betamax-afm.jpg)
 *AFM carrier level at 4, with Beta Hi-Fi deck true.*
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 
@@ -729,7 +757,7 @@ Scales the Beta Hi-Fi AFM audio carriers (1.38–1.83 MHz) every ED Beta deck re
 ![AFM carrier level at 4](impairments/format-ed_beta-afm.jpg)
 *AFM carrier level at 4.*
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 
@@ -807,7 +835,7 @@ Scales what the head picks up from the neighbouring tracks: nothing on U-matic, 
 | 2 | still hard to see: faint, on motion |
 | 4 | a faint mix of lines on moving detail |
 
-Dropouts, Dropout length, Edge damage, Tape noise, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 

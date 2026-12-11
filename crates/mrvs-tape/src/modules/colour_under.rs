@@ -28,7 +28,7 @@ use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::umatic::{UmaticBand, umatic};
 use crate::formats::vhs::vhs;
-use crate::linear_audio::{AudioCondition, AudioMachine, Layout, LinearTrack};
+use crate::linear_audio::{AlcSettings, AudioCondition, AudioMachine, Layout, LinearTrack};
 
 const SPEEDS: &[EnumOption] = &[
     opt("sp", "SP (standard play)"),
@@ -122,6 +122,12 @@ impl Family {
     /// 0.2 % (the track sets' own figures, [`LinearTrack::flutter`], are within that span).
     fn audio_flutter(self) -> f64 {
         if self.yc() { 0.2 } else { 0.3 }
+    }
+
+    /// Whether the deck's linear track records through an automatic level control by default:
+    /// the consumer formats' decks did; U-matic had a manual record level.
+    fn audio_alc(self) -> bool {
+        self.linear_audio() && self != Family::Umatic
     }
 
     /// The Y/C format whose decks also play this one (the `deck` parameter's), if it has one.
@@ -886,6 +892,48 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             (0.0, 60.0, Unit::ArcMinutes),
             0.0,
         )),
+        boolean(
+            "audio_alc",
+            "Audio ALC",
+            "The automatic level control: it rides the record level to hold the loudest peaks a \
+             few dB under the track's maximum output level (off: the record level below sets \
+             it by hand).",
+            AUDIO,
+            family.audio_alc(),
+        ),
+        float(
+            "audio_level",
+            "Record level",
+            "The manual record level: a trim ahead of the record chain, 0 dB putting line-up \
+             (0 dBu) at the track's reference level.",
+            AUDIO,
+            (-20.0, 20.0, Unit::Db),
+            0.0,
+        ),
+        advanced(float(
+            "audio_alc_attack",
+            "ALC attack",
+            "How fast the ALC turns the level down when the sound gets louder.",
+            AUDIO,
+            (0.1, 200.0, Unit::Milliseconds),
+            ALC.attack_s * 1e3,
+        )),
+        advanced(float(
+            "audio_alc_release",
+            "ALC release",
+            "How fast the ALC turns the level back up when the sound gets quieter.",
+            AUDIO,
+            (0.05, 20.0, Unit::Seconds),
+            ALC.release_s,
+        )),
+        advanced(float(
+            "audio_alc_target",
+            "ALC target",
+            "The peak level the ALC holds, re the track's maximum output level.",
+            AUDIO,
+            (-20.0, 0.0, Unit::Db),
+            ALC.target_db,
+        )),
         integer(
             "generations",
             "Generations",
@@ -927,7 +975,8 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         "superbeta" | "hifi" => family == Family::Betamax,
         "deck" => family.yc_name().is_some() || family == Family::Umatic,
         "audio_track" | "audio_nr" => family.audio_layouts(),
-        "audio_flutter" | "audio_azimuth" => family.linear_audio(),
+        "audio_flutter" | "audio_azimuth" | "audio_alc" | "audio_level" | "audio_alc_attack"
+        | "audio_alc_release" | "audio_alc_target" => family.linear_audio(),
         _ => true,
     };
     p.retain(|s| only(s.id));
@@ -1281,6 +1330,12 @@ pub fn spec(family: Family, params: &Params) -> Spec {
                 * AUDIO_DROPOUT_SHARE
                 * (0.5 + params.f64("edge_damage")),
             nr: !matches!(params.get("audio_nr"), Some(ParamValue::Bool(false))),
+            record_level_db: params.f64("audio_level"),
+            alc: params.bool("audio_alc").then(|| AlcSettings {
+                attack_s: params.f64("audio_alc_attack") / 1e3,
+                release_s: params.f64("audio_alc_release"),
+                target_db: params.f64("audio_alc_target"),
+            }),
         },
     });
     Spec {
@@ -1552,18 +1607,30 @@ struct DeckModule {
     notices: Vec<String>,
 }
 
-/// The notice for audio from a DAC at `alignment` on a consumer deck's `track`: a broadcast
-/// alignment puts digital full scale far over the track's maximum output level (#202).
-fn alignment_notice(family: Family, track: &LinearTrack, alignment: Alignment) -> Option<String> {
-    if family == Family::Umatic || !alignment.is_broadcast() {
+/// The deck parameters' ALC defaults.
+const ALC: AlcSettings = AlcSettings::TYPICAL;
+
+/// The notice for audio from a DAC at `alignment` on a consumer deck's `track` recorded in
+/// `condition`: a broadcast alignment puts digital full scale far over the track's maximum
+/// output level (#202). With the ALC on, the hot level is compressed, not clipped: no notice.
+fn alignment_notice(
+    family: Family,
+    track: &LinearTrack,
+    condition: &AudioCondition,
+    alignment: Alignment,
+) -> Option<String> {
+    if family == Family::Umatic || !alignment.is_broadcast() || condition.alc.is_some() {
         return None;
     }
-    let full_scale = alignment.full_scale_dbu();
+    let full_scale = alignment.full_scale_dbu() + condition.record_level_db;
+    if full_scale <= track.mol_db {
+        return None;
+    }
     Some(format!(
-        "the audio comes from a DAC at {alignment}: full scale is {full_scale:+.0} dBu, \
-         {:.0} dB over the {} track's maximum output level ({:+.0} dBu), so a digital source \
-         mastered near 0 dBFS clips on the tape; a consumer source is the DAC's Consumer \
-         alignment (2 V r.m.s.)",
+        "the audio comes from a DAC at {alignment}: full scale reaches {full_scale:+.0} dBu \
+         on the tape at this record level, {:.0} dB over the {} track's maximum output level \
+         ({:+.0} dBu), so a digital source mastered near 0 dBFS clips on the tape; a consumer \
+         source is the DAC's Consumer alignment (2 V r.m.s.)",
         full_scale - track.mol_db,
         track.name,
         track.mol_db
@@ -1625,8 +1692,10 @@ impl Module for DeckModule {
         self.notices.clear();
         if let (Some(spec), Some(track)) = (&self.spec.audio, &track) {
             let alignment = audio.and_then(|a| a.alignment);
-            self.notices
-                .extend(alignment.and_then(|a| alignment_notice(self.spec.family, track, a)));
+            self.notices.extend(
+                alignment
+                    .and_then(|a| alignment_notice(self.spec.family, track, &spec.condition, a)),
+            );
             let clock = audio.map(|a| a.clock).unwrap_or_else(|| {
                 AudioClock::new(
                     SILENCE_RATE,
@@ -1741,6 +1810,20 @@ pub(crate) fn hints(p: &mut [ParamSpec]) {
         hint(p, &["audio_azimuth"], |s| {
             s.special(0.0, "none").typical(0.0, 10.0)
         });
+    }
+    if p.iter().any(|s| s.id == "audio_alc") {
+        hint(p, &["audio_level"], |s| {
+            s.only_when(When::Is("audio_alc", &["false"]))
+                .typical(-6.0, 6.0)
+        });
+        hint(
+            p,
+            &["audio_alc_attack", "audio_alc_release", "audio_alc_target"],
+            |s| s.only_when(When::Is("audio_alc", &["true"])),
+        );
+        hint(p, &["audio_alc_attack"], |s| s.typical(2.0, 50.0));
+        hint(p, &["audio_alc_release"], |s| s.typical(0.5, 5.0));
+        hint(p, &["audio_alc_target"], |s| s.typical(-8.0, -2.0));
     }
     // Betamax records the AFM only on a Hi-Fi deck.
     if p.iter().any(|s| s.id == "hifi") {
@@ -2035,6 +2118,40 @@ fn guide(p: &mut [ParamSpec]) {
             (0.7, "mostly snowy, with clear moments"),
         ])
     });
+    if !p.iter().any(|s| s.id == "audio_alc") {
+        return;
+    }
+    hint(p, &["audio_alc"], |s| {
+        s.looks_like(
+            "Every source comes off the tape at about the same loudness, but squashed: the \
+             level pumps down on each loud sound and the background breathes back up behind \
+             it, and in pauses the hiss and the source's own noise rise until something louder \
+             comes along.",
+        )
+        .cause(
+            "The consumer decks had no record level control: a peak-reading ALC turned the \
+             level down quickly when the sound got loud and let it back up slowly when it got \
+             quiet, so a hot source never overloaded the tape.",
+        )
+    });
+    hint(p, &["audio_level"], |s| {
+        s.looks_like(
+            "Set too hot, the loud passages turn dull and gritty as the tape saturates (the top \
+             end goes first, then the peaks distort); set too low, the hiss sits close under \
+             the programme.",
+        )
+        .cause(
+            "A manual record level: the operator set it by the deck's meters, and a source much \
+             hotter or quieter than line-up wasn't always caught.",
+        )
+        .guide(&[
+            (-12.0, "far too low: hiss over quiet passages"),
+            (-6.0, "a little low: a touch more hiss"),
+            (0.0, "line-up: peaks well under the tape's maximum"),
+            (6.0, "hot: loud peaks start to saturate"),
+            (12.0, "far too hot: dull, distorted peaks"),
+        ])
+    });
 }
 
 #[cfg(test)]
@@ -2076,6 +2193,8 @@ mod tests {
                         azimuth_arcmin: 0.0,
                         edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
                         nr: true,
+                        record_level_db: 0.0,
+                        alc: Some(AlcSettings::TYPICAL),
                     },
                 }),
             }
@@ -2106,6 +2225,8 @@ mod tests {
                     ("audio_nr", ParamValue::Bool(false)),
                     ("audio_flutter", ParamValue::Float(0.5)),
                     ("audio_azimuth", ParamValue::Float(4.0)),
+                    ("audio_alc", ParamValue::Bool(false)),
+                    ("audio_level", ParamValue::Float(3.0)),
                 ],
             )
             .unwrap();
@@ -2156,6 +2277,8 @@ mod tests {
                         azimuth_arcmin: 4.0,
                         edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
                         nr: false,
+                        record_level_db: 3.0,
+                        alc: None,
                     },
                 }),
             }

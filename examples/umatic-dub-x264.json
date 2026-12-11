@@ -77,8 +77,13 @@
       "type": "format.umatic",
       "label": "U-matic",
       "params": {
+        "audio_alc": false,
+        "audio_alc_attack": 10.0,
+        "audio_alc_release": 2.0,
+        "audio_alc_target": -4.0,
         "audio_azimuth": 0.0,
         "audio_flutter": 0.15,
+        "audio_level": 0.0,
         "band": "low",
         "chroma_delay": 100.0,
         "clog": 0.0,

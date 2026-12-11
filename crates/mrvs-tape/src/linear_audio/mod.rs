@@ -1,7 +1,8 @@
 //! The linear (longitudinal) audio track: what a deck's stationary audio head records along the
 //! tape's edge and plays back, run beside the video engine and on the same transport.
 //!
-//! Each track's chain: noise reduction's encoder → record equalisation → saturation (the
+//! Each track's chain: the record level (a manual trim, or the automatic level control's gain,
+//! one for all tracks so a stereo image holds) → noise reduction's encoder → record equalisation → saturation (the
 //! maximum output level at 3% third harmonic) → the head's losses (gap, spacing and azimuth, as
 //! wavelengths: the speed sets the top end) and the neighbouring track's crosstalk → wow and
 //! flutter → edge dropouts and hiss → playback equalisation and the electronics' band → the
@@ -23,7 +24,9 @@ pub mod params;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::audio::DBU_VOLTS;
 use mrvs_dsp::Fir;
+use mrvs_dsp::agc::Agc;
 use mrvs_dsp::compander::Compander;
+use mrvs_dsp::detector::DetectorState;
 use mrvs_dsp::dolby::DOLBY_LEVEL;
 use mrvs_dsp::eq::TapeEq;
 use mrvs_dsp::iir::{Biquad, Cascade};
@@ -54,6 +57,34 @@ const DROPOUT_RAMP_S: f64 = 0.002;
 const DROPOUT_DB: (f64, f64) = (4.0, 24.0);
 /// The measurement band the hiss is set over, Hz (AES17's).
 const NOISE_BAND_HZ: (f64, f64) = (22.0, 22_000.0);
+/// The automatic level control's gain range, dB: enough lift for a −20 dBu source to reach
+/// the target (and for silence to breathe up), and enough cut for a +20 dBu one.
+const ALC_GAIN_DB: (f64, f64) = (-30.0, 26.0);
+
+/// An automatic level control: its time constants and the peak level it holds, dB re the
+/// track's maximum output level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlcSettings {
+    pub attack_s: f64,
+    pub release_s: f64,
+    pub target_db: f64,
+}
+
+impl AlcSettings {
+    /// A consumer deck's ALC: a 10 ms attack, a 2 s release, peaks 4 dB under the maximum
+    /// output level.
+    pub const TYPICAL: AlcSettings = AlcSettings {
+        attack_s: 0.010,
+        release_s: 2.0,
+        target_db: -4.0,
+    };
+}
+
+impl Default for AlcSettings {
+    fn default() -> Self {
+        AlcSettings::TYPICAL
+    }
+}
 
 /// The tape's and the deck's condition, as the audio track sees it. The default is a perfect
 /// deck: no flutter, no azimuth error, no dropouts, the format's noise reduction on.
@@ -67,6 +98,10 @@ pub struct AudioCondition {
     pub edge_dropouts_per_s: f64,
     /// Whether the track's noise reduction is used (both ways).
     pub nr: bool,
+    /// The manual record level, dB (a trim ahead of the record chain; ignored with ALC on).
+    pub record_level_db: f64,
+    /// The automatic level control, if on.
+    pub alc: Option<AlcSettings>,
 }
 
 impl Default for AudioCondition {
@@ -76,6 +111,8 @@ impl Default for AudioCondition {
             azimuth_arcmin: 0.0,
             edge_dropouts_per_s: 0.0,
             nr: true,
+            record_level_db: 0.0,
+            alc: None,
         }
     }
 }
@@ -127,6 +164,12 @@ pub struct LinearAudio {
     wow_latency: usize,
     tmp: Vec<f32>,
     env: Vec<f32>,
+    /// The record level's trim (a factor; 1: none) and the automatic level control.
+    record_gain: f32,
+    alc: Option<Agc>,
+    /// The ALC's detector, one per deck (linked tracks).
+    alc_state: DetectorState,
+    gain: Vec<f32>,
 }
 
 impl LinearAudio {
@@ -207,6 +250,21 @@ impl LinearAudio {
                 .collect(),
         };
 
+        let alc = condition.alc.map(|a| {
+            Agc::new(
+                fs,
+                a.attack_s,
+                a.release_s,
+                mol_peak * from_db(a.target_db),
+                ALC_GAIN_DB,
+            )
+        });
+        let record_gain = if alc.is_some() {
+            1.0
+        } else {
+            from_db(condition.record_level_db) as f32
+        };
+
         let transport = transport(seeder, tag).with_weighted_flutter(condition.flutter);
         let wow_latency = WowFlutter::new(fs, transport.clone()).latency();
         LinearAudio {
@@ -238,6 +296,10 @@ impl LinearAudio {
             wow_latency,
             tmp: Vec::new(),
             env: Vec::new(),
+            record_gain,
+            alc,
+            alc_state: DetectorState::default(),
+            gain: Vec::new(),
         }
     }
 
@@ -268,10 +330,30 @@ impl LinearAudio {
             self.channels = (0..self.track.tracks)
                 .map(|_| Channel::new(&self.shared, self.nr.as_ref(), first_sample))
                 .collect();
+            self.alc_state = DetectorState::default();
         }
         self.next = Some(first_sample + len as u64);
         let fs = self.shared.fs;
         let tmp = &mut self.tmp;
+
+        // The record level: the ALC's gain, from the loudest track (linked), or the trim.
+        if let Some(alc) = &self.alc {
+            tmp.clear();
+            tmp.resize(len, 0.0);
+            for t in tracks.iter() {
+                tmp.iter_mut().zip(t).for_each(|(m, x)| *m = m.max(x.abs()));
+            }
+            self.gain.resize(len, 0.0);
+            alc.gains(&mut self.alc_state, tmp, &mut self.gain);
+            for t in tracks.iter_mut() {
+                t.iter_mut().zip(&self.gain).for_each(|(x, g)| *x *= g);
+            }
+        } else if self.record_gain != 1.0 {
+            let g = self.record_gain;
+            tracks
+                .iter_mut()
+                .for_each(|t| t.iter_mut().for_each(|x| *x *= g));
+        }
 
         // Record: noise reduction, equalisation, saturation; then the head's losses.
         for (buf, ch) in tracks.iter_mut().zip(&mut self.channels) {

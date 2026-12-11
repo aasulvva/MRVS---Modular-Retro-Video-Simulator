@@ -13,7 +13,7 @@ use mrvs_measure::audio::{
 };
 use mrvs_tape::colour_under::Speed;
 use mrvs_tape::formats::{betamax, umatic, vhs};
-use mrvs_tape::linear_audio::{AudioCondition, Layout, LinearAudio, LinearTrack};
+use mrvs_tape::linear_audio::{AlcSettings, AudioCondition, Layout, LinearAudio, LinearTrack};
 use mrvs_video::modules::audio_convert::to_volts;
 
 const FS: f64 = 48_000.0;
@@ -229,6 +229,8 @@ fn same_seed_same_output() {
         azimuth_arcmin: 3.0,
         edge_dropouts_per_s: 4.0,
         nr: true,
+        record_level_db: 0.0,
+        alc: Some(AlcSettings::TYPICAL),
     };
     let x = vec![tone(1000.0, -6.0, 1.0), tone(440.0, -6.0, 1.0)];
     let a = run(&track, &condition, &x);
@@ -269,4 +271,132 @@ fn a_consumer_dac_feeds_vhs_near_its_mol() {
     );
     assert!(consumer.abs() <= 3.0, "{consumer}");
     assert!(ebu > 5.0 && ebu_thd > 0.2, "{ebu} {ebu_thd}");
+}
+
+/// The level of the `f` Hz component of `x[from..to]`, dBu (a sine's peak as [`tone`] sets it):
+/// one bin of a DFT, so the hiss and the other track's crosstalk at another frequency don't
+/// count.
+fn level_at(x: &[f32], f: f64, from: usize, to: usize) -> f64 {
+    let (mut re, mut im) = (0.0, 0.0);
+    for (n, v) in x[from..to].iter().enumerate() {
+        let w = std::f64::consts::TAU * f * (from + n) as f64 / FS;
+        re += f64::from(*v) * w.cos();
+        im += f64::from(*v) * w.sin();
+    }
+    let amp = 2.0 * (re * re + im * im).sqrt() / (to - from) as f64;
+    20.0 * (amp / (std::f64::consts::SQRT_2 * DBU_VOLTS)).log10()
+}
+
+fn alc(release_s: f64) -> AudioCondition {
+    AudioCondition {
+        alc: Some(AlcSettings {
+            release_s,
+            ..AlcSettings::TYPICAL
+        }),
+        ..AudioCondition::default()
+    }
+}
+
+/// With the ALC on, a 1 kHz source from −20 to +20 dBu comes off the tape near the ALC's
+/// target (4 dB under the track's maximum output level, +6 dBu on VHS).
+#[test]
+fn the_alc_holds_any_level_near_its_target() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
+    let target = track.mol_db + AlcSettings::TYPICAL.target_db;
+    for dbu in [-20.0, -10.0, 0.0, 10.0, 20.0] {
+        let y = run(&track, &alc(2.0), &[tone(1000.0, dbu, 2.0)]);
+        let out = level_at(&y[0], 1000.0, 48_000, 96_000);
+        assert!((out - target).abs() < 3.0, "{dbu} dBu in: {out:.2} dBu out");
+    }
+}
+
+/// A 12 dB step up settles within 1 dB in ten attack times; a step down in four release times.
+#[test]
+fn the_alc_settles_after_a_level_step() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
+    let release = 0.5;
+    let condition = alc(release);
+    let attack = AlcSettings::TYPICAL.attack_s;
+    let window = 480; // 10 ms: ten cycles.
+    for (from, to) in [(-6.0, 6.0), (6.0, -6.0)] {
+        let mut x = tone(1000.0, from, 3.0);
+        x.extend(tone(1000.0, to, 3.0));
+        let y = run(&track, &condition, &[x]);
+        let step = 144_000;
+        let settled = level_at(&y[0], 1000.0, y[0].len() - 24_000, y[0].len());
+        let after = if to > from {
+            10.0 * attack
+        } else {
+            4.0 * release
+        };
+        let at = step + (after * FS) as usize;
+        let level = level_at(&y[0], 1000.0, at, at + window);
+        assert!(
+            (level - settled).abs() < 1.0,
+            "{from} → {to} dBu: {level:.2} dBu after {after} s, settles at {settled:.2}"
+        );
+        // And not before: the step shows (the ALC rides it, it doesn't jump).
+        let level = level_at(&y[0], 1000.0, step, step + window);
+        assert!(
+            (level - settled).abs() > 1.0,
+            "{from} → {to} dBu: {level:.2}"
+        );
+    }
+}
+
+/// The ALC's gain is the same on both tracks of a stereo deck: a loud left and a quiet right keep
+/// their ratio (as a manual level keeps it).
+#[test]
+fn the_alc_is_linked_across_stereo_tracks() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Stereo);
+    // Low enough on the tape that saturation doesn't change the ratio; no Dolby, whose gain
+    // depends on the level.
+    let on = AudioCondition {
+        nr: false,
+        alc: Some(AlcSettings {
+            target_db: -16.0,
+            ..AlcSettings::TYPICAL
+        }),
+        ..AudioCondition::default()
+    };
+    let off = AudioCondition {
+        nr: false,
+        record_level_db: -10.0,
+        ..AudioCondition::default()
+    };
+    let x = vec![tone(1000.0, 0.0, 2.0), tone(1100.0, -20.0, 2.0)];
+    let ratio = |c: &AudioCondition| {
+        let y = run(&track, c, &x);
+        level_at(&y[0], 1000.0, 48_000, 96_000) - level_at(&y[1], 1100.0, 48_000, 96_000)
+    };
+    let (on, off) = (ratio(&on), ratio(&off));
+    assert!((on - off).abs() < 0.1, "ALC {on:.3} dB, manual {off:.3} dB");
+}
+
+/// With the ALC off, a record level of 0 dB leaves the track as it was (no arithmetic on the
+/// samples), and +6 dB records 6 dB hotter.
+#[test]
+fn the_manual_record_level_is_a_trim() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
+    let x = [tone(1000.0, -20.0, 1.0)];
+    let plain = run(&track, &AudioCondition::default(), &x);
+    let zero = AudioCondition {
+        record_level_db: 0.0,
+        alc: None,
+        ..AudioCondition::default()
+    };
+    assert_eq!(run(&track, &zero, &x), plain);
+    let hot = AudioCondition {
+        record_level_db: 6.0,
+        ..AudioCondition::default()
+    };
+    let y = run(&track, &hot, &x);
+    let gain = level_at(&y[0], 1000.0, 9_600, 48_000) - level_at(&plain[0], 1000.0, 9_600, 48_000);
+    assert!((gain - 6.0).abs() < 0.1, "{gain:.3} dB");
+    // ALC on ignores it.
+    let both = AudioCondition {
+        record_level_db: 6.0,
+        ..alc(2.0)
+    };
+    assert_eq!(run(&track, &both, &x), run(&track, &alc(2.0), &x));
 }
