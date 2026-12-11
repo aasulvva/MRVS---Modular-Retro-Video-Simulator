@@ -43,9 +43,13 @@ fn vhs_speed(lines: u32, id: &str) -> Speed {
         .expect("speed")
 }
 
-/// A clean deck (no flutter, dropouts or timing errors) plus `extra`.
+/// A clean deck (no flutter, dropouts or timing errors; the ALC off, so the record level is
+/// 0 dB and the chain is the engine's default) plus `extra`.
 fn clean(extra: &[(&'static str, ParamValue)]) -> Vec<(&'static str, ParamValue)> {
-    let mut p = deck(&[("audio_flutter", ParamValue::Float(0.0))]);
+    let mut p = deck(&[
+        ("audio_flutter", ParamValue::Float(0.0)),
+        ("audio_alc", ParamValue::Bool(false)),
+    ]);
     p.extend(extra.iter().cloned());
     p
 }
