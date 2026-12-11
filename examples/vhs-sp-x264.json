@@ -9,6 +9,7 @@
       "params": {
         "anti_flicker": 0.5,
         "aspect": "auto",
+        "audio_alignment": "consumer",
         "audio_channels": "stereo",
         "audio_rate": "48000",
         "audio_stream": 0,
@@ -123,7 +124,7 @@
         "agc_ms": 20.0,
         "anti_alias": true,
         "anti_alias_strength": 1.0,
-        "audio_alignment": "ebu_r68",
+        "audio_alignment": "consumer",
         "audio_bits": "16",
         "audio_dither": true,
         "bits": "10",
@@ -182,24 +183,6 @@
         "two_pass": false,
         "vbv_buffer": 1.0
       }
-    },
-    {
-      "id": 5,
-      "type": "convert.audio_dac",
-      "label": "Audio DAC",
-      "params": {
-        "alignment": "consumer"
-      }
-    },
-    {
-      "id": 6,
-      "type": "convert.audio_adc",
-      "label": "Audio ADC",
-      "params": {
-        "alignment": "consumer",
-        "bits": "16",
-        "dither": true
-      }
     }
   ],
   "edges": [
@@ -219,8 +202,8 @@
         "port": 1
       },
       "to": {
-        "node": 5,
-        "port": 0
+        "node": 2,
+        "port": 1
       }
     },
     {
@@ -249,8 +232,8 @@
         "port": 1
       },
       "to": {
-        "node": 6,
-        "port": 0
+        "node": 3,
+        "port": 1
       }
     },
     {
@@ -265,18 +248,8 @@
     },
     {
       "from": {
-        "node": 5,
-        "port": 0
-      },
-      "to": {
-        "node": 2,
+        "node": 3,
         "port": 1
-      }
-    },
-    {
-      "from": {
-        "node": 6,
-        "port": 0
       },
       "to": {
         "node": 4,
@@ -305,14 +278,6 @@
       "4": {
         "x": 1480.0,
         "y": 80.0
-      },
-      "5": {
-        "x": 400.0,
-        "y": 240.0
-      },
-      "6": {
-        "x": 1120.0,
-        "y": 240.0
       }
     }
   }

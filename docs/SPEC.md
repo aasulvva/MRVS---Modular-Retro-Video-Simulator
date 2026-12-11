@@ -104,7 +104,8 @@ Any video file FFmpeg can decode is a valid input.
 | 1280×720 | 50p, 59.94p |
 | 1920×1080 | 23.976p, 25p, 29.97p, 50i, 50p, 59.94i, 59.94p |
 
-**Audio output → `[DIGITAL-AUDIO]`** (both file sources)
+**Audio output** (both file sources): `[DIGITAL-AUDIO]` from the Digital Video Source; `[ANALOG-AUDIO]` from the
+Analog Video Source, a player's line output (below)
 - The file's audio, in a block for each frame (digital source) or field (analog source), numbered as the video is, so
   a ranged render's audio is that part of the whole render's. Sample 0 is the video's first frame, as the passthrough
   times it: audio before it is dropped, a late start is preceded by silence.
@@ -116,6 +117,11 @@ Any video file FFmpeg can decode is a valid input.
 - With **speed** rate conversion the audio keeps the source's timing (a block per source frame, at the source's rate),
   so it no longer goes with the video until it is conformed (the Audio Conform, §2.6).
 - Decoded only when the output is connected. A file without audio gives silence, with a notice.
+- The **Analog Video Source**'s audio is in volts, as an Audio DAC (§2.2) at its own **Alignment** setting (*Audio*
+  group) would make it from the file's samples: **Consumer** by default (full scale 2 V r.m.s., as a CD or DVD
+  player's output, the level a consumer deck's linear track expects), or EBU R68 or SMPTE RP155. It carries the
+  alignment, as the Audio DAC's output does. Wire it into a deck's audio input, an Audio ADC, or a video ADC's audio
+  input; an old graph wiring it into a `[DIGITAL-AUDIO]` input is refused, with that hint (#201).
 
 **Analog Video Source → `[ANALOG-VIDEO]`** (YPbPr or RGB)
 - Outputs a complete signal: active video, blanking and sync, field by field.
@@ -294,7 +300,17 @@ Any video file FFmpeg can decode is a valid input.
   - **SECAM decoding:** the chroma band goes through the cloche (the bell's inverse) and an FM demodulator, which limits (the chroma level doesn't matter) and ignores phase (a hue error does nothing). Then come the low-frequency de-emphasis, the chroma low-pass and a 1H delay line: every line takes the other colour difference from the line before. That halves vertical colour resolution and puts one line of mixed colour on a horizontal colour edge. Luma goes through a trap around the subcarrier. **Settings:** the line identification (horizontal, from the back porch's rest frequency; vertical, from the identification lines, without which there is no colour; or a switch locked the wrong way, which swaps D'R and D'B and turns every colour wrong, white included) and the cloche Q (16). The colour killer acts on the back porch's subcarrier. **The look:** below about 24 dB SNR, noise makes FM clicks, sparkles of wrong colour that multiply fast as the signal weakens. Composite luma detail inside the chroma band (3.3–5.4 MHz) comes out as coloured streaks, the "fire". A big step between saturated colours is clipped at the deviation limits and arrives slowly. 4fsc sampling on SECAM uses PAL's clock (17.73 MHz), and on B/W NTSC-M's (525) or PAL's (625).
   - RF is received first, with the receiver settings (as A2A).
   - Fields are woven into frames (480i bottom field first, 576i and 1080i top field first).
+  - **Audio** (#201): an optional `[ANALOG-AUDIO]` input, a block per field, and a `[DIGITAL-AUDIO]` output, as a
+    capture card digitises the line audio with the picture. It is the Audio ADC's conversion with its own *Audio*
+    settings: bits (16, 20 or 24, default 16), dither (on by default) and alignment (default EBU R68). The output keeps
+    the input's clock, a block per field (the Video File Output joins them into frames). Wiring the audio output with
+    the input left unwired is refused.
 - **DAC** (`convert.dac`, `[DIGITAL-VIDEO]` → `[ANALOG-VIDEO]`): renders frames as YPbPr, RGB, composite or S-Video, with the same options as the Analog Video Source (raster, sample rate, sync, pure analog or a DAC's pixels at a dot clock, bandwidths, aspect and fit, scaling and rate conversion) and, for composite and S-Video, the encoder's settings. An `auto` raster follows the input: SD at 25/50 Hz is 576i, at 29.97/59.94 Hz 480i, and 720 and 1080 rows are HD at the input's rate and scan. For RF, `signal.rf` modulates its output.
+  - **Audio** (#201): an optional `[DIGITAL-AUDIO]` input, cut at the frame rate or a whole multiple of it, and an
+    `[ANALOG-AUDIO]` output, as a player's line output: the Audio DAC's conversion at the *Audio* alignment (default
+    EBU R68), its output tagged with it. The audio is re-cut into a block per output field, numbered as the fields are
+    (a ranged render's from the range's first field), and the last block is padded with silence to the end of the last
+    field. Wiring the audio output with the input left unwired is refused.
 - **Audio ADC** (`convert.audio_adc`, `[ANALOG-AUDIO]` → `[DIGITAL-AUDIO]`): an ideal converter at the same sample
   rate, at the **alignment** set (above): at EBU R68, 0 dBu becomes −18 dBFS and anything above +18 dBu clips at
   full scale. Samples are quantised to 16, 20 or 24 bits, with triangular (TPDF) dither of ±1 step (on by default)
