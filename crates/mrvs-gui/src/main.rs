@@ -5,6 +5,11 @@
 
 use std::path::PathBuf;
 
+/// mimalloc rather than the system allocator (#205): glibc keeps a heap per thread, and every
+/// preview run starts new threads, so freed frame buffers piled up across a session.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> eframe::Result<()> {
     let file = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {

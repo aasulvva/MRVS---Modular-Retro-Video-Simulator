@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -40,6 +40,8 @@ eframe = { version = "0.36", features = ["persistence"] }
 egui = "0.36"
 egui-snarl = "0.12"
 rfd = "0.18"
+# The binaries' allocator (#205): glibc's per-thread arenas keep freed frame buffers.
+mimalloc = "0.1"
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 
 [workspace.lints.rust]
