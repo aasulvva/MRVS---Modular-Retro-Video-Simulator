@@ -4,21 +4,26 @@
 //! (with the decoder's settings, so the Y/C separation shows in the picture); other component
 //! signals (RGB, separate sync, Betacam or MII levels)
 //! are converted to YPbPr at N10 levels. Then the [`Adc`] samples them.
+//!
+//! The optional audio input (#201), cut a block per field as the video it goes with, is
+//! quantised as the Audio ADC does it, with the "Audio" settings, and goes out a block per field
+//! (the output joins them into frames).
 
 use std::sync::Arc;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Seeder, Unit, When, hint,
+    Category, Connections, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, Params, PortSpec, Ports, Seeder, Unit, When, check_av_formats, hint,
 };
 use mrvs_core::signal::{
-    AnalogField, AnalogFormat, Frame, FrameFormat, Signal, SignalForm, SignalFormat, SignalKind,
-    SyncType,
+    AnalogField, AnalogFormat, AudioClock, ChannelLayout, DigitalAudioFormat, Frame, FrameFormat,
+    Signal, SignalForm, SignalFormat, SignalKind, SyncType,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 
 use super::a2a::Front;
+use super::audio_convert::{AudioAdcSpec, adc_audio_params, quantise};
 use super::opt;
 use super::settings::{
     advanced, boolean, choice, decoder_params, decoder_spec, float, receiver_params, receiver_spec,
@@ -29,6 +34,9 @@ use crate::decode::{Decoder, DecoderSpec};
 use crate::rf::ReceiverSpec;
 
 pub const TYPE_ID: &str = "convert.adc";
+
+/// The audio's dither, apart from every stream the receiver and decoder draw from.
+const AUDIO_STREAM: u32 = 0x4155;
 
 const SAMPLE_RATES: &[EnumOption] = &[
     opt("rec601", "13.5 MHz (BT.601)"),
@@ -137,6 +145,7 @@ fn params() -> Vec<ParamSpec> {
     ];
     params.extend(decoder_params("Decoder"));
     params.extend(receiver_params("Receiver"));
+    params.extend(adc_audio_params("Audio"));
     params
 }
 
@@ -148,7 +157,9 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at \
                       13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch \
                       clamp, AGC and 8- or 10-bit quantisation. RF is received and composite \
-                      and S-Video decoded first, with the receiver's and decoder's settings.",
+                      and S-Video decoded first, with the receiver's and decoder's settings. \
+                      Audio wired in with the video is converted to PCM as an Audio ADC \
+                      would, with the Audio settings.",
         params: {
             let mut p = params();
             hints(&mut p);
@@ -193,7 +204,11 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         spec: adc_spec(params),
         decoder: decoder_spec(params),
         receiver: receiver_spec(params),
+        audio: AudioAdcSpec::from_params(params),
         digitiser: None,
+        audio_in: false,
+        audio_out: false,
+        audio_format: None,
     }))
 }
 
@@ -297,34 +312,101 @@ struct AdcModule {
     spec: AdcSpec,
     decoder: DecoderSpec,
     receiver: ReceiverSpec,
+    audio: AudioAdcSpec,
     digitiser: Option<Digitiser>,
+    audio_in: bool,
+    audio_out: bool,
+    /// The audio output's format, when the audio input is wired.
+    audio_format: Option<DigitalAudioFormat>,
 }
 
 impl Module for AdcModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
-            outputs: vec![PortSpec::new("out", SignalKind::DigitalVideo)],
+            inputs: vec![
+                PortSpec::new("in", SignalKind::AnalogVideo),
+                PortSpec::optional("audio", SignalKind::AnalogAudio),
+            ],
+            outputs: vec![
+                PortSpec::new("out", SignalKind::DigitalVideo),
+                PortSpec::new("audio", SignalKind::DigitalAudio),
+            ],
         }
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(1);
+        self.audio_out = connections.output(1);
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::AnalogVideo(input)] = inputs else {
-            return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
+        let (input, audio) = match inputs {
+            [SignalFormat::AnalogVideo(input)] if !self.audio_in => (input, None),
+            [
+                video @ SignalFormat::AnalogVideo(input),
+                audio @ SignalFormat::AnalogAudio(a),
+            ] if self.audio_in => {
+                check_av_formats(video, audio)?;
+                (input, Some(*a))
+            }
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "an [ANALOG-VIDEO] input, and [ANALOG-AUDIO] on the audio input if wired"
+                        .into(),
+                ));
+            }
         };
+        if self.audio_out && audio.is_none() {
+            return Err(ModuleError::InvalidInput(
+                "the audio output is wired but the audio input isn't: wire the audio in too".into(),
+            ));
+        }
         let d = Digitiser::new(*input, &self.spec, &self.decoder, &self.receiver)?;
         let format = d.format();
         self.digitiser = Some(d);
-        Ok(vec![SignalFormat::DigitalVideo(format)])
+        // The same clock, a block per field; unwired, a placeholder nothing is sent on.
+        self.audio_format = audio.map(|a| DigitalAudioFormat::new(a.clock, self.audio.bits));
+        let audio_format = self.audio_format.unwrap_or_else(|| {
+            DigitalAudioFormat::new(
+                AudioClock::new(
+                    48_000,
+                    ChannelLayout::Mono,
+                    input.line_standard.field_rate(),
+                ),
+                self.audio.bits,
+            )
+        });
+        Ok(vec![
+            SignalFormat::DigitalVideo(format),
+            SignalFormat::DigitalAudio(audio_format),
+        ])
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
+        if port == 1 {
+            let (Signal::AnalogAudio(block), Some(format)) = (&*input, self.audio_format) else {
+                return Err(ModuleError::InvalidInput(format!(
+                    "a {} unit on the audio input",
+                    input.kind()
+                )));
+            };
+            let a = self.audio;
+            let block = quantise(
+                block,
+                format,
+                a.alignment,
+                a.dither,
+                &ctx.seeder.stream(AUDIO_STREAM),
+            )?;
+            out.push(1, Signal::DigitalAudio(block));
+            return Ok(());
+        }
         let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
                 "expected an [ANALOG-VIDEO] field".into(),

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mrvs_core::module::{
     Category, Context, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec, Params, PortSpec,
-    Ports,
+    Ports, Seeder,
 };
 use mrvs_core::signal::audio::Alignment;
 use mrvs_core::signal::{
@@ -35,11 +35,17 @@ const ALIGNMENTS: &[mrvs_core::module::EnumOption] = &[
     opt("consumer", "Consumer (full scale 2 V r.m.s.)"),
 ];
 
-/// The `alignment` setting of an audio converter (also the video ADC's and DAC's audio, #201):
-/// which analog level digital full scale is. Read it with [`alignment`].
+/// The `alignment` setting of an audio converter: which analog level digital full scale is.
+/// Read it with [`alignment`].
 pub fn alignment_param() -> ParamSpec {
+    alignment_param_as("alignment", "Converter", Alignment::EbuR68)
+}
+
+/// An alignment setting under another id and group, with its own default (the video ADC's and
+/// DAC's audio, #201). Read it with [`alignment_of`].
+pub fn alignment_param_as(id: &'static str, group: &'static str, default: Alignment) -> ParamSpec {
     choice(
-        "alignment",
+        id,
         "Alignment",
         "The level standard: which analog level digital full scale is. EBU R68 (European \
          broadcast): 0 dBu is −18 dBFS, full scale +18 dBu. SMPTE RP155 (North American \
@@ -47,36 +53,77 @@ pub fn alignment_param() -> ParamSpec {
          (about +8.2 dBu), as a CD or DVD player's output; use it to feed a VHS, Betamax or 8mm \
          deck, whose linear track saturates around +6 dBu: at a broadcast alignment a file \
          mastered near 0 dBFS reaches it 12 dB or more too hot and clips.",
-        "Converter",
+        group,
         ALIGNMENTS,
-        Alignment::EbuR68.id(),
+        default.id(),
     )
 }
 
 /// The [`alignment_param`] set in `params` (EBU R68 if it isn't one).
 pub fn alignment(params: &Params) -> Alignment {
-    Alignment::from_id(params.enum_id("alignment")).unwrap_or_default()
+    alignment_of(params, "alignment")
+}
+
+/// The alignment set in `params` under `id` (EBU R68 if it isn't one).
+pub fn alignment_of(params: &Params, id: &str) -> Alignment {
+    Alignment::from_id(params.enum_id(id)).unwrap_or_default()
+}
+
+/// An ADC's audio settings: bits per sample, dither and alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioAdcSpec {
+    pub bits: u8,
+    pub dither: bool,
+    pub alignment: Alignment,
+}
+
+impl AudioAdcSpec {
+    /// The settings [`adc_audio_params`] put in `params`.
+    pub fn from_params(params: &Params) -> AudioAdcSpec {
+        AudioAdcSpec {
+            bits: params.enum_id("audio_bits").parse().unwrap_or(16),
+            dither: params.bool("audio_dither"),
+            alignment: alignment_of(params, "audio_alignment"),
+        }
+    }
+}
+
+fn bits_param(id: &'static str, group: &'static str) -> ParamSpec {
+    choice(
+        id,
+        "Bits",
+        "Bits per sample: 16 (CD, DAT, DV), 20 (early studio), 24.",
+        group,
+        BITS,
+        "16",
+    )
+}
+
+fn dither_param(id: &'static str, group: &'static str) -> ParamSpec {
+    boolean(
+        id,
+        "Dither",
+        "Triangular (TPDF) dither of ±1 step before quantising, which turns the \
+         quantisation's distortion on quiet signals into a steady hiss, as good converters do.",
+        group,
+        true,
+    )
+}
+
+/// The Audio ADC's settings under `audio_` ids in `group`, for a video ADC's audio (#201):
+/// `audio_bits`, `audio_dither`, `audio_alignment`. Read them with [`AudioAdcSpec::from_params`].
+pub fn adc_audio_params(group: &'static str) -> Vec<ParamSpec> {
+    vec![
+        bits_param("audio_bits", group),
+        dither_param("audio_dither", group),
+        alignment_param_as("audio_alignment", group, Alignment::EbuR68),
+    ]
 }
 
 fn adc_params() -> Vec<ParamSpec> {
     vec![
-        choice(
-            "bits",
-            "Bits",
-            "Bits per sample: 16 (CD, DAT, DV), 20 (early studio), 24.",
-            "Converter",
-            BITS,
-            "16",
-        ),
-        boolean(
-            "dither",
-            "Dither",
-            "Triangular (TPDF) dither of ±1 step before quantising, which turns the \
-             quantisation's distortion on quiet signals into a steady hiss, as good converters \
-             do.",
-            "Converter",
-            true,
-        ),
+        bits_param("bits", "Converter"),
+        dither_param("dither", "Converter"),
         alignment_param(),
     ]
 }
@@ -126,20 +173,20 @@ pub fn dac_descriptor() -> ModuleDescriptor {
 
 /// Quantises `block` (volts) to `format`: full scale at `alignment`'s
 /// [`full_scale_peak_volts`](Alignment::full_scale_peak_volts), TPDF dither of ±1 step from
-/// `rng` per channel if `dither`, clipped to the two's-complement range.
+/// `seeder` per channel if `dither`, clipped to the two's-complement range.
 pub fn quantise(
     block: &AudioBlock<AnalogAudioFormat>,
     format: DigitalAudioFormat,
     alignment: Alignment,
     dither: bool,
-    ctx: &Context,
+    seeder: &Seeder,
 ) -> Result<AudioBlock<DigitalAudioFormat>, ModuleError> {
     let lsb = format.lsb();
     let scale = 1.0 / (alignment.full_scale_peak_volts() * lsb);
     let (low, high) = (-1.0 / lsb, 1.0 / lsb - 1.0);
     let mut out = AudioBlock::new(format, block.block_index())?;
     for c in 0..block.channel_count() {
-        let mut rng = ctx.seeder.rng(block.block_index(), c as u32);
+        let mut rng = seeder.rng(block.block_index(), c as u32);
         for (o, v) in out.channel_mut(c).iter_mut().zip(block.channel(c)) {
             let d = if dither {
                 f64::from(uniform(&mut rng)) - f64::from(uniform(&mut rng))
@@ -209,7 +256,13 @@ impl Module for AudioAdc {
         let format = self.output.expect("configured");
         out.push(
             0,
-            Signal::DigitalAudio(quantise(block, format, self.alignment, self.dither, ctx)?),
+            Signal::DigitalAudio(quantise(
+                block,
+                format,
+                self.alignment,
+                self.dither,
+                &ctx.seeder,
+            )?),
         );
         Ok(())
     }
@@ -265,7 +318,6 @@ mod tests {
     use super::*;
     use mrvs_core::Rational;
     use mrvs_core::graph::NodeId;
-    use mrvs_core::module::{CancelToken, Seeder};
     use mrvs_core::signal::audio::{LINE_UP_DBFS, dbu_to_volts};
     use mrvs_core::signal::{AudioClock, ChannelLayout};
 
@@ -273,14 +325,8 @@ mod tests {
         AudioClock::new(48_000, ChannelLayout::Stereo, Rational::integer(25))
     }
 
-    fn ctx() -> Context {
-        Context {
-            id: NodeId(3),
-            node: 0,
-            label: "ADC".into(),
-            cancel: CancelToken::new(),
-            seeder: Seeder::new(5, NodeId(3)),
-        }
+    fn seeder() -> Seeder {
+        Seeder::new(5, NodeId(3))
     }
 
     /// A 1 kHz sine at `dbu`, block `k`.
@@ -311,7 +357,7 @@ mod tests {
     #[test]
     fn line_up_is_minus_18_dbfs() {
         let f = DigitalAudioFormat::new(clock(), 16);
-        let d = quantise(&sine(0.0, 2), f, Alignment::EbuR68, false, &ctx()).unwrap();
+        let d = quantise(&sine(0.0, 2), f, Alignment::EbuR68, false, &seeder()).unwrap();
         let (high, _) = peak(&d);
         let dbfs = 20.0 * libm::log10(f64::from(high));
         assert!((dbfs - LINE_UP_DBFS).abs() < 0.01, "{dbfs}");
@@ -327,7 +373,7 @@ mod tests {
     #[test]
     fn full_scale_clips() {
         let f = DigitalAudioFormat::new(clock(), 16);
-        let d = quantise(&sine(24.0, 0), f, Alignment::EbuR68, false, &ctx()).unwrap();
+        let d = quantise(&sine(24.0, 0), f, Alignment::EbuR68, false, &seeder()).unwrap();
         assert_eq!(peak(&d), ((1.0 - f.lsb()) as f32, -1.0));
     }
 
@@ -337,7 +383,7 @@ mod tests {
     fn dither_is_seeded_hiss() {
         let f = DigitalAudioFormat::new(clock(), 16);
         let silence = AudioBlock::new(AnalogAudioFormat::new(clock()), 4).unwrap();
-        let a = quantise(&silence, f, Alignment::EbuR68, true, &ctx()).unwrap();
+        let a = quantise(&silence, f, Alignment::EbuR68, true, &seeder()).unwrap();
         let rms = libm::sqrt(
             a.channel(0)
                 .iter()
@@ -348,17 +394,17 @@ mod tests {
         assert!((0.4..0.6).contains(&rms), "{rms} steps");
         assert_eq!(
             a,
-            quantise(&silence, f, Alignment::EbuR68, true, &ctx()).unwrap()
+            quantise(&silence, f, Alignment::EbuR68, true, &seeder()).unwrap()
         );
         assert_ne!(a.channel(0), a.channel(1));
         let next = AudioBlock::new(AnalogAudioFormat::new(clock()), 5).unwrap();
         assert_ne!(
             a.channel(0)[..100],
-            quantise(&next, f, Alignment::EbuR68, true, &ctx())
+            quantise(&next, f, Alignment::EbuR68, true, &seeder())
                 .unwrap()
                 .channel(0)[..100]
         );
-        let off = quantise(&silence, f, Alignment::EbuR68, false, &ctx()).unwrap();
+        let off = quantise(&silence, f, Alignment::EbuR68, false, &seeder()).unwrap();
         assert!(off.channel(0).iter().all(|v| *v == 0.0));
     }
 
@@ -367,7 +413,7 @@ mod tests {
     fn alignments_set_full_scale() {
         let f = DigitalAudioFormat::new(clock(), 24);
         for a in Alignment::ALL {
-            let d = quantise(&sine(a.full_scale_dbu() - 0.5, 0), f, a, false, &ctx()).unwrap();
+            let d = quantise(&sine(a.full_scale_dbu() - 0.5, 0), f, a, false, &seeder()).unwrap();
             let dbfs = 20.0 * libm::log10(f64::from(peak(&d).0));
             assert!((dbfs + 0.5).abs() < 0.01, "{a}: {dbfs}");
         }
@@ -379,7 +425,7 @@ mod tests {
         let f = DigitalAudioFormat::new(clock(), 24);
         let input = sine(6.0, 1);
         for a in Alignment::ALL {
-            let d = quantise(&input, f, a, false, &ctx()).unwrap();
+            let d = quantise(&input, f, a, false, &seeder()).unwrap();
             let back = to_volts(&d, AnalogAudioFormat::new(clock()), a).unwrap();
             let step = f.lsb() * a.full_scale_peak_volts();
             for (x, y) in input.channel(1).iter().zip(back.channel(1)) {
@@ -398,8 +444,8 @@ mod tests {
         let before = core::f64::consts::SQRT_2 * dbu_to_volts(18.0);
         let f = DigitalAudioFormat::new(clock(), 16);
         let input = sine(3.0, 7);
-        let d = quantise(&input, f, Alignment::EbuR68, true, &ctx()).unwrap();
-        let mut rng = ctx().seeder.rng(7, 0);
+        let d = quantise(&input, f, Alignment::EbuR68, true, &seeder()).unwrap();
+        let mut rng = seeder().rng(7, 0);
         for (o, v) in d.channel(0).iter().zip(input.channel(0)) {
             let dither = f64::from(uniform(&mut rng)) - f64::from(uniform(&mut rng));
             let steps = libm::round(f64::from(*v) / (before * f.lsb()) + dither)

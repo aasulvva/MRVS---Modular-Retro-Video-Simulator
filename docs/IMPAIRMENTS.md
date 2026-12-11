@@ -2620,7 +2620,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## ADC (`convert.adc`)
 
-Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings.
+Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings. Audio wired in with the video is converted to PCM as an Audio ADC would, with the Audio settings.
 
 ### Colour killer (`killer`)
 
@@ -2993,7 +2993,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## DAC (`convert.dac`)
 
-Digital to analog: renders [DIGITAL-VIDEO] frames as a complete [ANALOG-VIDEO] signal with blanking and sync, with the Analog Video Source's options (pure analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, composite or S-Video.
+Digital to analog: renders [DIGITAL-VIDEO] frames as a complete [ANALOG-VIDEO] signal with blanking and sync, with the Analog Video Source's options (pure analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, composite or S-Video. Audio wired in with the video goes out as an Audio DAC would put it out, at the Audio alignment, a block per field.
 
 Bandwidth share, Bit depth, Level error, Glitch energy (pV·s): as on [Analog Video Source](#input-analog_video).
 
