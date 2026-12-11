@@ -11,7 +11,8 @@ use mrvs_core::Rational;
 use mrvs_core::graph::{Graph, NodeId};
 use mrvs_core::module::{ParamValue, Registry, TimeRange};
 use mrvs_core::signal::{
-    AudioBlock, ChannelLayout, DigitalAudioFormat, Frame, Scan, Signal, SignalKind, Subsampling,
+    Alignment, AnalogAudioFormat, AudioBlock, ChannelLayout, DigitalAudioFormat, Frame, Scan,
+    Signal, SignalKind, Subsampling,
 };
 use mrvs_io::{AudioSource, Container, EncoderSettings, VideoTrack, Writer};
 use mrvs_measure::{GraphCapture, capture_port};
@@ -198,16 +199,56 @@ fn blocks_keep_their_place() {
     );
 
     let (g, node) = source(&r, "input.analog_video", &file, &[("raster", e("576i"))]);
-    let c = capture_port(&r, g, node, 1, SignalKind::DigitalAudio, range);
-    let b = blocks(&c);
+    let c = capture_port(&r, g, node, 1, SignalKind::AnalogAudio, range);
+    let b = c.analog_audio();
     assert_eq!(b.len(), 50);
     assert_eq!(b[0].format().clock.block_rate, Rational::integer(50));
     assert_eq!((b[0].block_index(), b[0].first_sample()), (50, 48_000));
     assert_eq!(b[3].len(), 960);
     assert_eq!(
         b[3].channel(0)[0],
-        codes[2 * (48_000 + 3 * 960)] as f32 / 32_768.0
+        volts(codes[2 * (48_000 + 3 * 960)], Alignment::Consumer)
     );
+}
+
+/// 16-bit code `code` in volts at `alignment`, as an Audio DAC puts it out.
+fn volts(code: i32, alignment: Alignment) -> f32 {
+    (f64::from(code as f32 / 32_768.0) * alignment.full_scale_peak_volts()) as f32
+}
+
+/// The analog source's audio is the player's line output: the file's samples in volts at its
+/// alignment (Consumer unless set), tagged with it, as an Audio DAC would make them.
+#[test]
+fn analog_source_audio_is_in_volts_at_its_alignment() {
+    let dir = scratch("source-audio-analog");
+    let r = registry();
+    let codes = noise(48_000, 16);
+    let wav = dir.join("noise.wav");
+    write_wav_pcm(&wav, 48_000, 2, 16, &codes);
+    let file = clip(&dir, "clip.mkv", Rational::integer(25), 25, Some(&wav));
+    for (setting, alignment) in [
+        (None, Alignment::Consumer),
+        (Some("ebu_r68"), Alignment::EbuR68),
+    ] {
+        let mut params = vec![("raster", e("576i"))];
+        params.extend(setting.map(|id| ("audio_alignment", e(id))));
+        let (g, node) = source(&r, "input.analog_video", &file, &params);
+        let c = capture_port(&r, g, node, 1, SignalKind::AnalogAudio, None);
+        let b = c.analog_audio();
+        assert_eq!(b.len(), 50, "{alignment:?}");
+        let format: AnalogAudioFormat = *b[0].format();
+        assert_eq!(format.alignment, Some(alignment));
+        assert_eq!(format.clock.block_rate, Rational::integer(50));
+        let samples: Vec<f32> = b.iter().flat_map(|b| b.channel(1).to_vec()).collect();
+        assert_eq!(samples.len(), 48_000);
+        for (i, s) in samples.iter().enumerate() {
+            assert_eq!(
+                *s,
+                volts(codes[2 * i + 1], alignment),
+                "{alignment:?} sample {i}"
+            );
+        }
+    }
 }
 
 /// Sped up 24 → 25, every frame is kept and the audio is cut at the film's rate (2000 samples a

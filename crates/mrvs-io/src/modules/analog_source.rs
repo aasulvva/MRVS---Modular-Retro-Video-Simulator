@@ -5,18 +5,26 @@
 //! the analog grid and low-passed at a bandwidth per channel, with no pixel structure) or
 //! **DAC** (a digital width at a dot clock, held and filtered, as a game console or computer
 //! outputs it). The rendering is [`mrvs_video::analog_out::AnalogRenderer`].
+//!
+//! The audio is the player's line output: `[ANALOG-AUDIO]` at its own alignment (Consumer by
+//! default, as a CD or DVD player's 2 V r.m.s. full scale).
 
 use mrvs_core::module::{
     Category, Connections, Context, EnumOption, Flow, Module, ModuleDescriptor, ModuleError,
     Outputs, ParamValue, Params, PortSpec, Ports, Preset, Quality, Setup, TimeRange,
 };
+use mrvs_core::signal::audio::{Alignment, AnalogAudioFormat};
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::analog_out::{AnalogRenderer, AnalogSpec};
 use mrvs_video::modules::analog::{self, RASTERS};
+use mrvs_video::modules::audio_convert::{alignment_of, alignment_param_as, to_volts};
 
 use super::file_source::{Common, Reader, SourceAudio, audio_params, opt, source_params};
 
 pub const TYPE_ID: &str = "input.analog_video";
+
+/// The audio output's alignment setting.
+const AUDIO_ALIGNMENT: &str = "audio_alignment";
 
 const FORMS: &[EnumOption] = &[opt("ypbpr", "Component YPbPr"), opt("rgb", "RGB")];
 
@@ -33,6 +41,11 @@ pub fn descriptor() -> ModuleDescriptor {
     let mut params = source_params();
     params.extend(analog::params(&VARIANT));
     params.extend(audio_params());
+    params.push(alignment_param_as(
+        AUDIO_ALIGNMENT,
+        "Audio",
+        Alignment::Consumer,
+    ));
     let mut presets: Vec<Preset> = RASTERS
         .iter()
         .map(|r| Preset {
@@ -98,6 +111,8 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     let spec = spec_from(params, Quality::Full)?;
     Ok(Box::new(AnalogVideoSource {
         audio: SourceAudio::new(common.audio.clone()),
+        alignment: alignment_of(params, AUDIO_ALIGNMENT),
+        audio_format: None,
         common,
         params: params.clone(),
         spec,
@@ -118,6 +133,9 @@ struct AnalogVideoSource {
     /// Whether every source frame has gone into the renderer.
     drained: bool,
     audio: SourceAudio,
+    /// The analog level the file's full scale comes out at.
+    alignment: Alignment,
+    audio_format: Option<AnalogAudioFormat>,
 }
 
 impl Module for AnalogVideoSource {
@@ -126,7 +144,7 @@ impl Module for AnalogVideoSource {
             inputs: vec![],
             outputs: vec![
                 PortSpec::new("video", SignalKind::AnalogVideo),
-                PortSpec::new("audio", SignalKind::DigitalAudio),
+                PortSpec::new("audio", SignalKind::AnalogAudio),
             ],
         }
     }
@@ -165,12 +183,20 @@ impl Module for AnalogVideoSource {
             .mul(source_rate)
             .div(timeline);
         let first_field = renderer.first_field();
-        let audio = self
-            .audio
-            .configure(&reader.path, block_rate, first_field)?;
+        let SignalFormat::DigitalAudio(file_audio) =
+            self.audio
+                .configure(&reader.path, block_rate, first_field)?
+        else {
+            return Err(ModuleError::Other("the file's audio is not PCM".into()));
+        };
+        let audio = AnalogAudioFormat::new(file_audio.clock).with_alignment(Some(self.alignment));
+        self.audio_format = Some(audio);
         self.reader = Some(reader);
         self.renderer = Some(renderer);
-        Ok(vec![SignalFormat::AnalogVideo(format), audio])
+        Ok(vec![
+            SignalFormat::AnalogVideo(format),
+            SignalFormat::AnalogAudio(audio),
+        ])
     }
 
     fn generate(&mut self, out: &mut Outputs, ctx: &Context) -> Result<Flow, ModuleError> {
@@ -179,8 +205,12 @@ impl Module for AnalogVideoSource {
         };
         loop {
             if let Some(field) = renderer.pop() {
-                if let Some(block) = self.audio.block(field.field_index())? {
-                    out.push(1, block);
+                if let Some(Signal::DigitalAudio(block)) = self.audio.block(field.field_index())? {
+                    let format = self.audio_format.expect("configured");
+                    out.push(
+                        1,
+                        Signal::AnalogAudio(to_volts(&block, format, self.alignment)?),
+                    );
                 }
                 out.push(0, Signal::AnalogVideo(field));
                 return Ok(Flow::Continue);

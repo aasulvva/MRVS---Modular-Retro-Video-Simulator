@@ -108,7 +108,10 @@ block, TS packet or DVD sector), before decoding.
   `field_index`: a ranged run's audio starts at the range's first unit, and seeds hang on node, block and channel
   (`ctx.seeder.rng(block_index, channel)`).
 - The ideal converters (`mrvs_video::modules::audio_convert`) map volts to PCM and back at their alignment; the
-  ADC clips at full scale and quantises, with TPDF dither seeded per block and channel.
+  ADC clips at full scale and quantises, with TPDF dither seeded per block and channel. The video ADC and DAC (#201)
+  carry optional audio ports with the same conversions: the ADC on its own seeder stream, the DAC re-cutting to a
+  block per output field (`Recut`), as the analog standards converter does. The Analog Video Source's audio is
+  `[ANALOG-AUDIO]` through `to_volts` at its own alignment (Consumer by default).
 - The conform (`mrvs_video::modules::audio_conform`) changes the block rate: output sample *n* is from input
   position *n · out_rate / in_rate*, counted from the stream's start (`RateConverter::starting_at`, or the
   `Stretcher`), so a ranged run joins the same stream. It emits block *k* once it has its samples (a block or two
