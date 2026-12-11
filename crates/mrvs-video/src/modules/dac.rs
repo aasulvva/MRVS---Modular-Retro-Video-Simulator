@@ -3,19 +3,28 @@
 //! The picture is rendered as the Analog Video Source renders a file
 //! ([`AnalogRenderer`], with the same options: [`super::analog`]); composite and S-Video are then
 //! encoded with the encoder's settings, without errors. For RF, `signal.rf` modulates the output.
+//!
+//! The optional audio input (#201), cut at the frame rate or a whole multiple of it, goes out in
+//! volts as the Audio DAC puts it out, with the "Audio" alignment, re-cut at the same speed into
+//! a block per output field ([`Recut`]) as the analog modules downstream pair them, numbered as
+//! the fields are (a ranged render's from the range's first field), and padded with silence to
+//! the last field.
 
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Quality, Setup, TimeRange, hint,
+    Category, Connections, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, Params, PortSpec, Ports, Quality, Setup, TimeRange, hint,
 };
+use mrvs_core::signal::audio::Alignment;
 use mrvs_core::signal::{
-    AnalogFormat, FrameFormat, Scan, Signal, SignalForm, SignalFormat, SignalKind,
+    AnalogAudioFormat, AnalogFormat, AudioClock, ChannelLayout, FrameFormat, Recut, Scan, Signal,
+    SignalForm, SignalFormat, SignalKind,
 };
 use mrvs_core::standards::{HdRate, HdScan, LineStandard};
 
 use super::analog::{self, RASTERS};
+use super::audio_convert::{alignment_of, alignment_param_as, to_volts};
 use super::opt;
 use super::settings::{self, encoder_params, encoding};
 use crate::analog_out::AnalogRenderer;
@@ -67,6 +76,11 @@ fn params() -> Vec<ParamSpec> {
     params.extend(encoder);
     settings::encoded_only(&mut params);
     hint(&mut params, &["system"], |s| s.only_when(settings::ENCODED));
+    params.push(alignment_param_as(
+        "audio_alignment",
+        "Audio",
+        Alignment::EbuR68,
+    ));
     params
 }
 
@@ -78,7 +92,8 @@ pub fn descriptor() -> ModuleDescriptor {
         description: "Digital to analog: renders [DIGITAL-VIDEO] frames as a complete [ANALOG-VIDEO] signal \
                       with blanking and sync, with the Analog Video Source's options (pure \
                       analog bandwidth or a DAC's pixels at a dot clock), as YPbPr, RGB, \
-                      composite or S-Video.",
+                      composite or S-Video. Audio wired in with the video goes out as an Audio \
+                      DAC would put it out, at the Audio alignment, a block per field.",
         params: params(),
         presets: Vec::new(),
         macros: analog::macros(),
@@ -110,6 +125,13 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         encoder,
         renderer: None,
         encode: None,
+        alignment: alignment_of(params, "audio_alignment"),
+        audio_in: false,
+        audio_out: false,
+        audio_format: None,
+        recut: None,
+        first_field: 0,
+        fields_out: 0,
     }))
 }
 
@@ -181,9 +203,35 @@ struct DacModule {
     encoder: EncoderSpec,
     renderer: Option<AnalogRenderer>,
     encode: Option<Encoder>,
+    alignment: Alignment,
+    audio_in: bool,
+    audio_out: bool,
+    /// The audio's volts before the re-cut (the input's clock), when the audio input is wired.
+    audio_format: Option<AnalogAudioFormat>,
+    /// The audio re-cut to the output's fields.
+    recut: Option<Recut<AnalogAudioFormat>>,
+    /// The first output field's index, which its audio block takes.
+    first_field: u64,
+    /// Fields sent so far.
+    fields_out: u64,
 }
 
 impl DacModule {
+    fn audio(&mut self, input: Arc<Signal>, out: &mut Outputs) -> Result<(), ModuleError> {
+        let (Signal::DigitalAudio(block), Some(format), Some(recut)) =
+            (&*input, self.audio_format, &mut self.recut)
+        else {
+            return Err(ModuleError::InvalidInput(format!(
+                "a {} unit on the audio input",
+                input.kind()
+            )));
+        };
+        for b in recut.push(&to_volts(block, format, self.alignment)?)? {
+            out.push(1, Signal::AnalogAudio(b));
+        }
+        Ok(())
+    }
+
     /// Sends every field the renderer has ready.
     fn drain(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         let renderer = self.renderer.as_mut().expect("configured");
@@ -193,6 +241,7 @@ impl DacModule {
                 None => field,
             };
             out.push(0, Signal::AnalogVideo(field));
+            self.fields_out += 1;
         }
         Ok(())
     }
@@ -201,8 +250,14 @@ impl DacModule {
 impl Module for DacModule {
     fn ports(&self) -> Ports {
         Ports {
-            inputs: vec![PortSpec::new("in", SignalKind::DigitalVideo)],
-            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
+            inputs: vec![
+                PortSpec::new("in", SignalKind::DigitalVideo),
+                PortSpec::optional("audio", SignalKind::DigitalAudio),
+            ],
+            outputs: vec![
+                PortSpec::new("out", SignalKind::AnalogVideo),
+                PortSpec::new("audio", SignalKind::AnalogAudio),
+            ],
         }
     }
 
@@ -211,12 +266,40 @@ impl Module for DacModule {
         self.range = setup.range;
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(1);
+        self.audio_out = connections.output(1);
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
-        let [SignalFormat::DigitalVideo(input)] = inputs else {
-            return Err(ModuleError::InvalidInput(
-                "one [DIGITAL-VIDEO] input".into(),
-            ));
+        let (input, audio) = match inputs {
+            [SignalFormat::DigitalVideo(input)] if !self.audio_in => (input, None),
+            [
+                SignalFormat::DigitalVideo(input),
+                SignalFormat::DigitalAudio(a),
+            ] if self.audio_in => {
+                let ratio = a.clock.block_rate.div(input.frame_rate);
+                if ratio.den() != 1 || ratio.num() < 1 {
+                    return Err(ModuleError::InvalidInput(format!(
+                        "the audio's blocks come at {}/s, the frames at {}/s: they must be cut \
+                         to the video they go with, a block per frame or per field",
+                        a.clock.block_rate, input.frame_rate
+                    )));
+                }
+                (input, Some(*a))
+            }
+            _ => {
+                return Err(ModuleError::InvalidInput(
+                    "a [DIGITAL-VIDEO] input, and [DIGITAL-AUDIO] on the audio input if wired"
+                        .into(),
+                ));
+            }
         };
+        if self.audio_out && audio.is_none() {
+            return Err(ModuleError::InvalidInput(
+                "the audio output is wired but the audio input isn't: wire the audio in too".into(),
+            ));
+        }
         let standard = match analog::standard(&self.params) {
             Some(s) => s,
             None => auto_standard(input)?,
@@ -239,17 +322,36 @@ impl Module for DacModule {
             format = e.format();
             self.encode = Some(e);
         }
+        self.first_field = renderer.first_field();
+        self.fields_out = 0;
         self.renderer = Some(renderer);
-        Ok(vec![SignalFormat::AnalogVideo(format)])
+        let clock = AudioClock {
+            block_rate: format.line_standard.field_rate(),
+            ..audio.map_or(
+                AudioClock::new(48_000, ChannelLayout::Mono, input.frame_rate),
+                |a| a.clock,
+            )
+        };
+        let audio_format = AnalogAudioFormat::new(clock).with_alignment(Some(self.alignment));
+        self.audio_format =
+            audio.map(|a| AnalogAudioFormat::new(a.clock).with_alignment(Some(self.alignment)));
+        self.recut = audio.map(|_| Recut::new(audio_format, self.first_field));
+        Ok(vec![
+            SignalFormat::AnalogVideo(format),
+            SignalFormat::AnalogAudio(audio_format),
+        ])
     }
 
     fn process(
         &mut self,
-        _: usize,
+        port: usize,
         input: Arc<Signal>,
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
+        if port == 1 {
+            return self.audio(input, out);
+        }
         let Signal::DigitalVideo(frame) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected a [DIGITAL-VIDEO] frame".into(),
@@ -261,7 +363,14 @@ impl Module for DacModule {
 
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
         self.renderer.as_mut().expect("configured").finish()?;
-        self.drain(out, ctx)
+        self.drain(out, ctx)?;
+        let end = self.first_field + self.fields_out;
+        if let Some(recut) = &mut self.recut {
+            for b in recut.finish_to(end)? {
+                out.push(1, Signal::AnalogAudio(b));
+            }
+        }
+        Ok(())
     }
 }
 
