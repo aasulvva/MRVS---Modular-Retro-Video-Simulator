@@ -17,6 +17,11 @@ use mrvs_core::module::TimeRange;
 use args::{Assignment, parse_assignment, parse_preset};
 use mrvs_frontend::range::parse_range;
 
+/// mimalloc rather than the system allocator (#205): glibc keeps a heap per thread, and every
+/// preview run starts new threads, so freed frame buffers piled up across a session.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// MRVS: Modular Retro Video Simulator.
 #[derive(Parser)]
 #[command(name = "mrvs", version, about)]
