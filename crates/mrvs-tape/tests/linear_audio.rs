@@ -32,7 +32,17 @@ fn vhs_speed(lines: u32, id: &str) -> Speed {
 /// Runs `input` (one buffer per track) through the track in blocks, returning what plays back
 /// with the latency taken off.
 fn run(track: &LinearTrack, condition: &AudioCondition, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
-    let mut deck = LinearAudio::new(track, condition, FS, &seeder(), 0);
+    run_generation(track, condition, input, 0)
+}
+
+/// [`run`] as dub generation `generation` (its own noise).
+fn run_generation(
+    track: &LinearTrack,
+    condition: &AudioCondition,
+    input: &[Vec<f32>],
+    generation: u32,
+) -> Vec<Vec<f32>> {
+    let mut deck = LinearAudio::new(track, condition, FS, &seeder(), generation);
     let latency = deck.latency();
     let len = input[0].len();
     let mut out = vec![Vec::with_capacity(len + latency); input.len()];
@@ -297,16 +307,21 @@ fn alc(release_s: f64) -> AudioCondition {
     }
 }
 
-/// With the ALC on, a 1 kHz source from −20 to +20 dBu comes off the tape near the ALC's
-/// target (4 dB under the track's maximum output level, +6 dBu on VHS).
+/// With the ALC on, a 1 kHz source from −8 dBu (a consumer line input's nominal level) to
+/// +20 dBu comes off the tape near the ALC's target (4 dB under the track's maximum output
+/// level, +6 dBu on VHS); a quieter one gets the ALC's full lift of 10 dB and no more.
 #[test]
 fn the_alc_holds_any_level_near_its_target() {
     let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
     let target = track.mol_db + AlcSettings::TYPICAL.target_db;
-    for dbu in [-20.0, -10.0, 0.0, 10.0, 20.0] {
-        let y = run(&track, &alc(2.0), &[tone(1000.0, dbu, 2.0)]);
-        let out = level_at(&y[0], 1000.0, 48_000, 96_000);
-        assert!((out - target).abs() < 3.0, "{dbu} dBu in: {out:.2} dBu out");
+    for dbu in [-20.0, -8.0, 0.0, 10.0, 20.0] {
+        let y = run(&track, &alc(2.0), &[tone(1000.0, dbu, 5.0)]);
+        let out = level_at(&y[0], 1000.0, 192_000, 240_000);
+        let expected = target.min(dbu + 10.0);
+        assert!(
+            (out - expected).abs() < 3.0,
+            "{dbu} dBu in: {out:.2} dBu out, {expected:.2} expected"
+        );
     }
 }
 
@@ -399,4 +414,35 @@ fn the_manual_record_level_is_a_trim() {
         ..alc(2.0)
     };
     assert_eq!(run(&track, &both, &x), run(&track, &alc(2.0), &x));
+}
+
+/// Dubbing silence through three generations with the ALC on lifts the hiss over the same dub
+/// with it off by a bounded amount: each copy's ALC rides the last copy's hiss up by at most its
+/// 10 dB lift, nowhere near the programme level (a 26 dB lift took it to −11 dB re MOL). And a
+/// quiet start doesn't open on the ALC's full lift: the first copy's first moments hold the
+/// hiss where the ALC-off deck has it.
+#[test]
+fn dubbing_silence_with_the_alc_keeps_the_hiss_down() {
+    let track = LinearTrack::vhs(625, &vhs_speed(625, "sp"), Layout::Mono);
+    let silence = vec![vec![0.0f32; (10.0 * FS) as usize]];
+    let dub =
+        |c: &AudioCondition| (0..3).fold(silence.clone(), |x, g| run_generation(&track, c, &x, g));
+    let hiss = |y: &[Vec<f32>], from: usize, to: usize| {
+        level_dbfs(&y[0][from..to], FS, Weighting::Unweighted, Detector::Rms) - mol_dbfs(&track)
+    };
+    let (on, off) = (dub(&alc(2.0)), dub(&AudioCondition::default()));
+    let end = on[0].len();
+    let (on_end, off_end) = (hiss(&on, end - 48_000, end), hiss(&off, end - 48_000, end));
+    println!("three copies of silence, re MOL: ALC on {on_end:.1} dB, off {off_end:.1} dB");
+    assert!(on_end - off_end < 15.0, "{on_end:.1} vs {off_end:.1}");
+    assert!(on_end < -24.0, "{on_end:.1} dB re MOL");
+
+    let once = run(&track, &alc(2.0), &silence);
+    let plain = run(&track, &AudioCondition::default(), &silence);
+    let (start, start_off) = (hiss(&once, 0, 4_800), hiss(&plain, 0, 4_800));
+    println!("first 100 ms, re MOL: ALC on {start:.1} dB, off {start_off:.1} dB");
+    assert!(
+        (start - start_off).abs() < 1.0,
+        "{start:.1} vs {start_off:.1}"
+    );
 }
