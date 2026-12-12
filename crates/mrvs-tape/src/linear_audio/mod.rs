@@ -57,9 +57,12 @@ const DROPOUT_RAMP_S: f64 = 0.002;
 const DROPOUT_DB: (f64, f64) = (4.0, 24.0);
 /// The measurement band the hiss is set over, Hz (AES17's).
 const NOISE_BAND_HZ: (f64, f64) = (22.0, 22_000.0);
-/// The automatic level control's gain range, dB: enough lift for a −20 dBu source to reach
-/// the target (and for silence to breathe up), and enough cut for a +20 dBu one.
-const ALC_GAIN_DB: (f64, f64) = (-30.0, 26.0);
+/// The automatic level control's gain range, dB. A consumer deck's ALC is a fixed-gain amp
+/// ahead of a limiter: the amp's gain brings a line input at its nominal level (about −8 dBu)
+/// up to the target, louder sources are cut (down to +20 dBu), and quieter ones are recorded
+/// low. So silence breathes up by at most the amp's gain, and a dub's ALC lifts the last copy's
+/// hiss by no more than that (a wider lift compounds over generations into a roar).
+const ALC_GAIN_DB: (f64, f64) = (-30.0, 10.0);
 
 /// An automatic level control: its time constants and the peak level it holds, dB re the
 /// track's maximum output level.
@@ -115,6 +118,13 @@ impl Default for AudioCondition {
             alc: None,
         }
     }
+}
+
+/// The ALC's detector at the start of a recording: settled on the target, so the gain starts
+/// at unity and a quiet opening breathes up over the release time rather than opening on the
+/// full lift.
+fn rest(alc: Option<&Agc>) -> DetectorState {
+    alc.map_or_else(DetectorState::default, Agc::unity_state)
 }
 
 /// The line-up level's peak, volts: a sine at 0 dBu.
@@ -298,7 +308,7 @@ impl LinearAudio {
             env: Vec::new(),
             record_gain,
             alc,
-            alc_state: DetectorState::default(),
+            alc_state: rest(alc.as_ref()),
             gain: Vec::new(),
         }
     }
@@ -330,7 +340,7 @@ impl LinearAudio {
             self.channels = (0..self.track.tracks)
                 .map(|_| Channel::new(&self.shared, self.nr.as_ref(), first_sample))
                 .collect();
-            self.alc_state = DetectorState::default();
+            self.alc_state = rest(self.alc.as_ref());
         }
         self.next = Some(first_sample + len as u64);
         let fs = self.shared.fs;
