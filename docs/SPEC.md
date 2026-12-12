@@ -10,7 +10,7 @@ approximate: they target a period's look rather than a specific device.
 |---|---|
 | **Frontends** | GUI (node-graph pipeline editor with preview) and CLI. The CLI runs pipelines saved from the GUI. |
 | **Platforms** | Windows and Linux |
-| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2) and a conform to another video rate for sped-up film (§2.6); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The tape decks with a linear audio track carry it there (§2.4); the Hi-Fi, AFM and PCM tracks follow (v0.4) |
+| **Audio** | A graph signal from the sources' audio outputs (§2.1) to the Video File Output's audio input (§2.5), with converters between its analog and digital forms (§1, §2.2) and a conform to another video rate for sped-up film (§2.6); unwired, passed through unchanged from the source file (kept in sync if the frame rate changes). The tape decks carry it on their linear audio track and their Hi-Fi / AFM carriers (§2.4); the PCM tracks follow (v0.4) |
 | **Implementation** | See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the signal model and references |
 | **Licence** | GPL-3.0 |
 
@@ -347,8 +347,8 @@ Each camera module simulates a typical camera or camcorder of its period and tie
 - Digital formats convert their input automatically to the format's native raster, subsampling and colour space.
 - Each format implements the real system: its modulation and carriers, colour-under or component recording, its codec and bitrates, and its line standards. Where a real format did not exist in a standard (for example a PAL-only format), the module refuses that standard unless a "hypothetical" override is set.
 - **Analog tape settings:** tape speed where the format had several (for example VHS SP/LP/EP), generations (dubbing), tape wear and dropouts, head wear and clogging, tracking error, and the deck's tier, which sets its TBC, comb filter and noise reduction.
-- **Linear audio track** (#99; VHS, S-VHS, Betamax, ED Beta and U-matic; 8 mm had none, its sound is AFM, #100): the
-  deck has an optional `audio` input and an `audio` output, both `[ANALOG-AUDIO]`. The sound is recorded on the
+- **Linear audio track** (#99; VHS, S-VHS, Betamax, ED Beta and U-matic; 8 mm had none, its sound is AFM): the
+  deck has an optional `audio` input and an `audio` output, both `[ANALOG-AUDIO]` (every deck has them). The sound is recorded on the
   stationary audio head's track and played back: record and playback equalisation (cassette Type I's 3180/120 µs on
   VHS and Betamax, NAB's 3180/90 µs on U-matic), saturation (3% third harmonic at the maximum output level), the
   head's gap, spacing and azimuth losses as wavelengths (so LP and EP lose their top end from the speed alone), the
@@ -370,6 +370,26 @@ Each camera module simulates a typical camera or camcorder of its period and tie
   and edge damage set the edge dropouts. Typical figures: VHS SP mono about 60 Hz–10 kHz and 43 dB (NTSC), LP and
   EP about 7 and 6 kHz; Betamax about 10 kHz at Beta I; U-matic 50 Hz–15 kHz and 46 dB. They are spec-sheet
   figures of the period's decks, recalled rather than checked against the IEC documents.
+- **Hi-Fi / AFM audio** (#100; VHS and S-VHS Hi-Fi, Beta Hi-Fi, Video8 and Hi8 AFM): the sound frequency-modulated
+  onto carriers the rotary heads record with the picture, and played back by real FM demodulation, so its faults come
+  from the channel: VHS Hi-Fi at 1.3 and 1.7 MHz on 525 lines, 1.4 and 1.8 MHz on 625 (±150 kHz, recorded deep by
+  their own ±30° heads); Beta Hi-Fi's four carriers, 1.38/1.53 MHz (left) and 1.68/1.83 MHz (right) alternating by
+  track; 8 mm's 1.5 MHz (±100 kHz; mono, or stereo's L+R) and 1.7 MHz (±50 kHz, stereo's L−R). The record level and
+  ALC are the linear track's (one setting for both), then each format's compander, a deviation limiter, FM, and the
+  channel: the carrier's level falls with the tracking error (the video's, with its slant), the clog and the dropouts,
+  drops out for the head switch's transient, and jumps in phase by the head-switch skew, a click the deck's hold
+  doesn't wholly cover, so a faint buzz sits at drum-rate harmonics; the neighbouring track comes in through the azimuth
+  (co-channel on VHS and 8 mm), Gaussian noise at the carrier-to-noise ratio (*AFM carrier level* scales the carriers),
+  and the transport's timing error as a tiny phase wobble (near-zero wow and flutter). Dynamic range about 97 dB (VHS),
+  93 (Beta), 85 (8 mm), 20 Hz–20 kHz. Where the carrier is lost (far off track, a clog) the deck **falls back**: the
+  *audio output* switch (*Hi-Fi*, the default; *Normal*, the linear track; *Mix*, both half and half) crossfades to the
+  linear track over 10 ms, and 8 mm, with no linear track, mutes. Whatever plays is what a copy records. *VHS Hi-Fi
+  deck* (`hifi`) is off by default on VHS and on on S-VHS; Betamax's *Beta Hi-Fi deck* now records the sound too; ED
+  Beta and 8 mm always record AFM; *AFM stereo* (8 mm) is on by default on Hi8, off on Video8. A Hi-Fi deck records
+  the linear track from L+R (a mono track by default) and outputs stereo. The carrier-to-noise ratios, azimuth
+  rejections and head mismatch are approximations set to the decks' published dynamic ranges. The picture's
+  crosstalk into the sound is not modelled from the picture; the video RF's AFM tones carry the audio from #100's
+  last part.
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
 **VHS** (`format.vhs`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.

@@ -1005,6 +1005,26 @@ so only the last deck's playback puts the chroma back on a stable subcarrier, fr
 `tests/umatic.rs`: three Low Band generations keep 2.6–2.8 dB more chroma at 0.5 MHz than over composite, and 0.2–0.8 dB
 better chroma SNR on a grey field; one generation is the same whatever the link; a dub checksum.
 
+**The deck's sound** (`mrvs_tape::deck_audio`, #99, #100): `AudioMachine` runs one `Generation` per copy, each
+holding the deck's `LinearAudio` (`linear_audio`, the stationary head's track) and/or `HiFiAudio` (`hifi_audio`: the
+Hi-Fi / AFM carriers modulated at complex baseband, sent through the rotary heads' channel and demodulated, with a
+per-sample mute flag where the carrier is lost), both fed the same input and given the video's generation seeds.
+`DeckTracks` says which it has and what it plays (`AudioOutput::{HiFi, Normal, Mix}`, the deck's `audio_output`):
+the faster track is delayed to the slower one's latency (and the mute flags with the Hi-Fi), then `HiFi` plays the
+carriers crossfading over `CROSSFADE_S` (10 ms) to the linear track while muted (8 mm, with no linear track, goes
+silent), `Normal` the linear track, `Mix` the two half and half (the linear track alone while muted). A stereo deck
+records a mono linear track from L+R and plays it on both channels. The played sound is the next copy's input; the
+machine drops the summed latencies so block `k` out holds block `k` in. In `modules::colour_under`, `AudioSpec` holds
+`linear: Option<(Layout, AudioCondition)>` (none on 8 mm), `hifi: Option<HiFiSpec>` (VHS and S-VHS with `hifi`, default
+off on VHS and on on S-VHS; Betamax with its `hifi` deck; ED Beta and 8 mm always; `afm_stereo` picks 8 mm's
+`HiFiTrack::eight_mm` stereo, default on for Hi8) and the switch; `HiFiSpec.condition` is
+`HiFiCondition::from_video` of the deck's video `Condition` (so tracking, slant, head switch, clog, dropouts and the
+transport are shared) with `afm_level` from `afm` and the record level / ALC the linear track uses. Every deck now has
+the `audio` ports. `alignment_notice` checks the played track: the linear track's maximum output level, or the
+Hi-Fi's `hifi_audio::MAX_LEVEL_DBU` (+10 dBu). Tests: `deck_audio`'s units (the switch and channels, the tracks lining
+up in the mix, the fall back and 8 mm's mute off track, two generations repeatable), and the modules' port and
+parameter tests.
+
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma −3 dB at 0.45–0.55 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the

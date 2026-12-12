@@ -21,7 +21,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       digital noise reduction by deck class. Beta I and Beta II speeds on NTSC \
                       (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta \
                       recordings have been measured: its figures are uncertain. The sound goes \
-                      on Betamax's linear audio track (mono, or stereo with Dolby B).",
+                      on Betamax's linear audio track (mono, or stereo with Dolby B) and on Beta \
+                      Hi-Fi's FM carriers (stereo), with the output switch between them.",
         params: {
             let mut p = params(Family::EdBeta);
             hints(&mut p);

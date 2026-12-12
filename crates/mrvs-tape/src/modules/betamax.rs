@@ -24,7 +24,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III \
                       on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck \
                       plays the tape with S-Video out. The sound goes on the linear audio track \
-                      (mono, or stereo with Dolby B).",
+                      (mono, or stereo with Dolby B), and on a Beta Hi-Fi deck on FM carriers \
+                      too (stereo), with the output switch between them.",
         params: {
             let mut p = params(Family::Betamax);
             hints(&mut p);

@@ -1,6 +1,6 @@
-//! The decks' linear audio (#99): the `audio` ports of `format.vhs` and its kin against the
-//! engine, silence recorded when nothing is wired in, generations, timing, and the video left
-//! alone.
+//! The decks' sound (#99, #100): the `audio` ports of `format.vhs` and its kin against the
+//! engine, silence recorded when nothing is wired in, generations, timing, the video left
+//! alone, and the Hi-Fi / AFM decks (stereo, 8 mm's sound, dubbing, the output switch).
 
 mod common;
 
@@ -472,4 +472,93 @@ fn a_broadcast_dac_into_a_consumer_deck_gets_a_notice() {
         let n = alignment_notices(module, set, alignment);
         assert!(n.is_empty(), "{module} {set:?} {alignment:?}: {n:?}");
     }
+}
+
+/// A stereo test: the tones on the left, silence on the right.
+fn left_only(fs: f64, seconds: f64) -> Vec<Vec<f32>> {
+    let x = tones(fs, -20.0, seconds);
+    let silent = vec![0.0; x.len()];
+    vec![x, silent]
+}
+
+#[test]
+fn a_hifi_deck_plays_stereo_flat_through_a_dub() {
+    let r = registry();
+    let input = left_only(48_000.0, 0.8);
+    for (module, extra) in [
+        (VHS, vec![("hifi", ParamValue::Bool(true))]),
+        (SVHS, vec![]),
+        (BETAMAX, vec![("hifi", ParamValue::Bool(true))]),
+        (ED_BETA, vec![]),
+    ] {
+        let mut params = clean(&extra);
+        params.push(("generations", ParamValue::Int(2)));
+        let y = play(&r, module, &params, pal(), 48_000, &input);
+        assert_eq!(y.len(), 2, "{module}");
+        let left = response(&input[0], &y[0], 48_000.0);
+        let leak = response(&input[0], &y[1], 48_000.0);
+        println!("{module}: L {left:.2?} dB, R {leak:.1?} dB");
+        assert!(left.iter().all(|g| g.abs() < 1.0), "{module}: {left:?}");
+        assert!(leak.iter().all(|g| *g < -40.0), "{module}: {leak:?}");
+    }
+}
+
+#[test]
+fn the_output_switch_plays_the_linear_track() {
+    // Normal: the mono linear track (from L+R, so the left at −6 dB) on both channels, with its
+    // narrower band.
+    let r = registry();
+    let input = left_only(48_000.0, 0.8);
+    let params = clean(&[
+        ("hifi", ParamValue::Bool(true)),
+        ("audio_output", e("normal")),
+    ]);
+    let y = play(&r, VHS, &params, pal(), 48_000, &input);
+    assert_eq!(y.len(), 2);
+    let (l, r) = (
+        response(&input[0], &y[0], 48_000.0),
+        response(&input[0], &y[1], 48_000.0),
+    );
+    assert!(
+        (l[1] + 6.0).abs() < 1.0 && (r[1] + 6.0).abs() < 1.0,
+        "{l:?} {r:?}"
+    );
+}
+
+#[test]
+fn eight_mm_records_afm_sound() {
+    let r = registry();
+    let input = left_only(48_000.0, 0.8);
+    let params = |extra: &[(&'static str, ParamValue)]| {
+        let mut p = deck(&[("audio_alc", ParamValue::Bool(false))]);
+        p.extend(extra.iter().cloned());
+        p
+    };
+    // Video8: mono AFM by default (L+R, so the left at −6 dB); Hi8: stereo.
+    let y = play(&r, VIDEO8, &params(&[]), pal(), 48_000, &input);
+    assert_eq!(y.len(), 1);
+    let g = response(&input[0], &y[0], 48_000.0);
+    assert!(g.iter().all(|g| (g + 6.0).abs() < 1.0), "Video8: {g:?}");
+    let y = play(&r, HI8, &params(&[]), pal(), 48_000, &input);
+    assert_eq!(y.len(), 2);
+    let l = response(&input[0], &y[0], 48_000.0);
+    let leak = response(&input[0], &y[1], 48_000.0);
+    assert!(l.iter().all(|g| g.abs() < 1.0), "Hi8: {l:?}");
+    assert!(leak.iter().all(|g| *g < -30.0), "Hi8 R: {leak:?}");
+    // Far off track the carrier is lost and, with no linear track, the sound mutes.
+    let y = play(
+        &r,
+        VIDEO8,
+        &params(&[("tracking", ParamValue::Float(0.95))]),
+        pal(),
+        48_000,
+        &input,
+    );
+    let level = level_dbfs(
+        &y[0][9600..],
+        48_000.0,
+        Weighting::Unweighted,
+        Detector::Rms,
+    );
+    assert!(level < -80.0, "muted: {level} dBFS");
 }

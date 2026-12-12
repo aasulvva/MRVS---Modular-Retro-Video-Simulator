@@ -78,7 +78,13 @@
       "label": "Video8",
       "params": {
         "afm": 1.0,
+        "afm_stereo": false,
         "atf": 1.0,
+        "audio_alc": true,
+        "audio_alc_attack": 10.0,
+        "audio_alc_release": 2.0,
+        "audio_alc_target": -4.0,
+        "audio_level": 0.0,
         "chroma_delay": 100.0,
         "clog": 0.0,
         "comb": true,
