@@ -12,7 +12,8 @@
 //! - [`fm`]: modulator, quadrature and zero-crossing demodulators.
 //! - [`emphasis`]: linear and level-dependent pre-/de-emphasis; [`eq`]: tape record/playback
 //!   equalisation from time constants, FM broadcast emphasis.
-//! - Audio: [`detector`] (peak, r.m.s. and syllabic level detectors), [`transport`] (the speed
+//! - Audio: [`detector`] (peak, r.m.s. and syllabic level detectors), [`agc`] (a levelling
+//!   amplifier, a recorder's ALC), [`transport`] (the speed
 //!   fluctuations shared by video time-base error and audio wow and flutter), [`tape`]
 //!   (saturation, HF self-erasure), [`compander`] (dbx Type I and II, CX, Hi-Fi and BTSC noise
 //!   reduction, mistracking), [`dolby`] (Dolby B and C sliding bands), [`nicam`] (near-instantaneous companding, J.17).
@@ -33,6 +34,7 @@
 //!   runtime CPU dispatch, no `unsafe`);
 //! - FFTs use rustfft's scalar code path (its AVX/SSE/NEON paths, chosen at run time, are off).
 
+pub mod agc;
 pub mod cfir;
 pub mod clip;
 pub mod compander;

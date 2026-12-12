@@ -78,8 +78,13 @@
       "label": "Betamax",
       "params": {
         "afm": 1.0,
+        "audio_alc": true,
+        "audio_alc_attack": 10.0,
+        "audio_alc_release": 2.0,
+        "audio_alc_target": -4.0,
         "audio_azimuth": 0.0,
         "audio_flutter": 0.2,
+        "audio_level": 0.0,
         "audio_nr": true,
         "audio_track": "mono",
         "chroma_delay": 100.0,
