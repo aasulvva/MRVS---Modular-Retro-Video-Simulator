@@ -16,6 +16,7 @@ use mrvs_core::module::{
 use mrvs_core::signal::audio::{Alignment, AnalogAudioFormat};
 use mrvs_core::signal::{Signal, SignalFormat, SignalKind};
 use mrvs_video::analog_out::{AnalogRenderer, AnalogSpec};
+use mrvs_video::digital::shrink::shrink_factor;
 use mrvs_video::modules::analog::{self, RASTERS};
 use mrvs_video::modules::audio_convert::{alignment_of, alignment_param_as, to_volts};
 
@@ -166,6 +167,17 @@ impl Module for AnalogVideoSource {
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let mut reader = Reader::open(&self.common)?;
         let mut renderer = AnalogRenderer::new(reader.format(), &self.spec)?;
+        // A source far larger than the line's picture is shrunk as it is read (#210).
+        let picture = renderer.picture();
+        let k = shrink_factor(
+            &reader.format(),
+            (picture.width, picture.height),
+            self.spec.scaling,
+        );
+        if k > 1 {
+            reader.set_shrink(k)?;
+            renderer = AnalogRenderer::new(reader.format(), &self.spec)?;
+        }
         // The range is in the output's time when the frames are sped up.
         let source_rate = reader.format().frame_rate;
         let timeline = self

@@ -31,7 +31,7 @@ use super::{horizontal, vertical};
 const ATTEN_DB: f64 = 60.0;
 
 /// Where chroma sample 0 sits horizontally, in luma samples.
-fn h_offset(siting: ChromaSiting, h: u32) -> f64 {
+pub(crate) fn h_offset(siting: ChromaSiting, h: u32) -> f64 {
     match siting {
         ChromaSiting::Center => f64::from(h - 1) / 2.0,
         _ => 0.0,
@@ -40,7 +40,7 @@ fn h_offset(siting: ChromaSiting, h: u32) -> f64 {
 
 /// Where chroma row 0 of `plane` (1 = Cb, 2 = Cr) sits vertically, in luma rows of the frame
 /// (`field: None`) or of a field.
-fn v_offset(siting: ChromaSiting, plane: usize, v: u32, field: Option<Parity>) -> f64 {
+pub(crate) fn v_offset(siting: ChromaSiting, plane: usize, v: u32, field: Option<Parity>) -> f64 {
     if v == 1 {
         return 0.0;
     }
