@@ -1571,3 +1571,45 @@ fn hue_jitter_keeps_the_colour() {
         }
     }
 }
+
+/// A line TBC leaves the slow time-base wander, so a still picture's frames arrive a little
+/// apart. The motion detector compares the frames as the frame store holds them, so it sees
+/// the moved edges as motion and the line comb takes over there: the adaptive decoder stays
+/// as clean as the line comb, instead of the frame comb averaging edges a frame apart into
+/// double luma edges and cross-colour.
+#[test]
+fn the_frame_comb_steps_aside_for_time_base_wander() {
+    let system = ColorSystem::NtscM;
+    // Bars the same all the way down, so the line comb is clean.
+    let still = encode(
+        &source(&Pattern::EbuBars, system, 7),
+        system,
+        SignalForm::Composite,
+    );
+    let w = width(&still[0]);
+    let worst = |fields: &[AnalogField]| {
+        let line = decode(fields, &spec(Separation::Comb3Line));
+        let adaptive = decode(fields, &spec(Separation::Adaptive3D));
+        let lines = picture_lines(&line[3], 10);
+        (0..3)
+            .map(|ch| {
+                lines
+                    .iter()
+                    .map(|&n| rms_diff(&adaptive[3], &line[3], ch, n, 1.5, w - 1.5))
+                    .fold(0.0, f64::max)
+            })
+            .fold(0.0, f64::max)
+    };
+    // A slow wander (a 400-line period, two samples either way): the decoder's H PLL follows
+    // it with a lag that is about the same on neighbouring lines but not a frame apart.
+    let mut wander = still.clone();
+    for f in &mut wander {
+        let abs: Vec<u64> = (0..f.line_count()).map(|n| f.absolute_line(n)).collect();
+        for (o, a) in f.timing_offsets_mut().iter_mut().zip(abs) {
+            *o = (2.0 * (std::f64::consts::TAU * a as f64 / 400.0).sin()) as f32;
+        }
+    }
+    let (steady, wandering) = (worst(&still), worst(&wander));
+    println!("adaptive vs line comb: steady {steady:.4}, wandering {wandering:.4}");
+    assert!(wandering < 0.01, "adaptive vs line comb: {wandering}");
+}
