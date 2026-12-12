@@ -1,5 +1,5 @@
-//! Companders: the noise reductions (dbx Type I and II, CX, VHS / Beta Hi-Fi, BTSC dbx-TV, and
-//! Dolby B and C from [`crate::dolby`]), built from one structure.
+//! Companders: the noise reductions (dbx Type I and II, CX, VHS / Beta Hi-Fi, Video8 AFM, BTSC
+//! dbx-TV, and Dolby B and C from [`crate::dolby`]), built from one structure.
 //!
 //! The encoder pre-emphasises the signal (a fixed [`LinearEmphasis`] shelf) and passes it through
 //! one or more [`Stage`]s. Each stage has a gain cell driven by a [`LevelDetector`] that reads
@@ -323,8 +323,10 @@ impl Compander {
         Compander::new(fs, None, vec![stage.into()])
     }
 
-    /// VHS / Beta Hi-Fi: a dbx-like 2:1 with a 75 µs, 12 dB pre-emphasis, a faster r.m.s.
-    /// detector and an HF-weighted sidechain that ignores the lowest frequencies.
+    /// VHS / Beta Hi-Fi: a dbx-like 2:1 with a 75 µs, 12 dB pre-emphasis (a single shelf for
+    /// IEC 60774-2's 56/20 µs emphasis and 240/56 µs NR emphasis, approximate), an r.m.s.
+    /// detector with IEC 60774-2's 6.5 ms attack (3–10 ms) and 70 ms release, and an
+    /// HF-weighted sidechain that ignores the lowest frequencies.
     pub fn hifi(fs: f64) -> Self {
         let sidechain = Cascade::new(vec![
             shelf(fs, 75e-6, 6.0),
@@ -333,11 +335,29 @@ impl Compander {
         let stage = GainStage::new(
             fs,
             sidechain,
-            LevelDetector::new(fs, DetectorKind::Rms, 0.003, 0.03),
+            LevelDetector::new(fs, DetectorKind::Rms, 0.0065, 0.07),
             two_to_one(from_db(-20.0), 40.0),
             Cell::Wideband,
         );
         Compander::new(fs, Some((75e-6, 12.0)), vec![stage.into()])
+    }
+
+    /// Video8 / Hi8 AFM (IEC 60843-1 §6.5.1): 2:1 with a 75/19 µs pre-emphasis (11.9 dB), a
+    /// sidechain weighted 75/27 µs (8.9 dB), and a 3 ms attack and 40 ms release. The standard's
+    /// 15 ms hold before the release isn't modelled.
+    pub fn afm_8mm(fs: f64) -> Self {
+        let sidechain = Cascade::new(vec![
+            shelf(fs, 75e-6, 8.9),
+            Biquad::highpass(fs, 100.0, std::f64::consts::FRAC_1_SQRT_2),
+        ]);
+        let stage = GainStage::new(
+            fs,
+            sidechain,
+            LevelDetector::new(fs, DetectorKind::Rms, 0.003, 0.04),
+            two_to_one(from_db(-20.0), 40.0),
+            Cell::Wideband,
+        );
+        Compander::new(fs, Some((75e-6, 11.9)), vec![stage.into()])
     }
 
     /// BTSC dbx-TV (the L−R channel of US stereo TV): a fixed 390 µs / 20 µs pre-emphasis, a

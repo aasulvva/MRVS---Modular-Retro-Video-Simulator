@@ -331,30 +331,51 @@ impl Impairments {
 
     /// Whether head 1 is clogged during this field.
     pub fn clogged(&mut self, lines: &Lines, seeder: &Seeder) -> bool {
-        let share = self.condition.clog.clamp(0.0, 0.99);
-        if share <= 0.0 {
-            return false;
-        }
-        let field = lines.field.field_index();
-        let p_off = (1.0 / (CLOG_EPISODE_S * self.fields_per_s)).min(1.0);
-        let p_on = (p_off * share / (1.0 - share)).min(1.0);
-        let previous = match self.clog {
-            Some((f, state)) if f + 1 == field => state,
-            Some((f, state)) if f == field => return state,
-            _ => {
-                // Start in the chain's steady state.
-                let mut rng = self.seeder(seeder, CLOG_STREAM).field_rng(field);
-                let state = f64::from(uniform(&mut rng)) < share;
-                self.clog = Some((field, state));
-                return state;
-            }
-        };
-        let mut rng = self.seeder(seeder, CLOG_STREAM).field_rng(field);
-        let u = f64::from(uniform(&mut rng));
-        let state = if previous { u >= p_off } else { u < p_on };
-        self.clog = Some((field, state));
-        state
+        let stream = self.seeder(seeder, CLOG_STREAM);
+        clog_state(
+            self.condition.clog,
+            self.fields_per_s,
+            &stream,
+            &mut self.clog,
+            lines.field.field_index(),
+        )
     }
+}
+
+/// Whether head 1 is clogged in field `field`: a two-state chain over fields that spends
+/// `share` of the time clogged, in episodes of about [`CLOG_EPISODE_S`]. `stream` is the
+/// generation's [`CLOG_STREAM`] seeder and `last` the chain's last (field, state), started
+/// afresh in the steady state wherever the fields stop being consecutive. The Hi-Fi audio
+/// runs the same chain, so it clogs with the picture.
+pub(crate) fn clog_state(
+    share: f64,
+    fields_per_s: f64,
+    stream: &Seeder,
+    last: &mut Option<(u64, bool)>,
+    field: u64,
+) -> bool {
+    let share = share.clamp(0.0, 0.99);
+    if share <= 0.0 {
+        return false;
+    }
+    let p_off = (1.0 / (CLOG_EPISODE_S * fields_per_s)).min(1.0);
+    let p_on = (p_off * share / (1.0 - share)).min(1.0);
+    let previous = match *last {
+        Some((f, state)) if f + 1 == field => state,
+        Some((f, state)) if f == field => return state,
+        _ => {
+            // Start in the chain's steady state.
+            let mut rng = stream.field_rng(field);
+            let state = f64::from(uniform(&mut rng)) < share;
+            *last = Some((field, state));
+            return state;
+        }
+    };
+    let mut rng = stream.field_rng(field);
+    let u = f64::from(uniform(&mut rng));
+    let state = if previous { u >= p_off } else { u < p_on };
+    *last = Some((field, state));
+    state
 }
 
 /// The dropouts' envelope alone (their cores).

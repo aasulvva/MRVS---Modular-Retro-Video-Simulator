@@ -9,6 +9,8 @@
 //! - [`deck`]: the deck around an engine (Y/C split, DOC, TBC, noise reduction, picture control)
 //!   and generations of dubbing.
 //! - [`formats`]: the formats' parameter sets.
+//! - [`hifi_audio`]: the Hi-Fi / AFM audio (FM carriers on the rotary heads) and its parameter
+//!   sets.
 //! - [`linear_audio`]: the linear (longitudinal) audio track and its parameter sets.
 //! - [`modules`]: the format modules for the pipeline graph.
 
@@ -16,6 +18,7 @@ pub mod colour_under;
 pub mod deck;
 pub mod direct_fm;
 pub mod formats;
+pub mod hifi_audio;
 pub mod linear_audio;
 pub mod modules;
 mod track;
