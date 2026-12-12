@@ -52,6 +52,11 @@ impl Agc {
         (self.min_gain, self.max_gain)
     }
 
+    /// A detector state at which the gain is unity (settled on the target).
+    pub fn unity_state(&self) -> DetectorState {
+        self.detector.settled(self.target)
+    }
+
     /// The gain for a peak level `level`.
     pub fn gain_for(&self, level: f64) -> f64 {
         (self.target / level.max(LEVEL_FLOOR)).clamp(self.min_gain, self.max_gain)
@@ -105,6 +110,21 @@ mod tests {
     }
 
     #[test]
+    fn the_unity_state_starts_at_unity_gain() {
+        let a = agc();
+        let mut st = a.unity_state();
+        let mut g = vec![0.0; 4800];
+        a.gains(&mut st, &vec![0.0; 4800], &mut g);
+        assert!((g[0] - 1.0).abs() < 1e-6, "{}", g[0]);
+        // Then silence breathes it up over the release time, not at once.
+        assert!(
+            g[4799] > 1.0 && f64::from(g[4799]) < a.gain_range().1 / 2.0,
+            "{}",
+            g[4799]
+        );
+    }
+
+    #[test]
     fn the_gain_stays_in_range() {
         let a = agc();
         let (lo, hi) = a.gain_range();
@@ -116,7 +136,7 @@ mod tests {
             g.iter()
                 .all(|&g| f64::from(g) >= lo * 0.999 && f64::from(g) <= hi * 1.001)
         );
-        // Silence rides the gain to its ceiling.
+        // Silence from a fresh detector gives the ceiling.
         assert!((f64::from(g[0]) - hi).abs() < 1e-3 * hi);
         // A level far over the target pulls it to the floor.
         assert!((f64::from(g[20_000]) - lo).abs() < 1e-3);
