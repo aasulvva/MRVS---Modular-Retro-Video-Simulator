@@ -50,6 +50,28 @@ impl Rows {
     }
 }
 
+/// Writes `rows` of `src` (a picture already scaled at weight one) into the same rows of `dst`,
+/// times `weight`; with `accumulate`, adds to what is there instead. The same arithmetic as
+/// [`Scaler::run`] writing those rows, so scaling once and blending later is exact.
+pub(crate) fn blend_rows(src: &Plane, dst: &mut Plane, rows: Rows, weight: f32, accumulate: bool) {
+    let w = dst.width() as usize;
+    debug_assert_eq!((src.width(), src.height()), (dst.width(), dst.height()));
+    dst.data_mut()
+        .par_chunks_mut(w)
+        .zip(src.data().par_chunks(w))
+        .enumerate()
+        .filter(|(y, _)| rows.contains(*y))
+        .for_each(|(_, (out, value))| {
+            for (o, &v) in out.iter_mut().zip(value) {
+                if accumulate {
+                    *o += weight * v;
+                } else {
+                    *o = weight * v;
+                }
+            }
+        });
+}
+
 /// A precomputed scaling from source rows to output rows.
 #[derive(Debug, Clone)]
 pub struct Scaler {
