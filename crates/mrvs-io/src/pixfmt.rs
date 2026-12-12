@@ -3,7 +3,8 @@
 
 use ffmpeg::format::Pixel;
 use ffmpeg_the_third as ffmpeg;
-use mrvs_core::signal::{ColorModel, Frame, FrameFormat, Subsampling};
+use mrvs_core::signal::{CodeMap, ColorModel, Frame, FrameFormat, Subsampling};
+use mrvs_video::digital::shrink::Shrinker;
 
 use crate::error::{Result, unsupported};
 use crate::ffi;
@@ -178,16 +179,7 @@ pub(crate) fn import(
     p: &Planar,
     format: FrameFormat,
 ) -> Result<Frame> {
-    debug_assert_eq!(video.format(), p.pix);
-    if video.width() != format.width || video.height() != format.height {
-        return Err(unsupported(format!(
-            "frame size changed mid-stream ({}×{} → {}×{})",
-            format.width,
-            format.height,
-            video.width(),
-            video.height()
-        )));
-    }
+    check_size(video, p, &format)?;
     let mut frame = Frame::new(format)?;
     let wide = p.depth > 8;
     for i in 0..3 {
@@ -215,6 +207,51 @@ pub(crate) fn import(
         plane.import_u16(&codes, kind, p.depth, format.range);
     }
     Ok(frame)
+}
+
+/// Like [`import`], shrinking the picture with `shrinker` (whose source format is the
+/// picture's) as it is read: the full-size float frame never exists.
+pub(crate) fn import_shrunk(
+    video: &ffmpeg::frame::Video,
+    p: &Planar,
+    shrinker: &Shrinker,
+) -> Result<Frame> {
+    let format = *shrinker.source();
+    check_size(video, p, &format)?;
+    let wide = p.depth > 8;
+    let planes = [0, 1, 2].map(|i| {
+        let src = ffmpeg_plane(p.model, i);
+        let map = CodeMap::new(format.plane_kind(i), p.depth, format.range);
+        (video.data(src), video.stride(src), map)
+    });
+    Ok(shrinker.run(|i, y, row| {
+        let (data, stride, map) = &planes[i];
+        let line = &data[y * stride..];
+        if wide {
+            for (v, b) in row.iter_mut().zip(line.as_chunks::<2>().0) {
+                *v = map.to_value(u16::from_le_bytes(*b));
+            }
+        } else {
+            for (v, &b) in row.iter_mut().zip(line) {
+                *v = map.to_value(u16::from(b));
+            }
+        }
+    }))
+}
+
+/// Checks that a decoded picture still has the stream's size.
+fn check_size(video: &ffmpeg::frame::Video, p: &Planar, format: &FrameFormat) -> Result<()> {
+    debug_assert_eq!(video.format(), p.pix);
+    if video.width() != format.width || video.height() != format.height {
+        return Err(unsupported(format!(
+            "frame size changed mid-stream ({}×{} → {}×{})",
+            format.width,
+            format.height,
+            video.width(),
+            video.height()
+        )));
+    }
+    Ok(())
 }
 
 /// Copies a `[DIGITAL-VIDEO]` frame into a new FFmpeg frame of the planar format `p`, quantising to

@@ -17,8 +17,8 @@ pub use audio::{
     DigitalAudioFormat, Recut,
 };
 pub use digital::{
-    ChromaSiting, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame, FrameFormat,
-    Parity, Plane, PlaneKind, Range, Scan, Subsampling,
+    ChromaSiting, CodeMap, ColorModel, Colorimetry, Field, FieldOrder, FieldView, Frame,
+    FrameFormat, Parity, Plane, PlaneKind, Range, Scan, Subsampling,
 };
 pub use raw::{CodecId, ContainerHint, RawPacket, RawStreamInfo};
 

@@ -71,7 +71,7 @@ impl Rect {
 
 /// The nominal picture's width of an ITU raster, as a fraction: 704 of 720 samples, and of
 /// Super Video CD's 480 (⅔ of 720, sampled at 9 MHz) the same ⅔: 1408/3.
-fn itu_picture(width: u32, height: u32) -> Option<Rational> {
+pub(crate) fn itu_picture(width: u32, height: u32) -> Option<Rational> {
     if !matches!(height, 480 | 486 | 576) {
         return None;
     }

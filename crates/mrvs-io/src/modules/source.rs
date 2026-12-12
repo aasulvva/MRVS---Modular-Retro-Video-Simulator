@@ -16,6 +16,7 @@ use mrvs_core::signal::{
     SignalKind, Subsampling,
 };
 use mrvs_video::digital::aspect::{ASPECT_4_3, ASPECT_16_9, par_for};
+use mrvs_video::digital::shrink::shrink_factor;
 use mrvs_video::digital::{Converter, Fit, Spec};
 use mrvs_video::generate::{DIGITAL_RASTERS, DigitalRaster};
 
@@ -436,8 +437,11 @@ impl Module for DigitalVideoSource {
 
     fn configure(&mut self, _: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let mut reader = Reader::open(&self.settings.common)?;
+        let spec = self.settings.spec(&reader.format())?;
+        // A source far larger than the target is shrunk as it is read (#210).
+        let k = shrink_factor(&reader.format(), (spec.width, spec.height), spec.scaling);
+        reader.set_shrink(k)?;
         let source = reader.format();
-        let spec = self.settings.spec(&source)?;
         let converter = Converter::new(source, &spec)?;
         let output = converter.output();
         // The range is in the output's time when the frames are sped up.

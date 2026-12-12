@@ -12,6 +12,8 @@ use mrvs_core::signal::{
     Scan, Subsampling,
 };
 
+use mrvs_video::digital::shrink::Shrinker;
+
 use crate::error::{Context, IoError, Result, is_again, unsupported};
 use crate::meta;
 use crate::pixfmt::{self, Planar};
@@ -58,6 +60,8 @@ pub struct Input {
     format: FrameFormat,
     /// Field-coded input: the format of one field picture.
     field_format: Option<FrameFormat>,
+    /// Shrinks each picture as it is imported (see [`Input::set_shrink`]).
+    shrink: Option<Shrinker>,
     pending: VecDeque<ffmpeg::frame::Video>,
     eof_sent: bool,
     done: bool,
@@ -193,6 +197,7 @@ impl Input {
                 par: Rational::ONE,
             },
             field_format: None,
+            shrink: None,
             pending: VecDeque::new(),
             eof_sent: false,
             done: false,
@@ -330,9 +335,30 @@ impl Input {
         Ok(input)
     }
 
-    /// The format of every frame [`Input::next_frame`] returns.
+    /// The format of every frame [`Input::next_frame`] returns: the stream's, or its shrunk
+    /// size after [`Input::set_shrink`].
     pub fn format(&self) -> &FrameFormat {
-        &self.format
+        match &self.shrink {
+            Some(shrinker) => shrinker.output(),
+            None => &self.format,
+        }
+    }
+
+    /// Shrinks every picture by the whole factor `k` as it is imported (1: not at all), so a
+    /// picture much larger than it needs to be is never held at full size (see
+    /// [`mrvs_video::digital::shrink`]). Progressive, frame-coded streams only.
+    pub fn set_shrink(&mut self, k: u32) -> Result<()> {
+        if k <= 1 {
+            self.shrink = None;
+            return Ok(());
+        }
+        if self.field_format.is_some() || self.format.scan != Scan::Progressive {
+            return Err(unsupported(
+                "only progressive pictures can be shrunk on import",
+            ));
+        }
+        self.shrink = Some(Shrinker::new(self.format, k)?);
+        Ok(())
     }
 
     pub fn path(&self) -> &Path {
@@ -399,23 +425,28 @@ impl Input {
         Ok(Some(Frame::weave(self.format, top, bottom)?))
     }
 
-    /// Copies a decoded picture into a frame of `format` (its size).
+    /// Copies a decoded picture into a frame of `format` (its size), shrunk if
+    /// [`Input::set_shrink`] says so.
     fn import(&mut self, decoded: &ffmpeg::frame::Video, format: FrameFormat) -> Result<Frame> {
-        match &mut self.scaler {
+        let mut converted = ffmpeg::frame::Video::empty();
+        let picture = match &mut self.scaler {
             Some(scaler) => {
-                let mut converted = ffmpeg::frame::Video::empty();
                 scaler
                     .0
                     .run(decoded, &mut converted)
                     .context(|| "converting the pixel format".into())?;
-                pixfmt::import(&converted, &self.planar, format)
+                &converted
             }
             None => {
                 if decoded.format() != self.planar.pix {
                     return Err(unsupported("pixel format changed mid-stream"));
                 }
-                pixfmt::import(decoded, &self.planar, format)
+                decoded
             }
+        };
+        match &self.shrink {
+            Some(shrinker) => pixfmt::import_shrunk(picture, &self.planar, shrinker),
+            None => pixfmt::import(picture, &self.planar, format),
         }
     }
 

@@ -389,8 +389,10 @@ impl Plane {
     }
 }
 
-/// Linear mapping between normalised values and integer codes (BT.601 / BT.709 quantisation).
-struct CodeMap {
+/// Linear mapping between normalised values and integer codes (BT.601 / BT.709 quantisation),
+/// as [`Plane::import_u16`] and [`Plane::export_u16`] use it.
+#[derive(Debug, Clone)]
+pub struct CodeMap {
     offset: f32,
     scale: f32,
     min: f32,
@@ -398,7 +400,8 @@ struct CodeMap {
 }
 
 impl CodeMap {
-    fn new(kind: PlaneKind, bit_depth: u8, range: Range) -> Self {
+    /// The mapping for samples of `kind`, `bit_depth` bits deep, in `range`.
+    pub fn new(kind: PlaneKind, bit_depth: u8, range: Range) -> Self {
         assert!((8..=16).contains(&bit_depth), "bit depth must be 8–16");
         let s = f32::from(1u16 << (bit_depth - 8)); // 1 for 8-bit, 4 for 10-bit, …
         let full_max = ((1u32 << bit_depth) - 1) as f32;
@@ -422,7 +425,8 @@ impl CodeMap {
         }
     }
 
-    fn to_value(&self, code: u16) -> f32 {
+    /// The normalised value of `code`.
+    pub fn to_value(&self, code: u16) -> f32 {
         (f32::from(code) - self.offset) / self.scale
     }
 

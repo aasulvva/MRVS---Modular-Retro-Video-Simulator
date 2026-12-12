@@ -400,3 +400,76 @@ fn seeking_finds_the_frame_skipping_finds() {
         assert_eq!(indices, (63..80).collect::<Vec<_>>(), "{name}");
     }
 }
+
+/// A source far larger than the target is shrunk by a whole factor as it is read (#210): the
+/// frames are the shrinker's exactly, and the converted picture is the same picture, in place.
+#[test]
+fn large_sources_shrink_on_import() {
+    use mrvs_video::digital::shrink::Shrinker;
+
+    let dir = scratch("source-shrink");
+    let format = ycbcr(1280, 720, Subsampling::S420, 8, Scan::Progressive);
+    // Luma ramps across, Cb down (at its rows' positions, half a luma row below theirs).
+    let luma = |x: f64| (0.1 + 0.8 * x / 1280.0) as f32;
+    let cb = |y: f64| (0.4 * (y / 720.0 - 0.5)) as f32;
+    let path = dir.join("ramp.mkv");
+    let video = VideoTrack::Encode {
+        format,
+        settings: EncoderSettings::x264_lossless().option("preset", "ultrafast"),
+    };
+    let mut w = Writer::create(&path, Container::Mkv, video, None).unwrap();
+    let mut frame = Frame::new(format).unwrap();
+    for y in 0..720 {
+        for (x, v) in frame.plane_mut(0).row_mut(y).iter_mut().enumerate() {
+            *v = luma(x as f64);
+        }
+    }
+    for y in 0..360 {
+        frame.plane_mut(1).row_mut(y).fill(cb(2.0 * y as f64 + 0.5));
+    }
+    for _ in 0..2 {
+        w.write_frame(&frame).unwrap();
+    }
+    w.finish().unwrap();
+
+    let (src, frames) = read_all(&path);
+    let mut input = Input::open(&path, &InputOverrides::default()).unwrap();
+    input.set_shrink(2).unwrap();
+    assert_eq!((input.format().width, input.format().height), (640, 360));
+    let shrunk = input.next_frame().unwrap().unwrap();
+    assert_eq!(shrunk, Shrinker::new(src, 2).unwrap().shrink(&frames[0]));
+
+    // To 320×180 through the source module: shrunk to 640×360, then converted.
+    let r = registry();
+    let out = dir.join("out.mkv");
+    let g = graph(
+        &r,
+        &path,
+        &out,
+        None,
+        &[
+            ("raster", e("custom")),
+            ("width", ParamValue::Int(320)),
+            ("height", ParamValue::Int(180)),
+        ],
+    );
+    let (_, f, frames) = render(&r, &g, &out, None);
+    assert_eq!((f.width, f.height, f.par), (320, 180, Rational::ONE));
+    // Output sample j covers source samples 4j … 4j + 3.
+    let at = |j: usize| (j as f64 + 0.5) * 4.0 - 0.5;
+    for (j, &v) in frames[0]
+        .plane(0)
+        .row(90)
+        .iter()
+        .enumerate()
+        .skip(4)
+        .take(312)
+    {
+        assert!((v - luma(at(j))).abs() < 0.006, "luma {j}: {v}");
+    }
+    let cb_plane = frames[0].plane(1);
+    for r in 4..86 {
+        let v = cb_plane.row(r)[80];
+        assert!((v - cb(at(2 * r) + 2.0)).abs() < 0.006, "Cb row {r}: {v}");
+    }
+}

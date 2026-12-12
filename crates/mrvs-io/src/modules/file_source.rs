@@ -351,6 +351,8 @@ pub(super) struct Reader {
     pub path: PathBuf,
     overrides: InputOverrides,
     format: FrameFormat,
+    /// The whole factor pictures are shrunk by on import (1: not at all).
+    shrink: u32,
     /// Index of the first source frame to use.
     first: u64,
     /// Index of the first source frame not to use.
@@ -372,10 +374,22 @@ impl Reader {
             path: path.to_path_buf(),
             overrides: common.overrides(),
             format,
+            shrink: 1,
             first: 0,
             end: None,
             next: 0,
         })
+    }
+
+    /// Shrinks every picture by the whole factor `k` on import (see
+    /// [`mrvs_video::digital::shrink::shrink_factor`]); [`Reader::format`] then has the shrunk
+    /// size, and the same pixel aspect ratio.
+    pub fn set_shrink(&mut self, k: u32) -> Result<(), ModuleError> {
+        self.input.set_shrink(k)?;
+        let shrunk = self.input.format();
+        (self.format.width, self.format.height) = (shrunk.width, shrunk.height);
+        self.shrink = k;
+        Ok(())
     }
 
     /// Reads only `range`, with the source's frames timed at `rate` (the file's own, or the
@@ -428,6 +442,7 @@ impl Reader {
             } else {
                 // Back to the start, to skip there frame by frame.
                 self.input = Input::open(&self.path, &self.overrides)?;
+                self.input.set_shrink(self.shrink)?;
             }
         }
         while self.next < self.first {

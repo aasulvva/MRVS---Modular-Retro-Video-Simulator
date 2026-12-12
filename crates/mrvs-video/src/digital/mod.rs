@@ -14,6 +14,7 @@
 //!   per-field pulldown).
 //! - [`convert`]: the [`Converter`] and its [`Spec`].
 //! - [`crop`]: pixel-exact cropping and padding.
+//! - [`shrink`]: pre-shrinking large sources by a whole factor as they are read.
 //! - [`motion`]: block motion estimation and motion-compensated interpolation.
 //! - [`standards`]: 50 ↔ 59.94 Hz standards conversion (drop/repeat, field blend, motion
 //!   compensated).
@@ -27,6 +28,7 @@ pub mod matrix;
 pub mod motion;
 pub mod optical;
 pub mod scale;
+pub mod shrink;
 pub mod standards;
 pub mod temporal;
 
