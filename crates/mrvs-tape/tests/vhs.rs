@@ -119,6 +119,19 @@ fn hq_ynr_raises_the_snr() {
     assert!(hq > plain + 2.0, "{hq} against {plain}");
 }
 
+/// VHS Hi-Fi's carriers left in the video heads' RF beat faintly with the luma FM: the SNR
+/// drops by 0.5 dB at most, more on a deck whose AFM level is misaligned.
+#[test]
+fn hifi_residue_is_faint() {
+    let b = ParamValue::Bool;
+    let off = luma_snr(&[("hifi", b(false))]);
+    let on = luma_snr(&[("hifi", b(true))]);
+    let hot = luma_snr(&[("hifi", b(true)), ("afm", ParamValue::Float(4.0))]);
+    println!("SP luma SNR {off:.2} dB, with Hi-Fi {on:.2} dB, its AFM at 4: {hot:.2} dB");
+    assert!(off - on <= 0.5, "{on} against {off}");
+    assert!(hot < on - 0.5, "{hot} against {on}");
+}
+
 /// The r.m.s. noise (V) of the decoded B−Y over a flat coloured field.
 fn chroma_noise(extra: &[(&'static str, ParamValue)]) -> f64 {
     let r = registry();

@@ -16,6 +16,10 @@
 //! the sound stays with the picture. It emits a block once it has played all of it (so a block
 //! or so after the one it was given), and the rest at [`AudioMachine::finish`], playing silence
 //! through to push them out.
+//!
+//! **The picture's AFM tones.** On formats whose carriers share the video heads' RF, the video
+//! carries each generation's record-side deviation ([`AudioMachine::with_drives`]): generation
+//! `g` records sound that is late by the earlier generations' latency, its *lead*.
 
 use std::collections::VecDeque;
 
@@ -23,7 +27,7 @@ use mrvs_core::error::CoreError;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::{Alignment, AnalogAudioFormat, AudioBlock, AudioClock, ChannelLayout};
 
-use crate::hifi_audio::{HiFiAudio, HiFiCondition, HiFiTrack};
+use crate::hifi_audio::{HiFiAudio, HiFiCondition, HiFiTrack, Modulation};
 use crate::linear_audio::{AudioCondition, LinearAudio, LinearTrack};
 
 /// The fall back between the Hi-Fi and the linear track, s (each way).
@@ -184,6 +188,15 @@ impl Generation {
     }
 }
 
+/// A block of one generation's Hi-Fi record-side deviation, for the picture's AFM tones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenerationDrive {
+    pub generation: usize,
+    /// How far the generation's sound runs behind the source, samples.
+    pub lead: u64,
+    pub modulation: Modulation,
+}
+
 /// Records and plays back a deck's sound through `generations` copies.
 pub struct AudioMachine {
     tracks: DeckTracks,
@@ -203,6 +216,8 @@ pub struct AudioMachine {
     blocks_out: u64,
     /// The sample the next block recorded starts at.
     next_sample: u64,
+    /// The Hi-Fi drives not yet taken, when kept.
+    drives: Option<Vec<GenerationDrive>>,
 }
 
 impl AudioMachine {
@@ -235,7 +250,21 @@ impl AudioMachine {
             blocks_in: 0,
             blocks_out: 0,
             next_sample: 0,
+            drives: None,
         }
+    }
+
+    /// The same, keeping each generation's Hi-Fi record-side deviation for the picture's AFM
+    /// tones ([`AudioMachine::take_drives`]).
+    pub fn with_drives(mut self) -> AudioMachine {
+        self.drives = Some(Vec::new());
+        self
+    }
+
+    /// The Hi-Fi drives recorded since the last call, in order (none without a Hi-Fi track, or
+    /// unless kept).
+    pub fn take_drives(&mut self) -> Vec<GenerationDrive> {
+        self.drives.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// The same, playing back audio a DAC at `alignment` made (or none did): the output says
@@ -310,8 +339,17 @@ impl AudioMachine {
     fn run(&mut self, block_index: u64, first: u64, mut tracks: Vec<Vec<f32>>, seeder: &Seeder) {
         self.stages(seeder);
         let plays = self.tracks.plays();
-        for stage in &mut self.stages {
+        let mut lead = 0;
+        for (generation, stage) in self.stages.iter_mut().enumerate() {
             tracks = stage.process(plays, block_index, first, tracks);
+            if let (Some(drives), Some((hifi, ..))) = (&mut self.drives, &stage.hifi) {
+                drives.push(GenerationDrive {
+                    generation,
+                    lead: lead as u64,
+                    modulation: hifi.modulation().clone(),
+                });
+            }
+            lead += stage.latency;
         }
         self.next_sample = first + tracks.first().map_or(0, Vec::len) as u64;
         let drop = self.skip.min(tracks.first().map_or(0, Vec::len));

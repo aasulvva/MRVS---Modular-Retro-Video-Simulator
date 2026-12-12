@@ -388,8 +388,11 @@ Each camera module simulates a typical camera or camcorder of its period and tie
   Beta and 8 mm always record AFM; *AFM stereo* (8 mm) is on by default on Hi8, off on Video8. A Hi-Fi deck records
   the linear track from L+R (a mono track by default) and outputs stereo. The carrier-to-noise ratios, azimuth
   rejections and head mismatch are approximations set to the decks' published dynamic ranges. The picture's
-  crosstalk into the sound is not modelled from the picture; the video RF's AFM tones carry the audio from #100's
-  last part.
+  crosstalk into the sound is not modelled from the picture. The other way, the AFM tones in the video RF (Beta
+  Hi-Fi's, 8 mm's 1.5 MHz carrier, and VHS Hi-Fi's residue: its carriers as the video heads read them, an effective
+  −50 dB that costs the luma SNR under 0.5 dB) carry each generation's real FM deviation when audio is wired in, so
+  the picture's faint AFM beat moves with the sound; silence, or nothing wired, leaves them plain tones, and the
+  picture is the same however the video and audio units arrive (8 mm's L−R carrier at 1.7 MHz isn't in the video RF).
 - **Digital tape and disc settings:** damage (dropped sync blocks, packets or sectors, shown with the format's real error concealment), and the bitrate where the format allowed more than one.
 
 **VHS** (`format.vhs`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): the colour-under engine with VHS's parameters, on 525 and 625 lines.
@@ -440,7 +443,7 @@ PAL-M, PAL-N and SECAM need *hypothetical*; component, RF and HD are refused. Pr
 LP, an old worn tape, the tape on a Hi8 deck over S-Video, a dub; Hi8 ME on a pro deck, an MP camcorder, an aged ME
 tape, LP, a second-generation edit over S-Video. The emphasis curves, filters, heads, noise, ME's figures and Hi8's
 dark clip are approximate. Every track also carries the ATF pilots (101, 117, 163 and 147 kHz, one per track in turn)
-and the AFM audio carrier (1.5 MHz, unmodulated), recorded into the RF at about −25 and −18 dB against the luma carrier
+and the AFM audio carrier (1.5 MHz, modulated by the sound when audio is wired in), recorded into the RF at about −25 and −18 dB against the luma carrier
 (approximate): *ATF pilot level* and *AFM carrier level* (advanced, 0–4, 1 nominal) scale them, for a deck recording
 them too hot. At nominal they cost 0.5 dB of SNR at most; the AFM beats with the luma carrier. The pilots fall in the colour-under's
 band (they'd come out 0.57–0.64 MHz from the subcarrier, and the comb doesn't cancel them: they aren't at half-line
@@ -460,7 +463,7 @@ on 58.4, 29.2 and 19.5 µm tracks; Beta II the default), and PAL's one speed, Be
 parameters are VHS's less HQ, with the deck format `beta|ed_beta` (an ED Beta deck playing the Beta tape has
 S-Video and the ED Beta classes), plus *SuperBeta* (NTSC; hypothetical on PAL) and *Beta Hi-Fi deck*,
 which records the sound as four FM carriers under the luma, two per track (1.38 and 1.68 MHz on track A, 1.53 and
-1.83 MHz on B, unmodulated), scaled by *AFM carrier level*. The FIR filters can't be as sharp as a real deck's band
+1.83 MHz on B, modulated by the sound when audio is wired in), scaled by *AFM carrier level*. The FIR filters can't be as sharp as a real deck's band
 filters, so the carriers' level (−40 dB) is an effective one: at nominal they cost under 0.5 dB of SNR. Real colour
 systems as VHS's (SECAM as MESECAM, approximate); PAL Beta I and III, PAL SuperBeta and S-Video on a Betamax deck need
 *hypothetical*.

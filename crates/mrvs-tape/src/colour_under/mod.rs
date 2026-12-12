@@ -30,11 +30,13 @@
 //! are S-Video at the input's rate; the deck modules ([`crate::modules::colour_under`]) split
 //! composite and sum the output.
 
+mod drive;
 pub mod format;
 mod playback;
 mod record;
 
 pub use crate::track::Condition;
+pub use drive::ToneDrive;
 pub use format::{
     ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
     SecamUnder, Speed, ToneKind, head_of,
@@ -49,6 +51,7 @@ use mrvs_dsp::resample::Interpolator;
 use mrvs_video::raster::Raster;
 use mrvs_video::tbc::TbcMode;
 
+use crate::hifi_audio::Modulation;
 use crate::track::channel::{Channel, ChannelSettings};
 use crate::track::impair::Impairments;
 use crate::track::{Lines, flag_dropouts, generation_tag, resample_field};
@@ -132,6 +135,8 @@ pub struct ColourUnder {
     reference: TrackingLoop,
     /// The previous field's recorded RF: the neighbouring track.
     previous: Option<Vec<f32>>,
+    /// The deck's sound in the AFM tones, once it has some (see [`ColourUnder::drive`]).
+    drive: Option<ToneDrive>,
     /// Takes a dub pair in (see [`ColourUnder::with_dub`]).
     dub_in: bool,
     /// Hands a dub pair on.
@@ -236,6 +241,7 @@ impl ColourUnder {
             tbc: settings.tbc,
             reference: TrackingLoop::with_time_constant(LINE_TBC_LINES),
             previous: None,
+            drive: None,
             dub_in: false,
             dub_out: false,
             fs,
@@ -288,11 +294,16 @@ impl ColourUnder {
             head: head_of(field.field_index()),
         };
         let (y, c) = rayon::join(|| self.up(field.channel(0)), || self.up(field.channel(1)));
+        let drive = self.drive.as_ref();
         let rf = if self.dub_in {
-            self.record.process_dub(&lines, &y, &c)
+            self.record.process_dub(&lines, &y, &c, drive)
         } else {
-            self.record.process(&lines, &y, &c)
+            self.record.process(&lines, &y, &c, drive)
         };
+        let start = self.field_time(field).start;
+        if let Some(d) = &mut self.drive {
+            d.drop_before(start);
+        }
         let imp = self.impairments.field(&lines, seeder);
         let played = self
             .channel
@@ -335,6 +346,28 @@ impl ColourUnder {
         // The detector's flags, at the input's rate, line by line.
         flag_dropouts(&mut out, &imp.dropouts, self.spl_rf, self.spl_in)?;
         Ok(out)
+    }
+
+    /// Adds the next block of this generation's sound to the AFM tones' drive: `fs` is the audio rate and
+    /// `lead` how far this generation's sound runs behind the source (see [`ToneDrive`]).
+    pub fn drive(&mut self, fs: f64, lead: u64, m: &Modulation) {
+        self.drive
+            .get_or_insert_with(|| ToneDrive::new(fs, lead))
+            .push(m);
+    }
+
+    /// Whether the AFM tones' drive reaches the end of `field`, so it records with its sound.
+    pub fn drive_covers(&self, field: &AnalogField) -> bool {
+        self.drive
+            .as_ref()
+            .is_some_and(|d| d.covers(self.field_time(field).end))
+    }
+
+    /// Where `field`'s RF lies in time, s from the stream's start.
+    fn field_time(&self, field: &AnalogField) -> core::ops::Range<f64> {
+        let line = |abs: u64| (abs * self.spl_rf as u64) as f64 / self.fs;
+        let last = field.line_count().saturating_sub(1);
+        line(field.absolute_line(0))..line(field.absolute_line(last) + 1)
     }
 
     /// A whole field's channel from the input's rate to the RF's.

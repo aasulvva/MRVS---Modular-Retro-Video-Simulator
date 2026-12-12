@@ -18,6 +18,7 @@ use mrvs_video::tbc::{Tbc, TbcMode, TbcSpec};
 use rayon::prelude::*;
 
 use crate::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings, Speed};
+use crate::hifi_audio::Modulation;
 
 /// The deck's class: what its playback electronics do unless set otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,6 +483,20 @@ impl Machine {
 
     pub fn format(&self) -> AnalogFormat {
         self.output
+    }
+
+    /// Adds the next block of generation `generation`'s sound (at `fs`, `lead` samples behind
+    /// the source) to that deck's AFM tones' drive ([`ColourUnder::drive`]).
+    pub fn drive(&mut self, generation: usize, fs: f64, lead: u64, m: &Modulation) {
+        if let Some(stage) = self.stages.get_mut(generation) {
+            stage.engine.drive(fs, lead, m);
+        }
+    }
+
+    /// Whether every deck's drive reaches the end of `field`: pushed now, it records with the
+    /// sound on every generation (the decks only work on it and the fields before it).
+    pub fn drive_covers(&self, field: &AnalogField) -> bool {
+        self.stages.iter().all(|s| s.engine.drive_covers(field))
     }
 
     /// Feeds one field in; returns what comes out (the splitters may hold some back, and each

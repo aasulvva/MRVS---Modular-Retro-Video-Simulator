@@ -1025,6 +1025,20 @@ Hi-Fi's `hifi_audio::MAX_LEVEL_DBU` (+10 dBu). Tests: `deck_audio`'s units (the 
 up in the mix, the fall back and 8 mm's mute off track, two generations repeatable), and the modules' port and
 parameter tests.
 
+**The sound in the picture's AFM tones** (#100, part 3): a `RecordedTone` with `carrier: Some(c)` is driven by Hi-Fi
+carrier `c`. `AudioMachine::with_drives` keeps each generation's `HiFiAudio::modulation()` (the record side's deviation,
+Hz per audio sample) as a `GenerationDrive` with its *lead*, the earlier generations' summed latency (generation `g`
+records sound that late). `Machine::drive` hands it to that deck's `ColourUnder`, whose `colour_under::ToneDrive`
+integrates it to phase (turns, f64, from the first sample) and `record::add_tone` adds the phase, linearly interpolated
+at each RF sample's absolute time, to the tone's own; no drive (or silence) is the plain tone, bit for bit. The deck
+module drives when audio is wired in, a Hi-Fi track is on and the format has a driven tone above level 0: it holds each
+video field until every deck's drive reaches the field's end (`Machine::drive_covers`; each deck drops its drive's
+samples behind the field it records), plays the sound's `finish` first, then records what is still held, so the
+picture depends only on each port's order. VHS and S-VHS Hi-Fi decks add `formats::vhs::hifi_residue` (the Hi-Fi
+carriers at `HIFI_RESIDUE_LEVEL`, −50 dB effective). Tests: `colour_under::record`'s (FM sidebands at β = 0.5 against
+Bessel's, silence bit for bit, the phase across fields), `deck_audio`'s `the_sound_reaches_the_afm_tones_in_any_order`,
+and `vhs`'s `hifi_residue_is_faint`.
+
 `mrvs-tape/tests/colour_under.rs` holds the acceptance (luma −6 dB at 3.0 ± 0.3 MHz, chroma −3 dB at 0.45–0.55 MHz, SP
 luma SNR 42–46 dB and the slow speeds worse, on NTSC, PAL and PAL-M), the comb's crosstalk cancellation (PAL-N too),
 the bars' round trip under jitter, the refusals and a checksum; `mrvs-tape/tests/vhs.rs` the HQ items (clips; the

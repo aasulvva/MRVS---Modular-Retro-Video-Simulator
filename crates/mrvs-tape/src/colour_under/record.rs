@@ -9,7 +9,9 @@ use mrvs_video::raster::Raster;
 
 use mrvs_core::standards::ColorSystem as System;
 
-use super::{ColourUnderFormat, DeckSettings, Detail, PhaseScheme, RecordedTone, ToneKind, qam};
+use super::{
+    ColourUnderFormat, DeckSettings, Detail, PhaseScheme, RecordedTone, ToneDrive, ToneKind, qam,
+};
 use crate::track::{Lines, MAX_GAIN, agc_gain, under_turns};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
@@ -376,14 +378,21 @@ impl Record {
     }
 
     /// The RF written to the track: Y and C (at the RF rate, whole field) to FM plus
-    /// colour-under, plus the format's tones.
-    pub fn process(&self, lines: &Lines, y: &[f32], c: &[f32]) -> Vec<f32> {
+    /// colour-under, plus the format's tones (the AFM tones modulated by `drive`, the deck's
+    /// sound, if any).
+    pub fn process(
+        &self,
+        lines: &Lines,
+        y: &[f32],
+        c: &[f32],
+        drive: Option<&ToneDrive>,
+    ) -> Vec<f32> {
         let (mut rf, under) = rayon::join(|| self.luma(lines, y), || self.chroma(lines, c));
         if let Some(under) = under {
             rf.iter_mut().zip(&under).for_each(|(r, u)| *r += u);
         }
         for tone in &self.tones {
-            self.add_tone(lines, tone, &mut rf);
+            add_tone(self.fs, lines, tone, drive, &mut rf);
         }
         rf
     }
@@ -391,27 +400,19 @@ impl Record {
     /// The RF written to the track from a dub pair (another deck's Y/688 output): the luma
     /// through the record path, the colour-under band (at its tape level) straight onto the
     /// track, with no Y/C split, chroma low-pass, ACC or APC; plus the format's tones.
-    pub fn process_dub(&self, lines: &Lines, y: &[f32], under: &[f32]) -> Vec<f32> {
+    pub fn process_dub(
+        &self,
+        lines: &Lines,
+        y: &[f32],
+        under: &[f32],
+        drive: Option<&ToneDrive>,
+    ) -> Vec<f32> {
         let mut rf = self.luma(lines, y);
         rf.iter_mut().zip(under).for_each(|(r, u)| *r += u);
         for tone in &self.tones {
-            self.add_tone(lines, tone, &mut rf);
+            add_tone(self.fs, lines, tone, drive, &mut rf);
         }
         rf
-    }
-
-    /// `tone` added to the field's RF, its phase running on in absolute time: sample `i` of
-    /// absolute line `abs` is at (abs·spl + i)/fs.
-    fn add_tone(&self, lines: &Lines, tone: &RecordedTone, rf: &mut [f32]) {
-        let step = tone.freq_hz(lines.field.field_index()) / self.fs;
-        let level = tone.level as f32;
-        for (n, line) in rf.chunks_exact_mut(lines.spl).enumerate() {
-            let start = (step * (lines.abs(n) * lines.spl as u64) as f64).rem_euclid(1.0);
-            for (i, r) in line.iter_mut().enumerate() {
-                let turns = (start + step * i as f64).rem_euclid(1.0);
-                *r += level * sin_cos_turns(turns as f32).0;
-            }
-        }
     }
 
     fn luma(&self, lines: &Lines, y: &[f32]) -> Vec<f32> {
@@ -468,5 +469,138 @@ impl Record {
             }
         }
         Some(out)
+    }
+}
+
+/// `tone` added to the field's RF, its phase running on in absolute time: sample `i` of
+/// absolute line `abs` is at (abs·spl + i)/`fs`. A tone on one of `drive`'s carriers adds
+/// the sound's phase deviation at that time; with none (or silence) it is a plain tone.
+fn add_tone(
+    fs: f64,
+    lines: &Lines,
+    tone: &RecordedTone,
+    drive: Option<&ToneDrive>,
+    rf: &mut [f32],
+) {
+    let step = tone.freq_hz(lines.field.field_index()) / fs;
+    let level = tone.level as f32;
+    let drive = tone.carrier.zip(drive).filter(|(c, d)| d.carries(*c));
+    let dt = 1.0 / fs;
+    for (n, line) in rf.chunks_exact_mut(lines.spl).enumerate() {
+        let at = lines.abs(n) * lines.spl as u64;
+        let start = (step * at as f64).rem_euclid(1.0);
+        match drive {
+            None => {
+                for (i, r) in line.iter_mut().enumerate() {
+                    let turns = (start + step * i as f64).rem_euclid(1.0);
+                    *r += level * sin_cos_turns(turns as f32).0;
+                }
+            }
+            Some((c, d)) => {
+                for (i, r) in line.iter_mut().enumerate() {
+                    let deviation = d.turns(c, (at + i as u64) as f64 * dt);
+                    let turns = (start + step * i as f64 + deviation).rem_euclid(1.0);
+                    *r += level * sin_cos_turns(turns as f32).0;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mrvs_core::signal::{AnalogField, AnalogFormat};
+
+    use super::*;
+    use crate::colour_under::{RecordedTone, ToneDrive, ToneKind};
+    use crate::hifi_audio::Modulation;
+
+    /// An RF rate and line length (625 lines) that the 1.5 MHz tone fits.
+    const FS: f64 = 6e6;
+    const SPL: usize = 384;
+    const CARRIER: f64 = 1.5e6;
+
+    fn tone() -> RecordedTone {
+        RecordedTone {
+            kind: ToneKind::Afm,
+            freqs_hz: vec![CARRIER],
+            level: 1.0,
+            carrier: Some(0),
+        }
+    }
+
+    /// A 1 kHz sine at `deviation` Hz on carrier 0, at 48 kHz from sample 0, long enough for
+    /// two fields.
+    fn drive(deviation: f32) -> ToneDrive {
+        let hz = (0..2400)
+            .map(|n| deviation * (std::f32::consts::TAU * n as f32 / 48.0).sin())
+            .collect();
+        let mut d = ToneDrive::new(48_000.0, 0);
+        d.push(&Modulation {
+            first_sample: 0,
+            hz: vec![hz],
+        });
+        d
+    }
+
+    /// The tone (alone) on field `index`.
+    fn rf(index: u64, drive: Option<&ToneDrive>) -> Vec<f32> {
+        let field = AnalogField::new(AnalogFormat::composite(ColorSystem::Pal, 1), index).unwrap();
+        let lines = Lines {
+            field: &field,
+            spl: SPL,
+            head: 0,
+        };
+        let mut rf = vec![0.0; lines.count() * SPL];
+        add_tone(FS, &lines, &tone(), drive, &mut rf);
+        rf
+    }
+
+    /// |X(f)| of `x` under a Hann window.
+    fn level(x: &[f32], f: f64) -> f64 {
+        let n = x.len() as f64;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in x.iter().enumerate() {
+            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n).cos();
+            let a = std::f64::consts::TAU * f * i as f64 / FS;
+            re += w * f64::from(*v) * a.cos();
+            im -= w * f64::from(*v) * a.sin();
+        }
+        re.hypot(im)
+    }
+
+    #[test]
+    fn silence_leaves_the_tone_as_it_was() {
+        for index in [0, 1, 7] {
+            assert_eq!(rf(index, Some(&drive(0.0))), rf(index, None), "{index}");
+        }
+    }
+
+    #[test]
+    fn the_sound_puts_fm_sidebands_on_the_tone() {
+        // β = 0.5: the first sidebands at J1/J0 = 0.258 (−11.8 dB), the second at J2/J0 = 0.033.
+        let (plain, driven) = (rf(0, None), rf(0, Some(&drive(500.0))));
+        let db = |x: &[f32], k: f64| 20.0 * (level(x, CARRIER + k) / level(x, CARRIER)).log10();
+        for k in [-1000.0, 1000.0] {
+            let (with, without) = (db(&driven, k), db(&plain, k));
+            println!("{k} Hz: {with:.2} dB driven, {without:.1} dB plain");
+            assert!((with + 11.76).abs() < 0.3, "{with}");
+            assert!(without < -80.0, "{without}");
+            assert!((db(&driven, 2.0 * k) + 29.6).abs() < 1.0);
+        }
+    }
+
+    #[test]
+    fn the_modulated_tone_runs_on_across_fields() {
+        let d = drive(20_000.0);
+        let mut x = rf(0, Some(&d));
+        x.extend(rf(1, Some(&d)));
+        let mut worst = 0.0f64;
+        for (i, v) in x.iter().enumerate() {
+            let t = i as f64 / FS;
+            let expected = (std::f64::consts::TAU * (CARRIER * t + d.turns(0, t))).sin();
+            worst = worst.max((f64::from(*v) - expected).abs());
+        }
+        assert!(worst < 1e-3, "{worst}");
     }
 }

@@ -55,7 +55,8 @@ const SECAM: SecamUnder = SecamUnder {
     level: 0.1,
 };
 
-/// The AFM audio carrier (mono, or stereo's L+R), Hz, unmodulated here.
+/// The AFM audio carrier (mono, or stereo's L+R), Hz (stereo's L−R carrier at 1.7 MHz isn't in
+/// the video RF here).
 pub const AFM_HZ: f64 = 1.5e6;
 
 /// The AFM carrier's level against the luma FM's: about −18 dB (approximate).
@@ -222,11 +223,13 @@ fn eight_mm(
                 kind: ToneKind::Afm,
                 freqs_hz: vec![AFM_HZ],
                 level: AFM_LEVEL,
+                carrier: Some(0),
             },
             RecordedTone {
                 kind: ToneKind::Atf,
                 freqs_hz: ATF_HZ.to_vec(),
                 level: ATF_LEVEL,
+                carrier: None,
             },
         ],
     })
