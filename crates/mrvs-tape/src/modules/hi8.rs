@@ -19,7 +19,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       luma FM carriers raised to 5.7–7.7 MHz (about 5 MHz of luma, over 400 \
                       lines); MP or ME tape, S-Video out, the Hi8 decks' comb Y/C split, TBC \
                       and digital noise reduction by deck class. SP and LP on NTSC (525) and \
-                      PAL (625), up to 10 generations.",
+                      PAL (625), up to 10 generations. The sound is AFM: FM carriers under the \
+                      luma (stereo, or mono), muting where the carrier is lost.",
         params: {
             let mut p = params(Family::Hi8);
             hints(&mut p);

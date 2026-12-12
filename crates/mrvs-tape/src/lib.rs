@@ -8,6 +8,8 @@
 //!   types.
 //! - [`deck`]: the deck around an engine (Y/C split, DOC, TBC, noise reduction, picture control)
 //!   and generations of dubbing.
+//! - [`deck_audio`]: a deck's sound (the linear track and/or the Hi-Fi / AFM carriers, and the
+//!   output switch between them) through generations of dubbing.
 //! - [`formats`]: the formats' parameter sets.
 //! - [`hifi_audio`]: the Hi-Fi / AFM audio (FM carriers on the rotary heads) and its parameter
 //!   sets.
@@ -16,6 +18,7 @@
 
 pub mod colour_under;
 pub mod deck;
+pub mod deck_audio;
 pub mod direct_fm;
 pub mod formats;
 pub mod hifi_audio;

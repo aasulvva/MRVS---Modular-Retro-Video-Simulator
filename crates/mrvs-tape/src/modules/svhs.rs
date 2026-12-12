@@ -21,7 +21,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, \
                       LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up \
                       to 10 generations. The sound goes on VHS's linear audio track (mono, or \
-                      stereo with Dolby B).",
+                      stereo with Dolby B) and on VHS Hi-Fi's FM carriers (stereo; on by \
+                      default), with the output switch between them.",
         params: {
             let mut p = params(Family::Svhs);
             hints(&mut p);

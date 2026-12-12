@@ -69,6 +69,9 @@ const BASEBAND_MIN_HZ: f64 = 768_000.0;
 /// The compander's unit level: the peak of a sine at this many dBu (about 10 dB over the
 /// line-up level, the decks' maximum level).
 const UNIT_DBU: f64 = 10.0;
+/// The decks' maximum level, dBu: a sine peaking at the compander's unit level, which the
+/// limiter starts to round off not far above.
+pub const MAX_LEVEL_DBU: f64 = UNIT_DBU;
 /// The encoded level that swings the carrier to its peak deviation (headroom for the
 /// pre-emphasis), and the limiter's knee, a share of the peak deviation.
 const FULL_DEVIATION: f64 = 0.5;

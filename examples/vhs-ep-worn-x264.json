@@ -77,6 +77,7 @@
       "type": "format.vhs",
       "label": "VHS",
       "params": {
+        "afm": 1.0,
         "audio_alc": true,
         "audio_alc_attack": 10.0,
         "audio_alc_release": 2.0,
@@ -85,6 +86,7 @@
         "audio_flutter": 0.3,
         "audio_level": 0.0,
         "audio_nr": true,
+        "audio_output": "hifi",
         "audio_track": "mono",
         "chroma_delay": 100.0,
         "clog": 0.0,
@@ -99,6 +101,7 @@
         "edge_damage": 1.0,
         "generations": 2,
         "head_wear": 0.5,
+        "hifi": false,
         "hq": false,
         "hypothetical": false,
         "jitter": 40.0,

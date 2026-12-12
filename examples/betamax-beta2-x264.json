@@ -86,6 +86,7 @@
         "audio_flutter": 0.2,
         "audio_level": 0.0,
         "audio_nr": true,
+        "audio_output": "hifi",
         "audio_track": "mono",
         "chroma_delay": 100.0,
         "clog": 0.0,

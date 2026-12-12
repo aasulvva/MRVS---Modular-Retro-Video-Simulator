@@ -23,12 +23,14 @@ use mrvs_video::tbc::TbcMode;
 
 use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPLIER};
 use crate::deck::{DeckSpec, DubLink, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
+use crate::deck_audio::{AudioMachine, AudioOutput, DeckTracks};
 use crate::formats::betamax::{BetaRecording, betamax, ed_beta};
 use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::umatic::{UmaticBand, umatic};
 use crate::formats::vhs::vhs;
-use crate::linear_audio::{AlcSettings, AudioCondition, AudioMachine, Layout, LinearTrack};
+use crate::hifi_audio::{HiFiCondition, HiFiTrack, MAX_LEVEL_DBU};
+use crate::linear_audio::{AlcSettings, AudioCondition, Layout, LinearTrack};
 
 const SPEEDS: &[EnumOption] = &[
     opt("sp", "SP (standard play)"),
@@ -124,10 +126,22 @@ impl Family {
         if self.yc() { 0.2 } else { 0.3 }
     }
 
-    /// Whether the deck's linear track records through an automatic level control by default:
-    /// the consumer formats' decks did; U-matic had a manual record level.
+    /// Whether the deck records the sound through an automatic level control by default: the
+    /// consumer formats' decks did; U-matic had a manual record level.
     fn audio_alc(self) -> bool {
-        self.linear_audio() && self != Family::Umatic
+        self != Family::Umatic
+    }
+
+    /// Whether the format can record Hi-Fi / AFM sound: VHS and S-VHS Hi-Fi, Beta Hi-Fi (ED
+    /// Beta always), 8 mm AFM (always).
+    fn hifi_capable(self) -> bool {
+        self != Family::Umatic
+    }
+
+    /// Whether a deck chooses to record Hi-Fi (the `hifi` parameter): VHS, S-VHS and Betamax;
+    /// ED Beta and 8 mm always record it.
+    fn hifi_optional(self) -> bool {
+        matches!(self, Family::Vhs | Family::Svhs | Family::Betamax)
     }
 
     /// The Y/C format whose decks also play this one (the `deck` parameter's), if it has one.
@@ -427,6 +441,12 @@ const UMATIC_LINKS: &[EnumOption] = &[
 
 const YC_LINKS: &[EnumOption] = &[opt("composite", "Composite"), opt("svideo", "S-Video")];
 
+const AUDIO_OUTPUTS: &[EnumOption] = &[
+    opt("hifi", "Hi-Fi (the linear track where the carrier is lost)"),
+    opt("normal", "Normal (the linear track)"),
+    opt("mix", "Mix (both)"),
+];
+
 const AUDIO_TRACKS: &[EnumOption] = &[
     opt("mono", "Mono (one track)"),
     opt("stereo", "Stereo (two tracks, Dolby B)"),
@@ -575,17 +595,30 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         advanced(float(
             "afm",
             "AFM carrier level",
-            if family == Family::Betamax {
-                "Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded \
-                 under the luma FM (1: nominal; more: a deck recording them too hot; 0: none). \
-                 Only with Beta Hi-Fi on."
-            } else if family == Family::EdBeta {
-                "Scales the Beta Hi-Fi AFM audio carriers (1.38–1.83 MHz) every ED Beta deck \
-                 recorded under the luma FM (1: nominal; more: a deck recording them too hot; \
-                 0: none)."
-            } else {
-                "Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; \
-                 more: a deck recording it too hot; 0: none)."
+            match family {
+                Family::Vhs | Family::Svhs => {
+                    "Scales the Hi-Fi audio carriers (1.3–1.8 MHz) recorded deep under the \
+                     video (1: nominal; less: more hiss, and the sound mutes sooner off track; \
+                     0: none). Only with VHS Hi-Fi on."
+                }
+                Family::Betamax => {
+                    "Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded \
+                     under the luma FM (1: nominal; more: a deck recording them too hot, \
+                     leaking into the picture; less: more hiss, and the sound mutes sooner; 0: \
+                     none). Only with Beta Hi-Fi on."
+                }
+                Family::EdBeta => {
+                    "Scales the Beta Hi-Fi AFM audio carriers (1.38–1.83 MHz) every ED Beta \
+                     deck recorded under the luma FM (1: nominal; more: a deck recording them \
+                     too hot, leaking into the picture; less: more hiss, and the sound mutes \
+                     sooner; 0: none)."
+                }
+                _ => {
+                    "Scales the AFM audio carriers (1.5 MHz, and 1.7 MHz for stereo) recorded \
+                     under the luma FM (1: nominal; more: a deck recording them too hot, \
+                     leaking into the picture; less: more hiss, and the sound mutes sooner; 0: \
+                     none)."
+                }
             },
             TAPE,
             (0.0, 4.0, Unit::None),
@@ -742,14 +775,46 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             PICTURES,
             "auto",
         ),
+        if family == Family::Betamax {
+            boolean(
+                "hifi",
+                "Beta Hi-Fi deck",
+                "A Beta Hi-Fi deck: it records the sound as FM carriers (1.38–1.83 MHz) under \
+                 the luma as well as on the linear track, and on NTSC moves the luma carrier up \
+                 0.2–0.4 MHz to make room. Near-CD sound, with a buzz at the head switch and \
+                 hiss and muting off track; the carriers leak into the picture a little (see \
+                 the AFM carrier level).",
+                DECK,
+                false,
+            )
+        } else {
+            boolean(
+                "hifi",
+                "VHS Hi-Fi deck",
+                "A VHS Hi-Fi deck: a second pair of heads records the sound as FM carriers (1.3 \
+                 and 1.7 MHz on 525 lines, 1.4 and 1.8 MHz on 625) deep in the tape under the \
+                 video, as well as on the linear track. Near-CD sound, with a buzz at the head \
+                 switch and hiss and muting off track.",
+                DECK,
+                family == Family::Svhs,
+            )
+        },
         boolean(
+            "afm_stereo",
+            "AFM stereo",
+            "Stereo AFM sound: L+R on the 1.5 MHz carrier and L−R on a 1.7 MHz one (off: mono \
+             on 1.5 MHz). Hi8 decks recorded stereo, most Video8 ones mono.",
+            AUDIO,
+            family == Family::Hi8,
+        ),
+        choice(
+            "audio_output",
+            "Audio output",
+            "What the Hi-Fi deck plays, and what a copy records: the Hi-Fi sound (switching to \
+             the linear track where the carrier is lost), the linear track, or the two mixed.",
+            AUDIO,
+            AUDIO_OUTPUTS,
             "hifi",
-            "Beta Hi-Fi deck",
-            "A Beta Hi-Fi deck: it records the sound as FM carriers (1.38–1.83 MHz) under the \
-             luma, and on NTSC moves the luma carrier up 0.2–0.4 MHz to make room. The \
-             carriers leak into the picture a little (see the AFM carrier level).",
-            DECK,
-            false,
         ),
         boolean(
             "hq",
@@ -970,13 +1035,16 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
         "hq" => family == Family::Vhs,
         // U-matic's guard bands leave no colour crosstalk for a comb to cancel.
         "comb" => family != Family::Umatic,
-        "afm" => family.eight_mm() || family.beta(),
+        "afm" => family.hifi_capable(),
         "atf" => family.eight_mm(),
-        "superbeta" | "hifi" => family == Family::Betamax,
+        "superbeta" => family == Family::Betamax,
+        "hifi" => family.hifi_optional(),
+        "afm_stereo" => family.eight_mm(),
+        // 8 mm has no linear track to switch to.
+        "audio_output" => family.hifi_capable() && family.linear_audio(),
         "deck" => family.yc_name().is_some() || family == Family::Umatic,
         "audio_track" | "audio_nr" => family.audio_layouts(),
-        "audio_flutter" | "audio_azimuth" | "audio_alc" | "audio_level" | "audio_alc_attack"
-        | "audio_alc_release" | "audio_alc_target" => family.linear_audio(),
+        "audio_flutter" | "audio_azimuth" => family.linear_audio(),
         _ => true,
     };
     p.retain(|s| only(s.id));
@@ -1232,24 +1300,47 @@ pub struct Spec {
     pub settings: DeckSettings,
     pub deck: DeckSpec,
     pub dub: DubSpec,
-    /// The linear audio track (`None`: the format has none).
-    pub audio: Option<AudioSpec>,
+    /// The deck's sound.
+    pub audio: AudioSpec,
 }
 
-/// The linear audio track's settings.
+/// The deck's sound: its linear track (`None`: the format has none) and its Hi-Fi / AFM
+/// carriers (`None`: not recorded), at least one of the two, and what it plays.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSpec {
-    pub layout: Layout,
-    pub condition: AudioCondition,
+    pub linear: Option<(Layout, AudioCondition)>,
+    pub hifi: Option<HiFiSpec>,
+    pub output: AudioOutput,
+}
+
+/// The Hi-Fi / AFM carriers' settings: 8 mm's stereo, and the condition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HiFiSpec {
+    pub stereo: bool,
+    pub condition: HiFiCondition,
 }
 
 impl AudioSpec {
-    /// The track the deck records on `lines` at `speed`.
-    fn track(&self, family: Family, lines: u32, speed: &crate::colour_under::Speed) -> LinearTrack {
-        match family {
-            Family::Umatic => LinearTrack::umatic(lines, speed),
-            Family::Betamax | Family::EdBeta => LinearTrack::betamax(lines, speed, self.layout),
-            _ => LinearTrack::vhs(lines, speed, self.layout),
+    /// The tracks the deck records on `lines` at `speed`.
+    fn tracks(&self, family: Family, lines: u32, speed: &crate::colour_under::Speed) -> DeckTracks {
+        DeckTracks {
+            linear: self.linear.as_ref().map(|(layout, condition)| {
+                let track = match family {
+                    Family::Umatic => LinearTrack::umatic(lines, speed),
+                    Family::Betamax | Family::EdBeta => LinearTrack::betamax(lines, speed, *layout),
+                    _ => LinearTrack::vhs(lines, speed, *layout),
+                };
+                (track, condition.clone())
+            }),
+            hifi: self.hifi.as_ref().map(|h| {
+                let track = match family {
+                    Family::Video8 | Family::Hi8 => HiFiTrack::eight_mm(lines, h.stereo),
+                    Family::Betamax | Family::EdBeta => HiFiTrack::beta(lines),
+                    _ => HiFiTrack::vhs(lines),
+                };
+                (track, h.condition.clone())
+            }),
+            output: self.output,
         }
     }
 }
@@ -1317,12 +1408,18 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         Some(ParamValue::Float(v)) => *v,
         _ => 1.0,
     };
-    let audio = family.linear_audio().then(|| AudioSpec {
-        layout: match params.get("audio_track") {
+    let record_level_db = params.f64("audio_level");
+    let alc = params.bool("audio_alc").then(|| AlcSettings {
+        attack_s: params.f64("audio_alc_attack") / 1e3,
+        release_s: params.f64("audio_alc_release"),
+        target_db: params.f64("audio_alc_target"),
+    });
+    let linear = family.linear_audio().then(|| {
+        let layout = match params.get("audio_track") {
             Some(ParamValue::Enum(id)) if id == "stereo" => Layout::Stereo,
             _ => Layout::Mono,
-        },
-        condition: AudioCondition {
+        };
+        let condition = AudioCondition {
             flutter: params.f64("audio_flutter") / 100.0,
             azimuth_arcmin: params.f64("audio_azimuth"),
             edge_dropouts_per_s: params.f64("dropouts")
@@ -1330,14 +1427,43 @@ pub fn spec(family: Family, params: &Params) -> Spec {
                 * AUDIO_DROPOUT_SHARE
                 * (0.5 + params.f64("edge_damage")),
             nr: !matches!(params.get("audio_nr"), Some(ParamValue::Bool(false))),
-            record_level_db: params.f64("audio_level"),
-            alc: params.bool("audio_alc").then(|| AlcSettings {
-                attack_s: params.f64("audio_alc_attack") / 1e3,
-                release_s: params.f64("audio_alc_release"),
-                target_db: params.f64("audio_alc_target"),
-            }),
-        },
+            record_level_db,
+            alc,
+        };
+        (layout, condition)
     });
+    let condition = Condition {
+        dropouts_per_s: params.f64("dropouts") * dropout_scale,
+        dropout_us: params.f64("dropout_length"),
+        edge_damage: params.f64("edge_damage"),
+        jitter_ns: params.f64("jitter"),
+        wow_us: params.f64("wow"),
+        switch_skew_us: params.f64("switch_skew"),
+        switch_transient_us: params.f64("switch_transient"),
+        tension_us: params.f64("tension"),
+        tracking: params.f64("tracking"),
+        tracking_slant: params.f64("tracking_slant"),
+        head_wear: params.f64("head_wear"),
+        clog: params.f64("clog"),
+    };
+    let hifi_on = family.hifi_capable() && (!family.hifi_optional() || params.bool("hifi"));
+    let audio = AudioSpec {
+        linear,
+        hifi: hifi_on.then(|| HiFiSpec {
+            stereo: family.eight_mm() && params.bool("afm_stereo"),
+            condition: HiFiCondition {
+                afm_level: tone_level("afm"),
+                record_level_db,
+                alc,
+                ..HiFiCondition::from_video(&condition)
+            },
+        }),
+        output: match params.get("audio_output") {
+            Some(ParamValue::Enum(id)) if id == "normal" => AudioOutput::Normal,
+            Some(ParamValue::Enum(id)) if id == "mix" => AudioOutput::Mix,
+            _ => AudioOutput::HiFi,
+        },
+    };
     Spec {
         family,
         yc_deck,
@@ -1375,20 +1501,7 @@ pub fn spec(family: Family, params: &Params) -> Spec {
             comb: family != Family::Umatic && params.bool("comb"),
             noise: params.f64("noise"),
             crosstalk: params.f64("crosstalk"),
-            condition: Condition {
-                dropouts_per_s: params.f64("dropouts") * dropout_scale,
-                dropout_us: params.f64("dropout_length"),
-                edge_damage: params.f64("edge_damage"),
-                jitter_ns: params.f64("jitter"),
-                wow_us: params.f64("wow"),
-                switch_skew_us: params.f64("switch_skew"),
-                switch_transient_us: params.f64("switch_transient"),
-                tension_us: params.f64("tension"),
-                tracking: params.f64("tracking"),
-                tracking_slant: params.f64("tracking_slant"),
-                head_wear: params.f64("head_wear"),
-                clog: params.f64("clog"),
-            },
+            condition,
             tbc: deck.tbc,
             cnr: deck.ynr,
             chroma_delay_s: params.f64("chroma_delay") * 1e-9,
@@ -1421,11 +1534,8 @@ pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>
     }))
 }
 
-/// The deck for `input`, and its linear audio track (if the format has one).
-fn machine(
-    input: AnalogFormat,
-    spec: &Spec,
-) -> Result<(Machine, Option<LinearTrack>), ModuleError> {
+/// The deck for `input`, and the tracks it records the sound on.
+fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks), ModuleError> {
     let refuse = |why: String| Err(ModuleError::InvalidInput(why));
     let name = spec.family.name();
     if !matches!(input.form, SignalForm::Composite | SignalForm::SVideo) {
@@ -1534,11 +1644,8 @@ fn machine(
         &spec.dub,
         output,
     )?;
-    let track = spec
-        .audio
-        .as_ref()
-        .map(|a| a.track(spec.family, lines, speed));
-    Ok((machine, track))
+    let tracks = spec.audio.tracks(spec.family, lines, speed);
+    Ok((machine, tracks))
 }
 
 /// The band a U-matic deck of band `deck` (`None`: the tape's) plays a `tape` band recording
@@ -1593,7 +1700,7 @@ fn speed_of<'a>(
     Ok(speed)
 }
 
-/// The sample rate a deck plays its linear track at when no audio is wired in.
+/// The sample rate a deck plays its sound at when no audio is wired in.
 const SILENCE_RATE: u32 = 48_000;
 
 struct DeckModule {
@@ -1602,7 +1709,7 @@ struct DeckModule {
     /// Whether audio is wired in, and whether anything takes the deck's.
     audio_in: bool,
     audio_out: bool,
-    /// The linear audio, when its output is taken.
+    /// The sound, when its output is taken.
     audio: Option<AudioMachine>,
     notices: Vec<String>,
 }
@@ -1610,20 +1717,23 @@ struct DeckModule {
 /// The deck parameters' ALC defaults.
 const ALC: AlcSettings = AlcSettings::TYPICAL;
 
-/// The notice for audio from a DAC at `alignment` on a consumer deck's `track` recorded in
-/// `condition`: a broadcast alignment puts digital full scale far over the track's maximum
-/// output level (#202). With the ALC on, the hot level is compressed, not clipped: no notice.
-fn alignment_notice(
-    family: Family,
-    track: &LinearTrack,
-    condition: &AudioCondition,
-    alignment: Alignment,
-) -> Option<String> {
-    if family == Family::Umatic || !alignment.is_broadcast() || condition.alc.is_some() {
+/// The notice for audio from a DAC at `alignment` on a consumer deck recording `tracks`: a
+/// broadcast alignment puts digital full scale far over the maximum output level of the track
+/// it plays (#202). With the ALC on, the hot level is compressed, not clipped: no notice.
+fn alignment_notice(family: Family, tracks: &DeckTracks, alignment: Alignment) -> Option<String> {
+    if family == Family::Umatic || !alignment.is_broadcast() {
         return None;
     }
-    let full_scale = alignment.full_scale_dbu() + condition.record_level_db;
-    if full_scale <= track.mol_db {
+    let (name, mol_db, record_level_db, alc) = match (tracks.plays(), &tracks.linear, &tracks.hifi)
+    {
+        (AudioOutput::Normal, Some((t, c)), _) => {
+            (t.name, t.mol_db, c.record_level_db, c.alc.is_some())
+        }
+        (_, _, Some((t, c))) => (t.name, MAX_LEVEL_DBU, c.record_level_db, c.alc.is_some()),
+        _ => return None,
+    };
+    let full_scale = alignment.full_scale_dbu() + record_level_db;
+    if alc || full_scale <= mol_db {
         return None;
     }
     Some(format!(
@@ -1631,9 +1741,9 @@ fn alignment_notice(
          on the tape at this record level, {:.0} dB over the {} track's maximum output level \
          ({:+.0} dBu), so a digital source mastered near 0 dBFS clips on the tape; a consumer \
          source is the DAC's Consumer alignment (2 V r.m.s.)",
-        full_scale - track.mol_db,
-        track.name,
-        track.mol_db
+        full_scale - mol_db,
+        name,
+        mol_db
     ))
 }
 
@@ -1643,14 +1753,12 @@ impl Module for DeckModule {
             inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
             outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         };
-        if self.spec.audio.is_some() {
-            ports
-                .inputs
-                .push(PortSpec::optional("audio", SignalKind::AnalogAudio));
-            ports
-                .outputs
-                .push(PortSpec::new("audio", SignalKind::AnalogAudio));
-        }
+        ports
+            .inputs
+            .push(PortSpec::optional("audio", SignalKind::AnalogAudio));
+        ports
+            .outputs
+            .push(PortSpec::new("audio", SignalKind::AnalogAudio));
         ports
     }
 
@@ -1685,35 +1793,30 @@ impl Module for DeckModule {
                 ));
             }
         };
-        let (m, track) = machine(*input, &self.spec)?;
+        let (m, tracks) = machine(*input, &self.spec)?;
         let output = m.format();
         self.machine = Some(m);
         let mut outputs = vec![SignalFormat::AnalogVideo(output)];
         self.notices.clear();
-        if let (Some(spec), Some(track)) = (&self.spec.audio, &track) {
-            let alignment = audio.and_then(|a| a.alignment);
-            self.notices.extend(
-                alignment
-                    .and_then(|a| alignment_notice(self.spec.family, track, &spec.condition, a)),
-            );
-            let clock = audio.map(|a| a.clock).unwrap_or_else(|| {
-                AudioClock::new(
-                    SILENCE_RATE,
-                    ChannelLayout::Mono,
-                    input.line_standard.field_rate(),
-                )
-            });
-            let a = AudioMachine::new(
-                track,
-                &spec.condition,
-                self.spec.dub.generations,
-                audio.map(|a| a.clock.layout),
-                clock,
+        let alignment = audio.and_then(|a| a.alignment);
+        self.notices
+            .extend(alignment.and_then(|a| alignment_notice(self.spec.family, &tracks, a)));
+        let clock = audio.map(|a| a.clock).unwrap_or_else(|| {
+            AudioClock::new(
+                SILENCE_RATE,
+                ChannelLayout::Mono,
+                input.line_standard.field_rate(),
             )
-            .with_alignment(alignment);
-            outputs.push(SignalFormat::AnalogAudio(a.format()));
-            self.audio = self.audio_out.then_some(a);
-        }
+        });
+        let a = AudioMachine::new(
+            &tracks,
+            self.spec.dub.generations,
+            audio.map(|a| a.clock.layout),
+            clock,
+        )
+        .with_alignment(alignment);
+        outputs.push(SignalFormat::AnalogAudio(a.format()));
+        self.audio = self.audio_out.then_some(a);
         Ok(outputs)
     }
 
@@ -1825,9 +1928,11 @@ pub(crate) fn hints(p: &mut [ParamSpec]) {
         hint(p, &["audio_alc_release"], |s| s.typical(0.5, 5.0));
         hint(p, &["audio_alc_target"], |s| s.typical(-8.0, -2.0));
     }
-    // Betamax records the AFM only on a Hi-Fi deck.
+    // VHS, S-VHS and Betamax record the AFM only on a Hi-Fi deck.
     if p.iter().any(|s| s.id == "hifi") {
-        hint(p, &["afm"], |s| s.only_when(When::Is("hifi", &["true"])));
+        hint(p, &["afm", "audio_output"], |s| {
+            s.only_when(When::Is("hifi", &["true"]))
+        });
     }
     guide(p);
 }
@@ -1917,17 +2022,19 @@ fn guide(p: &mut [ParamSpec]) {
             (4.0, "a faint mix of lines on moving detail"),
         ])
     });
-    // 8 mm, Betamax's Hi-Fi deck and ED Beta.
+    // The Hi-Fi / AFM decks.
     if p.iter().any(|s| s.id == "afm") {
         hint(p, &["afm"], |s| {
             s.looks_like(
                 "A very fine pattern in the luma, about as strong as the tape's grain at most, \
-                 so it hides in it.",
+                 so it hides in it. In the sound: below 1, more hiss, and it mutes sooner off \
+                 track.",
             )
             .cause(
-                "The FM sound is recorded on the same track as the picture, at about 1.5 MHz, \
-                 below the luma carrier; what the filters leave of it beats with the luma \
-                 carrier.",
+                "The FM sound's carriers sit at 1.3–1.8 MHz, below the luma carrier: on the \
+                 picture's own track (Beta, 8 mm) or recorded deep under it by their own heads \
+                 (VHS Hi-Fi). What the filters leave of them beats with the luma carrier; a \
+                 weaker carrier leaves the sound noisier.",
             )
             .guide(&[
                 (1.0, "the format's own: invisible"),
@@ -2186,17 +2293,21 @@ mod tests {
                 },
                 deck: Tier::Consumer.deck(),
                 dub: DubSpec::default(),
-                audio: Some(AudioSpec {
-                    layout: Layout::Mono,
-                    condition: AudioCondition {
-                        flutter: 0.003,
-                        azimuth_arcmin: 0.0,
-                        edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
-                        nr: true,
-                        record_level_db: 0.0,
-                        alc: Some(AlcSettings::TYPICAL),
-                    },
-                }),
+                audio: AudioSpec {
+                    linear: Some((
+                        Layout::Mono,
+                        AudioCondition {
+                            flutter: 0.003,
+                            azimuth_arcmin: 0.0,
+                            edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                            nr: true,
+                            record_level_db: 0.0,
+                            alc: Some(AlcSettings::TYPICAL),
+                        },
+                    )),
+                    hifi: None,
+                    output: AudioOutput::HiFi,
+                },
             }
         );
         let e = |s: &str| ParamValue::Enum(s.into());
@@ -2227,6 +2338,8 @@ mod tests {
                     ("audio_azimuth", ParamValue::Float(4.0)),
                     ("audio_alc", ParamValue::Bool(false)),
                     ("audio_level", ParamValue::Float(3.0)),
+                    ("hifi", ParamValue::Bool(true)),
+                    ("audio_output", e("mix")),
                 ],
             )
             .unwrap();
@@ -2270,17 +2383,29 @@ mod tests {
                     link: DubLink::SVideo,
                     tbc: TbcMode::Full,
                 },
-                audio: Some(AudioSpec {
-                    layout: Layout::Stereo,
-                    condition: AudioCondition {
-                        flutter: 0.005,
-                        azimuth_arcmin: 4.0,
-                        edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
-                        nr: false,
-                        record_level_db: 3.0,
-                        alc: None,
-                    },
-                }),
+                audio: AudioSpec {
+                    linear: Some((
+                        Layout::Stereo,
+                        AudioCondition {
+                            flutter: 0.005,
+                            azimuth_arcmin: 4.0,
+                            edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                            nr: false,
+                            record_level_db: 3.0,
+                            alc: None,
+                        },
+                    )),
+                    hifi: Some(HiFiSpec {
+                        stereo: false,
+                        condition: HiFiCondition {
+                            tracking: 0.4,
+                            record_level_db: 3.0,
+                            alc: None,
+                            ..HiFiCondition::from_video(&typical(Family::Vhs))
+                        },
+                    }),
+                    output: AudioOutput::Mix,
+                },
             }
         );
         // An S-VHS deck playing VHS: its classes, HQ's CNR and YNR as the tier gives them.
@@ -2295,5 +2420,52 @@ mod tests {
         assert!(s.yc_deck && !s.hq && s.settings.cnr);
         assert_eq!(s.deck, Tier::Prosumer.yc_deck());
         assert_eq!(s.settings.tbc, TbcMode::Line);
+    }
+    #[test]
+    fn each_family_records_its_sound_on_its_tracks() {
+        let mut r = Registry::new();
+        super::super::register(&mut r).unwrap();
+        // (family, module, linear track, Hi-Fi by default, stereo AFM, has the switch)
+        let cases = [
+            (Family::Vhs, "format.vhs", true, false, false, true),
+            (Family::Svhs, "format.svhs", true, true, false, true),
+            (Family::Betamax, "format.betamax", true, false, false, true),
+            (Family::EdBeta, "format.ed_beta", true, true, false, true),
+            (Family::Video8, "format.video8", false, true, false, false),
+            (Family::Hi8, "format.hi8", false, true, true, false),
+            (Family::Umatic, "format.umatic", true, false, false, false),
+        ];
+        for (family, id, linear, hifi, stereo, switch) in cases {
+            let p = r.params_for(id, None, &[]).unwrap();
+            let s = spec(family, &p);
+            assert_eq!(s.audio.linear.is_some(), linear, "{id}");
+            assert_eq!(s.audio.hifi.is_some(), hifi, "{id}");
+            assert_eq!(
+                s.audio.hifi.as_ref().is_some_and(|h| h.stereo),
+                stereo,
+                "{id}"
+            );
+            let names: Vec<&str> = r.get(id).unwrap().params.iter().map(|s| s.id).collect();
+            assert_eq!(names.contains(&"audio_output"), switch, "{id}");
+            assert!(names.contains(&"audio_alc"), "{id}");
+            let m = factory(family, &p).unwrap();
+            assert_eq!(m.ports().inputs.len(), 2, "{id}: the audio input");
+            assert_eq!(m.ports().outputs.len(), 2, "{id}: the audio output");
+        }
+        // The Hi-Fi decks share the video's mechanics and take the AFM level.
+        let p = r
+            .params_for(
+                "format.vhs",
+                None,
+                &[
+                    ("hifi", ParamValue::Bool(true)),
+                    ("tracking", ParamValue::Float(0.3)),
+                    ("afm", ParamValue::Float(0.5)),
+                ],
+            )
+            .unwrap();
+        let h = spec(Family::Vhs, &p).audio.hifi.unwrap().condition;
+        assert_eq!((h.tracking, h.afm_level), (0.3, 0.5));
+        assert_eq!(h.alc, Some(AlcSettings::TYPICAL));
     }
 }

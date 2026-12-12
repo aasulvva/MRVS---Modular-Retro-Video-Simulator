@@ -22,7 +22,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. \
                       SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), \
                       the HQ option, up to 10 generations. The sound goes on the linear audio \
-                      track (mono, or stereo with Dolby B).",
+                      track (mono, or stereo with Dolby B), and on a Hi-Fi deck on FM carriers \
+                      too (VHS Hi-Fi, stereo), with the output switch between them.",
         params: {
             let mut p = params(Family::Vhs);
             hints(&mut p);
@@ -79,6 +80,17 @@ fn presets() -> Vec<Preset> {
                 ("speed", e("sp")),
                 ("tier", e("prosumer")),
                 ("hq", ParamValue::Bool(true)),
+            ],
+        },
+        Preset {
+            id: "hifi_sp",
+            name: "VHS Hi-Fi deck, SP",
+            description: "An SP recording on a Hi-Fi HQ home deck: the picture of a good VHS, with near-CD stereo sound from the Hi-Fi carriers (and the faint head-switch buzz under quiet passages).",
+            values: vec![
+                ("speed", e("sp")),
+                ("tier", e("prosumer")),
+                ("hq", ParamValue::Bool(true)),
+                ("hifi", ParamValue::Bool(true)),
             ],
         },
         Preset {

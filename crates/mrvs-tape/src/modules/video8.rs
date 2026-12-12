@@ -22,7 +22,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       the transport's timing errors, head wear and clogging, and playback \
                       through the comb, DOC, TBC and noise reduction by deck class, on a Video8 \
                       deck or a Hi8 deck (S-Video out). SP and LP on NTSC (525) and PAL (625), \
-                      up to 10 generations.",
+                      up to 10 generations. The sound is AFM: FM carriers under the luma (mono, \
+                      or stereo), muting where the carrier is lost.",
         params: {
             let mut p = params(Family::Video8);
             hints(&mut p);

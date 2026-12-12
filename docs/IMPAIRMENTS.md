@@ -41,7 +41,7 @@ The stills are one frame of a test picture (FFmpeg's `testsrc2` and Mandelbrot s
 
 ## VHS (`format.vhs`)
 
-A VHS deck (IEC 60774) recording its input and playing it back: luma FM-modulated with level-dependent emphasis, chroma heterodyned down to the colour-under carrier with the 90°-per-line phase shift, the tape's head losses, track crosstalk, noise and dropouts, the transport's timing errors, tracking, head wear and clogging, and playback through the crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), the HQ option, up to 10 generations. The sound goes on the linear audio track (mono, or stereo with Dolby B).
+A VHS deck (IEC 60774) recording its input and playing it back: luma FM-modulated with level-dependent emphasis, chroma heterodyned down to the colour-under carrier with the 90°-per-line phase shift, the tape's head losses, track crosstalk, noise and dropouts, the transport's timing errors, tracking, head wear and clogging, and playback through the crosstalk-cancelling comb, DOC, TBC and noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), the HQ option, up to 10 generations. The sound goes on the linear audio track (mono, or stereo with Dolby B), and on a Hi-Fi deck on FM carriers too (VHS Hi-Fi, stereo), with the output switch between them.
 
 ### Dropouts (`dropouts`)
 
@@ -141,6 +141,22 @@ Scales what the head picks up from the neighbouring tracks (0: none).
 | 1 | the format's own: invisible on a still picture |
 | 2 | still hard to see: faint, on motion |
 | 4 | a faint mix of lines on moving detail |
+
+### AFM carrier level (`afm`)
+
+Scales the Hi-Fi audio carriers (1.3–1.8 MHz) recorded deep under the video (1: nominal; less: more hiss, and the sound mutes sooner off track; 0: none). Only with VHS Hi-Fi on.
+
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it. In the sound: below 1, more hiss, and it mutes sooner off track.
+
+**Cause:** The FM sound's carriers sit at 1.3–1.8 MHz, below the luma carrier: on the picture's own track (Beta, 8 mm) or recorded deep under it by their own heads (VHS Hi-Fi). What the filters leave of them beats with the luma carrier; a weaker carrier leaves the sound noisier.
+
+*default 1*
+
+| Value | What you see |
+|---|---|
+| 1 | the format's own: invisible |
+| 2 | still invisible |
+| 4 | hidden in the grain on a still picture |
 
 ### Tracking error (`tracking`)
 
@@ -392,6 +408,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 | Home recording, SP (`home_sp`) | An off-air recording at SP on an ordinary home deck: soft, a little noisy, the odd dropout. |
 | Home recording, EP (NTSC) (`home_ep`) | A six-hour EP recording on a home deck: noisier and softer, with more crosstalk and dropouts. |
 | VHS HQ deck, SP (`hq_sp`) | An SP recording on a better HQ deck: crisper edges and less noise than a plain deck. |
+| VHS Hi-Fi deck, SP (`hifi_sp`) | An SP recording on a Hi-Fi HQ home deck: the picture of a good VHS, with near-CD stereo sound from the Hi-Fi carriers (and the faint head-switch buzz under quiet passages). |
 | Rental tape (a duplicate, played many times) (`rental`) | A high-street rental: a duplicated copy, played many times on many decks: dropouts, damaged edges, worn heads and a slightly off tracking. |
 | Worn EP copy (NTSC) (`worn_ep`) | A copy of an EP recording, worn from use: dropouts everywhere, wobbly verticals, bent top and noisy tracking. |
 | Fifth-generation copy (`nth_generation`) | A copy of a copy of a copy, each over composite on a home deck: smeared colour, soft and noisy. |
@@ -407,9 +424,9 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## S-VHS (`format.svhs`)
 
-An S-VHS deck (IEC 60774-3) recording its input and playing it back: VHS's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.4–7.0 MHz (about 5 MHz of luma, over 400 lines) and a sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up to 10 generations. The sound goes on VHS's linear audio track (mono, or stereo with Dolby B).
+An S-VHS deck (IEC 60774-3) recording its input and playing it back: VHS's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.4–7.0 MHz (about 5 MHz of luma, over 400 lines) and a sub-emphasis; S-VHS tape or VHS tape (S-VHS ET), S-Video out, the S-VHS decks' comb Y/C split, TBC and digital noise reduction by deck class. SP, LP and EP on NTSC and PAL-M (525) and PAL, PAL-N and MESECAM (625), up to 10 generations. The sound goes on VHS's linear audio track (mono, or stereo with Dolby B) and on VHS Hi-Fi's FM carriers (stereo; on by default), with the output switch between them.
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, AFM carrier level, Tracking error, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 
@@ -471,15 +488,15 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Video8 (`format.video8`)
 
-A Video8 deck or camcorder (IEC 60843) recording its input and playing it back: luma FM-modulated at 4.2–5.4 MHz (about 3 MHz of luma), chroma under at about 743 kHz (NTSC) or 732 kHz (PAL) with the line-by-line phase scheme that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts on MP or ME tape, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class, on a Video8 deck or a Hi8 deck (S-Video out). SP and LP on NTSC (525) and PAL (625), up to 10 generations.
+A Video8 deck or camcorder (IEC 60843) recording its input and playing it back: luma FM-modulated at 4.2–5.4 MHz (about 3 MHz of luma), chroma under at about 743 kHz (NTSC) or 732 kHz (PAL) with the line-by-line phase scheme that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts on MP or ME tape, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class, on a Video8 deck or a Hi8 deck (S-Video out). SP and LP on NTSC (525) and PAL (625), up to 10 generations. The sound is AFM: FM carriers under the luma (mono, or stereo), muting where the carrier is lost.
 
 ### AFM carrier level (`afm`)
 
-Scales the AFM audio carrier (1.5 MHz) recorded under the luma FM (1: nominal; more: a deck recording it too hot; 0: none).
+Scales the AFM audio carriers (1.5 MHz, and 1.7 MHz for stereo) recorded under the luma FM (1: nominal; more: a deck recording them too hot, leaking into the picture; less: more hiss, and the sound mutes sooner; 0: none).
 
-**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it. In the sound: below 1, more hiss, and it mutes sooner off track.
 
-**Cause:** The FM sound is recorded on the same track as the picture, at about 1.5 MHz, below the luma carrier; what the filters leave of it beats with the luma carrier.
+**Cause:** The FM sound's carriers sit at 1.3–1.8 MHz, below the luma carrier: on the picture's own track (Beta, 8 mm) or recorded deep under it by their own heads (VHS Hi-Fi). What the filters leave of them beats with the luma carrier; a weaker carrier leaves the sound noisier.
 
 *default 1*
 
@@ -531,7 +548,7 @@ How far the heads run off their tracks, in track widths: noise grows, and near 1
 ![Tracking error at 0.9](impairments/format-video8-tracking.jpg)
 *Tracking error at 0.9.*
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 ### Simple mode
 
@@ -591,9 +608,9 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Hi8 (`format.hi8`)
 
-A Hi8 deck or camcorder (IEC 60843) recording its input and playing it back: Video8's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.7–7.7 MHz (about 5 MHz of luma, over 400 lines); MP or ME tape, S-Video out, the Hi8 decks' comb Y/C split, TBC and digital noise reduction by deck class. SP and LP on NTSC (525) and PAL (625), up to 10 generations.
+A Hi8 deck or camcorder (IEC 60843) recording its input and playing it back: Video8's colour-under chroma, transport and tape damage, with the luma FM carriers raised to 5.7–7.7 MHz (about 5 MHz of luma, over 400 lines); MP or ME tape, S-Video out, the Hi8 decks' comb Y/C split, TBC and digital noise reduction by deck class. SP and LP on NTSC (525) and PAL (625), up to 10 generations. The sound is AFM: FM carriers under the luma (stereo, or mono), muting where the carrier is lost.
 
-Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog: as on [VHS](#format-vhs).
+Dropouts, Dropout length, Edge damage, Tape noise, Track crosstalk, Tracking slant, Jitter, Wow and flutter, Head-switch skew, Head-switch transient, Tape tension error, Head wear, Head clog, Audio ALC, Record level: as on [VHS](#format-vhs).
 
 AFM carrier level, ATF pilot level, Tracking error: as on [Video8](#format-video8).
 
@@ -655,15 +672,15 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## Betamax (`format.betamax`)
 
-A Betamax deck recording its input and playing it back: luma FM-modulated at 3.6–4.8 MHz (NTSC; 3.8–5.2 MHz on PAL and Beta Hi-Fi decks, 4.75–6.15 MHz on SuperBeta; about 3 MHz of luma), chroma under at about 688 kHz with the line-by-line phase scheme ("PI" on NTSC, a track offset on PAL) that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck plays the tape with S-Video out. The sound goes on the linear audio track (mono, or stereo with Dolby B).
+A Betamax deck recording its input and playing it back: luma FM-modulated at 3.6–4.8 MHz (NTSC; 3.8–5.2 MHz on PAL and Beta Hi-Fi decks, 4.75–6.15 MHz on SuperBeta; about 3 MHz of luma), chroma under at about 688 kHz with the line-by-line phase scheme ("PI" on NTSC, a track offset on PAL) that lets the comb cancel the neighbouring track's colour, the tape's head losses, crosstalk, noise and dropouts, the transport's timing errors, head wear and clogging, and playback through the comb, DOC, TBC and noise reduction by deck class. Beta I, II and III on NTSC (525), Beta on PAL (625), up to 10 generations; an ED Beta deck plays the tape with S-Video out. The sound goes on the linear audio track (mono, or stereo with Dolby B), and on a Beta Hi-Fi deck on FM carriers too (stereo), with the output switch between them.
 
 ### AFM carrier level (`afm`)
 
-Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded under the luma FM (1: nominal; more: a deck recording them too hot; 0: none). Only with Beta Hi-Fi on.
+Scales the Beta Hi-Fi deck's AFM audio carriers (1.38–1.83 MHz) recorded under the luma FM (1: nominal; more: a deck recording them too hot, leaking into the picture; less: more hiss, and the sound mutes sooner; 0: none). Only with Beta Hi-Fi on.
 
-**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it. In the sound: below 1, more hiss, and it mutes sooner off track.
 
-**Cause:** The FM sound is recorded on the same track as the picture, at about 1.5 MHz, below the luma carrier; what the filters leave of it beats with the luma carrier.
+**Cause:** The FM sound's carriers sit at 1.3–1.8 MHz, below the luma carrier: on the picture's own track (Beta, 8 mm) or recorded deep under it by their own heads (VHS Hi-Fi). What the filters leave of them beats with the luma carrier; a weaker carrier leaves the sound noisier.
 
 *default 1*
 
@@ -736,15 +753,15 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## ED Beta (`format.ed_beta`)
 
-An ED Beta deck (Sony, 1988) recording its input and playing it back: Betamax's colour-under chroma, transport and Hi-Fi carriers, with the luma FM raised to 6.8–9.3 MHz on metal tape (about 5.8 MHz of luma, some 460 lines); S-Video out, the ED Beta decks' comb Y/C split, TBC and digital noise reduction by deck class. Beta I and Beta II speeds on NTSC (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta recordings have been measured: its figures are uncertain. The sound goes on Betamax's linear audio track (mono, or stereo with Dolby B).
+An ED Beta deck (Sony, 1988) recording its input and playing it back: Betamax's colour-under chroma, transport and Hi-Fi carriers, with the luma FM raised to 6.8–9.3 MHz on metal tape (about 5.8 MHz of luma, some 460 lines); S-Video out, the ED Beta decks' comb Y/C split, TBC and digital noise reduction by deck class. Beta I and Beta II speeds on NTSC (525; 625 lines are hypothetical), up to 10 generations. Few ED Beta recordings have been measured: its figures are uncertain. The sound goes on Betamax's linear audio track (mono, or stereo with Dolby B) and on Beta Hi-Fi's FM carriers (stereo), with the output switch between them.
 
 ### AFM carrier level (`afm`)
 
-Scales the Beta Hi-Fi AFM audio carriers (1.38–1.83 MHz) every ED Beta deck recorded under the luma FM (1: nominal; more: a deck recording them too hot; 0: none).
+Scales the Beta Hi-Fi AFM audio carriers (1.38–1.83 MHz) every ED Beta deck recorded under the luma FM (1: nominal; more: a deck recording them too hot, leaking into the picture; less: more hiss, and the sound mutes sooner; 0: none).
 
-**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it.
+**Looks like:** A very fine pattern in the luma, about as strong as the tape's grain at most, so it hides in it. In the sound: below 1, more hiss, and it mutes sooner off track.
 
-**Cause:** The FM sound is recorded on the same track as the picture, at about 1.5 MHz, below the luma carrier; what the filters leave of it beats with the luma carrier.
+**Cause:** The FM sound's carriers sit at 1.3–1.8 MHz, below the luma carrier: on the picture's own track (Beta, 8 mm) or recorded deep under it by their own heads (VHS Hi-Fi). What the filters leave of them beats with the luma carrier; a weaker carrier leaves the sound noisier.
 
 *default 1*
 
