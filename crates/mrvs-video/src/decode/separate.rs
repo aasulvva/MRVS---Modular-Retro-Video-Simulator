@@ -24,6 +24,9 @@ use crate::raster::Raster;
 
 /// How far (in cycles) a neighbour's subcarrier may be from inverted for a comb to use it.
 const INVERTED_TOLERANCE: f64 = 0.01;
+/// The frame comb's time-base check, degrees of subcarrier: a frame further from this line than
+/// the first figure still combs; past the second the line comb takes over (with a blend between).
+const FRAME_PHASE_DEG: (f64, f64) = (5.0, 10.0);
 
 /// The fraction of a cycle the subcarrier moves over `lines` lines, in [0, 1).
 fn phase_step(system: ColorSystem, lines: u64) -> Option<f64> {
@@ -373,7 +376,7 @@ impl Separator {
                         *o = 0.5 * x[i] + raw.iter().map(|r| w_other * r[i]).sum::<f32>();
                     }
                 }
-                let k = self.motion(base, &frames, n);
+                let k = self.motion(base, &frames, n, tau);
                 let mut y = y2;
                 for i in 0..u.len() {
                     u[i] = k[i] * u[i] + (1.0 - k[i]) * u3[i];
@@ -434,19 +437,40 @@ impl Separator {
     }
 
     /// The frame comb's weight per sample: 0 where the picture is still (use the frame comb),
-    /// 1 where it moves (use the line comb).
-    fn motion(&self, base: &Base, frames: &[Option<&Prepared>], n: u32) -> Vec<f32> {
+    /// 1 where it moves (use the line comb). Each frame's line is compared as the frame store
+    /// holds it, aligned like the comb's (this line's timing offset is `tau`): a time-base
+    /// wander between the frames (a line TBC leaves the slow one) moves the edges, the detector
+    /// sees them as motion, and the line comb takes over there instead of the frame comb
+    /// averaging two edges apart into luma and cross-colour.
+    ///
+    /// The detector reads luma below 1 MHz, so it can't see the chroma of a frame that arrives
+    /// a fraction of a subcarrier cycle off, which doesn't cancel. As a real 3D decoder's
+    /// non-standard-signal check does (it switches a VCR's playback to the line comb), a line
+    /// whose frames are further off than [`FRAME_PHASE_DEG`] goes to the line comb whole.
+    fn motion(&self, base: &Base, frames: &[Option<&Prepared>], n: u32, tau: f32) -> Vec<f32> {
         let here = base
             .motion
             .as_ref()
             .expect("motion is prepared with a frame comb");
         let mut m = vec![0.0f32; here.len()];
         let mut any = false;
+        let mut worst_delta = 0.0f64;
         for p in frames.iter().flatten() {
             let Some(Some(b)) = p.lines.get(n as usize) else {
                 continue;
             };
             let other = b.motion.as_ref().expect("motion is prepared");
+            let delta = f64::from(p.field.timing_offsets()[n as usize] - tau);
+            worst_delta = worst_delta.max(delta.abs());
+            let shifted;
+            let other = if delta == 0.0 {
+                other
+            } else {
+                let mut out = vec![0.0f32; other.len()];
+                self.interpolator.fractional_delay(other, delta, &mut out);
+                shifted = out;
+                &shifted
+            };
             any = true;
             for (o, (a, b)) in m.iter_mut().zip(here.iter().zip(other)) {
                 *o = o.max((a - b).abs());
@@ -455,13 +479,16 @@ impl Separator {
         if !any {
             return vec![1.0; here.len()];
         }
+        let phase = 360.0 * self.fsc_per_sample * worst_delta;
+        let (lo, hi) = FRAME_PHASE_DEG;
+        let unstable = ((phase - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
         // Spread over about a microsecond, then map to 0–1.
         let w = (self.raster.fs_mhz() as usize).max(1);
         let smoothed = box_max(&m, w);
         let t = self.motion_threshold_v;
         smoothed
             .iter()
-            .map(|d| ((d - t) / t).clamp(0.0, 1.0))
+            .map(|d| ((d - t) / t).clamp(0.0, 1.0).max(unstable))
             .collect()
     }
 }
