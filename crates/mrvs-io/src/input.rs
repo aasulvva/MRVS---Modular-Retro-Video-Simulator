@@ -71,6 +71,21 @@ pub struct Input {
     first_ts: Option<i64>,
 }
 
+/// How many frame threads to decode pictures of `width` × `height` with: each holds its own
+/// picture and references, so large pictures get fewer (`0`: FFmpeg's own choice, one per
+/// core).
+fn decoder_threads(width: u32, height: u32) -> usize {
+    let pixels = u64::from(width) * u64::from(height);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    if pixels <= 1920 * 1080 {
+        0
+    } else if pixels <= 4096 * 2160 {
+        cores.min(8)
+    } else {
+        cores.min(4)
+    }
+}
+
 impl Input {
     /// Opens `path` and decodes its first video frame to learn its format.
     pub fn open(path: impl AsRef<Path>, overrides: &InputOverrides) -> Result<Input> {
@@ -129,11 +144,12 @@ impl Input {
             meta::scan_from_ffmpeg(params.field_order()),
             meta::siting_from_ffmpeg(params.chroma_location()),
         );
+        let threads = decoder_threads(params.width(), params.height());
         let mut ctx = ffmpeg::codec::Context::from_parameters(params)
             .context(|| "reading the video stream's parameters".into())?;
         ctx.set_threading(ffmpeg::threading::Config {
             kind: ffmpeg::threading::Type::Frame,
-            count: 0,
+            count: threads,
         });
         let decoder = ctx
             .decoder()
@@ -529,5 +545,19 @@ impl std::fmt::Debug for Input {
             .field("path", &self.path)
             .field("format", &self.format)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decoder_threads;
+
+    #[test]
+    fn fewer_decoder_threads_for_large_pictures() {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        assert_eq!(decoder_threads(720, 576), 0);
+        assert_eq!(decoder_threads(1920, 1080), 0);
+        assert_eq!(decoder_threads(3840, 2160), cores.min(8));
+        assert_eq!(decoder_threads(7680, 4320), cores.min(4));
     }
 }

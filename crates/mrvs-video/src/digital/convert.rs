@@ -4,6 +4,12 @@
 //! colorimetry); each output frame is then assembled from source pictures ([`Timing`]), scaled
 //! onto its rows ([`Scaler`]), and decimated to the target subsampling. When nothing but labels
 //! changes, frames are passed through with their samples untouched.
+//!
+//! **Scaling on push:** when the output is smaller than the source, each source picture is
+//! scaled onto the output rows it will be used for as soon as no later source frame can be
+//! needed for it, and only those output-sized results are kept: just the newest source frame is
+//! held at full size, whatever the source's size. Scaling is linear, so the output is the same,
+//! sample for sample, as scaling each picture at its weight when the output frame is made.
 
 use std::collections::VecDeque;
 
@@ -16,7 +22,7 @@ use super::aspect::{Fit, Geometry, ParConvention, Placement, Rect, nominal, plac
 use super::chroma::{Decimator, Upsampler};
 use super::kernel::Scaling;
 use super::matrix;
-use super::scale::{Rows, ScaleSpec, Scaler};
+use super::scale::{Rows, ScaleSpec, Scaler, blend_rows};
 use super::temporal::{Pic, RateMode, Timing};
 
 /// What to convert to.
@@ -91,9 +97,17 @@ struct Pipeline {
     scaling: Scaling,
     anti_flicker: f64,
     scalers: Vec<((Rows, Rows), Scaler)>,
-    /// Buffered working frames; the first is source frame `base`.
+    /// Buffered working frames; the first is source frame `base`. When scaling on push, only the
+    /// newest.
     frames: VecDeque<Frame>,
     base: u64,
+    /// Whether source pictures are scaled once, ahead of use (see the module notes).
+    scale_on_push: bool,
+    /// Scaling on push: source pictures scaled onto output rows at weight one (in the
+    /// `assemble` format; only those rows are meaningful).
+    scaled: Vec<((Pic, Rows), Frame)>,
+    /// The parity of a source frame's first field.
+    first_parity: Parity,
 }
 
 /// Converts a stream of frames. Push source frames in order, call [`Converter::finish`] after
@@ -184,6 +198,7 @@ impl Converter {
                 ..output
             };
             let decimate = Decimator::new(assemble, output.subsampling, output.siting)?;
+            let pixels = |f: &FrameFormat| u64::from(f.width) * u64::from(f.height);
             Mode::Convert(Box::new(Pipeline {
                 upsample,
                 work,
@@ -196,6 +211,12 @@ impl Converter {
                 scalers: Vec::new(),
                 frames: VecDeque::new(),
                 base: 0,
+                scale_on_push: pixels(&work) > pixels(&assemble),
+                scaled: Vec::new(),
+                first_parity: match source.scan {
+                    Scan::Interlaced(order) => order.first(),
+                    Scan::Progressive => Parity::Top,
+                },
             }))
         };
         Ok(Converter {
@@ -244,10 +265,12 @@ impl Converter {
             )));
         }
         let frame = frame.with_format(self.source)?;
-        self.pushed += 1;
         match &mut self.mode {
             Mode::Relabel(queue) => queue.push_back(frame.with_format(self.output)?),
             Mode::Convert(p) => {
+                if p.scale_on_push && self.pushed > 0 {
+                    p.retire(self.pushed - 1, self.popped);
+                }
                 let full = match &p.upsample {
                     Some(u) => u.run(&frame)?,
                     None => frame,
@@ -256,7 +279,17 @@ impl Converter {
                 p.frames.push_back(work);
             }
         }
+        self.pushed += 1;
         Ok(())
+    }
+
+    /// Scales source pictures on push or not, whatever the sizes (for comparing the two).
+    #[cfg(test)]
+    fn set_scale_on_push(&mut self, on: bool) {
+        assert_eq!(self.pushed, 0);
+        if let Mode::Convert(p) = &mut self.mode {
+            p.scale_on_push = on;
+        }
     }
 
     /// Marks the end of the source: the last output frames can now be made.
@@ -292,23 +325,25 @@ impl Converter {
         }
         let last = self.pushed - 1;
         let mut out = Frame::new(p.assemble)?;
-        let first_parity = match self.source.scan {
-            Scan::Interlaced(order) => order.first(),
-            Scan::Progressive => Parity::Top,
-        };
         for part in &parts {
             let dst_rows = part.parity.map_or(Rows::All, Rows::Field);
             for (i, &(pic, weight)) in part.sources.iter().enumerate() {
                 let pic = pic.at(pic.frame().min(last));
-                let src_rows = match pic {
-                    Pic::Frame(_) => Rows::All,
-                    Pic::Field { field, .. } => Rows::Field(if field == 0 {
-                        first_parity
-                    } else {
-                        other(first_parity)
-                    }),
-                };
-                let index = p.scaler(src_rows, dst_rows);
+                if p.scale_on_push {
+                    let index = p.scaled_index(pic, dst_rows);
+                    let scaled = &p.scaled[index].1;
+                    for plane in 0..3 {
+                        blend_rows(
+                            scaled.plane(plane),
+                            out.plane_mut(plane),
+                            dst_rows,
+                            weight as f32,
+                            i > 0,
+                        );
+                    }
+                    continue;
+                }
+                let index = p.scaler(p.src_rows(pic), dst_rows);
                 let scaler = &p.scalers[index].1;
                 let src = &p.frames[(pic.frame() - p.base) as usize];
                 for plane in 0..3 {
@@ -331,6 +366,7 @@ impl Converter {
             p.frames.pop_front();
             p.base += 1;
         }
+        p.scaled.retain(|((pic, _), _)| pic.frame() >= next_min);
         p.decimate.run(&out).map(Some)
     }
 }
@@ -343,6 +379,67 @@ fn other(parity: Parity) -> Parity {
 }
 
 impl Pipeline {
+    /// The rows of a source frame that `pic` covers.
+    fn src_rows(&self, pic: Pic) -> Rows {
+        match pic {
+            Pic::Frame(_) => Rows::All,
+            Pic::Field { field: 0, .. } => Rows::Field(self.first_parity),
+            Pic::Field { .. } => Rows::Field(other(self.first_parity)),
+        }
+    }
+
+    /// The index in `scaled` of `pic` scaled onto `dst_rows`, scaling it from its buffered
+    /// source frame if it isn't there yet.
+    fn scaled_index(&mut self, pic: Pic, dst_rows: Rows) -> usize {
+        let key = (pic, dst_rows);
+        if let Some(i) = self.scaled.iter().position(|(k, _)| *k == key) {
+            return i;
+        }
+        let index = self.scaler(self.src_rows(pic), dst_rows);
+        let scaler = &self.scalers[index].1;
+        let src = pic
+            .frame()
+            .checked_sub(self.base)
+            .and_then(|k| self.frames.get(k as usize))
+            .expect("a picture not scaled ahead is in the newest source frame");
+        let mut scaled = Frame::new(self.assemble).expect("the assemble format is valid");
+        for plane in 0..3 {
+            scaler.run(src.plane(plane), scaled.plane_mut(plane), 1.0, false);
+        }
+        self.scaled.push((key, scaled));
+        self.scaled.len() - 1
+    }
+
+    /// Before source frame `n + 1` arrives: scales every picture of frame `n` that output
+    /// frames from `popped` on will use, then drops frame `n`. (With a later frame there, no
+    /// output frame can use frame `n` in place of a missing one.)
+    fn retire(&mut self, n: u64, popped: u64) {
+        let mut m = popped;
+        loop {
+            let parts = self.timing.parts(m);
+            let first = parts
+                .iter()
+                .flat_map(|part| part.sources.iter().map(|s| s.0.frame()))
+                .min();
+            if first.is_none_or(|first| first > n) {
+                break;
+            }
+            for part in &parts {
+                let dst_rows = part.parity.map_or(Rows::All, Rows::Field);
+                for &(pic, _) in &part.sources {
+                    if pic.frame() == n {
+                        self.scaled_index(pic, dst_rows);
+                    }
+                }
+            }
+            m += 1;
+        }
+        while self.base <= n && !self.frames.is_empty() {
+            self.frames.pop_front();
+            self.base += 1;
+        }
+    }
+
     /// The index in `scalers` of the scaler from `src_rows` to `dst_rows`, made on first use.
     fn scaler(&mut self, src_rows: Rows, dst_rows: Rows) -> usize {
         let key = (src_rows, dst_rows);
@@ -484,6 +581,127 @@ mod tests {
         // Drop/dup at an exact ratio repeats each frame unchanged.
         assert_eq!(out[2].plane(0), frames[1].plane(0));
         assert_eq!(out[3].plane(0), frames[1].plane(0));
+    }
+
+    /// Frames of `raster` at its own rate, `n` of them, relabelled to `rate` and `scan`.
+    fn frames_at(raster: &str, n: u64, rate: Rational, scan: Scan) -> (FrameFormat, Vec<Frame>) {
+        let r = DigitalRaster::find(raster).unwrap();
+        let fmt = FrameFormat {
+            frame_rate: rate,
+            scan,
+            ..*render_frame(&Pattern::SmpteBars, &r, false, 8, 0)
+                .unwrap()
+                .format()
+        };
+        let frames = (0..n)
+            .map(|k| {
+                render_frame(
+                    &Pattern::ZonePlate {
+                        h_mhz: 6.0,
+                        v_cph: 300.0,
+                        speed: 1.0,
+                    },
+                    &r,
+                    false,
+                    8,
+                    k,
+                )
+                .unwrap()
+                .with_format(fmt)
+                .unwrap()
+            })
+            .collect();
+        (fmt, frames)
+    }
+
+    #[test]
+    fn scaling_on_push_is_exact() {
+        let tff = Scan::Interlaced(FieldOrder::Tff);
+        let sd = |fmt: &FrameFormat, scan, rate, mode| Spec {
+            width: 720,
+            height: 576,
+            scan,
+            frame_rate: rate,
+            par: par_for(720, 576, ASPECT_4_3, ParConvention::Itu),
+            subsampling: Subsampling::S420,
+            colorimetry: Colorimetry::Bt601_625,
+            rate: mode,
+            ..Spec::keep(fmt)
+        };
+        let p50 = (Rational::integer(50), Scan::Progressive);
+        let p60 = (Rational::integer(60), Scan::Progressive);
+        let p24 = (Rational::integer(24), Scan::Progressive);
+        let i50 = (Rational::integer(25), tff);
+        let cases = [
+            // (source rate and scan, output scan, output rate, mode, frames)
+            (p50, tff, Rational::integer(25), RateMode::DropDup, 6),
+            (p60, tff, Rational::integer(25), RateMode::DropDup, 7),
+            (p60, tff, Rational::integer(25), RateMode::Blend, 7),
+            (p60, tff, Rational::integer(25), RateMode::PerField, 7),
+            (
+                p24,
+                Scan::Interlaced(FieldOrder::Bff),
+                Rational::NTSC_FRAME,
+                RateMode::PerField,
+                5,
+            ),
+            (
+                p60,
+                Scan::Progressive,
+                Rational::integer(50),
+                RateMode::Blend,
+                5,
+            ),
+            (
+                i50,
+                Scan::Interlaced(FieldOrder::Bff),
+                Rational::integer(25),
+                RateMode::DropDup,
+                4,
+            ),
+            (i50, tff, Rational::NTSC_FRAME, RateMode::FieldBlend, 5),
+            (
+                i50,
+                Scan::Progressive,
+                Rational::integer(50),
+                RateMode::PerField,
+                4,
+            ),
+        ];
+        for (k, ((in_rate, in_scan), scan, rate, mode, n)) in cases.into_iter().enumerate() {
+            let (fmt, frames) = frames_at("1080p25", n, in_rate, in_scan);
+            let spec = sd(&fmt, scan, rate, mode);
+            let outputs = [false, true].map(|on| {
+                let mut c = Converter::new(fmt, &spec).unwrap();
+                c.set_scale_on_push(on);
+                run(&mut c, &frames)
+            });
+            assert!(!outputs[0].is_empty(), "case {k}");
+            assert_eq!(outputs[0], outputs[1], "case {k}");
+        }
+    }
+
+    #[test]
+    fn scaling_on_push_holds_one_source_frame() {
+        let (fmt, frames) = frames_at("1080p25", 6, Rational::integer(60), Scan::Progressive);
+        let spec = Spec {
+            width: 720,
+            height: 576,
+            scan: Scan::Interlaced(FieldOrder::Tff),
+            frame_rate: Rational::integer(25),
+            par: par_for(720, 576, ASPECT_4_3, ParConvention::Itu),
+            colorimetry: Colorimetry::Bt601_625,
+            ..Spec::keep(&fmt)
+        };
+        let mut c = Converter::new(fmt, &spec).unwrap();
+        for f in &frames {
+            c.push(f.clone()).unwrap();
+            while c.pop().unwrap().is_some() {}
+            let Mode::Convert(p) = &c.mode else { panic!() };
+            assert!(p.scale_on_push);
+            assert_eq!(p.frames.len(), 1);
+            assert!(p.scaled.len() <= 4, "{}", p.scaled.len());
+        }
     }
 
     #[test]
