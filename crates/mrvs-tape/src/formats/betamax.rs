@@ -230,10 +230,12 @@ pub fn betamax(
     let tones = if recording.hifi {
         AFM_HZ
             .iter()
-            .map(|freqs| RecordedTone {
+            .enumerate()
+            .map(|(c, freqs)| RecordedTone {
                 kind: ToneKind::Afm,
                 freqs_hz: freqs.to_vec(),
                 level: AFM_LEVEL,
+                carrier: Some(c),
             })
             .collect()
     } else {

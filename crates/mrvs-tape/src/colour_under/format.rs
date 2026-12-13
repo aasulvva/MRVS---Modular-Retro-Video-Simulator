@@ -159,7 +159,8 @@ pub struct SecamUnder {
 /// What a tone recorded with the picture is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToneKind {
-    /// An FM audio carrier (8 mm's AFM, Beta Hi-Fi's), here unmodulated.
+    /// An FM audio carrier (8 mm's AFM, Beta Hi-Fi's, VHS Hi-Fi's residue), modulated by the
+    /// deck's sound when it drives the tone (see [`RecordedTone::carrier`]).
     Afm,
     /// The tracking pilots (8 mm's ATF).
     Atf,
@@ -173,6 +174,9 @@ pub struct RecordedTone {
     pub freqs_hz: Vec<f64>,
     /// Amplitude against the luma FM carrier's (1).
     pub level: f64,
+    /// The Hi-Fi / AFM carrier ([`crate::hifi_audio::HiFiTrack::carriers`]) whose deviation
+    /// modulates the tone when the deck's sound drives it; `None`: always unmodulated.
+    pub carrier: Option<usize>,
 }
 
 impl RecordedTone {
@@ -199,7 +203,8 @@ pub struct ColourUnderFormat {
     pub speeds: Vec<Speed>,
     /// Whether the decks had an S-Video output.
     pub svideo_out: bool,
-    /// Tones recorded with the picture (8 mm's AFM and ATF, Beta Hi-Fi's AFM; none on VHS).
+    /// Tones recorded with the picture (8 mm's AFM and ATF, Beta Hi-Fi's AFM; none on VHS: its
+    /// Hi-Fi residue is added by the deck, see [`crate::formats::vhs::hifi_residue`]).
     pub tones: Vec<RecordedTone>,
 }
 

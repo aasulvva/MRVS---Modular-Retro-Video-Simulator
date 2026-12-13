@@ -11,9 +11,35 @@
 use mrvs_core::standards::ColorSystem;
 
 use crate::colour_under::{
-    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, SecamUnder,
-    Speed,
+    ChromaUnder, ColourUnderFormat, Detail, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
+    SecamUnder, Speed, ToneKind,
 };
+use crate::hifi_audio::HiFiTrack;
+
+/// The Hi-Fi carriers' residue in the video heads' RF, against the luma FM's: about −50 dB, an
+/// effective level (approximate). The Hi-Fi heads record the carriers deep, at ±30° azimuth;
+/// the video heads (±6°) then overwrite the surface, and read what is left through 24–36° of
+/// azimuth difference (some 20 dB of loss at the carriers' 3–4 µm wavelengths, and more for the
+/// depth), and the playback's luma band-pass takes most of the rest. Set, as Beta Hi-Fi's
+/// [`AFM_LEVEL`](crate::formats::betamax::AFM_LEVEL) is, so the beat costs the luma SNR under
+/// 0.5 dB: faint at the nominal level, growing on a deck whose AFM level is misaligned.
+pub const HIFI_RESIDUE_LEVEL: f64 = 0.003;
+
+/// The Hi-Fi carriers as the video heads read them on a VHS (or S-VHS) Hi-Fi recording on
+/// `lines`: [`HiFiTrack::vhs`]'s, at [`HIFI_RESIDUE_LEVEL`], each modulated by its channel.
+pub fn hifi_residue(lines: u32) -> Vec<RecordedTone> {
+    HiFiTrack::vhs(lines)
+        .carriers
+        .iter()
+        .enumerate()
+        .map(|(c, carrier)| RecordedTone {
+            kind: ToneKind::Afm,
+            freqs_hz: vec![carrier.hz[0]],
+            level: HIFI_RESIDUE_LEVEL,
+            carrier: Some(c),
+        })
+        .collect()
+}
 
 /// The drum's diameter, m.
 const DRUM_M: f64 = 0.062;

@@ -5,6 +5,7 @@
 //! [`super::hi8`], [`super::betamax`], [`super::ed_beta`], [`super::umatic`]) is a [`Family`]
 //! here with its own descriptor and presets.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use mrvs_core::module::{
@@ -12,8 +13,8 @@ use mrvs_core::module::{
     Params, PortSpec, Ports, Setup, Unit, When, check_av_formats, hint, levels, row,
 };
 use mrvs_core::signal::{
-    Alignment, AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm, SignalFormat,
-    SignalKind,
+    Alignment, AnalogField, AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm,
+    SignalFormat, SignalKind,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 use mrvs_video::decode::Separation;
@@ -28,7 +29,7 @@ use crate::formats::betamax::{BetaRecording, betamax, ed_beta};
 use crate::formats::eight_mm::{EightMmTape, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::umatic::{UmaticBand, umatic};
-use crate::formats::vhs::vhs;
+use crate::formats::vhs::{hifi_residue, vhs};
 use crate::hifi_audio::{HiFiCondition, HiFiTrack, MAX_LEVEL_DBU};
 use crate::linear_audio::{AlcSettings, AudioCondition, Layout, LinearTrack};
 
@@ -1530,12 +1531,16 @@ pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>
         audio_in: false,
         audio_out: false,
         audio: None,
+        drive: false,
+        held: VecDeque::new(),
         notices: Vec::new(),
     }))
 }
 
 /// The deck for `input`, and the tracks it records the sound on.
-fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks), ModuleError> {
+/// The machine for `input`, the deck's sound tracks, and whether the deck's sound drives AFM tones
+/// in the picture's RF (the recording has Hi-Fi / AFM tones at a level above 0).
+fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks, bool), ModuleError> {
     let refuse = |why: String| Err(ModuleError::InvalidInput(why));
     let name = spec.family.name();
     if !matches!(input.form, SignalForm::Composite | SignalForm::SVideo) {
@@ -1587,12 +1592,18 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks), Mo
             umatic(lines, input.color_system, spec.band)
         }
     };
-    let Some(format) = format else {
+    let Some(mut format) = format else {
         return refuse(format!(
             "{name} records standard definition, not {:?}",
             input.line_standard
         ));
     };
+    if matches!(spec.family, Family::Vhs | Family::Svhs) && spec.audio.hifi.is_some() {
+        format.tones.extend(hifi_residue(lines));
+    }
+    let drives_tones = spec.audio.hifi.is_some()
+        && spec.settings.afm > 0.0
+        && format.tones.iter().any(|t| t.carrier.is_some());
     let played = match spec.family {
         Family::Umatic => {
             let band = umatic_played(spec.band, spec.umatic_deck, lines, spec.hypothetical)
@@ -1645,7 +1656,7 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks), Mo
         output,
     )?;
     let tracks = spec.audio.tracks(spec.family, lines, speed);
-    Ok((machine, tracks))
+    Ok((machine, tracks, drives_tones))
 }
 
 /// The band a U-matic deck of band `deck` (`None`: the tape's) plays a `tape` band recording
@@ -1709,8 +1720,13 @@ struct DeckModule {
     /// Whether audio is wired in, and whether anything takes the deck's.
     audio_in: bool,
     audio_out: bool,
-    /// The sound, when its output is taken.
+    /// The sound, when its output is taken or it drives the picture's AFM tones.
     audio: Option<AudioMachine>,
+    /// Whether the sound wired in drives the picture's AFM tones: each field then waits in
+    /// `held` until every generation's sound reaches its end (see [`Machine::drive_covers`]),
+    /// so the picture doesn't depend on how the two inputs' units interleave.
+    drive: bool,
+    held: VecDeque<AnalogField>,
     notices: Vec<String>,
 }
 
@@ -1793,7 +1809,7 @@ impl Module for DeckModule {
                 ));
             }
         };
-        let (m, tracks) = machine(*input, &self.spec)?;
+        let (m, tracks, drives_tones) = machine(*input, &self.spec)?;
         let output = m.format();
         self.machine = Some(m);
         let mut outputs = vec![SignalFormat::AnalogVideo(output)];
@@ -1816,7 +1832,13 @@ impl Module for DeckModule {
         )
         .with_alignment(alignment);
         outputs.push(SignalFormat::AnalogAudio(a.format()));
-        self.audio = self.audio_out.then_some(a);
+        self.drive = self.audio_in && drives_tones;
+        self.held.clear();
+        self.audio = if self.drive {
+            Some(a.with_drives())
+        } else {
+            self.audio_out.then_some(a)
+        };
         Ok(outputs)
     }
 
@@ -1834,19 +1856,26 @@ impl Module for DeckModule {
                 ));
             };
             if let Some(audio) = &mut self.audio {
-                for b in audio.push(block.block_index(), block.channels(), &ctx.seeder)? {
-                    out.push(1, Signal::AnalogAudio(b));
+                let blocks = audio.push(block.block_index(), block.channels(), &ctx.seeder)?;
+                if self.audio_out {
+                    for b in blocks {
+                        out.push(1, Signal::AnalogAudio(b));
+                    }
                 }
             }
-            return Ok(());
+            return self.record_held(out, ctx, false);
         }
-        let machine = self.machine.as_mut().expect("configured");
         let Signal::AnalogVideo(field) = Arc::unwrap_or_clone(input) else {
             return Err(ModuleError::InvalidInput(
                 "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
         let index = field.field_index();
+        if self.drive {
+            self.held.push_back(field);
+            return self.record_held(out, ctx, false);
+        }
+        let machine = self.machine.as_mut().expect("configured");
         for f in machine.push(field, &ctx.seeder)? {
             out.push(0, Signal::AnalogVideo(f));
         }
@@ -1862,13 +1891,50 @@ impl Module for DeckModule {
     }
 
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
+        // The sound first: what it plays out reaches the last fields' AFM tones.
+        if let Some(audio) = &mut self.audio {
+            let blocks = audio.finish(&ctx.seeder)?;
+            if self.audio_out {
+                for b in blocks {
+                    out.push(1, Signal::AnalogAudio(b));
+                }
+            }
+        }
+        self.record_held(out, ctx, true)?;
         let machine = self.machine.as_mut().expect("configured");
         for f in machine.finish(&ctx.seeder)? {
             out.push(0, Signal::AnalogVideo(f));
         }
+        Ok(())
+    }
+}
+
+impl DeckModule {
+    /// Hands the sound's new Hi-Fi drives to the decks, then records the held fields the
+    /// sound now reaches on every generation (`all`: every one, at the end).
+    fn record_held(
+        &mut self,
+        out: &mut Outputs,
+        ctx: &Context,
+        all: bool,
+    ) -> Result<(), ModuleError> {
+        if !self.drive {
+            return Ok(());
+        }
+        let machine = self.machine.as_mut().expect("configured");
         if let Some(audio) = &mut self.audio {
-            for b in audio.finish(&ctx.seeder)? {
-                out.push(1, Signal::AnalogAudio(b));
+            let fs = f64::from(audio.format().clock.sample_rate);
+            for d in audio.take_drives() {
+                machine.drive(d.generation, fs, d.lead, &d.modulation);
+            }
+        }
+        while let Some(field) = self.held.front() {
+            if !all && !machine.drive_covers(field) {
+                break;
+            }
+            let field = self.held.pop_front().expect("a field");
+            for f in machine.push(field, &ctx.seeder)? {
+                out.push(0, Signal::AnalogVideo(f));
             }
         }
         Ok(())

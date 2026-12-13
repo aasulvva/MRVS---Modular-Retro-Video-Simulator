@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use mrvs_core::graph::{Graph, NodeId};
 use mrvs_core::module::{
     CancelToken, Connections, Context, Outputs, ParamValue, Registry, Seeder, Setup,
@@ -561,4 +563,132 @@ fn eight_mm_records_afm_sound() {
         Detector::Rms,
     );
     assert!(level < -80.0, "muted: {level} dBFS");
+}
+
+/// The pattern's fields and its tone's blocks, 625 lines, `seconds` long.
+fn pattern_units(r: &Registry, seconds: f64) -> (Vec<Arc<Signal>>, Vec<Arc<Signal>>) {
+    let graph = || {
+        let mut g = Graph::new();
+        let source = g.add_node(
+            PATTERN,
+            "Pattern",
+            r.params_for(
+                PATTERN,
+                None,
+                &[
+                    ("standard", e("625")),
+                    ("system", e("pal")),
+                    ("duration_s", ParamValue::Float(seconds)),
+                ],
+            )
+            .unwrap(),
+        );
+        (g, source)
+    };
+    let (g, source) = graph();
+    let video = capture_port(r, g, source, 0, SignalKind::AnalogVideo, None).units;
+    let (g, source) = graph();
+    let audio = capture_port(r, g, source, 1, SignalKind::AnalogAudio, None).units;
+    (video, audio)
+}
+
+/// How the deck's two inputs interleave.
+#[derive(Debug, Clone, Copy)]
+enum Order {
+    AudioFirst,
+    VideoFirst,
+    Interleaved,
+}
+
+/// The checksum of the picture `module` (with `params`) records from `video`, with `audio`
+/// wired in (`None`: not wired) arriving in `order`.
+fn picture(
+    r: &Registry,
+    module: &str,
+    params: &[(&str, ParamValue)],
+    video: &[Arc<Signal>],
+    audio: Option<&[Arc<Signal>]>,
+    order: Order,
+) -> u64 {
+    let p = r.params_for(module, None, params).unwrap();
+    let mut m = r.instantiate(module, &p).unwrap();
+    m.setup(&Setup::default());
+    m.connect(&Connections {
+        inputs: vec![true, audio.is_some()],
+        outputs: vec![true, true],
+    });
+    let mut formats = vec![video[0].format().unwrap()];
+    formats.extend(audio.map(|a| a[0].format().unwrap()));
+    m.configure(&formats).unwrap();
+    let ctx = ctx();
+    let mut out = Outputs::default();
+    let mut fields = Vec::new();
+    let mut take = |out: &mut Outputs| {
+        for (port, s) in out.take() {
+            if let (0, Signal::AnalogVideo(f)) = (port, &*s) {
+                fields.push(f.clone());
+            }
+        }
+    };
+    let audio = audio.unwrap_or_default();
+    let mut units: Vec<(usize, &Arc<Signal>)> = match order {
+        Order::AudioFirst => audio
+            .iter()
+            .map(|a| (1, a))
+            .chain(video.iter().map(|v| (0, v)))
+            .collect(),
+        Order::VideoFirst => video
+            .iter()
+            .map(|v| (0, v))
+            .chain(audio.iter().map(|a| (1, a)))
+            .collect(),
+        Order::Interleaved => Vec::new(),
+    };
+    if units.is_empty() {
+        for k in 0..video.len().max(audio.len()) {
+            units.extend(video.get(k).map(|v| (0, v)));
+            units.extend(audio.get(k).map(|a| (1, a)));
+        }
+    }
+    for (port, unit) in units {
+        m.process(port, unit.clone(), &mut out, &ctx).unwrap();
+        take(&mut out);
+    }
+    m.finish(&mut out, &ctx).unwrap();
+    take(&mut out);
+    assert_eq!(fields.len(), video.len());
+    checksum(&fields)
+}
+
+/// On the decks whose AFM tones sit in the picture's RF (Video8, Beta Hi-Fi, and VHS Hi-Fi's
+/// residue), the sound wired in modulates them, so the picture changes with it; however the two
+/// inputs' units interleave (through a dub), the picture is the same.
+#[test]
+fn the_sound_reaches_the_afm_tones_in_any_order() {
+    let r = registry();
+    let (video, audio) = pattern_units(&r, 0.1);
+    let b = ParamValue::Bool;
+    let cases: [(&str, Vec<(&str, ParamValue)>); 3] = [
+        (VIDEO8, vec![("generations", ParamValue::Int(2))]),
+        (BETAMAX, vec![("hifi", b(true))]),
+        (VHS, vec![("hifi", b(true))]),
+    ];
+    for (module, params) in cases {
+        let silent = picture(&r, module, &params, &video, None, Order::Interleaved);
+        let wired = picture(
+            &r,
+            module,
+            &params,
+            &video,
+            Some(&audio),
+            Order::Interleaved,
+        );
+        assert_ne!(silent, wired, "{module}: the sound reaches the picture");
+        if module == VIDEO8 {
+            for order in [Order::AudioFirst, Order::VideoFirst] {
+                let other = picture(&r, module, &params, &video, Some(&audio), order);
+                assert_eq!(other, wired, "{module}: {order:?}");
+            }
+        }
+    }
 }
