@@ -4,8 +4,10 @@
 //! [`Encoder`] works on whole fields at the input's sample rate, on the same line-locked grid,
 //! so the subcarrier comes from the exact phase in [`ColorSystem::subcarrier_phase_at`] and the
 //! NTSC 4-field and PAL 8-field sequences hold. Time-base errors are metadata
-//! (`AnalogField::timing_offsets`) and are carried through, so sync, burst and chroma move
-//! together.
+//! (`AnalogField::timing_offsets`) and are carried through, so the picture and sync move with
+//! them. The subcarrier is the encoder's own crystal, steady in absolute time: a line moved by
+//! an offset has its burst and chroma phase moved by the subcarrier cycles in it, as a deck's
+//! playback chroma does, so a decoder after a transcoder from a deck holds the hue.
 //!
 //! - **Encoding** (component in): the picture is matrixed to U/V (or I/Q), the colour
 //!   difference signals are low-passed (and delayed, for a chroma/luma delay error), luma is optionally low-passed and notched at fsc, and
