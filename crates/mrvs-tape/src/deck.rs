@@ -10,7 +10,8 @@
 use mrvs_core::error::CoreError;
 use mrvs_core::module::Seeder;
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
-use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_dsp::fir::{Align, Fir, FirScratch};
+use mrvs_dsp::iir::analog::{Shape, lowpass};
 use mrvs_video::decode::{DEFAULT_TRANSFORM_THRESHOLD, Separation, YcSplitter};
 use mrvs_video::raster::Raster;
 use mrvs_video::tbc::doc::Doc;
@@ -133,8 +134,9 @@ const NR_MOTION_V: f32 = 0.04;
 const YNR_SPLIT_HZ: f64 = 1.0e6;
 const YNR_SHARE: f32 = 0.5;
 const YNR_LIMIT_V: f32 = 0.02;
-/// The picture control's split frequency, Hz, and its coring, V.
-const PICTURE_SPLIT_HZ: f64 = 1.8e6;
+/// The picture control's high band: the luma minus an RC low-pass with its corner (−3 dB)
+/// here, Hz; and its coring, V.
+const PICTURE_PEAK_HZ: f64 = 2.0e6;
 const PICTURE_CORING_V: f32 = 0.006;
 
 /// The link between the decks when dubbing.
@@ -196,7 +198,7 @@ impl Post {
             luma_nr: spec.luma_nr.clamp(0.0, 0.9) as f32,
             previous: [None, None],
             picture: spec.picture.amount(),
-            split: Fir::lowpass(fs, PICTURE_SPLIT_HZ, 1.0e6, 50.0),
+            split: picture_split(fs),
             ynr: spec
                 .ynr
                 .then(|| Fir::lowpass(fs, YNR_SPLIT_HZ, 0.8e6, 50.0)),
@@ -302,6 +304,13 @@ impl Post {
             }
         }
     }
+}
+
+/// The picture control's split: the luma minus this is a first-order high-pass, an RC peaking
+/// network, so the control peaks (or, soft, smears) only after an edge, as the circuit does.
+fn picture_split(fs: f64) -> Fir {
+    let rc = lowpass(1, PICTURE_PEAK_HZ, -3.0, Shape::Bessel);
+    Fir::from_analog(fs, &rc, 50.0, Align::Causal)
 }
 
 /// S-Video summed to composite.

@@ -449,4 +449,50 @@ fn deterministic_checksum() {
     assert_eq!(a, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0x6ce0_5bf0_05f9_d090;
+const CHECKSUM: u64 = 0xeb38_331d_6985_123b;
+
+/// #225: composite PAL through VHS SP (notch split, luma low-passes, picture control): the
+/// 2T pulse rings only after itself, as through the deck's LC circuits; nothing moves below
+/// black ahead of it beyond 1 % of its height. The picture control still peaks it, more as it goes sharper.
+#[test]
+fn edges_ring_only_after_them() {
+    let r = registry();
+    let source = ("625", "composite", "pal");
+    let mut peaks = vec![];
+    for picture in ["edit", "normal", "sharp"] {
+        let params = deck(&[("noise", ParamValue::Float(0.0)), ("picture", e(picture))]);
+        let out = chain(
+            &r,
+            source,
+            &[("pattern", e("pulse_bar"))],
+            2,
+            &[(VHS, &params)],
+        );
+        let field = out.last().unwrap();
+        let y = field.line(0, field.line_count() / 2);
+        // The 2T pulse: the highest point of the line's first two fifths.
+        let (p, peak) = y[..y.len() * 2 / 5]
+            .iter()
+            .enumerate()
+            .fold(
+                (0, f32::MIN),
+                |m, (i, v)| if *v > m.1 { (i, *v) } else { m },
+            );
+        let black = y[p - 80];
+        let before = y[p - 50..p].iter().fold(f32::MAX, |m, v| m.min(*v)) - black;
+        let after = y[p..p + 60].iter().fold(f32::MAX, |m, v| m.min(*v)) - black;
+        println!("{picture}: 2T peak {peak:.3} V, dip before {before:+.4} V, after {after:+.4} V");
+        // What is left ahead (the FM path's filters, ~0.4 %) is under the tape's noise; the
+        // linear-phase notch, luma low-passes and picture control put 2–12 % there.
+        assert!(
+            before > -0.01 * peak,
+            "{picture}: {before} V ahead of the pulse"
+        );
+        assert!(
+            after < -0.02 * peak,
+            "{picture}: no ringing after ({after} V)"
+        );
+        peaks.push(peak);
+    }
+    assert!(peaks[0] < peaks[1] && peaks[1] < peaks[2], "{peaks:?}");
+}

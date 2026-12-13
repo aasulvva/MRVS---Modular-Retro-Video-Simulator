@@ -431,7 +431,7 @@ fn dub_link_is_deterministic() {
     assert_eq!(a, DUB_CHECKSUM);
 }
 
-const DUB_CHECKSUM: u64 = 0x51b6_9f94_8a98_0db6;
+const DUB_CHECKSUM: u64 = 0x5e7e_dcfe_645f_c71f;
 
 fn configure(
     r: &Registry,
@@ -580,7 +580,7 @@ fn deterministic_checksums() {
 }
 
 const CHECKSUMS: (u64, u64, u64) = (
-    0x1fd0_c297_9a3e_b44c,
-    0x96f5_113b_ed7e_b9b5,
-    0x9fd2_7273_924f_eebe,
+    0x04aa_235f_6472_d644,
+    0x6c9d_d217_e5e9_debc,
+    0x32f8_a849_afdb_98e7,
 );

@@ -1,8 +1,10 @@
 //! FIR filters: windowed-sinc design (Kaiser window) and application, direct or by FFT
 //! overlap-save.
 //!
-//! Designs are linear phase with an odd length. [`Fir::apply`] works in "same" mode: the output
-//! is aligned with the input (the group delay is removed) and the input is extended at both ends
+//! Designs are linear phase with an odd length, except [`Fir::from_analog`]: the causal impulse
+//! response of an analog (LC) prototype, which rings only after an edge, as the circuits do.
+//! [`Fir::apply`] works in "same" mode: the output is aligned with the input (the group delay,
+//! or a causal filter's chosen [`Align`]ment, is removed) and the input is extended at both ends
 //! with its edge samples, so a constant input gives a constant output. [`FirStream`] is the causal,
 //! stateful form for streams split across calls.
 //!
@@ -10,6 +12,7 @@
 //! direct-form outputs are independent, and overlap-save works in fixed blocks, so the result is
 //! the same, bit for bit, however many threads there are.
 
+use std::f64::consts::PI;
 use std::fmt;
 use std::sync::Arc;
 
@@ -27,6 +30,16 @@ const FFT_MIN_TAPS: usize = 64;
 const DIRECT_CHUNK: usize = 16384;
 /// Overlap-save blocks per parallel task.
 const FFT_BLOCKS_PER_TASK: usize = 8;
+
+/// Where [`Fir::from_analog`] puts a causal filter's output in "same" mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// Moved earlier by the DC group delay, so a step's mid-point stays where it was: the
+    /// filter as a whole path whose delay is compensated elsewhere.
+    Centre,
+    /// Not moved: nothing comes out before the input does.
+    Causal,
+}
 
 /// A FIR filter.
 #[derive(Clone)]
@@ -154,6 +167,62 @@ impl Fir {
         let w = kaiser(len, kaiser_beta(atten_db));
         let taps: Vec<f64> = (0..len).map(|i| h[(i + n - m) % n] * w[i]).collect();
         Self::from_taps_f64(&taps)
+    }
+
+    /// The causal impulse response of an analog filter (a cascade of `sections`), sampled at
+    /// `fs` by frequency sampling its response up to `fs/2`, so there is no warping, and cut
+    /// where what follows holds less than `atten_db` of its energy (the last eighth tapered).
+    /// The DC gain is kept. Unlike the windowed-sinc designs it isn't symmetric: like the LC
+    /// network it stands for, it rings only after an edge. `align` sets the delay removed in
+    /// "same" mode.
+    pub fn from_analog(
+        fs: f64,
+        sections: &[crate::iir::analog::Section],
+        atten_db: f64,
+        align: Align,
+    ) -> Self {
+        use crate::iir::analog::response;
+        const N: usize = 1 << 16;
+        let h = crate::fft::impulse_response(N, |k| {
+            let r = response(sections, k as f64 * fs / N as f64);
+            (r.re, r.im)
+        });
+        // The causal half; what the circular response puts at negative times is the small
+        // aliasing of a response that doesn't end at fs/2.
+        let h = &h[..N / 2];
+        let total: f64 = h.iter().map(|x| x * x).sum();
+        let floor = total * crate::math::from_db(-atten_db).powi(2);
+        let mut tail = 0.0;
+        let mut len = h.len();
+        while len > 1 && tail + h[len - 1] * h[len - 1] < floor {
+            tail += h[len - 1] * h[len - 1];
+            len -= 1;
+        }
+        let fade = len / 8;
+        let mut taps: Vec<f64> = h[..len].to_vec();
+        for (i, t) in taps[len - fade..].iter_mut().enumerate() {
+            *t *= 0.5 * (1.0 + libm::cos(PI * (i + 1) as f64 / (fade + 1) as f64));
+        }
+        let dc = response(sections, 0.0).re;
+        let sum: f64 = taps.iter().sum();
+        if sum.abs() > 1e-12 {
+            taps.iter_mut().for_each(|t| *t *= dc / sum);
+        }
+        let delay = match align {
+            Align::Causal => 0,
+            Align::Centre => {
+                let centroid = taps
+                    .iter()
+                    .enumerate()
+                    .map(|(k, t)| k as f64 * t)
+                    .sum::<f64>()
+                    / taps.iter().sum::<f64>();
+                (centroid.round().max(0.0) as usize).min(len - 1)
+            }
+        };
+        let mut fir = Self::from_taps_f64(&taps);
+        fir.delay = delay;
+        fir
     }
 
     pub fn taps(&self) -> &[f32] {
@@ -415,6 +484,61 @@ mod tests {
     use super::*;
 
     const FS: f64 = 54.0e6;
+
+    fn step(fir: &Fir, at: usize, len: usize) -> Vec<f32> {
+        let x: Vec<f32> = (0..len).map(|i| if i < at { 0.0 } else { 1.0 }).collect();
+        fir.apply_vec(&x)
+    }
+
+    /// Analog low-passes: −6 dB at the cutoff, and a step that doesn't move before it starts
+    /// (Butterworth overshoots after it, Bessel barely), its mid-point in place when centred.
+    #[test]
+    fn analog_lowpass_rings_only_after_an_edge() {
+        use crate::iir::analog::{Shape, lowpass};
+        for (shape, order, max_over) in [(Shape::Butterworth, 4, 0.15), (Shape::Bessel, 4, 0.01)] {
+            let sections = lowpass(order, 3.0e6, -6.0, shape);
+            let fir = Fir::from_analog(FS, &sections, 60.0, Align::Centre);
+            let at6 = crate::math::db(fir.response(3.0e6, FS).norm());
+            assert!((at6 + 6.0).abs() < 0.1, "{shape:?}: {at6} dB at the cutoff");
+            assert!((fir.response(0.0, FS).norm() - 1.0).abs() < 1e-4);
+            let (at, len) = (500, 1200);
+            let y = step(&fir, at, len);
+            let first = at - fir.delay();
+            assert!(
+                y[..first].iter().all(|v| v.abs() < 1e-6),
+                "{shape:?}: pre-shoot"
+            );
+            let mid = y.iter().position(|v| *v >= 0.5).unwrap();
+            assert!(
+                mid.abs_diff(at) <= 1,
+                "{shape:?}: mid-point at {mid}, step at {at}"
+            );
+            let over = y.iter().fold(0.0f32, |m, v| m.max(*v)) - 1.0;
+            assert!(
+                over < max_over && over > -1e-3,
+                "{shape:?}: overshoot {over}"
+            );
+            let causal = Fir::from_analog(FS, &sections, 60.0, Align::Causal);
+            assert_eq!(causal.delay(), 0);
+            assert!(step(&causal, at, len)[..at].iter().all(|v| v.abs() < 1e-6));
+        }
+    }
+
+    /// The LC trap: deep at f0, −3 dB f0/q wide, unity well away.
+    #[test]
+    fn analog_trap_notches_f0() {
+        let (f0, q) = (4.433_618_75e6, 2.0);
+        let fir = Fir::from_analog(FS, &[crate::iir::analog::trap(f0, q)], 60.0, Align::Centre);
+        let at = |f: f64| crate::math::db(fir.response(f, FS).norm());
+        assert!(at(f0) < -35.0, "{} dB at f0", at(f0));
+        let half = f0 / q / 2.0;
+        // The −3 dB points sit at f0·(√(1 + 1/4q²) ± 1/2q).
+        let c = (1.0 + 1.0 / (4.0 * q * q)).sqrt();
+        for f in [f0 * (c - 1.0 / (2.0 * q)), f0 * (c + 1.0 / (2.0 * q))] {
+            assert!((at(f) + 3.0).abs() < 0.3, "{} dB at {f} (±{half})", at(f));
+        }
+        assert!(at(0.0).abs() < 0.01 && at(0.5e6).abs() < 0.3);
+    }
 
     /// A field's worth of samples filters to the same bits on one thread as on eight, by FFT
     /// and directly.

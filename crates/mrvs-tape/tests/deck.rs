@@ -412,7 +412,7 @@ fn deterministic_checksum() {
     assert_eq!(a, CHECKSUM);
 }
 
-const CHECKSUM: u64 = 0xd482_c9d9_7576_aa49;
+const CHECKSUM: u64 = 0x87e8_61a8_3f13_3b5c;
 
 /// #149: a deck's jitter leaves hue error on its chroma (the colour-under carrier's share), but
 /// a clean playback keeps its colour on a TV: on NTSC and PAL the noise killer doesn't take the

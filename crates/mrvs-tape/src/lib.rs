@@ -25,3 +25,25 @@ pub mod hifi_audio;
 pub mod linear_audio;
 pub mod modules;
 mod track;
+
+use mrvs_dsp::fir::{Align, Fir};
+use mrvs_dsp::iir::analog::{Shape, lowpass};
+
+/// The order and pole layout of a deck's luma low-passes (record and playback).
+const LUMA_LOWPASS: (usize, Shape) = (4, Shape::Butterworth);
+/// How far down a luma low-pass's impulse response is cut.
+const LUMA_LOWPASS_ATTEN_DB: f64 = 60.0;
+
+/// A deck's luma low-pass, −3 dB at `corner_hz`, so that the record and playback filters
+/// together are −6 dB there: the LC ladder the circuit is, so an edge rings only after it,
+/// centred (its DC group delay taken out) as the deck's delay lines line luma up with chroma
+/// and sync.
+pub(crate) fn luma_lowpass(fs: f64, corner_hz: f64) -> Fir {
+    let (order, shape) = LUMA_LOWPASS;
+    Fir::from_analog(
+        fs,
+        &lowpass(order, corner_hz, -3.0, shape),
+        LUMA_LOWPASS_ATTEN_DB,
+        Align::Centre,
+    )
+}

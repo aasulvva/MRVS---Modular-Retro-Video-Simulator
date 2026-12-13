@@ -11,8 +11,7 @@ use mrvs_video::encode::v_switch;
 use mrvs_video::raster::Raster;
 
 use super::record::{
-    ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, LUMA_TRANSITION_HZ, Qam, SecamPath, emphasis,
-    fm_map, rotate,
+    ATTEN_DB, CHROMA_TRANSITION_HZ, FM_TRANSITION_HZ, Qam, SecamPath, emphasis, fm_map, rotate,
 };
 use super::{ColourUnderFormat, DeckSettings, PhaseScheme};
 use crate::track::head::equaliser;
@@ -85,7 +84,7 @@ impl Playback {
             eq,
             fm_highpass: Fir::highpass(fs, l.fm_highpass_hz, FM_TRANSITION_HZ, ATTEN_DB),
             demod: QuadratureDemod::new(fs, fm_map(format), centre, l.demod_half_band_hz),
-            luma_lowpass: Fir::lowpass(fs, l.playback_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
+            luma_lowpass: crate::luma_lowpass(fs, l.playback_lowpass_hz),
             emphasis: emphasis(fs, format),
             sub_emphasis: l
                 .sub_emphasis

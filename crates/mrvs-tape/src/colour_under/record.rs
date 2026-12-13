@@ -15,7 +15,6 @@ use super::{
 use crate::track::{Lines, MAX_GAIN, agc_gain, under_turns};
 
 /// Transition widths of the filters, Hz, and their stopband, dB.
-pub(super) const LUMA_TRANSITION_HZ: f64 = 1.5e6;
 pub(super) const FM_TRANSITION_HZ: f64 = 1.4e6;
 pub(super) const CHROMA_TRANSITION_HZ: f64 = 0.4e6;
 pub(super) const ATTEN_DB: f64 = 60.0;
@@ -344,7 +343,7 @@ impl Record {
         });
         Record {
             raster: raster.clone(),
-            luma_lowpass: Fir::lowpass(fs, l.record_lowpass_hz, LUMA_TRANSITION_HZ, ATTEN_DB),
+            luma_lowpass: crate::luma_lowpass(fs, l.record_lowpass_hz),
             detail: l.detail.as_ref().map(|d| Enhancer::new(fs, d)),
             emphasis: emphasis(fs, format),
             sub_emphasis: l

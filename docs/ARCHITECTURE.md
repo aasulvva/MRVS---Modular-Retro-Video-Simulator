@@ -9,7 +9,7 @@ How MRVS is built. [SPEC.md](SPEC.md) covers what it does.
 | Language | **Rust** (stable) | The work is heavy DSP: tens of millions of samples per second through filters, FM modulators and demodulators. Rust gives C++ speed, SIMD, and safe threading across lines and fields. It builds one binary for Windows and Linux. The closest prior art, ntsc-rs, is written in Rust. Go was considered but has weak SIMD and GUI options. |
 | Parallelism | `rayon` | Lines and fields are independent work units. |
 | SIMD | `pulp` or `wide` | Runtime-dispatched SIMD on stable Rust for the FIR, mixing and resampling inner loops. |
-| FFT and filter design | `rustfft`, `realfft` | FFT convolution for long FIRs, plus windowed-sinc and Hilbert filter design. |
+| FFT and filter design | `rustfft`, `realfft` | FFT convolution for long FIRs, plus windowed-sinc, Hilbert and analog-prototype (causal LC) filter design. |
 | Video I/O and codecs | **FFmpeg 7/8** through `ffmpeg-the-third` | Decodes any input. Its encoders and decoders are the real codecs for the formats: `dvvideo` (DV25, DV50 and DVCPRO HD, all checked to encode with FFmpeg 8.1), `mpeg1video` and `mpeg2video`. The Video File Output uses `libx264`, `libx265` and `prores_ks`, all checked with interlaced 4:2:2 input. Its muxers cover DV, MPEG-PS (VOB), MPEG-TS and MXF. |
 | GUI | `egui`/`eframe` (wgpu backend) and **`egui-snarl`** | An immediate-mode GUI with a typed, serialisable node-graph editor. Previews are wgpu textures. |
 | CLI | `clap`, `indicatif` | |
@@ -203,7 +203,7 @@ block, TS packet or DVD sector), before decoding.
 
 ### DSP conventions (`mrvs-dsp`)
 - **Precision:** samples are `f32`. Filter design and IIR state are `f64`, because low corners at high sample rates (emphasis around 100 kHz at 54 MS/s) are ill-conditioned in `f32`.
-- **Alignment:** block filters work in "same" mode, so the output is aligned with the input (the group delay is removed) and the edges are extended with the edge sample. Streaming forms (`FirStream`, delay lines, the FM modulator) keep state, so splitting a stream into chunks doesn't change the output.
+- **Alignment:** block filters work in "same" mode, so the output is aligned with the input (the group delay is removed; for a causal `Fir::from_analog` design, the delay its `Align` names: the DC group delay, or none) and the edges are extended with the edge sample. Streaming forms (`FirStream`, delay lines, the FM modulator) keep state, so splitting a stream into chunks doesn't change the output.
 - **Threads:** `Fir::apply` on a long input (a field) filters in parallel in the caller's rayon pool: direct-form outputs in chunks, overlap-save in fixed runs of blocks, so the result is the same bit for bit on any number of threads.
 - **Allocation:** nothing allocates in inner loops. Processing writes into caller-provided slices. Filters are `Sync` and can be shared between threads; each thread keeps its own scratch buffers.
 - **Bit-identical output on every machine:**
@@ -340,7 +340,8 @@ across them) and the adaptive comb and Transform PAL 3D hold a few back (`latenc
   copies the signal to Y and leaves C silent.
 - **Y/C separation** (`separate`): every separator is a weighted sum of lines' baseband chroma, and luma is the input
   minus that chroma put back on the subcarrier. On NTSC this is exactly the classic modulated comb.
-  - **Notch:** luma through a 2 MHz notch at fsc, chroma the band-pass alone.
+  - **Notch:** luma through an LC trap pair (`TRAP_STAGGER_HZ`: fsc ± 0.3 MHz, each 2.2 MHz wide; 16 dB or more
+    down across fsc ± 0.5 MHz), causal like the circuit, so it rings only after an edge; chroma the band-pass alone.
   - **1H / 2H comb:** the line with the nearest line whose subcarrier is inverted and whose V switch matches (½ ½, or
     ¼ ½ ¼ with the line after too). The distance comes from the system (`comb_distance`): 1 line on NTSC, 2 on PAL,
     PAL-M and PAL-N (the "PAL 2D comb"); PAL-60, NTSC-4.43 and NTSC-50 have none within 0.01 cycle, so they fall
@@ -787,7 +788,8 @@ crosstalk overlap and CNR). `ColourUnder` takes S-Video with embedded sync, one 
 field is one track, recorded by head `field_index % 2`, and the previous field's recorded RF is the neighbouring track.
 - **Rate:** the RF runs at 4 × 13.5 MHz (54 MS/s, or the input's rate if higher), line-locked; Y and C are resampled
   to it per field and back after playback.
-- **Record, luma:** low-pass, an AGC that brings the sync depth to nominal over the field's H-sync lines, deviation
+- **Record, luma:** low-pass (`luma_lowpass`: a 4th-order Butterworth LC ladder, −3 dB at the format's frequency so
+  record and playback together are −6 dB there; causal, so edges ring only after themselves), an AGC that brings the sync depth to nominal over the field's H-sync lines, deviation
   units (0 at the sync tip, 1 at white), the detail enhancer where the format has one, level-dependent pre-emphasis
   (`emphasis::NonLinearEmphasis`), white and dark clips, FM (`fm::FmModulator`) and a high-pass that clears the
   colour-under band. The high-pass takes most of the lower sideband of fine detail, which is what sets the luma
@@ -869,7 +871,8 @@ back, then runs its playback electronics: the DOC (`mrvs_video::tbc::doc::Doc`, 
 luma noise reduction against the same parity a frame back (each still sample takes up to `luma_nr` of it, gated off
 above 40 mV of difference), VHS HQ's YNR if set (`DeckSpec::ynr`, JVC's recursive 1H vertical comb: down the field,
 each line's luma above 1 MHz less half its difference from the line above's, as already reduced, the difference
-limited to 20 mV, so noise goes and detail stays) and the picture control (the luma above 1.8 MHz, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
+limited to 20 mV, so noise goes and detail stays) and the picture control (the luma less an RC low-pass at 2 MHz, so a causal first-order high-pass that peaks or
+smears only after an edge, cored at 6 mV, times −0.4, 0, 0.3 or 0.8:
 soft, edit, normal, sharp), on the picture only. Each copy is fed over a composite or S-Video link, optionally through
 an external TBC; held fields are drained stage by stage in `finish`. The decks of a dub run in parallel, each a field
 behind the one before it (the second plays field n − 1 while the first records field n): each still sees the same

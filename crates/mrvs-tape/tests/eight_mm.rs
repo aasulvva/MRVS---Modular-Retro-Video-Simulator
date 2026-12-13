@@ -189,8 +189,9 @@ fn tone_error(module: &str, source: (&str, &str, &str), afm: f64, atf: f64) -> (
     (rms(0), rms(1))
 }
 
-/// The AFM carrier beats with the luma FM: faint at the nominal level (the SNR drops by 0.5 dB
-/// at most), growing on a misaligned deck. The ATF pilots fall in the colour-under's band, but
+/// The AFM carrier beats with the luma FM: faint at the nominal level (the SNR drops by 0.7 dB
+/// at most: the LC luma low-passes' gentle roll-off lets a little of the beat through), growing
+/// on a misaligned deck. The ATF pilots fall in the colour-under's band, but
 /// the playback chroma band-pass takes them out: under 1 mV of chroma even at 4 (70–90 mV
 /// without it).
 #[test]
@@ -217,7 +218,7 @@ fn tones_leak() {
                 1e3 * atf.0,
                 1e3 * atf.1,
             );
-            assert!(clean - with <= 0.5, "{module} {clean} against {with}");
+            assert!(clean - with <= 0.7, "{module} {clean} against {with}");
             assert!(afm.0 > 2.0 * nominal.0.max(off.0), "{module} {afm:?}");
             assert!(atf.1 < 1e-3, "{module} {atf:?}");
         }
@@ -408,7 +409,7 @@ fn deterministic_checksums() {
     assert_eq!((v, h), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x03b2_8389_f4c7_5f0d, 0xf1b5_c730_ebcb_5e00);
+const CHECKSUMS: (u64, u64) = (0x717a_7836_df52_7731, 0xecc6_85f1_f36c_ba20);
 
 /// Hi8's NTSC playback, with its time-base errors (jitter, head-switch skew, wow) left in,
 /// transcoded on the same lines by the A2A: the encoder's own subcarrier is steady in absolute

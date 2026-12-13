@@ -274,7 +274,8 @@ impl FrequencyResponse for Cascade {
     }
 }
 
-/// Analog (s-domain) prototypes.
+/// Analog (s-domain) prototypes: for the bilinear transform here, or sampled into a causal
+/// FIR by [`crate::fir::Fir::from_analog`].
 pub mod analog {
     use std::f64::consts::PI;
 
@@ -316,6 +317,102 @@ pub mod analog {
                 ]
             };
             Biquad::new(map(&self.b), map(&self.a))
+        }
+    }
+
+    /// The response of a cascade of sections at `f_hz`.
+    pub fn response(sections: &[Section], f_hz: f64) -> Complex<f64> {
+        sections
+            .iter()
+            .map(|s| s.response(f_hz))
+            .fold(Complex::new(1.0, 0.0), |a, b| a * b)
+    }
+
+    /// The pole layout of an all-pole low-pass.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Shape {
+        /// Maximally flat group delay: a step barely overshoots; a gentle roll-off.
+        Bessel,
+        /// Maximally flat magnitude: a sharper knee, and a step overshoots and rings.
+        Butterworth,
+    }
+
+    /// Bessel poles for orders 1–6 (the reverse Bessel polynomial's roots, unit delay), upper
+    /// half plane only.
+    const BESSEL: [&[(f64, f64)]; 6] = [
+        &[(-1.0, 0.0)],
+        &[(-1.5, 0.866_025_4)],
+        &[(-2.322_185_4, 0.0), (-1.838_907_3, 1.754_380_7)],
+        &[(-2.896_210_3, 0.867_234_3), (-2.103_789_7, 2.657_418_0)],
+        &[
+            (-3.646_738_6, 0.0),
+            (-3.351_956_6, 1.742_661_3),
+            (-2.324_674_1, 3.571_022_4),
+        ],
+        &[
+            (-4.248_359_4, 0.867_509_5),
+            (-3.735_708_8, 2.626_272_3),
+            (-2.515_932_8, 4.492_672_9),
+        ],
+    ];
+
+    /// An all-pole low-pass of `order` (1–6) and `shape`, with unity gain at DC and
+    /// `corner_db` (negative) at `corner_hz` (−6 dB is where a windowed-sinc low-pass puts its
+    /// cutoff), as a ladder of LC sections would be built: causal, so a step's ringing only
+    /// follows it.
+    pub fn lowpass(order: usize, corner_hz: f64, corner_db: f64, shape: Shape) -> Vec<Section> {
+        assert!((1..=6).contains(&order), "order 1–6, not {order}");
+        let poles: Vec<(f64, f64)> = match shape {
+            Shape::Bessel => BESSEL[order - 1].to_vec(),
+            Shape::Butterworth => (0..order.div_ceil(2))
+                .map(|k| {
+                    let theta = PI * (2 * k + order + 1) as f64 / (2 * order) as f64;
+                    let (re, im) = (libm::cos(theta), libm::sin(theta).abs());
+                    (re, if im < 1e-12 { 0.0 } else { im })
+                })
+                .collect(),
+        };
+        let unit = |w: f64| sections(&poles, w);
+        // |H| falls monotonically: find the unit-scale frequency where it is at the corner.
+        let corner = libm::pow(10.0, corner_db / 20.0);
+        let half = |x: f64| response(&unit(1.0), x / (2.0 * PI)).norm() - corner;
+        let (mut lo, mut hi) = (1e-3f64, 1e3f64);
+        for _ in 0..200 {
+            let mid = (lo * hi).sqrt();
+            if half(mid) > 0.0 { lo = mid } else { hi = mid }
+        }
+        unit(2.0 * PI * corner_hz / lo)
+    }
+
+    /// The sections of poles (upper half plane) scaled by `w` rad/s, each with unity DC gain.
+    fn sections(poles: &[(f64, f64)], w: f64) -> Vec<Section> {
+        poles
+            .iter()
+            .map(|&(re, im)| {
+                let (re, im) = (re * w, im * w);
+                if im == 0.0 {
+                    Section {
+                        b: [-re, 0.0, 0.0],
+                        a: [-re, 1.0, 0.0],
+                    }
+                } else {
+                    let m = re * re + im * im;
+                    Section {
+                        b: [m, 0.0, 0.0],
+                        a: [m, -2.0 * re, 1.0],
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// A series-resonant LC trap at `f0_hz`: `(s² + ω0²) / (s² + (ω0/Q)·s + ω0²)`, −3 dB
+    /// `f0/q` wide, unity gain away from `f0`.
+    pub fn trap(f0_hz: f64, q: f64) -> Section {
+        let w = 2.0 * PI * f0_hz;
+        Section {
+            b: [w * w, 0.0, 1.0],
+            a: [w * w, w / q, 1.0],
         }
     }
 }

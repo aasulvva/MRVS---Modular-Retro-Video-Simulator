@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use mrvs_core::module::History;
 use mrvs_core::signal::{AnalogField, SignalForm};
 use mrvs_core::standards::{ColorSystem, LineStandard, Subcarrier};
-use mrvs_dsp::fir::{Fir, FirScratch};
+use mrvs_dsp::fir::{Align, Fir, FirScratch};
 use mrvs_dsp::hilbert::Hilbert;
 use mrvs_dsp::resample::Interpolator;
 use rayon::prelude::*;
@@ -23,6 +23,12 @@ use crate::encode::v_switch;
 use crate::raster::Raster;
 
 /// How far (in cycles) a neighbour's subcarrier may be from inverted for a comb to use it.
+/// The notch luma's trap: a stagger-tuned pair of LC traps this far either side of fsc, each
+/// [`TRAP_WIDTH_HZ`] wide at −3 dB: at least 16 dB down across fsc ± 0.5 MHz, −6 dB near
+/// fsc ± 1 MHz. Causal, as the circuit is, so it rings (at fsc) only after an edge.
+const TRAP_STAGGER_HZ: f64 = 0.3e6;
+const TRAP_WIDTH_HZ: f64 = 2.2e6;
+
 const INVERTED_TOLERANCE: f64 = 0.01;
 /// The frame comb's time-base check, degrees of subcarrier: a frame further from this line than
 /// the first figure still combs; past the second the line comb takes over (with a blend between).
@@ -123,6 +129,15 @@ pub(super) struct Separator {
     history: History<Prepared>,
 }
 
+/// The notch luma filter: see [`TRAP_STAGGER_HZ`].
+fn trap(fs: f64, fsc: f64) -> Fir {
+    let sections = [-TRAP_STAGGER_HZ, TRAP_STAGGER_HZ].map(|d| {
+        let f0 = fsc + d;
+        mrvs_dsp::iir::analog::trap(f0, f0 / TRAP_WIDTH_HZ)
+    });
+    Fir::from_analog(fs, &sections, 50.0, Align::Centre)
+}
+
 impl Separator {
     /// `band_half_mhz`: half the chroma band-pass width around fsc. `transform_threshold`:
     /// Transform PAL's similarity threshold (0–1).
@@ -188,7 +203,7 @@ impl Separator {
             resolved,
             band: Fir::bandpass(fs, fsc - half, fsc + half, 0.6e6, 50.0),
             hilbert: Hilbert::new(fs, 0.5e6, 50.0),
-            notch: Fir::notch(fs, fsc, 2.0e6, 1.0e6, 40.0),
+            notch: trap(fs, fsc),
             motion_lp: resolved.frame.map(|_| Fir::lowpass(fs, 1.0e6, 1.0e6, 50.0)),
             interpolator: Interpolator::new(),
             motion_threshold_v: motion_threshold_v as f32,
@@ -526,6 +541,34 @@ fn box_max(x: &[f32], w: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notch luma's trap pair: 16 dB down or more across fsc ± 0.5 MHz, about −6 dB at
+    /// ± 1 MHz, flat at low frequencies; and a step through it moves nothing ahead of itself.
+    #[test]
+    fn the_trap_rings_only_after_an_edge() {
+        use mrvs_dsp::response::FrequencyResponse;
+        let fs = 54.0e6;
+        for fsc in [3_579_545.0, 4_433_618.75] {
+            let trap = trap(fs, fsc);
+            let db = |f: f64| mrvs_dsp::math::db(trap.response(f, fs).norm());
+            for k in -5..=5 {
+                let f = fsc + f64::from(k) * 0.1e6;
+                assert!(db(f) < -16.0, "{} dB at {f}", db(f));
+            }
+            for f in [fsc - 1.0e6, fsc + 1.0e6] {
+                assert!((-9.0..-4.0).contains(&db(f)), "{} dB at {f}", db(f));
+            }
+            assert!(
+                db(0.0).abs() < 0.01 && db(1.0e6).abs() < 1.0,
+                "{}",
+                db(1.0e6)
+            );
+            let at = 400;
+            let x: Vec<f32> = (0..1000).map(|i| if i < at { 0.0 } else { 1.0 }).collect();
+            let y = trap.apply_vec(&x);
+            assert!(y[..at - trap.delay()].iter().all(|v| v.abs() < 1e-6));
+        }
+    }
 
     #[test]
     fn comb_distances_come_from_the_system() {
