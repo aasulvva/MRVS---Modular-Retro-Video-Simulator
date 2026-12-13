@@ -436,7 +436,7 @@ fn mesecam_checksum() {
     assert_eq!(a, MESECAM_CHECKSUM);
 }
 
-const MESECAM_CHECKSUM: u64 = 0x2130_4c86_d50f_cb5e;
+const MESECAM_CHECKSUM: u64 = 0x4dd7_cba1_8952_3129;
 
 /// `format.vhs` configured on `input` with `preset`.
 fn configure(r: &Registry, preset: &str, input: AnalogFormat) -> Result<AnalogFormat, String> {

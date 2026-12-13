@@ -52,7 +52,9 @@ pub struct DirectFmFormat {
     /// Carrier at the sync tip and at peak white, Hz.
     pub sync_tip_hz: f64,
     pub white_hz: f64,
-    /// The record low-pass ahead of the emphasis (the composite bandwidth), Hz (−6 dB).
+    /// The record low-pass ahead of the emphasis (the composite bandwidth), Hz (−6 dB). Linear
+    /// phase, unlike the colour-under decks' LC luma filters: the chroma is in this band, and
+    /// these machines' filters were delay-equalised to keep its timing and hue.
     pub record_lowpass_hz: f64,
     /// A linear pre-emphasis shelf as (τ s, high-frequency gain dB), and its exact inverse on
     /// playback.

@@ -61,7 +61,7 @@ pub mod transport;
 pub mod window;
 
 pub use cfir::{ComplexFir, ComplexFirScratch};
-pub use fir::{Fir, FirScratch, FirStream};
+pub use fir::{Align, Fir, FirScratch, FirStream};
 pub use fm::{FmMap, FmModulator, QuadratureDemod, ZeroCrossingDemod};
 pub use iir::{Biquad, Cascade};
 pub use resample::Interpolator;

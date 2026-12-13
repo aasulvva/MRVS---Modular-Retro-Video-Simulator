@@ -81,9 +81,9 @@ pub struct LumaFm {
     /// Carrier at the sync tip and at peak white, Hz.
     pub sync_tip_hz: f64,
     pub white_hz: f64,
-    /// The record low-pass before emphasis, Hz (−6 dB).
+    /// The record low-pass before emphasis, Hz (−3 dB; with the other one, −6 dB).
     pub record_lowpass_hz: f64,
-    /// The playback low-pass after de-emphasis, Hz (−6 dB).
+    /// The playback low-pass after de-emphasis, Hz (−3 dB; with the other one, −6 dB).
     pub playback_lowpass_hz: f64,
     pub emphasis: Emphasis,
     /// The clips after emphasis, in deviation units.
@@ -108,7 +108,7 @@ pub struct LumaFm {
 /// more (the boost is 1 + gain/(1 + (envelope/knee)²)).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Detail {
-    /// Where the high frequencies start, Hz (−6 dB).
+    /// Where the high frequencies start, Hz (−3 dB; with the other one, −6 dB).
     pub split_hz: f64,
     /// The boost of the smallest detail, as a gain added to 1.
     pub gain: f64,
@@ -147,7 +147,7 @@ pub struct SecamUnder {
     /// The local oscillator as cycles per line, exactly (MESECAM: PAL's subcarrier plus
     /// (40 + 1/8) fH, 5 060 571.875 Hz).
     pub lo_cycles_per_line: (u64, u64),
-    /// The SECAM band the deck takes in and gives back, Hz (−6 dB).
+    /// The SECAM band the deck takes in and gives back, Hz (−3 dB; with the other one, −6 dB).
     pub band_hz: (f64, f64),
     /// The colour-under band on the tape, Hz (−6 dB): the LO less the SECAM band, inverted.
     pub under_hz: (f64, f64),

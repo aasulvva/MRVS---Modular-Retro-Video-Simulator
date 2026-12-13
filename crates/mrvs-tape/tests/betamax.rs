@@ -395,4 +395,4 @@ fn deterministic_checksums() {
     assert_eq!((n, p), CHECKSUMS);
 }
 
-const CHECKSUMS: (u64, u64) = (0x921f_4316_c84b_7ffa, 0xe1c4_f111_5b9d_5287);
+const CHECKSUMS: (u64, u64) = (0x6378_5c5c_5c43_5793, 0x5e75_2648_2f35_d722);
