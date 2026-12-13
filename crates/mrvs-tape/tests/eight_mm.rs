@@ -1,7 +1,7 @@
 //! Video8 and Hi8 (#28) on the colour-under engine: luma −6 dB near 3.1 MHz (Video8) and near
 //! 5 MHz (Hi8) on NTSC and PAL; the chroma, the same on both; SNR on MP and ME tape and at LP;
 //! the "PI" (NTSC) and 90°-lag (PAL) schemes' comb; the AFM and ATF tones' leaks; the bars;
-//! refusals; locked checksums.
+//! refusals; locked checksums; a transcode of the playback that holds the hue.
 
 use mrvs_core::module::{ParamValue, Registry, Seeder};
 use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm, SignalFormat};
@@ -409,3 +409,45 @@ fn deterministic_checksums() {
 }
 
 const CHECKSUMS: (u64, u64) = (0x03b2_8389_f4c7_5f0d, 0xf1b5_c730_ebcb_5e00);
+
+/// Hi8's NTSC playback, with its time-base errors (jitter, head-switch skew, wow) left in,
+/// transcoded on the same lines by the A2A: the encoder's own subcarrier is steady in absolute
+/// time, so the decoder after it sees the hue the deck's own chroma gives. (When the encoder's
+/// chroma followed the line timing, PAL-60 came out up to 150° off.)
+#[test]
+fn a_transcode_of_the_playback_holds_the_hue() {
+    let r = registry();
+    let zero = |id| (id, ParamValue::Float(0.0));
+    let mut playback = vec![("output", e("svideo")), zero("noise"), zero("dropouts")];
+    playback.extend([
+        ("jitter", ParamValue::Float(10.0)),
+        ("switch_skew", ParamValue::Float(0.5)),
+        ("wow", ParamValue::Float(0.5)),
+    ]);
+    let bars = [("pattern", e("smpte_bars"))];
+    let decode: &[(&str, ParamValue)] = &[];
+    let hues = |steps: &[Step]| -> Vec<Vec<f64>> {
+        chain(&r, NTSC_Y_C, &bars, 8, steps)[2..7]
+            .iter()
+            .map(|f| {
+                let v = component_vectors(&geometry(*f.format()), f, 100, 7);
+                v[1..].iter().map(|b| b.v.atan2(b.u).to_degrees()).collect()
+            })
+            .collect()
+    };
+    let direct = hues(&[(HI8, &playback), ("convert.a2a", decode)]);
+    for system in ["pal_60", "pal_m", "ntsc_443"] {
+        let to = [("form", e("composite")), ("system", e(system))];
+        let got = hues(&[
+            (HI8, &playback),
+            ("convert.a2a", &to),
+            ("convert.a2a", decode),
+        ]);
+        for (k, (g, d)) in got.iter().zip(&direct).enumerate() {
+            for (bar, (g, d)) in g.iter().zip(d).enumerate() {
+                let err = (g - d + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(err.abs() < 5.0, "{system} field {k} bar {bar}: {err:+.1}°");
+            }
+        }
+    }
+}

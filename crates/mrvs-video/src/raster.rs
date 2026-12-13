@@ -536,6 +536,18 @@ impl Raster {
     /// sync, at `gain` times the system's amplitude and at its exact phase (180°, or PAL's
     /// ±135°). Does nothing for component signals and SECAM.
     pub fn write_burst(&self, field: &mut AnalogField, ch: usize, gain: f64) {
+        self.write_burst_at(field, ch, gain, false);
+    }
+
+    /// [`Raster::write_burst`] from a subcarrier steady in absolute time, as an encoder's own
+    /// crystal makes it: each line's phase moves with its timing offset
+    /// (`AnalogField::timing_offsets`), as the chroma of a colour-under deck's playback does.
+    /// Decoders take the offset out again, so the burst holds still against their reference.
+    pub fn write_steady_burst(&self, field: &mut AnalogField, ch: usize, gain: f64) {
+        self.write_burst_at(field, ch, gain, true);
+    }
+
+    fn write_burst_at(&self, field: &mut AnalogField, ch: usize, gain: f64, steady: bool) {
         let Some(system) = self.format.color_system else {
             return;
         };
@@ -554,7 +566,10 @@ impl Raster {
             let Some(angle) = burst_angle_deg(system, abs) else {
                 continue;
             };
-            let offset = angle / 360.0;
+            let mut offset = angle / 360.0;
+            if steady {
+                offset += self.subcarrier_turns(system, field.timing_offsets()[n as usize]);
+            }
             let line = field.line_mut(ch, n);
             for i in range.clone() {
                 let env = self.burst_envelope(self.time_us(i));
@@ -566,6 +581,13 @@ impl Raster {
                 line[i as usize] += (amplitude * env * f64::from(s)) as f32;
             }
         }
+    }
+
+    /// The subcarrier cycles in `samples` (a timing offset), in turns: what a line late by
+    /// that much adds to its phase when the subcarrier is steady in absolute time.
+    pub fn subcarrier_turns(&self, system: ColorSystem, samples: f32) -> f64 {
+        let fsc_mhz = system.fsc().map_or(0.0, |f| f.to_f64() / 1e6);
+        fsc_mhz / self.fs_mhz * f64::from(samples)
     }
 
     /// RGBHV: H sync on the first extra channel, V sync on the second.

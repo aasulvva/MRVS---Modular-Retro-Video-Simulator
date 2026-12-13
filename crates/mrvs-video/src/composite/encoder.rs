@@ -100,6 +100,11 @@ impl Encoder {
                 // Modulation, blanking, setup and levels.
                 let abs = input.absolute_line(n);
                 let switch = v_switch(system, abs);
+                // The subcarrier is the encoder's own, steady in absolute time: a line moved
+                // by a time-base error takes its chroma phase with it, as its burst does.
+                let steady = self
+                    .raster
+                    .subcarrier_turns(system, input.timing_offsets()[n as usize]);
                 let (mut lum, mut chr) = (vec![0.0f32; spl], vec![0.0f32; spl]);
                 for i in 0..spl {
                     let g = f64::from(gate[i]);
@@ -115,7 +120,8 @@ impl Encoder {
                     let turns = system
                         .subcarrier_phase_at(abs, i as u32, spl as u32)
                         .expect("a QAM system")
-                        + hue;
+                        + hue
+                        + steady;
                     let (s, c) = sin_cos_turns((turns - libm::floor(turns)) as f32);
                     let c_v = span
                         * e.chroma_level
@@ -140,7 +146,7 @@ impl Encoder {
             }
         }
         self.raster
-            .write_burst(out, self.chroma_channel(), e.burst_level);
+            .write_steady_burst(out, self.chroma_channel(), e.burst_level);
         self.raster.write_sync_scaled(out, e.sync_level);
     }
 }
