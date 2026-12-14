@@ -1612,10 +1612,17 @@ real format's published figures. `mrvs-measure` is a dev-dependency only; it nev
   call's time includes the threads it fans out to), so the shares say what limits the render, not what it adds up to.
 - **The preview** (`mrvs_frontend::preview`, GUI-free; `preview_panel.rs` draws it) is a bottom panel under the
   editor (View → *Preview*). It shows the selected node (📌 pins it; the node gets a 👁), a sink at its input, an
-  output port of the node's choosing. Each frame the panel calls `Preview::update(graph, target, quality, frame)`:
+  output port of the node's choosing. Each frame the panel calls `Preview::update(graph, target, audio, quality,
+  frame)`, `audio` being the ports to meter (`Target::audio_of`: the node's audio outputs, a sink's audio inputs):
   - *What runs:* the graph as a render sees it, through `Graph::build_tapped`, so only what the target depends on
     runs and no output writes. An `[ANALOG-VIDEO]` target gets a default ADC ("Preview ADC") for its picture, and its
     raw fields are kept for the scopes. `[RAW-VIDEO]` has no picture and says to preview the node that decodes it.
+  - *Audio (#228):* the metered ports are tapped too, their blocks cached under the frame they go with (block index
+    × frame rate / block rate); if one won't build, the picture runs without them. `Preview::audio(frame)` gives an
+    `AudioView` per port (the frame's blocks and up to 400 ms before them), and `AudioView::reading(limits)` the
+    meter (`audio_level::Reading`: per channel peak, hold and samples over full scale, momentary loudness, limits).
+    The limits come from the live check's full build (`Checked::audio_limits`), as the preview's is pruned. An audio
+    port as the target has no picture: a frame is a block, and the panel draws its waveform (`audio_meters.rs`).
   - *Where:* a run starts a frame before the one wanted (`PREROLL_FRAMES`), as a render range, so the frame is the
     whole render's (ranges keep absolute numbers); it stops four frames past it (`LOOKAHEAD_FRAMES`) and carries on
     when the playhead moves into that, so stepping forward doesn't restart it. The frame rate for the range comes

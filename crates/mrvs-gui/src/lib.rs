@@ -17,6 +17,7 @@
 //! - [`examples`]: the example pipelines, built in.
 
 pub mod app;
+pub mod audio_meters;
 pub mod cost;
 pub mod document;
 pub mod examples;

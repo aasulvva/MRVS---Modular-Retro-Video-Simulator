@@ -713,6 +713,7 @@ mostly adds a parameter set to an engine built earlier. The issue tracker holds 
     - DV's own audio (damage, 12-bit modes) isn't simulated here: it is passed through (#106).
 - **Preview** (GUI only): picture, waveform monitor and vectorscope, with an option to show the full raster including blanking and sync.
   - Any node's output can be previewed (a sink at its input); an `[ANALOG-VIDEO]` signal through a default ADC.
+  - Audio meters (#228): the node's audio outputs (a sink's audio inputs) beside the picture, per channel the frame's sample peak against full scale (dBFS, or dBu at the analog alignment), a clip light, a 400 ms peak hold and the momentary loudness (EBU R128); a module's audio limit (a tape's MOL, from the live check) is a red mark the bar turns red above. An audio port can be the target: its waveform, a frame being one block.
   - The timeline scrubs the pipeline's length; frames and fields can be stepped one at a time.
   - Frames are cached, and the cache is dropped when anything the previewed node depends on changes (not when a node moves or something downstream changes). A changed parameter shows on a 480i VHS pipeline in under a second in Fast quality.
   - Quality: *Full* is the render's; *Fast* halves the analog sample rates that are `auto` (×2 instead of ×4, the tape's RF too): close to the render, not identical.

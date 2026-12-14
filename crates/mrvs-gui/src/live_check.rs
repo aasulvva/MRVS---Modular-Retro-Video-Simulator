@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use mrvs_core::graph::{BuildOptions, EdgeFormat, Graph, NodeId};
+use mrvs_core::module::AudioLimit;
 use mrvs_core::signal::SignalFormat;
 
 /// How long the graph must stay unchanged before it is built.
@@ -22,6 +23,9 @@ pub struct Checked {
     pub notices: BTreeMap<NodeId, Vec<String>>,
     /// The format negotiated on each connection.
     pub formats: Vec<EdgeFormat>,
+    /// The levels audio ports can't pass cleanly (a tape's MOL), for the preview's meters: the
+    /// preview builds only what is upstream of what it shows, so it takes them from here.
+    pub audio_limits: Vec<(NodeId, AudioLimit)>,
 }
 
 impl Checked {
@@ -124,12 +128,14 @@ pub fn check(graph: &Graph) -> Checked {
                 error: None,
                 notices,
                 formats: pipeline.edge_formats(),
+                audio_limits: pipeline.audio_limits(),
             }
         }
         Err(e) => Checked {
             error: Some(e.to_string()),
             notices: BTreeMap::new(),
             formats: Vec::new(),
+            audio_limits: Vec::new(),
         },
     }
 }

@@ -6,6 +6,8 @@
 //! What they read: an `[ANALOG-VIDEO]` target's raw fields (the volts, sync and burst included), or a
 //! `[DIGITAL-VIDEO]` frame. A selected line (clicked on the picture or the raster) narrows both scopes
 //! to it: a picture row for a frame, a frame line for an analog signal.
+//!
+//! Below them, the audio meters ([`crate::audio_meters`]) of the frame's audio.
 
 use std::sync::Arc;
 
@@ -14,7 +16,8 @@ use egui::{
     pos2, vec2,
 };
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm};
-use mrvs_frontend::preview::Entry;
+use mrvs_frontend::audio_level::Reading;
+use mrvs_frontend::preview::{AudioView, Entry};
 use mrvs_frontend::scope::{
     Arrangement, Bars, Probe, RASTER_MAX_WIDTH, RasterImage, RasterSettings, Source, Trace,
     VectorSettings, Vectors, Waveform, WaveformMode, WaveformSettings, raster, vectorscope,
@@ -30,6 +33,11 @@ pub struct Input {
     pub analog: Option<AnalogFormat>,
     /// Which frame and field these are, so a texture is remade only when they change.
     pub position: (u64, Option<usize>),
+    /// The frame's metered audio, and each port's reading.
+    pub audio: Vec<AudioView>,
+    pub readings: Vec<Reading>,
+    /// The target is an audio port: there is no picture for the video scopes.
+    pub audio_target: bool,
 }
 
 impl Input {
@@ -113,6 +121,8 @@ impl<T> Memo<T> {
 pub struct Scopes {
     pub waveform: bool,
     pub vectors: bool,
+    /// The audio meters, when there is audio.
+    pub audio: bool,
     pub wave: WaveformSettings,
     pub vector: VectorSettings,
     pub raster: RasterSettings,
@@ -128,6 +138,7 @@ impl Default for Scopes {
         Scopes {
             waveform: false,
             vectors: false,
+            audio: true,
             wave: WaveformSettings::default(),
             vector: VectorSettings {
                 gain: 1.0,
@@ -200,8 +211,37 @@ impl Scopes {
         ]
     }
 
-    /// The column beside the picture: the scopes that are on, stacked.
+    /// Whether the column has anything to show.
+    pub fn any(&self, input: &Input) -> bool {
+        self.video(input) || self.meters(input)
+    }
+
+    fn video(&self, input: &Input) -> bool {
+        (self.waveform || self.vectors) && !input.audio_target
+    }
+
+    fn meters(&self, input: &Input) -> bool {
+        self.audio && !input.audio.is_empty()
+    }
+
+    /// The column beside the picture: the scopes that are on, stacked, the audio meters last.
     pub fn column(&mut self, ui: &mut Ui, input: &Input) {
+        let video = self.video(input);
+        if self.meters(input) {
+            if video {
+                let h = ui.available_height() * 0.6;
+                ui.allocate_ui(vec2(ui.available_width(), h), |ui| {
+                    self.video_column(ui, input)
+                });
+                ui.separator();
+            }
+            crate::audio_meters::strip(ui, &input.audio, &input.readings, false);
+        } else {
+            self.video_column(ui, input);
+        }
+    }
+
+    fn video_column(&mut self, ui: &mut Ui, input: &Input) {
         let both = self.waveform && self.vectors;
         let height = ui.available_height();
         if self.waveform {

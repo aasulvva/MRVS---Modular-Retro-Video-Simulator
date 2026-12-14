@@ -2204,11 +2204,11 @@ dependencies = [
 
 [[package]]
 name = "mrvs-camera"
-version = "0.4.13"
+version = "0.4.14"
 
 [[package]]
 name = "mrvs-cli"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "clap",
  "ffmpeg-the-third",
@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-core"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "crossbeam-channel",
  "libm",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-digital"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "libm",
  "mrvs-core",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-dsp"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "criterion",
  "libm",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-frontend"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "mrvs-core",
  "mrvs-digital",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-gui"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "eframe",
  "egui",
@@ -2295,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-io"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "ffmpeg-the-third",
  "libc",
@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-measure"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "libm",
  "mrvs-core",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-tape"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "libm",
  "mrvs-core",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "mrvs-video"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "libm",
  "mrvs-core",

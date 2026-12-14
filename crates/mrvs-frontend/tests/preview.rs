@@ -212,7 +212,7 @@ fn vhs_pipeline(name: &str) -> Pipeline {
 fn wait_for(preview: &mut Preview, graph: &Graph, target: Target, n: u64) -> Duration {
     let started = Instant::now();
     loop {
-        preview.update(graph, Some(target), Quality::Full, n);
+        preview.update(graph, Some(target), &[], Quality::Full, n);
         if let Some(error) = preview.error() {
             panic!("the preview failed: {error}");
         }
@@ -285,7 +285,7 @@ fn the_preview_follows_the_graph() {
         .params
         .set("path", ParamValue::Path("/elsewhere.mkv".into()))
         .unwrap();
-    preview.update(&p.graph, Some(target), Quality::Full, 10);
+    preview.update(&p.graph, Some(target), &[], Quality::Full, 10);
     assert!(preview.entry(10).is_some());
 
     // The deck's noise doesn't.
@@ -296,7 +296,7 @@ fn the_preview_follows_the_graph() {
         .params
         .set("noise", ParamValue::Float(5.0))
         .unwrap();
-    preview.update(&p.graph, Some(target), Quality::Full, 10);
+    preview.update(&p.graph, Some(target), &[], Quality::Full, 10);
     assert!(preview.entry(10).is_none());
     wait_for(&mut preview, &p.graph, target, 10);
     assert_ne!(preview.entry(10).unwrap().picture, before);
@@ -304,7 +304,7 @@ fn the_preview_follows_the_graph() {
     // Stepping on carries on with the same run; the last frame is the last there is.
     wait_for(&mut preview, &p.graph, target, 12);
     wait_for(&mut preview, &p.graph, target, 29);
-    preview.update(&p.graph, Some(target), Quality::Full, 1000);
+    preview.update(&p.graph, Some(target), &[], Quality::Full, 1000);
     assert!(preview.entry(29).is_some());
     assert!(!p.file.exists());
 }
@@ -340,33 +340,99 @@ fn a_raw_stream_has_no_picture() {
     };
     let started = Instant::now();
     while preview.error().is_none() {
-        preview.update(&g, Some(target), Quality::Full, 0);
+        preview.update(&g, Some(target), &[], Quality::Full, 0);
         assert!(started.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(preview.error().unwrap().contains("RAW-VIDEO"));
 }
 
-/// Audio has no picture either (#94).
+/// A preview meters the audio that goes with its frames (#228): the test pattern's tone, a
+/// frame's worth of it, with the blocks before it for the momentary loudness.
 #[test]
-fn an_audio_stream_has_no_picture() {
+fn a_preview_meters_the_audio_of_its_frames() {
     let r = Arc::new(registry());
     let mut g = Graph::new();
-    let dac = add(&mut g, &r, "convert.audio_dac", &[]);
+    let pattern = add(
+        &mut g,
+        &r,
+        "input.test_pattern",
+        &[
+            ("duration_s", ParamValue::Float(1.0)),
+            ("raster", ParamValue::Enum("576i".into())),
+            ("tone_level_dbfs", ParamValue::Float(-18.0)),
+        ],
+    );
+    let audio = Target::audio_for(&g, &r, pattern);
+    assert_eq!(audio.len(), 1, "{audio:?}");
+    assert_eq!((audio[0].node, audio[0].port), (pattern, 1));
+    let target = Target::for_node(&g, &r, pattern).unwrap();
     let mut preview = Preview::new(r, Arc::new(|| {}));
-    let target = Target { node: dac, port: 0 };
     let started = Instant::now();
-    while preview.error().is_none() {
-        preview.update(&g, Some(target), Quality::Full, 0);
-        assert!(started.elapsed() < Duration::from_secs(30));
+    let views = loop {
+        preview.update(&g, Some(target), &audio, Quality::Full, 15);
+        assert!(preview.error().is_none(), "{:?}", preview.error());
+        let views = preview.audio(15);
+        if preview.entry(15).is_some() && views.first().is_some_and(|v| !v.blocks.is_empty()) {
+            break views;
+        }
+        assert!(started.elapsed() < Duration::from_secs(120), "no audio");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let v = &views[0];
+    assert_eq!(v.label, audio[0].label);
+    let samples: usize = v.blocks.iter().map(|b| audio_len(b)).sum();
+    assert_eq!(samples, 48_000 / 25);
+    assert!(!v.history.is_empty());
+    let reading = v.reading(&[]);
+    assert_eq!(reading.peak.len(), 2);
+    let peak = 20.0 * reading.peak[0].log10();
+    assert!((peak + 18.0).abs() < 0.05, "{peak}");
+    assert_eq!(reading.over, [0, 0]);
+}
+
+fn audio_len(s: &Signal) -> usize {
+    match s {
+        Signal::DigitalAudio(b) => b.len(),
+        Signal::AnalogAudio(b) => b.len(),
+        _ => 0,
+    }
+}
+
+/// An audio port can be the target itself: a frame is one of its blocks, with no picture.
+#[test]
+fn an_audio_port_is_previewed_block_by_block() {
+    let r = Arc::new(registry());
+    let mut g = Graph::new();
+    let pattern = add(
+        &mut g,
+        &r,
+        "input.test_pattern",
+        &[("duration_s", ParamValue::Float(1.0))],
+    );
+    let dac = add(&mut g, &r, "convert.audio_dac", &[]);
+    g.connect(pattern, 1, dac, 0).unwrap();
+    let target = Target { node: dac, port: 0 };
+    let audio = Target::audio_for(&g, &r, dac);
+    let mut preview = Preview::new(r, Arc::new(|| {}));
+    let started = Instant::now();
+    while !preview.has(20) {
+        preview.update(&g, Some(target), &audio, Quality::Full, 20);
+        assert!(preview.error().is_none(), "{:?}", preview.error());
+        assert!(started.elapsed() < Duration::from_secs(120), "no block 20");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(
-        preview
-            .error()
-            .unwrap()
-            .contains("[ANALOG-AUDIO] stream has no picture"),
-        "{:?}",
-        preview.error()
-    );
+    assert!(preview.audio_target());
+    assert!(preview.entry(20).is_none());
+    let info = preview.info().unwrap();
+    assert_eq!(info.frame_rate, info.format.unit_rate());
+    let views = preview.audio(20);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].scale.unit(), "dBu");
+    assert_eq!(views[0].blocks.len(), 1);
+    match &*views[0].blocks[0] {
+        Signal::AnalogAudio(b) => assert_eq!(b.block_index(), 20),
+        other => panic!("not analog audio: {other:?}"),
+    }
+    assert!(preview.cached().iter().any(|run| run.contains(&20)));
 }
