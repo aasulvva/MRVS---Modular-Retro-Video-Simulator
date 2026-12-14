@@ -15,6 +15,8 @@ pub struct TrackingLoop {
     wrap: bool,
     estimate: f64,
     rate: f64,
+    /// The largest |rate| (per update) the loop can reach: a VCXO's pull range.
+    max_rate: f64,
     started: bool,
 }
 
@@ -43,6 +45,7 @@ impl TrackingLoop {
             wrap: false,
             estimate: 0.0,
             rate: 0.0,
+            max_rate: f64::INFINITY,
             started: false,
         }
     }
@@ -64,6 +67,15 @@ impl TrackingLoop {
     /// Tracks a phase in turns: errors and the estimate wrap to −½…½.
     pub fn wrapping(mut self) -> Self {
         self.wrap = true;
+        self
+    }
+
+    /// Limits the rate the loop can reach to ±`max_per_update`, as a VCXO's pull range limits
+    /// a burst PLL: an offset beyond it (plus what the proportional path covers) slips instead of
+    /// being tracked.
+    pub fn rate_limit(mut self, max_per_update: f64) -> Self {
+        assert!(max_per_update >= 0.0, "the rate limit can't be negative");
+        self.max_rate = max_per_update;
         self
     }
 
@@ -94,7 +106,7 @@ impl TrackingLoop {
         let predicted = self.estimate + self.rate;
         let error = self.wrapped(measured - predicted);
         self.estimate = self.wrapped(predicted + self.alpha * error);
-        self.rate += self.beta * error;
+        self.rate = (self.rate + self.beta * error).clamp(-self.max_rate, self.max_rate);
         self.estimate
     }
 
@@ -116,6 +128,34 @@ impl TrackingLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mean |error| over the last half of a run following a phase ramp of `rate` turns/update.
+    fn ramp_error(l: &mut TrackingLoop, rate: f64) -> f64 {
+        let n = 2000;
+        let mut total = 0.0;
+        for i in 0..n {
+            let x = rate * i as f64;
+            let x = x - libm::floor(x + 0.5);
+            let e = l.update(x) - x;
+            if i >= n / 2 {
+                total += (e - libm::floor(e + 0.5)).abs();
+            }
+        }
+        total / (n / 2) as f64
+    }
+
+    #[test]
+    fn the_rate_limit_lets_a_slow_ramp_through_and_slips_on_a_fast_one() {
+        let make = || TrackingLoop::with_bandwidth(500.0, 15_734.0).wrapping();
+        // 300 Hz at line rate: inside a 500 Hz pull range.
+        let slow = 300.0 / 15_734.0;
+        assert!(ramp_error(&mut make().rate_limit(500.0 / 15_734.0), slow) < 1e-6);
+        // 1 kHz: the free loop pulls it in, the limited one slips.
+        let fast = 1_000.0 / 15_734.0;
+        assert!(ramp_error(&mut make(), fast) < 1e-6);
+        let slipping = ramp_error(&mut make().rate_limit(500.0 / 15_734.0), fast);
+        assert!(slipping > 0.1, "mean error {slipping} turns");
+    }
 
     #[test]
     fn a_step_decays_with_the_time_constant() {

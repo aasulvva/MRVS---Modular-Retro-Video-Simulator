@@ -93,7 +93,7 @@ pub(super) struct BurstLock {
 }
 
 impl BurstLock {
-    pub fn new(raster: Raster, pll_hz: f64, acc: bool, killer: Killer) -> BurstLock {
+    pub fn new(raster: Raster, pll_hz: f64, pull_hz: f64, acc: bool, killer: Killer) -> BurstLock {
         let format = *raster.format();
         let system = format.color_system.expect("an encoded input");
         let spec = system.burst().expect("a QAM system");
@@ -107,7 +107,10 @@ impl BurstLock {
             channel: usize::from(format.form == SignalForm::SVideo),
             window,
             fsc_per_sample: fsc / fs,
-            pll: TrackingLoop::with_bandwidth(pll_hz, line_hz).wrapping(),
+            // The VCXO's pull range, in turns of phase per line.
+            pll: TrackingLoop::with_bandwidth(pll_hz, line_hz)
+                .wrapping()
+                .rate_limit(pull_hz / line_hz),
             acc,
             amplitude: None,
             coherent: None,
@@ -242,18 +245,21 @@ impl BurstLock {
     }
 
     /// PAL ident: compares the measured swing with the decoder's V switch, and flips the switch
-    /// when most recent lines disagree.
+    /// when most recent lines disagree. A burst near the middle of the swing says nothing.
     fn ident_check(&mut self, angle: f64, switch: f64) {
         let distance = |a: f64| (wrap_turns((angle - a) / 360.0)).abs();
-        let measured = if distance(self.angle(1.0)) <= distance(self.angle(-1.0)) {
-            1.0
-        } else {
-            -1.0
+        let (plus, minus) = (distance(self.angle(1.0)), distance(self.angle(-1.0)));
+        let swing = match self.spec.phase {
+            BurstPhase::Swinging { swing, .. } => swing / 360.0,
+            BurstPhase::Fixed(_) => 0.0,
         };
+        // A burst that doesn't swing (NTSC-4.43 on a PAL-60 set) sits halfway between: no ident
+        // either way, rather than whichever side the PLL's wobble leans to.
+        let disagrees = (plus - minus).abs() >= swing / 2.0 && (plus <= minus) != (switch > 0.0);
         if self.disagreements.len() == IDENT_LINES {
             self.disagreements.pop_front();
         }
-        self.disagreements.push_back(measured != switch);
+        self.disagreements.push_back(disagrees);
         if self.disagreements.iter().filter(|d| **d).count() >= IDENT_FLIP {
             self.ident = -self.ident;
             self.disagreements.clear();

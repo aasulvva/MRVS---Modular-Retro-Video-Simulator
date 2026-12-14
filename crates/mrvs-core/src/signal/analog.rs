@@ -226,6 +226,23 @@ impl AnalogField {
         self.field_index
     }
 
+    /// The same samples read as colour system `system`: a decoder set to another standard
+    /// misreads the signal this way. The line standard stays, so `system` must be carried on it.
+    pub fn read_as(mut self, system: ColorSystem) -> Result<AnalogField, CoreError> {
+        let format = AnalogFormat {
+            color_system: Some(system),
+            ..self.format
+        };
+        if !self.format.form.is_encoded() {
+            return Err(invalid(
+                "only an encoded signal can be read as another colour system",
+            ));
+        }
+        format.validate()?;
+        self.format = format;
+        Ok(self)
+    }
+
     pub fn samples_per_line(&self) -> u32 {
         self.samples_per_line
     }

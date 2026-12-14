@@ -287,8 +287,11 @@ impl A2a {
                         own.line_standard().total_lines()
                     )));
                 }
-                if target != own {
-                    // A transcoder: decode, then encode in the other system.
+                // A decoder set to another system misreads the input before it is encoded.
+                let misread = s.decoder.system.is_some_and(|forced| forced != own);
+                if target != own || misread {
+                    // A transcoder: decode, then encode in the other system (or the same one,
+                    // after a misread).
                     let d = decoder()?;
                     let spec = EncoderSpec {
                         system: Some(target),
@@ -430,6 +433,7 @@ mod tests {
                     ("chroma_axes", e("iq")),
                     ("luma_notch", ParamValue::Bool(true)),
                     ("setup", e("off")),
+                    ("decoder_system", e("pal_60")),
                     ("separation", e("transform_pal_3d")),
                     ("transform_threshold", f(0.6)),
                     ("pal_decoder", e("simple")),
@@ -438,6 +442,7 @@ mod tests {
                     ("demod_q_bandwidth", f(0.4)),
                     ("decoder_setup", e("on")),
                     ("burst_pll", f(2000.0)),
+                    ("burst_pull", f(800.0)),
                     ("acc", ParamValue::Bool(false)),
                     ("killer", f(0.0)),
                     ("killer_noise", f(6.0)),
@@ -468,6 +473,7 @@ mod tests {
             (Axes::Iq, true, Some(false))
         );
         let want = DecoderSpec {
+            system: Some(ColorSystem::Pal60),
             separation: Separation::TransformPal3D,
             pal: PalMode::Simple,
             axes: Axes::Iq,
@@ -475,6 +481,7 @@ mod tests {
             q_bandwidth_mhz: 0.4,
             setup: Some(true),
             burst_pll_hz: 2000.0,
+            burst_pull_hz: 800.0,
             acc: false,
             killer_percent: 0.0,
             killer_noise_db: 6.0,

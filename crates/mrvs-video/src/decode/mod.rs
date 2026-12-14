@@ -23,6 +23,12 @@
 //! B/W (`ColorSystem::Mono525`/`Mono625`) has sync separation and the porch clamp only: luma is
 //! the whole signal (Y on S-Video), as on a B/W monitor or a colour set that switches its trap
 //! out, and Pb/Pr are zero.
+//!
+//! A decoder set to another system on the same line count ([`DecoderSpec::system`]) reads the
+//! samples as that system: its subcarrier, burst, V switch, ident, separator and setup, against
+//! the signal's own. NTSC-M and PAL-M sit 3.9 kHz apart, beyond the burst PLL's pull range, so
+//! the colour is killed (or rolls with the killer off); PAL-60 and NTSC-4.43 share a subcarrier,
+//! so the burst locks and only the V switch is wrong.
 
 pub(crate) mod burst;
 mod secam;
@@ -89,6 +95,9 @@ pub enum PalMode {
 /// What the decoder does, and how.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DecoderSpec {
+    /// The colour system the decoder is set to: `None` follows the signal; another system on
+    /// the same line count misreads it, as a set switched to the wrong standard did.
+    pub system: Option<ColorSystem>,
     pub separation: Separation,
     pub pal: PalMode,
     pub axes: Axes,
@@ -100,6 +109,8 @@ pub struct DecoderSpec {
     pub setup: Option<bool>,
     /// Noise bandwidth of the burst PLL, Hz.
     pub burst_pll_hz: f64,
+    /// The burst PLL's pull range (its VCXO's), ±Hz: a subcarrier further off slips.
+    pub burst_pull_hz: f64,
     /// Automatic chroma control: chroma scaled by nominal over measured burst.
     pub acc: bool,
     /// The colour killer turns chroma off below this burst level, % of nominal (0: never).
@@ -126,6 +137,7 @@ pub struct DecoderSpec {
 impl Default for DecoderSpec {
     fn default() -> Self {
         DecoderSpec {
+            system: None,
             separation: Separation::default(),
             pal: PalMode::default(),
             axes: Axes::Uv,
@@ -133,6 +145,7 @@ impl Default for DecoderSpec {
             q_bandwidth_mhz: 0.5,
             setup: None,
             burst_pll_hz: 500.0,
+            burst_pull_hz: 500.0,
             acc: true,
             killer_percent: 20.0,
             killer_noise_db: 10.0,
@@ -205,9 +218,34 @@ fn check_input(
     Ok((raster, system))
 }
 
+/// The system a decoder set to `forced` reads `input` as, where that isn't the input's own:
+/// one on the input's line count (another line count is a sync problem, not a decoding one).
+fn forced_system(
+    input: &AnalogFormat,
+    forced: Option<ColorSystem>,
+) -> Result<Option<ColorSystem>, CoreError> {
+    let (Some(forced), Some(own)) = (forced, input.color_system) else {
+        return Ok(None);
+    };
+    if forced == own {
+        return Ok(None);
+    }
+    if !forced.supports(input.line_standard) {
+        return refuse(format!(
+            "the decoder is set to {forced:?}, a {}-line system, and the input ({own:?}) has \
+             {} lines; a decoder can only misread the colour system on the same line count",
+            forced.line_standard().total_lines(),
+            own.line_standard().total_lines()
+        ));
+    }
+    Ok(Some(forced))
+}
+
 /// A composite or S-Video decoder.
 pub struct Decoder {
     input: AnalogFormat,
+    /// The system the fields are read as, where it isn't their own.
+    read_as: Option<ColorSystem>,
     inner: Inner,
 }
 
@@ -261,12 +299,18 @@ impl Decoder {
             Axes::Iq => spec.chroma_bandwidth_mhz.max(spec.q_bandwidth_mhz),
         };
         let band_half = widest + BAND_MARGIN_MHZ;
-        let (raster, system) = check_input(&input, band_half)?;
+        let read_as = forced_system(&input, spec.system)?;
+        let format = AnalogFormat {
+            color_system: read_as.or(input.color_system),
+            ..input
+        };
+        let (raster, system) = check_input(&format, band_half)?;
         if spec.axes == Axes::Iq && (system.is_pal() || system == ColorSystem::Secam) {
             return refuse("I/Q demodulation is NTSC only");
         }
         for (what, v) in [
             ("burst PLL bandwidth", spec.burst_pll_hz),
+            ("burst PLL pull range", spec.burst_pull_hz),
             ("H-PLL time constant", spec.h_pll_lines),
             ("V integrator time constant", spec.v_integrator_us),
         ] {
@@ -305,6 +349,7 @@ impl Decoder {
         if system == ColorSystem::Secam {
             return Ok(Decoder {
                 input,
+                read_as,
                 inner: Inner::Secam(Box::new(SecamDecoder::new(raster, output, spec)?)),
             });
         }
@@ -317,6 +362,7 @@ impl Decoder {
         if system.is_monochrome() {
             return Ok(Decoder {
                 input,
+                read_as,
                 inner: Inner::Mono(Box::new(MonoDecoder {
                     output,
                     out_raster: Raster::new(output)?,
@@ -342,6 +388,7 @@ impl Decoder {
         );
         Ok(Decoder {
             input,
+            read_as,
             inner: Inner::Qam {
                 separator: Box::new(separator),
                 state: Box::new(State {
@@ -356,6 +403,7 @@ impl Decoder {
                     burst: BurstLock::new(
                         raster.clone(),
                         spec.burst_pll_hz,
+                        spec.burst_pull_hz,
                         spec.acc,
                         Killer {
                             fraction: spec.killer_percent / 100.0,
@@ -407,6 +455,10 @@ impl Decoder {
             &self.input,
             "the field is not in the format the decoder was made for"
         );
+        let field = match self.read_as {
+            Some(system) => field.read_as(system).expect("checked in Decoder::new"),
+            None => field,
+        };
         match &mut self.inner {
             Inner::Qam { separator, state } => {
                 let mut out = Vec::new();
