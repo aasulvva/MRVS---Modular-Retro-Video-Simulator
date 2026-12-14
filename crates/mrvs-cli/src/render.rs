@@ -57,6 +57,9 @@ pub fn render(args: &PipelineArgs, render: &RenderArgs) -> Result<(), String> {
     match result {
         Ok(rendered) => {
             println!("{}", rendered.summary());
+            for line in rendered.audio_lines() {
+                println!("{line}");
+            }
             Ok(())
         }
         Err(failed) => {

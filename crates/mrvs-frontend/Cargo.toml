@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 mrvs-core.workspace = true
+mrvs-dsp.workspace = true
 mrvs-io.workspace = true
 mrvs-video.workspace = true
 mrvs-tape.workspace = true

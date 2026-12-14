@@ -12,6 +12,7 @@
 use egui::{Key, Ui};
 use mrvs_core::graph::NodeCost;
 use mrvs_core::module::{ParamValue, PathRole, Registry};
+use mrvs_frontend::audio_level::Verdict;
 use mrvs_frontend::paths::slots;
 use mrvs_frontend::range::parse_range;
 use mrvs_frontend::render::{Prepared, RenderOptions, prepare};
@@ -25,6 +26,8 @@ use crate::render::{RenderJob, base_dir, describe, resolved};
 struct Outcome {
     lines: Vec<String>,
     error: bool,
+    /// What each output's audio measured, coloured by its verdict.
+    audio: Vec<(String, Verdict)>,
 }
 
 #[derive(Default)]
@@ -118,6 +121,11 @@ impl RenderDialog {
             Ok(rendered) => Outcome {
                 lines: vec![rendered.summary()],
                 error: false,
+                audio: rendered
+                    .audio
+                    .iter()
+                    .map(|a| (a.line(), a.verdict()))
+                    .collect(),
             },
             Err(failed) => Outcome {
                 lines: std::iter::once(if failed.cancelled {
@@ -128,6 +136,7 @@ impl RenderDialog {
                 .chain(failed.cleanup_messages())
                 .collect(),
                 error: !failed.cancelled,
+                audio: Vec::new(),
             },
         });
     }
@@ -284,6 +293,15 @@ impl RenderDialog {
                     ui.label(line);
                 }
             }
+            for (line, verdict) in &outcome.audio {
+                match verdict {
+                    Verdict::Clips => ui.colored_label(ui.visuals().error_fg_color, line),
+                    Verdict::OverLimit | Verdict::Hot | Verdict::Quiet => {
+                        ui.colored_label(ui.visuals().warn_fg_color, line)
+                    }
+                    Verdict::Silent | Verdict::Fine => ui.label(line),
+                };
+            }
         }
 
         let costs = match &self.job {
@@ -358,6 +376,7 @@ impl RenderDialog {
                 self.outcome = Some(Outcome {
                     lines: vec![e],
                     error: true,
+                    audio: Vec::new(),
                 })
             }
             Ok(prepared) => {

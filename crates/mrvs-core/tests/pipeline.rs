@@ -454,6 +454,49 @@ fn taps_run_only_what_they_need() {
     ));
 }
 
+/// A full build with taps runs the sinks too, and a tap beside a sink sees the units it does.
+#[test]
+fn a_tap_beside_a_sink_sees_what_it_sees() {
+    use mrvs_core::graph::TapFn;
+    use mrvs_core::signal::Signal;
+    use std::sync::Mutex;
+    let r = registry();
+    for mode in MODES {
+        let slot = new_slot();
+        let mut g = Graph::new();
+        let gen_ = node(&mut g, &r, "test.generator", "Generator", &[("frames", 3)]);
+        let dbl = node(&mut g, &r, "test.doubler", "Doubler", &[]);
+        let sink = node(&mut g, &r, "test.sink", "Sink", &[("slot", slot)]);
+        g.connect(gen_, 0, dbl, 0).unwrap();
+        g.connect(dbl, 0, sink, 0).unwrap();
+        let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let into = Arc::clone(&seen);
+        let tap: TapFn = Arc::new(move |_, unit: Arc<Signal>| {
+            let Signal::DigitalVideo(frame) = &*unit else {
+                panic!("a digital unit")
+            };
+            into.lock().unwrap().push(frame.format().width);
+        });
+        let (pipeline, formats) = g
+            .build_with_taps(&r, &BuildOptions::default(), &[(dbl, 0)], tap)
+            .unwrap();
+        assert_eq!(formats.len(), 1);
+        assert!(pipeline.order().contains(&sink));
+        pipeline.run(&options(mode, 2)).unwrap();
+        assert_eq!(
+            seen.lock().unwrap().len() as u64,
+            result(slot).1,
+            "{mode:?}"
+        );
+    }
+    let g = Graph::new();
+    let tap: TapFn = Arc::new(|_, _| {});
+    assert!(matches!(
+        g.build_with_taps(&r, &BuildOptions::default(), &[(NodeId(99), 0)], tap),
+        Err(GraphError::UnknownNode(_))
+    ));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Audio (#94)
 
