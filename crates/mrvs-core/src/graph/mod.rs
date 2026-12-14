@@ -12,8 +12,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::module::{
-    Connections, Context, Module, ModuleError, Outputs, Params, PathRole, PortSpec, Ports,
-    Registry, RegistryError, Setup, TimeRange,
+    AudioLimit, Connections, Context, Module, ModuleError, Outputs, Params, PathRole, PortSpec,
+    Ports, Registry, RegistryError, Setup, TimeRange,
 };
 use crate::signal::{Signal, SignalFormat, SignalKind};
 
@@ -295,51 +295,28 @@ impl Graph {
             gui_extra: serde_json::Map::new(),
         };
         let mut pipeline = pruned.build_inner(registry, options, false, taps)?;
-        let mut formats = Vec::with_capacity(taps.len());
-        for (index, &(node, port)) in taps.iter().enumerate() {
-            let from = pipeline
-                .nodes
-                .iter()
-                .position(|n| n.id == node)
-                .expect("the tapped nodes are kept");
-            let source = &pipeline.nodes[from];
-            let Some(format) = source.output_formats.get(port).cloned() else {
-                return Err(GraphError::NoSuchPort {
-                    label: source.label.clone(),
-                    direction: "output",
-                    port,
-                    count: source.output_formats.len(),
-                });
-            };
-            let kind = format.kind();
-            let e = pipeline.edges.len();
-            pipeline.edges.push(PipelineEdge {
-                from,
-                from_port: port,
-                to: pipeline.nodes.len(),
-                to_port: 0,
-                format: format.clone(),
-            });
-            pipeline.nodes[from].output_edges[port].push(e);
-            pipeline.nodes.push(PipelineNode {
-                id: NodeId(u32::MAX - index as u32),
-                label: "Preview".into(),
-                type_id: String::new(),
-                module: Box::new(Tap {
-                    index,
-                    kind,
-                    tap: Arc::clone(&tap),
-                }),
-                ports: Ports {
-                    inputs: vec![PortSpec::new("in", kind)],
-                    outputs: Vec::new(),
-                },
-                input_edges: vec![Some(e)],
-                output_edges: Vec::new(),
-                output_formats: Vec::new(),
-            });
-            formats.push(format);
+        let formats = pipeline.attach_taps(taps, tap)?;
+        Ok((pipeline, formats))
+    }
+
+    /// The whole build ([`Graph::build_with`], sinks and all) with `taps` (node, output port)
+    /// fanned out beside the real edges: each tapped port's units also go to `tap`, with the tap's
+    /// index in `taps`. This is how a render measures what its sinks receive. Returns the
+    /// pipeline and each tap's format.
+    pub fn build_with_taps(
+        &self,
+        registry: &Registry,
+        options: &BuildOptions,
+        taps: &[(NodeId, usize)],
+        tap: TapFn,
+    ) -> Result<(Pipeline, Vec<SignalFormat>), GraphError> {
+        for &(node, _) in taps {
+            if !self.nodes.contains_key(&node) {
+                return Err(GraphError::UnknownNode(node));
+            }
         }
+        let mut pipeline = self.build_inner(registry, options, true, taps)?;
+        let formats = pipeline.attach_taps(taps, tap)?;
         Ok((pipeline, formats))
     }
 
@@ -730,6 +707,60 @@ pub struct EdgeFormat {
 }
 
 impl Pipeline {
+    /// Adds a "Preview" sink per tap, beside whatever already reads the tapped port.
+    fn attach_taps(
+        &mut self,
+        taps: &[(NodeId, usize)],
+        tap: TapFn,
+    ) -> Result<Vec<SignalFormat>, GraphError> {
+        let mut formats = Vec::with_capacity(taps.len());
+        for (index, &(node, port)) in taps.iter().enumerate() {
+            let from = self
+                .nodes
+                .iter()
+                .position(|n| n.id == node)
+                .expect("the tapped nodes are kept");
+            let source = &self.nodes[from];
+            let Some(format) = source.output_formats.get(port).cloned() else {
+                return Err(GraphError::NoSuchPort {
+                    label: source.label.clone(),
+                    direction: "output",
+                    port,
+                    count: source.output_formats.len(),
+                });
+            };
+            let kind = format.kind();
+            let e = self.edges.len();
+            self.edges.push(PipelineEdge {
+                from,
+                from_port: port,
+                to: self.nodes.len(),
+                to_port: 0,
+                format: format.clone(),
+            });
+            self.nodes[from].output_edges[port].push(e);
+            self.nodes.push(PipelineNode {
+                id: NodeId(u32::MAX - index as u32),
+                label: "Preview".into(),
+                type_id: String::new(),
+                module: Box::new(Tap {
+                    index,
+                    kind,
+                    tap: Arc::clone(&tap),
+                }),
+                ports: Ports {
+                    inputs: vec![PortSpec::new("in", kind)],
+                    outputs: Vec::new(),
+                },
+                input_edges: vec![Some(e)],
+                output_edges: Vec::new(),
+                output_formats: Vec::new(),
+            });
+            formats.push(format);
+        }
+        Ok(formats)
+    }
+
     /// Node ids in execution (topological) order.
     pub fn order(&self) -> Vec<NodeId> {
         self.nodes.iter().map(|n| n.id).collect()
@@ -755,6 +786,14 @@ impl Pipeline {
                     text,
                 })
             })
+            .collect()
+    }
+
+    /// Every configured node's audio limits ([`Module::audio_limits`]).
+    pub fn audio_limits(&self) -> Vec<(NodeId, AudioLimit)> {
+        self.nodes
+            .iter()
+            .flat_map(|n| n.module.audio_limits().into_iter().map(|l| (n.id, l)))
             .collect()
     }
 

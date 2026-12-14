@@ -405,6 +405,15 @@ fn alignment_notices(
     set: &[(&str, ParamValue)],
     alignment: Option<Alignment>,
 ) -> Vec<String> {
+    configured_with_audio(module, set, alignment).notices()
+}
+
+/// `module` (default settings but `set`), configured with stereo audio tagged `alignment`.
+fn configured_with_audio(
+    module: &str,
+    set: &[(&str, ParamValue)],
+    alignment: Option<Alignment>,
+) -> Box<dyn mrvs_core::module::Module> {
     let r = registry();
     let mut p = r.params_for(module, None, &[]).unwrap();
     for (id, v) in set {
@@ -430,7 +439,43 @@ fn alignment_notices(
         panic!("{formats:?}");
     };
     assert_eq!(out.alignment, alignment, "{module}");
-    m.notices()
+    m
+}
+
+/// A deck marks its tracks' maximum output levels (#228): at the audio input, shifted by the
+/// record level, for each track recorded with the ALC off, and at the output for the track
+/// that plays.
+#[test]
+fn a_deck_marks_its_maximum_output_levels() {
+    use mrvs_core::module::PortRef;
+    let dbu = |peak: f64| 20.0 * (peak / std::f64::consts::SQRT_2 / DBU_VOLTS).log10();
+    let marks = |module: &str, set: &[(&str, ParamValue)]| {
+        configured_with_audio(module, set, None)
+            .audio_limits()
+            .into_iter()
+            .map(|l| (l.port, (dbu(l.peak) * 10.0).round() / 10.0, l.name))
+            .collect::<Vec<_>>()
+    };
+    let hot = [
+        ("audio_alc", ParamValue::Bool(false)),
+        ("audio_level", ParamValue::Float(3.0)),
+    ];
+    let vhs = marks("format.vhs", &hot);
+    assert_eq!(vhs.len(), 2, "{vhs:?}");
+    assert_eq!((vhs[0].0, vhs[0].1), (PortRef::Input(1), 3.0), "{vhs:?}");
+    assert!(
+        vhs[0].2.contains("VHS") && vhs[0].2.contains("MOL"),
+        "{vhs:?}"
+    );
+    assert_eq!((vhs[1].0, vhs[1].1), (PortRef::Output(1), 6.0), "{vhs:?}");
+    let alc = marks("format.vhs", &[("audio_alc", ParamValue::Bool(true))]);
+    assert!(alc.len() == 1 && alc[0].0 == PortRef::Output(1), "{alc:?}");
+    let hifi = marks("format.vhs", &[("hifi", ParamValue::Bool(true))]);
+    let out: Vec<_> = hifi.iter().filter(|m| m.0 == PortRef::Output(1)).collect();
+    assert!(
+        out.len() == 1 && out[0].1 == 10.0 && out[0].2.contains("Hi-Fi"),
+        "{hifi:?}"
+    );
 }
 
 /// A consumer deck at a manual record level fed by a DAC at a broadcast alignment says its full

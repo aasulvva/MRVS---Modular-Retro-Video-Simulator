@@ -4,17 +4,24 @@
 //! [`prepare`] builds the pipeline (configuring creates no files), so the caller can show its
 //! notices and the files it will write before anything happens; [`Prepared::run`] runs it. Stored
 //! relative paths must already be resolved ([`crate::paths::resolve_relative`]).
+//!
+//! The audio the sinks receive is measured on the way ([`crate::audio_level`]): a render reports
+//! each output's peak, samples at full scale and loudness ([`Rendered::audio_lines`]). Audio an
+//! output copies from a file is outside the graph and isn't measured.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 
 use mrvs_core::graph::exec::ProgressFn;
 use mrvs_core::graph::{
-    BuildOptions, CancelToken, Graph, Notice, Pipeline, RunError, RunOptions, RunReport, RunStats,
+    BuildOptions, CancelToken, Graph, NodeId, Notice, Pipeline, RunError, RunOptions, RunReport,
+    RunStats, TapFn,
 };
 use mrvs_core::module::{PathRole, Registry, TimeRange};
+use mrvs_core::signal::{Signal, SignalKind};
 
+use crate::audio_level::{LevelMeter, LevelSummary, Scale, Verdict, limits_for};
 use crate::paths::paths;
 
 /// How to render.
@@ -36,6 +43,39 @@ pub struct Prepared {
     pub outputs: Vec<PathBuf>,
     /// Each output: whether it existed, and when it was last modified, before the run.
     before: Vec<(PathBuf, bool, Option<SystemTime>)>,
+    /// The audio going into the sinks: each tap's label and meter.
+    audio: Vec<(String, Arc<Mutex<LevelMeter>>)>,
+}
+
+/// The audio ports the sinks read (nodes with no outputs, on their audio inputs), each once,
+/// labelled by the first sink that reads it: `Output audio`.
+fn sink_audio(graph: &Graph, registry: &Registry) -> Vec<((NodeId, usize), String)> {
+    let mut taps: Vec<((NodeId, usize), String)> = Vec::new();
+    for (id, node) in graph.nodes() {
+        let Ok(module) = registry.instantiate(&node.type_id, &node.params) else {
+            continue;
+        };
+        let ports = module.ports();
+        if !ports.outputs.is_empty() {
+            continue;
+        }
+        for e in graph.edges().iter().filter(|e| e.to == id) {
+            let Some(port) = ports.inputs.get(e.to_port) else {
+                continue;
+            };
+            let audio = matches!(
+                port.kind,
+                SignalKind::DigitalAudio | SignalKind::AnalogAudio
+            );
+            if audio && !taps.iter().any(|(t, _)| *t == (e.from, e.from_port)) {
+                taps.push((
+                    (e.from, e.from_port),
+                    format!("{} {}", node.label, port.name),
+                ));
+            }
+        }
+    }
+    taps
 }
 
 /// Builds `graph` and checks that none of its output files is one of its inputs. Nothing is
@@ -46,15 +86,41 @@ pub fn prepare(
     options: &RenderOptions,
 ) -> Result<Prepared, String> {
     let inputs = paths(graph, registry, PathRole::Input);
-    let pipeline = graph
-        .build_with(
+    let taps = sink_audio(graph, registry);
+    let ports: Vec<(NodeId, usize)> = taps.iter().map(|(t, _)| *t).collect();
+    // The meters are made once the formats are known; units only arrive when the run starts.
+    let meters: Arc<Vec<OnceLock<Arc<Mutex<LevelMeter>>>>> =
+        Arc::new(ports.iter().map(|_| OnceLock::new()).collect());
+    let into = Arc::clone(&meters);
+    let tap: TapFn = Arc::new(move |index: usize, unit: Arc<Signal>| {
+        if let Some(meter) = into[index].get() {
+            meter.lock().expect("meter").push(&unit);
+        }
+    });
+    let (pipeline, formats) = graph
+        .build_with_taps(
             registry,
             &BuildOptions {
                 range: options.range,
                 ..BuildOptions::default()
             },
+            &ports,
+            tap,
         )
         .map_err(|e| e.to_string())?;
+    let limits = pipeline.audio_limits();
+    let mut audio = Vec::new();
+    for (i, ((node, port), label)) in taps.into_iter().enumerate() {
+        let Some(scale) = Scale::of(&formats[i]) else {
+            continue;
+        };
+        let meter = Arc::new(Mutex::new(LevelMeter::new(
+            scale,
+            &limits_for(graph, &limits, node, port),
+        )));
+        let _ = meters[i].set(Arc::clone(&meter));
+        audio.push((label, meter));
+    }
     let notices = pipeline.notices();
     let outputs = pipeline.output_files();
     let mut before = Vec::new();
@@ -74,7 +140,27 @@ pub fn prepare(
         notices,
         outputs,
         before,
+        audio,
     })
+}
+
+/// What one output's audio measured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioReport {
+    /// The sink and port: `Output audio`.
+    pub label: String,
+    pub summary: LevelSummary,
+}
+
+impl AudioReport {
+    pub fn verdict(&self) -> Verdict {
+        self.summary.verdict()
+    }
+
+    /// `Output audio: peak -0.3 dBFS, -23.1 LUFS integrated, max momentary -20.2 LUFS. Fine.`
+    pub fn line(&self) -> String {
+        format!("{}: {}", self.label, self.summary.line())
+    }
 }
 
 /// A finished render.
@@ -85,6 +171,8 @@ pub struct Rendered {
     pub outputs: Vec<PathBuf>,
     /// Wall-clock time of the run, in seconds.
     pub seconds: f64,
+    /// The audio each sink received.
+    pub audio: Vec<AudioReport>,
 }
 
 impl Rendered {
@@ -107,6 +195,11 @@ impl Rendered {
             self.seconds,
             frames as f64 / self.seconds.max(1e-9)
         )
+    }
+
+    /// One line per audio port the sinks read ([`AudioReport::line`]).
+    pub fn audio_lines(&self) -> Vec<String> {
+        self.audio.iter().map(AudioReport::line).collect()
     }
 }
 
@@ -180,6 +273,14 @@ impl Prepared {
                 report,
                 outputs: self.outputs,
                 seconds: started.elapsed().as_secs_f64(),
+                audio: self
+                    .audio
+                    .iter()
+                    .map(|(label, meter)| AudioReport {
+                        label: label.clone(),
+                        summary: meter.lock().expect("meter").summary(),
+                    })
+                    .collect(),
             }),
             Err(err) => {
                 let (removed, not_removed) = remove_partial(&self.before);

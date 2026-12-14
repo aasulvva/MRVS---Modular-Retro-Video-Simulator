@@ -299,6 +299,13 @@ fn every_example_renders() {
         // Files pass their audio through; of the test patterns, only bars and tone has any.
         let tone = name.starts_with("bars-tone");
         assert_eq!(audio.is_some(), input.is_some() || tone, "{name}: audio");
+        // The audio the output receives is measured: the EBU tone at line-up, −18 dBFS.
+        if tone {
+            assert!(
+                stdout.contains("Output audio: peak -18.0 dBFS") && stdout.contains("LUFS"),
+                "{stdout}"
+            );
+        }
         if let Some(raw) = &raw {
             assert!(stdout.contains(s(raw)), "{stdout}");
             let (video, n, audio) = probe(raw);

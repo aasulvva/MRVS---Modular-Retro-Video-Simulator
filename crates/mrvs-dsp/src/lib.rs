@@ -16,7 +16,8 @@
 //!   amplifier, a recorder's ALC), [`transport`] (the speed
 //!   fluctuations shared by video time-base error and audio wow and flutter), [`tape`]
 //!   (saturation, HF self-erasure), [`compander`] (dbx Type I and II, CX, Hi-Fi and BTSC noise
-//!   reduction, mistracking), [`dolby`] (Dolby B and C sliding bands), [`nicam`] (near-instantaneous companding, J.17).
+//!   reduction, mistracking), [`dolby`] (Dolby B and C sliding bands), [`nicam`] (near-instantaneous companding, J.17),
+//!   [`loudness`] (BS.1770 / EBU R128 LUFS).
 //! - [`clip`], [`noise`] (also hiss, hum and dropouts), [`delay`], [`pll`] (tracking loops).
 //! - [`response`]: designed and measured frequency responses; [`math`]: deterministic maths.
 //!
@@ -48,6 +49,7 @@ pub mod fir;
 pub mod fm;
 pub mod hilbert;
 pub mod iir;
+pub mod loudness;
 pub mod math;
 pub mod nicam;
 pub mod noise;

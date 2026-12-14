@@ -9,12 +9,13 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Connections, Context, EnumOption, Macro, Module, ModuleError, Outputs, ParamSpec, ParamValue,
-    Params, PortSpec, Ports, Setup, Unit, When, check_av_formats, hint, levels, row,
+    AudioLimit, Connections, Context, EnumOption, Macro, Module, ModuleError, Outputs, ParamSpec,
+    ParamValue, Params, PortRef, PortSpec, Ports, Setup, Unit, When, check_av_formats, hint,
+    levels, row,
 };
 use mrvs_core::signal::{
     Alignment, AnalogField, AnalogFormat, AudioClock, ChannelLayout, Signal, SignalForm,
-    SignalFormat, SignalKind,
+    SignalFormat, SignalKind, audio::dbu_to_volts,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 use mrvs_video::decode::Separation;
@@ -1534,6 +1535,7 @@ pub(crate) fn factory(family: Family, params: &Params) -> Result<Box<dyn Module>
         drive: false,
         held: VecDeque::new(),
         notices: Vec::new(),
+        audio_limits: Vec::new(),
     }))
 }
 
@@ -1728,6 +1730,7 @@ struct DeckModule {
     drive: bool,
     held: VecDeque<AnalogField>,
     notices: Vec<String>,
+    audio_limits: Vec<AudioLimit>,
 }
 
 /// The deck parameters' ALC defaults.
@@ -1763,6 +1766,46 @@ fn alignment_notice(family: Family, tracks: &DeckTracks, alignment: Alignment) -
     ))
 }
 
+/// The levels the deck's audio overloads at: each track's maximum output level (MOL), at the
+/// audio input for every track recorded with the ALC off (the ALC compresses a hot input
+/// instead), shifted by its record level, and at the audio output for what plays back at unity.
+/// In the mix of both tracks, the output overloads with the track whose MOL is lower.
+fn audio_limits(tracks: &DeckTracks) -> Vec<AudioLimit> {
+    let peak = |dbu: f64| dbu_to_volts(dbu) * std::f64::consts::SQRT_2;
+    let linear = tracks
+        .linear
+        .as_ref()
+        .map(|(t, c)| (t.name, t.mol_db, c.record_level_db, c.alc.is_some()));
+    let hifi = tracks
+        .hifi
+        .as_ref()
+        .map(|(t, c)| (t.name, MAX_LEVEL_DBU, c.record_level_db, c.alc.is_some()));
+    let mut limits: Vec<AudioLimit> = [linear, hifi]
+        .into_iter()
+        .flatten()
+        .filter(|&(.., alc)| !alc)
+        .map(|(name, mol, record, _)| AudioLimit {
+            port: PortRef::Input(1),
+            peak: peak(mol - record),
+            name: format!("{name} MOL at this record level"),
+        })
+        .collect();
+    let plays = match tracks.plays() {
+        AudioOutput::Normal => linear,
+        AudioOutput::HiFi => hifi,
+        AudioOutput::Mix => [linear, hifi]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.1.total_cmp(&b.1)),
+    };
+    limits.extend(plays.map(|(name, mol, ..)| AudioLimit {
+        port: PortRef::Output(1),
+        peak: peak(mol),
+        name: format!("{name} MOL"),
+    }));
+    limits
+}
+
 impl Module for DeckModule {
     fn ports(&self) -> Ports {
         let mut ports = Ports {
@@ -1791,6 +1834,10 @@ impl Module for DeckModule {
         self.notices.clone()
     }
 
+    fn audio_limits(&self) -> Vec<AudioLimit> {
+        self.audio_limits.clone()
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let (input, audio) = match inputs {
             [SignalFormat::AnalogVideo(input)] if !self.audio_in => (input, None),
@@ -1817,6 +1864,7 @@ impl Module for DeckModule {
         let alignment = audio.and_then(|a| a.alignment);
         self.notices
             .extend(alignment.and_then(|a| alignment_notice(self.spec.family, &tracks, a)));
+        self.audio_limits = audio_limits(&tracks);
         let clock = audio.map(|a| a.clock).unwrap_or_else(|| {
             AudioClock::new(
                 SILENCE_RATE,

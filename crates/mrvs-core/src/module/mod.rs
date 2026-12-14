@@ -340,4 +340,29 @@ pub trait Module: Send {
     fn notices(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Levels its audio ports can't pass cleanly, known once configured (none by default): a
+    /// tape track's maximum output level at the deck's input and output, say. Level meters
+    /// mark them beside full scale.
+    fn audio_limits(&self) -> Vec<AudioLimit> {
+        Vec::new()
+    }
+}
+
+/// One of a module's ports, by side and index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortRef {
+    Input(usize),
+    Output(usize),
+}
+
+/// A level an audio port can't pass cleanly ([`Module::audio_limits`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioLimit {
+    pub port: PortRef,
+    /// The peak of a sine at the limit, in the port's own sample units: volts for
+    /// `[ANALOG-AUDIO]`, full scale 1.0 for `[DIGITAL-AUDIO]`.
+    pub peak: f64,
+    /// What the limit is, for a meter's tooltip and a report: `VHS linear MOL at this record level`.
+    pub name: String,
 }

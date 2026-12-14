@@ -2268,6 +2268,7 @@ version = "0.4.13"
 dependencies = [
  "mrvs-core",
  "mrvs-digital",
+ "mrvs-dsp",
  "mrvs-io",
  "mrvs-tape",
  "mrvs-video",
