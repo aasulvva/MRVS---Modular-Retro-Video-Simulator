@@ -705,16 +705,17 @@ fn picture(
     checksum(&fields)
 }
 
-/// On the decks whose AFM tones sit in the picture's RF (Video8, Beta Hi-Fi, and VHS Hi-Fi's
-/// residue), the sound wired in modulates them, so the picture changes with it; however the two
-/// inputs' units interleave (through a dub), the picture is the same.
+/// On the decks whose AFM tones sit in the picture's RF (Video8, Hi8's stereo pair, Beta Hi-Fi,
+/// and VHS Hi-Fi's residue), the sound wired in modulates them, so the picture changes with it;
+/// however the two inputs' units interleave (through a dub), the picture is the same.
 #[test]
 fn the_sound_reaches_the_afm_tones_in_any_order() {
     let r = registry();
     let (video, audio) = pattern_units(&r, 0.1);
     let b = ParamValue::Bool;
-    let cases: [(&str, Vec<(&str, ParamValue)>); 3] = [
+    let cases: [(&str, Vec<(&str, ParamValue)>); 4] = [
         (VIDEO8, vec![("generations", ParamValue::Int(2))]),
+        (HI8, vec![("afm_stereo", b(true))]),
         (BETAMAX, vec![("hifi", b(true))]),
         (VHS, vec![("hifi", b(true))]),
     ];
@@ -729,11 +730,51 @@ fn the_sound_reaches_the_afm_tones_in_any_order() {
             Order::Interleaved,
         );
         assert_ne!(silent, wired, "{module}: the sound reaches the picture");
-        if module == VIDEO8 {
+        if module == VIDEO8 || module == HI8 {
             for order in [Order::AudioFirst, Order::VideoFirst] {
                 let other = picture(&r, module, &params, &video, Some(&audio), order);
                 assert_eq!(other, wired, "{module}: {order:?}");
             }
         }
+    }
+}
+
+/// `audio` (stereo) with its right channel replaced by `right` times its left.
+fn remix(audio: &[Arc<Signal>], right: f32) -> Vec<Arc<Signal>> {
+    audio
+        .iter()
+        .map(|s| {
+            let Signal::AnalogAudio(block) = &**s else {
+                panic!("analog audio");
+            };
+            let mut block = block.clone();
+            let channels = block.channels_mut();
+            assert_eq!(channels.len(), 2, "a stereo source");
+            channels[1] = channels[0].iter().map(|v| right * v).collect();
+            Arc::new(Signal::AnalogAudio(block))
+        })
+        .collect()
+}
+
+/// With AFM stereo, the L−R carrier (1.7 MHz) is in the picture's RF too: a difference-only
+/// sound (R = −L, nothing for the 1.5 MHz carrier) changes the picture, which it doesn't with
+/// stereo off, where only L+R is recorded.
+#[test]
+fn eight_mm_stereo_records_l_minus_r_in_the_picture() {
+    let r = registry();
+    let (video, audio) = pattern_units(&r, 0.1);
+    let difference = remix(&audio, -1.0);
+    for stereo in [true, false] {
+        let params = [("afm_stereo", ParamValue::Bool(stereo))];
+        let silent = picture(&r, HI8, &params, &video, None, Order::Interleaved);
+        let wired = picture(
+            &r,
+            HI8,
+            &params,
+            &video,
+            Some(&difference),
+            Order::Interleaved,
+        );
+        assert_eq!(silent != wired, stereo, "stereo {stereo}");
     }
 }

@@ -9,7 +9,10 @@ use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
 use mrvs_measure::Line;
 use mrvs_measure::measure::{component_vectors, snr, sweep_response};
 use mrvs_tape::colour_under::{ColourUnder, ColourUnderFormat, DeckSettings};
-use mrvs_tape::formats::eight_mm::{EightMmTape, hi8, video8};
+use mrvs_tape::colour_under::{RecordedTone, ToneKind};
+use mrvs_tape::formats::eight_mm::{
+    AFM_DIFFERENCE_LEVEL, AFM_LEVEL, EightMmTape, afm_difference, hi8, video8,
+};
 use mrvs_video::pattern::Channel;
 
 mod common;
@@ -189,9 +192,9 @@ fn tone_error(module: &str, source: (&str, &str, &str), afm: f64, atf: f64) -> (
     (rms(0), rms(1))
 }
 
-/// The AFM carrier beats with the luma FM: faint at the nominal level (the SNR drops by 0.7 dB
-/// at most: the LC luma low-passes' gentle roll-off lets a little of the beat through), growing
-/// on a misaligned deck. The ATF pilots fall in the colour-under's band, but
+/// The AFM carriers (Video8's mono 1.5 MHz, Hi8's stereo pair at 1.5 and 1.7 MHz) beat with the
+/// luma FM: faint at the nominal level (the SNR drops by 0.7 dB at most: the LC luma low-passes'
+/// gentle roll-off lets a little of the beat through), growing on a misaligned deck. The ATF pilots fall in the colour-under's band, but
 /// the playback chroma band-pass takes them out: under 1 mV of chroma even at 4 (70–90 mV
 /// without it).
 #[test]
@@ -223,6 +226,25 @@ fn tones_leak() {
             assert!(atf.1 < 1e-3, "{module} {atf:?}");
         }
     }
+}
+
+/// Stereo's L−R carrier: 1.7 MHz, 2 dB under the main one, driven by the Hi-Fi engine's second
+/// carrier.
+#[test]
+fn the_difference_carrier() {
+    for lines in [525, 625] {
+        assert_eq!(
+            afm_difference(lines),
+            RecordedTone {
+                kind: ToneKind::Afm,
+                freqs_hz: vec![1.7e6],
+                level: AFM_DIFFERENCE_LEVEL,
+                carrier: Some(1),
+            }
+        );
+    }
+    let db = 20.0 * (AFM_DIFFERENCE_LEVEL / AFM_LEVEL).log10();
+    assert!((db + 2.0).abs() < 0.01, "{db}");
 }
 
 /// The colour bars through Video8 and Hi8, quiet and decoded, keep the hue and saturation they
