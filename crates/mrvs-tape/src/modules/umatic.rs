@@ -156,7 +156,7 @@ mod tests {
         assert_eq!((s.tape, s.speed.as_str()), (Tape::Standard, "std"));
         assert_eq!(s.band, UmaticBand::Low);
         assert_eq!(s.deck, Tier::Consumer.deck());
-        assert_eq!(s.settings.condition, typical(Family::Vhs));
+        assert_eq!(s.settings.condition, typical(Family::Umatic));
         assert_eq!(spec_of(&[("band", e("high"))]).band, UmaticBand::High);
         assert_eq!(spec_of(&[("band", e("sp"))]).band, UmaticBand::Sp);
         assert_eq!(s.umatic_deck, None);
@@ -194,5 +194,37 @@ mod tests {
         // Only U-matic has a band.
         let vhs = r.get(super::super::vhs::TYPE_ID).unwrap();
         assert!(vhs.params.iter().all(|p| p.id != "band"));
+    }
+
+    /// #233: the heavier transport's jitter, wow and flutter are a good home deck's, its
+    /// head-switch skew an ordinary one's; a new node is at "Ordinary", the broadcast presets at
+    /// "Good deck", the no-TBC preset worse than the defaults.
+    #[test]
+    fn transport_defaults_are_its_own() {
+        let (u, vhs) = (typical(Family::Umatic), typical(Family::Vhs));
+        assert!(u.jitter_ns < vhs.jitter_ns && u.wow_us < vhs.wow_us);
+        assert_eq!(u.switch_skew_us, vhs.switch_skew_us);
+        assert_eq!(u.tension_us, vhs.tension_us);
+        let r = registry();
+        let d = r.get(TYPE_ID).unwrap();
+        let transport = d.macros.iter().find(|m| m.id == "transport").unwrap();
+        let params = |values: &[(&str, ParamValue)]| r.params_for(TYPE_ID, None, values).unwrap();
+        let defaults = params(&[]);
+        assert_eq!(defaults.f64("audio_flutter"), 0.15);
+        assert_eq!(transport.level(&defaults), Some(2));
+        for preset in presets() {
+            let p = params(&preset.values);
+            match preset.id {
+                "hb_broadcast" | "sp_broadcast" => {
+                    assert_eq!(transport.level(&p), Some(1), "{}", preset.id);
+                }
+                "no_tbc" => {
+                    for id in ["jitter", "wow", "audio_flutter", "switch_skew", "tension"] {
+                        assert!(p.f64(id) > defaults.f64(id), "no_tbc {id}");
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
