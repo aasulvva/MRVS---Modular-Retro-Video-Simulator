@@ -307,3 +307,27 @@ fn the_record_drive_is_the_deviation() {
     // Driven hard, the limiter holds the deviation to its peak.
     assert!(peak <= 150e3 && peak > 120e3, "{peak}");
 }
+
+/// 8 mm stereo's matrix: a mono sound (L = R) leaves the L−R carrier (1.7 MHz) unmodulated, and
+/// a difference-only one (R = −L) drives only it.
+#[test]
+fn eight_mm_stereo_drives_l_minus_r_on_its_own_carrier() {
+    let track = HiFiTrack::eight_mm(625, true);
+    let peaks = |right: f32| {
+        let mut deck = HiFiAudio::new(&track, &HiFiCondition::default(), FS, &seeder(), 0);
+        let left = sine(1000.0, 0.5 * mol(), BLOCK);
+        let mut bufs = vec![left.clone(), left.iter().map(|v| right * v).collect()];
+        deck.process(0, 0, &mut bufs);
+        let m = deck.modulation();
+        assert_eq!(m.hz.len(), 2);
+        let peak = |c: usize| m.hz[c].iter().fold(0.0f32, |p, v| p.max(v.abs()));
+        (peak(0), peak(1))
+    };
+    let (sum, difference) = peaks(1.0);
+    assert!(sum > 10e3 && difference < 1.0, "mono: {sum} {difference}");
+    let (sum, difference) = peaks(-1.0);
+    assert!(
+        sum < 1.0 && difference > 10e3,
+        "difference only: {sum} {difference}"
+    );
+}

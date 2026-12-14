@@ -27,7 +27,7 @@ use crate::colour_under::{ColourUnderFormat, Condition, DeckSettings, RF_MULTIPL
 use crate::deck::{DeckSpec, DubLink, DubSpec, Machine, NR_HIGH, NR_LOW, Picture, Tier};
 use crate::deck_audio::{AudioMachine, AudioOutput, DeckTracks};
 use crate::formats::betamax::{BetaRecording, betamax, ed_beta};
-use crate::formats::eight_mm::{EightMmTape, hi8, video8};
+use crate::formats::eight_mm::{EightMmTape, afm_difference, hi8, video8};
 use crate::formats::svhs::{SvhsTape, svhs};
 use crate::formats::umatic::{UmaticBand, umatic};
 use crate::formats::vhs::{hifi_residue, vhs};
@@ -1602,6 +1602,9 @@ fn machine(input: AnalogFormat, spec: &Spec) -> Result<(Machine, DeckTracks, boo
     };
     if matches!(spec.family, Family::Vhs | Family::Svhs) && spec.audio.hifi.is_some() {
         format.tones.extend(hifi_residue(lines));
+    }
+    if spec.audio.hifi.as_ref().is_some_and(|h| h.stereo) {
+        format.tones.push(afm_difference(lines));
     }
     let drives_tones = spec.audio.hifi.is_some()
         && spec.settings.afm > 0.0

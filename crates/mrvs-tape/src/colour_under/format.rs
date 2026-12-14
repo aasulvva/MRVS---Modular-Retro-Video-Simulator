@@ -204,7 +204,8 @@ pub struct ColourUnderFormat {
     /// Whether the decks had an S-Video output.
     pub svideo_out: bool,
     /// Tones recorded with the picture (8 mm's AFM and ATF, Beta Hi-Fi's AFM; none on VHS: its
-    /// Hi-Fi residue is added by the deck, see [`crate::formats::vhs::hifi_residue`]).
+    /// Hi-Fi residue is added by the deck, see [`crate::formats::vhs::hifi_residue`], as 8 mm
+    /// stereo's L−R carrier is, see [`crate::formats::eight_mm::afm_difference`]).
     pub tones: Vec<RecordedTone>,
 }
 

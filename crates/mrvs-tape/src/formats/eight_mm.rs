@@ -25,6 +25,7 @@ use crate::colour_under::{
     ChromaUnder, ColourUnderFormat, Emphasis, HeadModel, LumaFm, PhaseScheme, RecordedTone,
     SecamUnder, Speed, ToneKind,
 };
+use crate::hifi_audio::HiFiTrack;
 
 /// The tape an 8 mm deck records on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,12 +56,28 @@ const SECAM: SecamUnder = SecamUnder {
     level: 0.1,
 };
 
-/// The AFM audio carrier (mono, or stereo's L+R), Hz (stereo's L−R carrier at 1.7 MHz isn't in
-/// the video RF here).
+/// The AFM audio carrier (mono, or stereo's L+R), Hz (stereo's L−R carrier at 1.7 MHz is added
+/// by the deck when it records stereo, see [`afm_difference`]).
 pub const AFM_HZ: f64 = 1.5e6;
 
 /// The AFM carrier's level against the luma FM's: about −18 dB (approximate).
 pub const AFM_LEVEL: f64 = 0.126;
+
+/// The AFM stereo L−R carrier's level against the luma FM's: 2 dB under the main carrier's
+/// [`AFM_LEVEL`] (approximate: an 8 mm VTR patent, CA 2032290, gives its recording current as
+/// −2 ± 4 dB against the 1.5 MHz carrier's).
+pub const AFM_DIFFERENCE_LEVEL: f64 = AFM_LEVEL * 0.794;
+
+/// The AFM stereo L−R carrier (1.7 MHz) on a stereo recording on `lines`: [`HiFiTrack::eight_mm`]'s
+/// second carrier, at [`AFM_DIFFERENCE_LEVEL`], modulated by L−R.
+pub fn afm_difference(lines: u32) -> RecordedTone {
+    RecordedTone {
+        kind: ToneKind::Afm,
+        freqs_hz: vec![HiFiTrack::eight_mm(lines, true).carriers[1].hz[0]],
+        level: AFM_DIFFERENCE_LEVEL,
+        carrier: Some(1),
+    }
+}
 
 /// The ATF pilots f1–f4, Hz, one per track in turn, on both line counts: neighbouring tracks
 /// differ by about 16 and 46 kHz, the beats the tracking servo compares.
