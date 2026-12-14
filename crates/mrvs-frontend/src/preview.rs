@@ -4,6 +4,9 @@
 //! - **What runs:** [`Graph::build_tapped`] keeps only the nodes upstream of the target, so the
 //!   outputs downstream never open their files. An `[ANALOG-VIDEO]` target gets a default ADC after
 //!   it (labelled "Preview ADC") for its picture; its raw fields are tapped too.
+//! - **Audio:** the audio ports [`Target::audio_for`] lists are tapped beside the picture, their
+//!   blocks filed under the frame they go with, for the GUI's meters ([`Preview::audio`]). An
+//!   audio port can be the target itself: then a frame is one block, and there is no picture.
 //! - **Where it starts:** a run starts a frame ([`PREROLL_FRAMES`]) before the frame
 //!   wanted, as a render range, so loops and filters have settled by then; sources number their
 //!   units from the start of the file, so the frames match a whole render's. It stops a few
@@ -15,8 +18,9 @@
 //!   and, after [`DEBOUNCE`] without another, starts a new run; a run that is no longer wanted
 //!   is cancelled and left to stop on its own.
 //!
-//! Frames are counted from the start of the source at the target's frame rate. Nothing here
-//! knows about egui: pictures are 8-bit RGBA, for the GUI to put in a texture.
+//! Frames are counted from the start of the source at the target's frame rate (an audio
+//! target's block rate). Nothing here knows about egui: pictures are 8-bit RGBA, for the GUI to
+//! put in a texture.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -29,9 +33,11 @@ use mrvs_core::graph::{
     BuildOptions, CancelToken, Edge, ExecMode, Graph, NodeCost, NodeId, Quality, RunError,
     RunOptions, RunStats, TapFn,
 };
-use mrvs_core::module::{Params, Registry, TimeRange};
+use mrvs_core::module::{AudioLimit, Params, Ports, Registry, TimeRange};
 use mrvs_core::signal::{AnalogField, ColorModel, Frame, Scan, Signal, SignalFormat, SignalKind};
 use mrvs_video::colour::Matrix;
+
+use crate::audio_level::{MOMENTARY_SECONDS, Reading, Scale};
 
 /// How long the graph must stay unchanged before a new run starts (a slider drag is many
 /// changes).
@@ -72,6 +78,89 @@ impl Target {
                 node: e.from,
                 port: e.from_port,
             })
+    }
+
+    /// The audio ports a preview of `node` meters: its audio outputs, or for a sink (no
+    /// outputs) what feeds its audio inputs. Labelled "‹node›: ‹port›".
+    pub fn audio_for(graph: &Graph, registry: &Registry, node: NodeId) -> Vec<AudioTap> {
+        let Some(n) = graph.node(node) else {
+            return Vec::new();
+        };
+        match registry.instantiate(&n.type_id, &n.params) {
+            Ok(module) => Target::audio_of(graph, node, &module.ports()),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// [`Target::audio_for`] with the node's ports already at hand.
+    pub fn audio_of(graph: &Graph, node: NodeId, ports: &Ports) -> Vec<AudioTap> {
+        let Some(n) = graph.node(node) else {
+            return Vec::new();
+        };
+        let audio =
+            |kind: SignalKind| matches!(kind, SignalKind::DigitalAudio | SignalKind::AnalogAudio);
+        let label = |name: &str| format!("{}: {name}", n.label);
+        if !ports.outputs.is_empty() {
+            return ports
+                .outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| audio(p.kind))
+                .map(|(i, p)| AudioTap {
+                    node,
+                    port: i,
+                    label: label(p.name),
+                })
+                .collect();
+        }
+        ports
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| audio(p.kind))
+            .filter_map(|(i, p)| {
+                let e = graph
+                    .edges()
+                    .iter()
+                    .find(|e| e.to == node && e.to_port == i)?;
+                Some(AudioTap {
+                    node: e.from,
+                    port: e.from_port,
+                    label: label(p.name),
+                })
+            })
+            .collect()
+    }
+}
+
+/// An audio port a preview meters, and what to call it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioTap {
+    pub node: NodeId,
+    pub port: usize,
+    pub label: String,
+}
+
+/// One metered audio port's share of a frame.
+#[derive(Debug, Clone)]
+pub struct AudioView {
+    pub node: NodeId,
+    pub port: usize,
+    pub label: String,
+    pub scale: Scale,
+    /// The frame's blocks, in order.
+    pub blocks: Vec<Arc<Signal>>,
+    /// The blocks just before them, unbroken and in order, up to 400 ms: for the peak hold
+    /// and the momentary loudness.
+    pub history: Vec<Arc<Signal>>,
+}
+
+impl AudioView {
+    /// The meter's reading, watching `limits` (see [`crate::audio_level::limits_for`]).
+    pub fn reading(&self, limits: &[AudioLimit]) -> Reading {
+        let history: Vec<&Signal> = self.history.iter().map(|s| &**s).collect();
+        let frame: Vec<&Signal> = self.blocks.iter().map(|s| &**s).collect();
+        Reading::of(self.scale, &history, &frame, limits)
     }
 }
 
@@ -251,7 +340,7 @@ impl Info {
                 r.coded_format.frame_rate,
                 matches!(r.coded_format.scan, Scan::Interlaced(_)),
             ),
-            // A block per video unit; never shown, as a preview of audio is refused.
+            // An audio target: a frame is a block.
             SignalFormat::DigitalAudio(_) | SignalFormat::AnalogAudio(_) => {
                 (format.unit_rate(), false)
             }
@@ -279,13 +368,15 @@ pub struct Key {
     edges: Vec<Edge>,
     seed: u64,
     target: Target,
+    audio: Vec<(NodeId, usize)>,
     quality: Quality,
 }
 
 impl Key {
-    pub fn new(graph: &Graph, target: Target, quality: Quality) -> Key {
+    pub fn new(graph: &Graph, target: Target, audio: &[AudioTap], quality: Quality) -> Key {
         let mut keep = std::collections::BTreeSet::new();
         let mut stack = vec![target.node];
+        stack.extend(audio.iter().map(|a| a.node));
         while let Some(id) = stack.pop() {
             if keep.insert(id) {
                 stack.extend(graph.edges().iter().filter(|e| e.to == id).map(|e| e.from));
@@ -305,6 +396,7 @@ impl Key {
                 .collect(),
             seed: graph.seed(),
             target,
+            audio: audio.iter().map(|a| (a.node, a.port)).collect(),
             quality,
         }
     }
@@ -317,6 +409,12 @@ struct Cache {
     entries: BTreeMap<u64, Arc<Entry>>,
     /// An `[ANALOG-VIDEO]` target's raw fields, by field index.
     fields: BTreeMap<u64, Arc<Signal>>,
+    /// The metered audio blocks, by frame, slot (in `audio_slots`) and block index.
+    audio: BTreeMap<(u64, usize, u64), Arc<Signal>>,
+    /// The metered audio ports and their formats.
+    audio_slots: Vec<((NodeId, usize), SignalFormat)>,
+    /// Whether the target is an audio port (slot 0), so frames are its blocks.
+    audio_target: bool,
     bytes: usize,
     /// The frame wanted last: what is furthest from it goes first.
     focus: u64,
@@ -328,7 +426,33 @@ impl Cache {
         self.generation += 1;
         self.entries.clear();
         self.fields.clear();
+        self.audio.clear();
+        self.audio_slots.clear();
+        self.audio_target = false;
         self.bytes = 0;
+    }
+
+    /// Whether frame `n` is there: its picture, or an audio target's block.
+    fn has(&self, n: u64) -> bool {
+        if self.audio_target {
+            self.audio.range((n, 0, 0)..(n + 1, 0, 0)).next().is_some()
+        } else {
+            self.entries.contains_key(&n)
+        }
+    }
+
+    fn insert_audio(&mut self, generation: u64, frame: u64, slot: usize, unit: Arc<Signal>) {
+        if generation != self.generation {
+            return;
+        }
+        let Some(block) = block_index(&unit) else {
+            return;
+        };
+        self.bytes += audio_bytes(&unit);
+        if let Some(old) = self.audio.insert((frame, slot, block), unit) {
+            self.bytes -= audio_bytes(&old);
+        }
+        self.evict();
     }
 
     fn insert(&mut self, generation: u64, frame: u64, entry: Entry) {
@@ -362,6 +486,27 @@ impl Cache {
         let per_frame = self.fields_per_frame.max(1);
         while self.bytes > CACHE_BYTES {
             let distance = |f: u64| f.abs_diff(self.focus);
+            // Audio is ordered by frame: the furthest is at one end. It goes first when it is
+            // at least as far as any picture or field.
+            let audio = [self.audio.keys().next(), self.audio.keys().next_back()]
+                .into_iter()
+                .flatten()
+                .copied()
+                .max_by_key(|k| distance(k.0));
+            let furthest_picture = self
+                .entries
+                .keys()
+                .map(|&f| distance(f))
+                .chain(self.fields.keys().map(|&i| distance(i / per_frame)))
+                .max();
+            if let Some(k) = audio
+                && furthest_picture.is_none_or(|p| distance(k.0) >= p)
+            {
+                if let Some(old) = self.audio.remove(&k) {
+                    self.bytes -= audio_bytes(&old);
+                }
+                continue;
+            }
             let entry = self.entries.keys().copied().max_by_key(|&f| distance(f));
             let field = self
                 .fields
@@ -386,6 +531,39 @@ impl Cache {
         {
             self.bytes -= field_bytes(f);
         }
+    }
+}
+
+fn block_seconds(unit: &Signal) -> f64 {
+    let (len, rate) = match unit {
+        Signal::DigitalAudio(b) => (b.len(), b.clock().sample_rate),
+        Signal::AnalogAudio(b) => (b.len(), b.clock().sample_rate),
+        _ => return 0.0,
+    };
+    len as f64 / f64::from(rate.max(1))
+}
+
+fn block_rate(unit: &Signal) -> Option<Rational> {
+    match unit {
+        Signal::DigitalAudio(b) => Some(b.clock().block_rate),
+        Signal::AnalogAudio(b) => Some(b.clock().block_rate),
+        _ => None,
+    }
+}
+
+fn block_index(unit: &Signal) -> Option<u64> {
+    match unit {
+        Signal::DigitalAudio(b) => Some(b.block_index()),
+        Signal::AnalogAudio(b) => Some(b.block_index()),
+        _ => None,
+    }
+}
+
+fn audio_bytes(unit: &Signal) -> usize {
+    match unit {
+        Signal::DigitalAudio(b) => b.channels().iter().map(Vec::len).sum::<usize>() * 4,
+        Signal::AnalogAudio(b) => b.channels().iter().map(Vec::len).sum::<usize>() * 4,
+        _ => 0,
     }
 }
 
@@ -436,6 +614,8 @@ pub struct Preview {
     registry: Arc<Registry>,
     notify: Notify,
     key: Option<Key>,
+    /// The metered audio ports, with their labels as last given.
+    audio: Vec<AudioTap>,
     graph: Graph,
     changed_at: Instant,
     cache: Arc<Mutex<Cache>>,
@@ -452,6 +632,7 @@ impl Preview {
             registry,
             notify,
             key: None,
+            audio: Vec::new(),
             graph: Graph::new(),
             changed_at: Instant::now(),
             cache: Arc::default(),
@@ -463,17 +644,20 @@ impl Preview {
         }
     }
 
-    /// Call on every GUI frame with the graph (its paths resolved), what to show and the frame
-    /// wanted. Starts, extends or cancels runs as needed. Returns how soon to call again if
-    /// nothing else wakes the GUI first (a run that delivers calls [`Notify`]).
+    /// Call on every GUI frame with the graph (its paths resolved), what to show, the audio
+    /// ports to meter beside it ([`Target::audio_for`]) and the frame wanted. Starts, extends or
+    /// cancels runs as needed. Returns how soon to call again if nothing else wakes the GUI
+    /// first (a run that delivers calls [`Notify`]).
     pub fn update(
         &mut self,
         graph: &Graph,
         target: Option<Target>,
+        audio: &[AudioTap],
         quality: Quality,
         wanted: u64,
     ) -> Option<Duration> {
-        let key = target.map(|t| Key::new(graph, t, quality));
+        self.audio = audio.to_vec();
+        let key = target.map(|t| Key::new(graph, t, audio, quality));
         if key != self.key {
             let target_changed =
                 key.as_ref().map(|k| k.target) != self.key.as_ref().map(|k| k.target);
@@ -498,8 +682,11 @@ impl Preview {
             Some(frames) => wanted.min(frames.saturating_sub(1)),
             None => wanted,
         };
-        lock(&self.cache).focus = wanted;
-        let cached = self.entry(wanted).is_some();
+        let cached = {
+            let mut cache = lock(&self.cache);
+            cache.focus = wanted;
+            cache.has(wanted)
+        };
         if let Some(job) = &self.job {
             let next = lock(&job.state).next;
             if cached || (job.first..=next + LOOKAHEAD_FRAMES).contains(&wanted) {
@@ -524,6 +711,68 @@ impl Preview {
         lock(&self.cache).entries.get(&n).cloned()
     }
 
+    /// Whether frame `n` is in the cache: its picture, or for an audio target its block.
+    pub fn has(&self, n: u64) -> bool {
+        lock(&self.cache).has(n)
+    }
+
+    /// Whether the target is an audio port, with no picture (known once a run has built).
+    pub fn audio_target(&self) -> bool {
+        lock(&self.cache).audio_target
+    }
+
+    /// The metered audio of frame `n`, one view per port (an audio target's own first), with
+    /// whatever of its blocks are cached.
+    pub fn audio(&self, n: u64) -> Vec<AudioView> {
+        let cache = lock(&self.cache);
+        cache
+            .audio_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, ((node, port), format))| {
+                let scale = Scale::of(format)?;
+                let label = self
+                    .audio
+                    .iter()
+                    .find(|a| (a.node, a.port) == (*node, *port))
+                    .map_or_else(|| format!("output {port}"), |a| a.label.clone());
+                let blocks = cache
+                    .audio
+                    .range((n, slot, 0)..=(n, slot, u64::MAX))
+                    .map(|(_, b)| Arc::clone(b))
+                    .collect();
+                // Back from the frame while the blocks run on, up to 400 ms.
+                let mut history = Vec::new();
+                let mut seconds = 0.0;
+                let mut next = cache
+                    .audio
+                    .range((n, slot, 0)..)
+                    .find(|(k, _)| k.1 == slot)
+                    .map(|(k, _)| k.2);
+                for (&(_, s, block), unit) in cache.audio.range(..(n, 0, 0)).rev() {
+                    if s != slot {
+                        continue;
+                    }
+                    if seconds >= MOMENTARY_SECONDS || next.is_some_and(|b| b != block + 1) {
+                        break;
+                    }
+                    seconds += block_seconds(unit);
+                    next = Some(block);
+                    history.push(Arc::clone(unit));
+                }
+                history.reverse();
+                Some(AudioView {
+                    node: *node,
+                    port: *port,
+                    label,
+                    scale,
+                    blocks,
+                    history,
+                })
+            })
+            .collect()
+    }
+
     /// The raw fields of frame `n` of an `[ANALOG-VIDEO]` target that are in the cache, in order.
     pub fn fields(&self, n: u64) -> Vec<Arc<Signal>> {
         let cache = lock(&self.cache);
@@ -538,8 +787,15 @@ impl Preview {
     /// The runs of consecutive frames in the cache.
     pub fn cached(&self) -> Vec<Range<u64>> {
         let cache = lock(&self.cache);
+        let frames: Vec<u64> = if cache.audio_target {
+            let mut f: Vec<u64> = cache.audio.keys().map(|k| k.0).collect();
+            f.dedup();
+            f
+        } else {
+            cache.entries.keys().copied().collect()
+        };
         let mut runs: Vec<Range<u64>> = Vec::new();
-        for &n in cache.entries.keys() {
+        for n in frames {
             match runs.last_mut() {
                 Some(run) if run.end == n => run.end = n + 1,
                 _ => runs.push(n..n + 1),
@@ -617,6 +873,7 @@ impl Preview {
             registry: Arc::clone(&self.registry),
             graph: self.graph.clone(),
             target,
+            audio: self.key.as_ref().map_or_else(Vec::new, |k| k.audio.clone()),
             quality,
             first,
             wanted,
@@ -644,6 +901,8 @@ struct Run {
     registry: Arc<Registry>,
     graph: Graph,
     target: Target,
+    /// The audio ports to meter.
+    audio: Vec<(NodeId, usize)>,
     quality: Quality,
     first: u64,
     wanted: u64,
@@ -710,21 +969,55 @@ impl Run {
                         .into(),
                 ));
             }
-            SignalKind::DigitalAudio | SignalKind::AnalogAudio => {
-                return Err(RunFailed::Other(format!(
-                    "an {kind} stream has no picture to show: preview a video output"
-                )));
+            // Its blocks are the frames.
+            SignalKind::DigitalAudio | SignalKind::AnalogAudio => {}
+        }
+        let audio_target = matches!(kind, SignalKind::DigitalAudio | SignalKind::AnalogAudio);
+        let picture_tap = taps.len() - 1;
+        let video_taps = taps.len();
+        // The metered ports, an audio target first, each tapped once.
+        let mut slots: Vec<(NodeId, usize)> = Vec::new();
+        if audio_target {
+            slots.push((self.target.node, self.target.port));
+        }
+        for &a in &self.audio {
+            if !slots.contains(&a) {
+                slots.push(a);
             }
         }
-        let picture_tap = taps.len() - 1;
-        let build = |range: Option<TimeRange>, tap: TapFn| {
+        let mut slot_of_tap: Vec<Option<usize>> = vec![None; taps.len()];
+        for (slot, &a) in slots.iter().enumerate() {
+            match taps.iter().position(|&t| t == a) {
+                Some(i) => slot_of_tap[i] = Some(slot),
+                None => {
+                    taps.push(a);
+                    slot_of_tap.push(Some(slot));
+                }
+            }
+        }
+        let slot_of_tap = Arc::new(slot_of_tap);
+        let build = |range: Option<TimeRange>, tap: TapFn, taps: &[(NodeId, usize)]| {
             let options = BuildOptions {
                 range,
                 quality: self.quality,
             };
             graph
-                .build_tapped(&self.registry, &options, &taps, tap)
+                .build_tapped(&self.registry, &options, taps, tap)
                 .map_err(|e| other(&e))
+        };
+        // Metering is extra: if a metered port won't build, the picture goes on without it.
+        let build = |range: Option<TimeRange>,
+                     tap: TapFn,
+                     taps: &mut Vec<(NodeId, usize)>,
+                     slots: &mut Vec<(NodeId, usize)>| {
+            match build(range, Arc::clone(&tap), taps) {
+                Err(_) if taps.len() > video_taps => {
+                    taps.truncate(video_taps);
+                    slots.truncate(usize::from(audio_target));
+                    build(range, tap, taps)
+                }
+                result => result,
+            }
         };
 
         // The run starts at a time, so it needs the frame rate: an earlier run's, or a build
@@ -732,7 +1025,7 @@ impl Run {
         let mut rate = match &self.known {
             Some(info) => info.frame_rate,
             None => {
-                let (_, formats) = build(None, Arc::new(|_, _| {}))?;
+                let (_, formats) = build(None, Arc::new(|_, _| {}), &mut taps, &mut slots)?;
                 Info::of(formats[0].clone(), None).frame_rate
             }
         };
@@ -743,8 +1036,15 @@ impl Run {
                 end: None,
             });
             let count = Arc::new(AtomicU64::new(range.map_or(0, |r| r.first_unit(rate))));
-            let (pipeline, formats) =
-                build(range, self.tap(picture_tap, Arc::clone(&count), started))?;
+            let tap = self.tap(TapPlan {
+                picture: picture_tap,
+                slots: Arc::clone(&slot_of_tap),
+                audio_target,
+                rate,
+                count,
+                started,
+            });
+            let (pipeline, formats) = build(range, tap, &mut taps, &mut slots)?;
             let seconds = pipeline
                 .source_seconds()
                 .map(|s| s + range.map_or(0.0, |r| r.start));
@@ -753,7 +1053,19 @@ impl Run {
                 rate = info.frame_rate;
                 continue;
             }
-            lock(&self.cache).fields_per_frame = u64::from(info.fields_per_frame);
+            {
+                let mut cache = lock(&self.cache);
+                if cache.generation == self.generation {
+                    cache.fields_per_frame = u64::from(info.fields_per_frame);
+                    cache.audio_target = audio_target;
+                    cache.audio_slots = (0..slots.len())
+                        .filter_map(|slot| {
+                            let tap = slot_of_tap.iter().position(|&s| s == Some(slot))?;
+                            Some((slots[slot], formats.get(tap)?.clone()))
+                        })
+                        .collect();
+                }
+            }
             lock(&self.state).info = Some(info);
             break pipeline;
         };
@@ -770,38 +1082,75 @@ impl Run {
     }
 }
 
+/// What a run's tap needs to know about the taps.
+struct TapPlan {
+    /// The tap that drives the run: the picture's, or an audio target's.
+    picture: usize,
+    /// Each tap's audio slot, for the metered ports.
+    slots: Arc<Vec<Option<usize>>>,
+    audio_target: bool,
+    /// The frame rate, to file audio blocks under their frames.
+    rate: Rational,
+    /// The next frame, counted from the run's first.
+    count: Arc<AtomicU64>,
+    started: Instant,
+}
+
 impl Run {
-    /// The tap that files each unit in the cache: frames on `picture_tap`, counted from
-    /// `count`; the raw fields of an `[ANALOG-VIDEO]` target on the other.
-    fn tap(&self, picture_tap: usize, count: Arc<AtomicU64>, started: Instant) -> TapFn {
+    /// The tap that files each unit in the cache: frames on the picture tap, counted from
+    /// `count`; audio blocks on the metered ports' taps; the raw fields of an `[ANALOG-VIDEO]`
+    /// target on the other.
+    fn tap(&self, plan: TapPlan) -> TapFn {
         let cache = Arc::clone(&self.cache);
         let state = Arc::clone(&self.state);
         let goal = Arc::clone(&self.goal);
         let cancel = self.cancel.clone();
         let notify = Arc::clone(&self.notify);
+        let repaint = Arc::clone(&self.notify);
         let (generation, wanted) = (self.generation, self.wanted);
-        Arc::new(move |tap, unit| {
-            if tap != picture_tap {
-                lock(&cache).insert_field(generation, unit);
-                return;
-            }
-            let Signal::DigitalVideo(frame) = &*unit else {
-                return;
-            };
-            let n = count.fetch_add(1, Ordering::SeqCst);
-            let picture = Arc::new(Picture::of(frame));
-            lock(&cache).insert(generation, n, Entry { unit, picture });
+        let delivered = move |n: u64| {
             {
                 let mut state = lock(&state);
                 state.next = n + 1;
                 if n == wanted {
-                    state.reached = Some(started.elapsed());
+                    state.reached = Some(plan.started.elapsed());
                 }
             }
             notify();
             if n >= goal.load(Ordering::SeqCst) {
                 cancel.cancel();
             }
+        };
+        Arc::new(move |tap, unit| {
+            if let Some(slot) = plan.slots.get(tap).copied().flatten() {
+                let (Some(block), Some(block_rate)) = (block_index(&unit), block_rate(&unit))
+                else {
+                    return;
+                };
+                let frame = if plan.audio_target {
+                    block
+                } else {
+                    (block as f64 * plan.rate.to_f64() / block_rate.to_f64() + 1e-6).floor() as u64
+                };
+                lock(&cache).insert_audio(generation, frame, slot, unit);
+                if tap == plan.picture {
+                    delivered(block);
+                } else {
+                    repaint();
+                }
+                return;
+            }
+            if tap != plan.picture {
+                lock(&cache).insert_field(generation, unit);
+                return;
+            }
+            let Signal::DigitalVideo(frame) = &*unit else {
+                return;
+            };
+            let n = plan.count.fetch_add(1, Ordering::SeqCst);
+            let picture = Arc::new(Picture::of(frame));
+            lock(&cache).insert(generation, n, Entry { unit, picture });
+            delivered(n);
         })
     }
 }

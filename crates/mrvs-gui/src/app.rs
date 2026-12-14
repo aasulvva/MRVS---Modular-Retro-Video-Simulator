@@ -907,8 +907,18 @@ impl eframe::App for MrvsApp {
                 .size_range(140.0..=(height * 0.75).max(160.0))
                 .show(ui, |ui| {
                     let view = &self.view;
-                    self.preview
-                        .show(ui, &graph, &self.registry, selected, |id| view.ports(id));
+                    let limits = self
+                        .checked
+                        .as_ref()
+                        .map_or(&[][..], |(c, _)| &c.audio_limits);
+                    self.preview.show(
+                        ui,
+                        &graph,
+                        &self.registry,
+                        selected,
+                        |id| view.ports(id),
+                        limits,
+                    );
                 });
             self.view.previewed = self.preview.previewed();
             self.view.compared = self.preview.compared();

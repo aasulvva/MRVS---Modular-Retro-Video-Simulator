@@ -80,7 +80,9 @@ change anything the node depends on; Fast quality halves the analog sample rates
 shows where the preview's time goes. Waveform and Vectorscope open a column of scopes beside the picture (click a
 line of the picture to look at that line only); its Full raster view shows an analog signal's every line, sync and
 burst included, with the tape's dropouts marked. A/B keeps the node as B so you can compare it with another, split
-by a line you drag or side by side.
+by a line you drag or side by side. Audio meters the node's audio beside the picture: each channel's sample peak with
+a clip light, a peak hold, the momentary loudness (LUFS), and a red mark where a tape overloads (its MOL). Choose an
+audio port as the output to see its waveform, a block a frame.
 
 ## Command line
 

@@ -63,7 +63,7 @@ fn wait(preview: &mut Preview, doc: &Document, target: Target, quality: Quality)
     let started = Instant::now();
     let graph = resolved(doc);
     loop {
-        preview.update(&graph, Some(target), quality, FRAME);
+        preview.update(&graph, Some(target), &[], quality, FRAME);
         if let Some(error) = preview.error() {
             panic!("the preview failed: {error}");
         }

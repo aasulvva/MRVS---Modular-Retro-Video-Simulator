@@ -24,11 +24,12 @@ use egui::{
 };
 use mrvs_core::Rational;
 use mrvs_core::graph::{Graph, NodeId, Quality};
-use mrvs_core::module::{Ports, Registry};
+use mrvs_core::module::{AudioLimit, Ports, Registry};
 use mrvs_core::signal::SignalFormat;
-use mrvs_frontend::preview::{Entry, Picture, Preview, Target};
+use mrvs_frontend::preview::{AudioTap, Entry, Picture, Preview, Target};
 use mrvs_frontend::scope::{frame_line_of_row, row_of_frame_line};
 
+use crate::audio_meters;
 use crate::cost::{cost_table, duration};
 use crate::scopes::{Input, Scopes, describe_probe};
 
@@ -157,9 +158,9 @@ impl PreviewPanel {
 
     /// Stops previewing (the panel is closed): the running runs are cancelled.
     pub fn close(&mut self, graph: &Graph) {
-        self.preview.update(graph, None, self.quality, 0);
+        self.preview.update(graph, None, &[], self.quality, 0);
         if let Some(c) = &mut self.compare {
-            c.preview.update(graph, None, self.quality, 0);
+            c.preview.update(graph, None, &[], self.quality, 0);
         }
     }
 
@@ -172,7 +173,8 @@ impl PreviewPanel {
         self.pinned.or(self.node)
     }
 
-    /// Shows the panel. `graph` has its paths resolved; `ports` gives a node's ports.
+    /// Shows the panel. `graph` has its paths resolved; `ports` gives a node's ports; `limits`
+    /// are the live check's audio limits, for the meters.
     pub fn show<'a>(
         &mut self,
         ui: &mut Ui,
@@ -180,6 +182,7 @@ impl PreviewPanel {
         registry: &Registry,
         selected: Option<NodeId>,
         ports: impl Fn(NodeId) -> Option<&'a Ports>,
+        limits: &[(NodeId, AudioLimit)],
     ) {
         if let Some(id) = selected
             && Some(id) != self.node
@@ -209,9 +212,12 @@ impl PreviewPanel {
             }
         });
 
+        let audio: Vec<AudioTap> = node
+            .and_then(|id| Some(Target::audio_of(graph, id, ports(id)?)))
+            .unwrap_or_default();
         let wake = self
             .preview
-            .update(graph, target, self.quality, self.position.frame);
+            .update(graph, target, &audio, self.quality, self.position.frame);
         if let Some(after) = wake {
             ui.ctx().request_repaint_after(after);
         }
@@ -224,9 +230,9 @@ impl PreviewPanel {
         }
         if let Some(c) = &mut self.compare {
             let target = Target::for_node(graph, registry, c.node);
-            if let Some(after) = c
-                .preview
-                .update(graph, target, self.quality, self.position.frame)
+            if let Some(after) =
+                c.preview
+                    .update(graph, target, &[], self.quality, self.position.frame)
             {
                 ui.ctx().request_repaint_after(after);
             }
@@ -238,8 +244,18 @@ impl PreviewPanel {
             SignalFormat::AnalogVideo(f) => Some(f),
             _ => None,
         });
+        let audio_target = info.as_ref().is_some_and(|i| {
+            matches!(
+                i.format,
+                SignalFormat::DigitalAudio(_) | SignalFormat::AnalogAudio(_)
+            )
+        });
         if info.is_some() && analog.is_none() {
             self.view = View::Picture;
+        }
+        if audio_target {
+            // No picture: the waveform of the block instead.
+            self.shown = None;
         }
         if let Some(frames) = frames {
             self.position.frame = self.position.frame.min(frames.saturating_sub(1));
@@ -258,7 +274,7 @@ impl PreviewPanel {
                 if let Some(error) = self.preview.error() {
                     ui.colored_label(ui.visuals().error_fg_color, "Can't preview")
                         .on_hover_text(error);
-                } else if self.preview.entry(self.position.frame).is_none() && target.is_some() {
+                } else if !self.preview.has(self.position.frame) && target.is_some() {
                     ui.spinner();
                     ui.weak("Updating…");
                 } else if let Some(t) = self.preview.updated_in() {
@@ -337,10 +353,17 @@ impl PreviewPanel {
                                         );
                                 });
                         }
+                        // Ignored for an audio target, which has no picture.
                         ui.toggle_value(&mut self.scopes.waveform, "Waveform")
                             .on_hover_text("The waveform monitor, beside the picture");
                         ui.toggle_value(&mut self.scopes.vectors, "Vectorscope")
                             .on_hover_text("The vectorscope, beside the picture");
+                        if !audio.is_empty() {
+                            ui.toggle_value(&mut self.scopes.audio, "Audio").on_hover_text(
+                                "Meters for the audio that goes with the frame: sample peak, \
+                                 clip lights and momentary loudness",
+                            );
+                        }
                         match &self.compare {
                             Some(c) => {
                                 let b = name(c.node);
@@ -395,8 +418,8 @@ impl PreviewPanel {
                 "mrvs-preview-b",
             );
         }
-        let input = self.input(analog);
-        if self.scopes.waveform || self.scopes.vectors {
+        let input = self.input(analog, audio_target, graph, limits);
+        if self.scopes.any(&input) {
             let width = ui.available_width();
             egui::Panel::right("preview-scopes")
                 .resizable(true)
@@ -405,8 +428,25 @@ impl PreviewPanel {
                 .show(ui, |ui| self.scopes.column(ui, &input));
         }
 
-        // The picture, or the full raster.
-        if self.view == View::Raster {
+        // The picture, the full raster, or an audio target's waveform.
+        if audio_target {
+            let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+            if let Some(error) = self.preview.error() {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    error,
+                    FontId::proportional(13.0),
+                    ui.visuals().error_fg_color,
+                );
+            } else if let (Some(view), Some(reading)) =
+                (input.audio.first(), input.readings.first())
+                && !view.blocks.is_empty()
+            {
+                audio_meters::waveform(ui, rect, view, reading, false);
+            }
+        } else if self.view == View::Raster {
             let mut probe = None;
             ui.horizontal(|ui| {
                 self.scopes.raster_settings_ui(ui, &input);
@@ -588,9 +628,27 @@ impl PreviewPanel {
     }
 
     /// What the scopes read: the frame shown (so they stay with the picture while it updates)
-    /// and, for an `[ANALOG-VIDEO]` target, its fields.
-    fn input(&self, analog: Option<mrvs_core::signal::AnalogFormat>) -> Input {
+    /// and, for an `[ANALOG-VIDEO]` target, its fields; and the frame's audio (an audio target's
+    /// as wanted, since it has no picture to stay with).
+    fn input(
+        &self,
+        analog: Option<mrvs_core::signal::AnalogFormat>,
+        audio_target: bool,
+        graph: &Graph,
+        limits: &[(NodeId, AudioLimit)],
+    ) -> Input {
         let position = self.shown.as_ref().map_or(self.position, |s| s.position);
+        let audio = if self.scopes.audio || audio_target {
+            let at = if audio_target {
+                self.position.frame
+            } else {
+                position.frame
+            };
+            self.preview.audio(at)
+        } else {
+            Vec::new()
+        };
+        let readings = audio_meters::readings(graph, &audio, limits);
         let mut fields = match analog {
             Some(_) => self.preview.fields(position.frame),
             None => Vec::new(),
@@ -605,6 +663,9 @@ impl PreviewPanel {
             fields,
             analog,
             position: (position.frame, position.field),
+            audio,
+            readings,
+            audio_target,
         }
     }
 

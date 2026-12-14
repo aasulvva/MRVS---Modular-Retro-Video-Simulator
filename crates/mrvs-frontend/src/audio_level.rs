@@ -370,6 +370,111 @@ impl LevelSummary {
     }
 }
 
+/// How much audio momentary loudness reads: 400 ms.
+pub const MOMENTARY_SECONDS: f64 = 0.4;
+
+/// What a preview meter shows for one frame of one stream.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub scale: Scale,
+    /// Per channel, the frame's sample peak as a fraction of full scale.
+    pub peak: Vec<f64>,
+    /// Per channel, the peak over the history and the frame: the meter's peak hold.
+    pub hold: Vec<f64>,
+    /// Per channel, the frame's samples at or over full scale.
+    pub over: Vec<u64>,
+    /// The loudness of the 400 ms ending with the frame, once that much audio is there.
+    pub momentary: Option<f64>,
+    /// The limits watched, with the frame's samples over each.
+    pub limits: Vec<LimitLevel>,
+}
+
+impl Reading {
+    /// The reading of `frame`'s blocks, with `history` (the blocks just before, in order) for
+    /// the peak hold and the momentary loudness.
+    pub fn of(
+        scale: Scale,
+        history: &[&Signal],
+        frame: &[&Signal],
+        limits: &[AudioLimit],
+    ) -> Reading {
+        let mut limits: Vec<LimitLevel> = limits
+            .iter()
+            .map(|l| LimitLevel {
+                name: l.name.clone(),
+                at: scale.fraction(l.peak),
+                over: 0,
+            })
+            .collect();
+        let mut peak: Vec<f64> = Vec::new();
+        let mut over: Vec<u64> = Vec::new();
+        for level in frame.iter().filter_map(|s| BlockLevel::of(s, &scale)) {
+            peak.resize(level.peak.len().max(peak.len()), 0.0);
+            over.resize(peak.len(), 0);
+            for (c, &p) in level.peak.iter().enumerate() {
+                peak[c] = peak[c].max(p);
+                over[c] += level.over[c];
+            }
+        }
+        let inv = 1.0 / scale.full_scale;
+        for (_, _, channels) in frame.iter().filter_map(|s| audio_channels(s)) {
+            for i in 0..channels.first().map_or(0, Vec::len) {
+                let most = channels
+                    .iter()
+                    .map(|c| f64::from(c[i]).abs() * inv)
+                    .fold(0.0, f64::max);
+                for limit in &mut limits {
+                    limit.over += u64::from(most > limit.at);
+                }
+            }
+        }
+        let mut hold = peak.clone();
+        for level in history.iter().filter_map(|s| BlockLevel::of(s, &scale)) {
+            for (c, &p) in level.peak.iter().enumerate().take(hold.len()) {
+                hold[c] = hold[c].max(p);
+            }
+        }
+        Reading {
+            scale,
+            peak,
+            hold,
+            over,
+            momentary: momentary(&scale, history.iter().chain(frame).copied()),
+            limits,
+        }
+    }
+}
+
+/// The loudness of the last 400 ms of `blocks`, or `None` with less than that.
+fn momentary<'a>(scale: &Scale, blocks: impl Iterator<Item = &'a Signal>) -> Option<f64> {
+    let mut rate = 0;
+    let mut joined: Vec<Vec<f32>> = Vec::new();
+    let inv = 1.0 / scale.full_scale;
+    for (r, _, channels) in blocks.filter_map(audio_channels) {
+        if joined.is_empty() {
+            rate = r;
+            joined.resize_with(channels.len(), Vec::new);
+        }
+        if r != rate || channels.len() != joined.len() {
+            return None;
+        }
+        for (j, c) in joined.iter_mut().zip(channels) {
+            j.extend(c.iter().map(|&x| (f64::from(x) * inv) as f32));
+        }
+    }
+    // Whole 100 ms steps that end with the last sample, so the reading ends with the frame.
+    let step = (f64::from(rate) / 10.0).round() as usize;
+    let len = joined.first().map_or(0, Vec::len);
+    if rate == 0 || (len as f64) < f64::from(rate) * MOMENTARY_SECONDS - 0.5 {
+        return None;
+    }
+    let skip = len % step;
+    let mut loudness = Loudness::new(f64::from(rate), joined.len());
+    let tail: Vec<&[f32]> = joined.iter().map(|c| &c[skip..]).collect();
+    loudness.push(&tail);
+    loudness.momentary()
+}
+
 fn plural(n: u64) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -484,5 +589,28 @@ mod tests {
             "{}",
             s.line()
         );
+    }
+
+    #[test]
+    fn a_reading_holds_peaks_and_needs_400_ms_for_loudness() {
+        let scale = Scale::of(&SignalFormat::DigitalAudio(DigitalAudioFormat::new(
+            clock(),
+            16,
+        )))
+        .unwrap();
+        let history: Vec<Signal> = (0..10)
+            .map(|k| digital(sine(dbfs_to_scale(if k == 0 { -3.0 } else { -6.0 }), k), k))
+            .collect();
+        let frame = digital(sine(dbfs_to_scale(-6.0), 10), 10);
+        let all: Vec<&Signal> = history.iter().collect();
+        let r = Reading::of(scale, &all, &[&frame], &[]);
+        assert!((db(r.peak[0]) + 6.0).abs() < 0.01, "{:?}", r.peak);
+        assert!((db(r.hold[0]) + 3.0).abs() < 0.01, "{:?}", r.hold);
+        assert_eq!(r.over, [0]);
+        let m = r.momentary.unwrap();
+        assert!((m + 9.0).abs() < 0.3, "{m}");
+        // 200 ms isn't enough.
+        let r = Reading::of(scale, &all[5..], &[&frame], &[]);
+        assert_eq!(r.momentary, None);
     }
 }

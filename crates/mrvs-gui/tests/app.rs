@@ -523,6 +523,51 @@ fn the_preview_shows_the_selected_node() {
     harness.get_by_label("Output (its input)");
 }
 
+/// A node with audio gets meters beside its picture (#228), and an audio port can be previewed:
+/// its waveform, a block a frame, no longer refused.
+#[test]
+fn the_preview_meters_audio_and_shows_an_audio_port() {
+    let file = pattern_pipeline();
+    let mut harness = app(Some(file.to_str().unwrap()));
+    click_node(&mut harness, "VHS");
+    wait_until(&mut harness, "the VHS preview with its audio", |app| {
+        let panel = app.preview_panel();
+        let (frame, _) = panel.frame();
+        panel.is_current()
+            && panel
+                .preview()
+                .audio(frame)
+                .first()
+                .is_some_and(|v| !v.blocks.is_empty())
+    });
+    harness.run_steps(2);
+    harness.get_by_label("Audio levels");
+    harness.get_by_label("VHS: audio");
+
+    // The port drop-down has no label: it reads the port shown.
+    harness
+        .get_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| n.accesskit_node().value().as_deref() == Some("out"))
+        .expect("the port drop-down")
+        .click();
+    harness.run_steps(2);
+    // The port in the list, not the port of the same name on the node.
+    harness
+        .get_all_by_label("audio")
+        .last()
+        .expect("the audio port in the list")
+        .click();
+    harness.run_steps(3);
+    wait_until(&mut harness, "the VHS audio port's preview", |app| {
+        let preview = app.preview_panel().preview();
+        assert!(preview.error().is_none(), "{:?}", preview.error());
+        let (frame, _) = app.preview_panel().frame();
+        preview.audio_target() && preview.has(frame)
+    });
+    harness.run_steps(2);
+    assert!(harness.state().preview_panel().preview().error().is_none());
+}
+
 /// The scopes draw what the picture shows; a click on the picture picks their line; the full
 /// raster shows the analog signal; A/B keeps one node and shows another beside it.
 #[test]
