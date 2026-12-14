@@ -123,9 +123,16 @@ impl Family {
 
     /// A typical deck's weighted flutter on the linear track, %: the transport scale's value at
     /// the deck's default level ([`typical`]): "Ordinary" 0.3 %, the Y/C formats' "Good deck"
-    /// 0.2 % (the track sets' own figures, [`LinearTrack::flutter`], are within that span).
+    /// 0.2 %, U-matic's heavier transport 0.15 % (the track sets' own figures,
+    /// [`LinearTrack::flutter`], are within that span).
     fn audio_flutter(self) -> f64 {
-        if self.yc() { 0.2 } else { 0.3 }
+        if self == Family::Umatic {
+            0.15
+        } else if self.yc() {
+            0.2
+        } else {
+            0.3
+        }
     }
 
     /// Whether the deck records the sound through an automatic level control by default: the
@@ -461,7 +468,9 @@ const AUDIO_DROPOUT_SHARE: f64 = 0.05;
 /// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS, Hi8 and
 /// ED Beta decks were the better-built ones, and their sharper verticals show jitter more: their
 /// transport defaults are the transport scale's "Good deck" level (VHS's, Video8's and
-/// U-matic's are "Ordinary": U-matic's flagging and tearing without a TBC is part of its look).
+/// Betamax's are "Ordinary"). U-matic's heavier transport has its own "Ordinary"
+/// ([`UMATIC_TRANSPORT_ROWS`]): jitter and wow at a good home deck's level, the head-switch
+/// skew a home deck's, so its flagging and tearing without a TBC stay part of its look.
 pub(crate) fn typical(family: Family) -> Condition {
     let vhs = Condition {
         dropouts_per_s: 2.0,
@@ -478,7 +487,12 @@ pub(crate) fn typical(family: Family) -> Condition {
         clog: 0.0,
     };
     match family {
-        Family::Vhs | Family::Video8 | Family::Betamax | Family::Umatic => vhs,
+        Family::Vhs | Family::Video8 | Family::Betamax => vhs,
+        Family::Umatic => Condition {
+            jitter_ns: 10.0,
+            wow_us: 0.5,
+            ..vhs
+        },
         Family::Svhs | Family::Hi8 | Family::EdBeta => Condition {
             jitter_ns: 10.0,
             wow_us: 0.5,
@@ -1129,10 +1143,17 @@ pub(crate) fn macros(family: Family) -> Vec<Macro> {
                     "Good deck",
                     "A good deck: straight verticals, no visible sway.",
                 ),
-                (
-                    "Ordinary",
-                    "An ordinary deck: a faint shimmer on verticals, the last line ragged.",
-                ),
+                if family == Family::Umatic {
+                    (
+                        "Ordinary",
+                        "An ordinary deck: steady verticals, the last line ragged.",
+                    )
+                } else {
+                    (
+                        "Ordinary",
+                        "An ordinary deck: a faint shimmer on verticals, the last line ragged.",
+                    )
+                },
                 (
                     "Tired",
                     "Verticals shimmer, a slight lean; the tracking a little off, not yet visible.",
@@ -1161,7 +1182,9 @@ pub(crate) fn macros(family: Family) -> Vec<Macro> {
             } else {
                 TRANSPORT_MACRO
             },
-            values: if family.linear_audio() {
+            values: if family == Family::Umatic {
+                |p, level| row(p, TRANSPORT_AUDIO_MACRO, &UMATIC_TRANSPORT_ROWS[level])
+            } else if family.linear_audio() {
                 |p, level| row(p, TRANSPORT_AUDIO_MACRO, &TRANSPORT_ROWS[level])
             } else {
                 |p, level| {
@@ -1243,6 +1266,19 @@ const TRANSPORT_ROWS: [[f64; 7]; 8] = [
     [80.0, 7.0, 5.0, 4.0, 0.7, 0.3, 1.2],
     [100.0, 12.0, 8.0, 8.0, 0.75, 0.35, 2.0],
     [200.0, 20.0, 12.0, 15.0, 0.8, 0.4, 3.0],
+];
+/// U-matic's transport levels: the bigger drum and heavier transport keep a healthy deck's
+/// jitter, wow and flutter at a good home deck's level, but not its head-switch skew (the long
+/// U-wrap). Worn decks are as worn as home decks.
+const UMATIC_TRANSPORT_ROWS: [[f64; 7]; 8] = [
+    TRANSPORT_ROWS[0],
+    [10.0, 0.5, 0.5, 0.0, 0.0, 0.0, 0.1],
+    [10.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.15],
+    TRANSPORT_ROWS[3],
+    TRANSPORT_ROWS[4],
+    TRANSPORT_ROWS[5],
+    TRANSPORT_ROWS[6],
+    TRANSPORT_ROWS[7],
 ];
 const HEADS_MACRO: &[&str] = &["head_wear", "clog", "crosstalk"];
 

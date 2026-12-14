@@ -487,8 +487,9 @@ Band and 59.125 fH (924 kHz) on PAL High Band and SP. Its tracks are kept apart 
 crosstalk, no phase scheme and no comb, and a tracking error first only loses level (noise) before the head reaches the
 neighbour (85 µm tracks and 52 µm guards on NTSC; about 95 + 70 µm on PAL Low Band, 125 + 40 µm on PAL High Band and SP:
 approximate). SNR: Low Band about Betamax's at Beta II, High Band 1 dB and SP 2 dB better. Deck classes: industrial
-(VO-2600: notch, no TBC), industrial edit (VO-5850: line TBC) and broadcast (BVU-800/950: full TBC); "Ordinary"
-transport defaults (flagging and tearing without a TBC). Composite only (S-Video hypothetical). Real colour systems as
+(VO-2600: notch, no TBC), industrial edit (VO-5850: line TBC) and broadcast (BVU-800/950: full TBC); its own "Ordinary"
+transport defaults: the heavier transport's jitter, wow and flutter (0.15 %) at a good home deck's level, the head-switch
+skew a home deck's (flagging and tearing without a TBC). Composite only (S-Video hypothetical). Real colour systems as
 VHS's (SECAM as MESECAM, approximate). Copies can also go over U-matic's **dub link** (*dubbing link* `dub`, Y/688 kHz):
 the played-back luma and the colour-under band as it came off the tape, which the next deck records as it is. The chroma
 skips the Y/C split and the conversion up to the subcarrier and back, so three generations keep about 2.5–3 dB more of
