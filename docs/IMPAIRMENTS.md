@@ -2667,6 +2667,16 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 Analog to digital: samples an [ANALOG-VIDEO] signal into Y'CbCr 4:4:4 frames at 13.5 MHz, 4fsc or a custom clock, with an anti-alias filter, back-porch clamp, AGC and 8- or 10-bit quantisation. RF is received and composite and S-Video decoded first, with the receiver's and decoder's settings. Audio wired in with the video is converted to PCM as an Audio ADC would, with the Audio settings.
 
+### System (`decoder_system`)
+
+The colour system the decoder is set to. Auto follows the signal; another system on the same line count misreads it, as a TV, VCR or capture card switched to the wrong standard did (NTSC on a PAL-M set: no colour; PAL-60 on an NTSC-4.43 set: line-alternating hue). Another line count is refused.
+
+**Looks like:** No colour, colour rolling through the picture, or hue that alternates from line to line, on a signal that is fine on another set.
+
+**Cause:** A set, VCR or capture card switched to the wrong colour standard: it looks for its own subcarrier, burst and V switch in a signal that has another's.
+
+*default auto · options: Auto (the signal's own); NTSC-M (7.5 IRE setup); NTSC-J (no setup); PAL-B/G/D/K/I; PAL-M; PAL-N; PAL-60 (PAL at 4.43 MHz on 525 lines); NTSC-4.43 (NTSC at 4.43 MHz on 525 lines); NTSC-50 (NTSC at 3.58 MHz on 625 lines); SECAM-B/G/D/K/L (625 lines); B/W, 525 lines (RS-170, 7.5 IRE setup): no subcarrier, no burst; B/W, 625 lines: no subcarrier, no burst*
+
 ### Colour killer (`killer`)
 
 Turn colour off when the burst (on SECAM, the subcarrier on the back porch) falls below this level (0: never).
@@ -2774,7 +2784,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 Analog to analog: converts any signal form to any other, as a box would. Component to composite or S-Video encodes; composite to S-Video separates Y/C; composite or S-Video to component decodes (with the decoder's settings); between colour systems on the same lines it decodes and encodes again. RF is received first, as a TV's tuner did (with the receiver's settings).
 
-Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
+System, Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
 
 ### Simple mode
 
@@ -2876,7 +2886,7 @@ Optical method: barrel distortion of the monitor and the lens, how far the corne
 | 3 % | the edges slightly bowed |
 | 10 % | the picture strongly bowed |
 
-Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
+System, Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
 
 ### Simple mode
 

@@ -1,7 +1,7 @@
 //! The composite and S-Video decoder: round trips through the encoder, the separation
 //! artefacts real decoders show (dot crawl, hanging dots, cross-colour, Hanover bars), Transform
-//! PAL, burst lock, ACC and the killer, sync separation, bandwidths, the Y/C splitter and
-//! checksums.
+//! PAL, burst lock, ACC and the killer, sync separation, bandwidths, the Y/C splitter,
+//! checksums, and decoders set to the wrong colour system.
 
 use mrvs_core::graph::NodeId;
 use mrvs_core::module::Seeder;
@@ -15,6 +15,7 @@ use mrvs_video::composite::{Axes, Encoder, EncoderSpec, Errors};
 use mrvs_video::decode::{
     Decoder, DecoderSpec, PalMode, Resolved, Separation, TransformDims, YcSplitter, frame_distance,
 };
+use mrvs_video::encode::v_switch;
 use mrvs_video::generate::{analog_geometry, render_field};
 use mrvs_video::pattern::Channel;
 use mrvs_video::pattern::Pattern;
@@ -1612,4 +1613,248 @@ fn the_frame_comb_steps_aside_for_time_base_wander() {
     let (steady, wandering) = (worst(&still), worst(&wander));
     println!("adaptive vs line comb: steady {steady:.4}, wandering {wandering:.4}");
     assert!(wandering < 0.01, "adaptive vs line comb: {wandering}");
+}
+
+// --- Mismatched decoding (#222) --------------------------------------------------------------
+
+/// `spec` set to `system`.
+fn set_to(system: ColorSystem, spec: DecoderSpec) -> DecoderSpec {
+    DecoderSpec {
+        system: Some(system),
+        ..spec
+    }
+}
+
+/// No killer at all.
+fn no_killer(spec: DecoderSpec) -> DecoderSpec {
+    DecoderSpec {
+        killer_percent: 0.0,
+        killer_noise_db: 0.0,
+        ..spec
+    }
+}
+
+/// The r.m.s. of channel `ch` about its mean over the middle of line `n`'s active part.
+fn ripple(field: &AnalogField, ch: usize, n: u32) -> f64 {
+    let w = width(field);
+    let line = Line::from_field(field, ch, n);
+    let r = line.range(0.3 * w, 0.7 * w);
+    let mean = line.mean(0.3 * w, 0.7 * w);
+    let len = r.len() as f64;
+    let sum: f64 = r
+        .map(|i| {
+            let d = f64::from(line.samples[i]) - mean;
+            d * d
+        })
+        .sum();
+    libm::sqrt(sum / len)
+}
+
+/// A decoder set to the signal's own system is the auto decoder, sample for sample.
+#[test]
+fn a_decoder_set_to_its_own_system_changes_nothing() {
+    for system in [ColorSystem::NtscM, ColorSystem::Pal, ColorSystem::Secam] {
+        let input = encode(
+            &source(&bars_of(system), system, 4),
+            system,
+            SignalForm::Composite,
+        );
+        let auto = decode(&input, &DecoderSpec::default());
+        let own = decode(&input, &set_to(system, DecoderSpec::default()));
+        assert!(auto == own, "{system:?}");
+    }
+}
+
+/// NTSC-M and PAL-M sit 3.9 kHz apart, beyond the burst PLL's pull range: neither set locks to
+/// the other. The killer takes the colour away; without it, the hue rolls from line to line.
+#[test]
+fn ntsc_m_and_pal_m_cannot_lock_on_each_other() {
+    for (signal, set) in [
+        (ColorSystem::NtscM, ColorSystem::PalM),
+        (ColorSystem::PalM, ColorSystem::NtscM),
+    ] {
+        let input = encode(
+            &source(&flat(60.0), signal, 6),
+            signal,
+            SignalForm::Composite,
+        );
+        let killed = decode(&input, &set_to(set, DecoderSpec::default()));
+        let last = killed.last().unwrap();
+        for n in picture_lines(last, 10) {
+            let c = mean_uv(last, n).amplitude();
+            assert!(c < 1e-3, "{signal:?} on {set:?}: line {n} chroma {c}");
+        }
+        let rolling = decode(&input, &set_to(set, no_killer(spec(Separation::Notch))));
+        let last = rolling.last().unwrap();
+        let lines = picture_lines(last, 10);
+        let hues: Vec<f64> = lines
+            .iter()
+            .map(|&n| mean_uv(last, n).angle_deg())
+            .collect();
+        let steps: Vec<f64> = hues
+            .windows(2)
+            .map(|h| angle_diff(h[1], h[0]).abs())
+            .collect();
+        let mean_step = steps.iter().sum::<f64>() / steps.len() as f64;
+        assert!(
+            mean_step > 30.0,
+            "{signal:?} on {set:?}: the hue steps {mean_step}° a line on average"
+        );
+        let own = decode(&input, &spec(Separation::Notch));
+        let first = |f: &AnalogField| mean_uv(f, lines[0]).angle_deg();
+        let fields: Vec<f64> = rolling.iter().map(first).collect();
+        assert!(
+            fields
+                .windows(2)
+                .any(|h| angle_diff(h[1], h[0]).abs() > 30.0),
+            "{signal:?} on {set:?}: the hue doesn't move from field to field: {fields:?}"
+        );
+        assert!(own.iter().all(|f| angle_diff(first(f), 60.0).abs() < 2.0));
+    }
+}
+
+/// NTSC on a 4.43 MHz set: no burst where it looks, so no colour, and the 3.58 MHz chroma it
+/// doesn't take out stays in the luma (cross-luma).
+#[test]
+fn ntsc_on_a_4_43_set_is_black_and_white_with_cross_luma() {
+    let input = encode(
+        &source(&flat(60.0), ColorSystem::NtscM, 4),
+        ColorSystem::NtscM,
+        SignalForm::Composite,
+    );
+    let own = decode(&input, &DecoderSpec::default());
+    for set in [ColorSystem::Pal60, ColorSystem::Ntsc443] {
+        let got = decode(&input, &set_to(set, DecoderSpec::default()));
+        let (last, reference) = (got.last().unwrap(), own.last().unwrap());
+        for n in picture_lines(last, 10) {
+            let c = mean_uv(last, n).amplitude();
+            assert!(c < 1e-3, "{set:?}: line {n} chroma {c}");
+            let (cross, clean) = (ripple(last, 0, n), ripple(reference, 0, n));
+            assert!(
+                cross > 0.05 && cross > 20.0 * clean,
+                "{set:?}: line {n} luma ripple {cross} (NTSC set: {clean})"
+            );
+        }
+    }
+}
+
+/// PAL-60 on an NTSC-4.43 set: the subcarrier is the same, so the burst locks, but the set
+/// doesn't switch V back: every other line shows V mirrored (the hue's sign flipped).
+#[test]
+fn pal_60_on_an_ntsc_4_43_set_mirrors_v_on_alternate_lines() {
+    let system = ColorSystem::Pal60;
+    let input = encode(
+        &source(&bars_of(system), system, 4),
+        system,
+        SignalForm::Composite,
+    );
+    let own = decode(&input, &spec(Separation::Notch));
+    let got = decode(
+        &input,
+        &set_to(ColorSystem::Ntsc443, spec(Separation::Notch)),
+    );
+    let bars = bar_count(system);
+    let (last, reference) = (got.last().unwrap(), own.last().unwrap());
+    let mut mirrored_lines = 0;
+    for n in picture_lines(last, 20).into_iter().step_by(7) {
+        let want = vectors(reference, n, bars);
+        let have = vectors(last, n, bars);
+        let mirrored = v_switch(system, last.absolute_line(n)) < 0.0;
+        mirrored_lines += usize::from(mirrored);
+        for (k, (a, b)) in have.iter().zip(&want).enumerate() {
+            if b.amplitude() < 0.05 {
+                continue;
+            }
+            let expected = if mirrored {
+                -b.angle_deg()
+            } else {
+                b.angle_deg()
+            };
+            let d = angle_diff(a.angle_deg(), expected);
+            assert!(
+                d.abs() < 5.0,
+                "line {n} bar {k}: {d}° (mirrored: {mirrored})"
+            );
+        }
+    }
+    assert!(mirrored_lines > 0, "both kinds of line are checked");
+}
+
+/// NTSC-4.43 on a PAL-60 set: the burst locks but doesn't swing, and the set switches V that
+/// was never switched, so the delay line averages V away and leaves U.
+#[test]
+fn ntsc_4_43_on_a_pal_60_set_loses_v() {
+    let system = ColorSystem::Ntsc443;
+    let input = encode(
+        &source(&flat(60.0), system, 4),
+        system,
+        SignalForm::Composite,
+    );
+    let own = decode(&input, &DecoderSpec::default());
+    let got = decode(&input, &set_to(ColorSystem::Pal60, DecoderSpec::default()));
+    let (last, reference) = (got.last().unwrap(), own.last().unwrap());
+    for n in picture_lines(last, 10) {
+        let (a, b) = (mean_uv(last, n), mean_uv(reference, n));
+        assert!(
+            a.v.abs() < 0.05 * b.v.abs(),
+            "line {n}: V {} of {}",
+            a.v,
+            b.v
+        );
+        assert!(
+            (a.u / b.u - 1.0).abs() < 0.15,
+            "line {n}: U {} of {}",
+            a.u,
+            b.u
+        );
+    }
+}
+
+/// PAL on a SECAM set and SECAM on a PAL set decode (to the wrong colour, or none).
+#[test]
+fn pal_and_secam_misread_each_other() {
+    let pal = encode(
+        &source(&flat(60.0), ColorSystem::Pal, 4),
+        ColorSystem::Pal,
+        SignalForm::Composite,
+    );
+    let secam = encode(
+        &source(&flat(60.0), ColorSystem::Secam, 4),
+        ColorSystem::Secam,
+        SignalForm::Composite,
+    );
+    let on_pal = decode(&secam, &set_to(ColorSystem::Pal, DecoderSpec::default()));
+    let last = on_pal.last().unwrap();
+    for n in picture_lines(last, 10) {
+        let c = mean_uv(last, n).amplitude();
+        assert!(c < 1e-3, "SECAM on PAL: line {n} chroma {c}");
+    }
+    let right = mean_uv(decode(&pal, &DecoderSpec::default()).last().unwrap(), 100);
+    let on_secam = decode(&pal, &set_to(ColorSystem::Secam, DecoderSpec::default()));
+    let got = mean_uv(on_secam.last().unwrap(), 100);
+    let off = angle_diff(got.angle_deg(), right.angle_deg()).abs();
+    let ratio = got.amplitude() / right.amplitude();
+    assert!(
+        off > 20.0 || !(0.5..2.0).contains(&ratio),
+        "PAL on SECAM comes out right: {got:?} vs {right:?}"
+    );
+}
+
+/// A decoder set to a system on another line count is refused: that's a sync problem, not a
+/// colour one.
+#[test]
+fn a_system_on_another_line_count_is_refused() {
+    for (signal, set) in [
+        (ColorSystem::NtscM, ColorSystem::Pal),
+        (ColorSystem::Pal, ColorSystem::NtscM),
+    ] {
+        let err = Decoder::new(
+            AnalogFormat::composite(signal, 4),
+            &set_to(set, DecoderSpec::default()),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(err.contains("525") && err.contains("625"), "{err}");
+    }
 }

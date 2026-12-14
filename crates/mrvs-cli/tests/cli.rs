@@ -235,6 +235,8 @@ fn every_example_renders() {
             "pal-speedup-x264" => (Some(s420), dir.join("speedup.mkv"), "h264", FRAMES),
             // 2 s of 576i converted to 29.97i.
             "pal-to-ntsc-x264" => (None, dir.join("standards.mkv"), "h264", 60),
+            // 0.4 s of PAL-60 bars on an NTSC-4.43 set (the ADC's decoder), digitised: 12 frames.
+            "pal60-on-ntsc443-set-x264" => (None, dir.join("pal60.mkv"), "h264", 12),
             // 0.4 s of PAL composite converted to NTSC-M composite, digitised: 12 frames.
             "pal-to-ntsc-analog-x264" => (None, dir.join("analog-standards.mkv"), "h264", 12),
             // 480i NTSC composite, a second-generation worn EP tape, digitised: 29.97 fps.
@@ -289,7 +291,8 @@ fn every_example_renders() {
             | "hi8-sp-x264"
             | "betamax-beta2-x264"
             | "ed-beta-beta2-x264"
-            | "umatic-dub-x264" => 2 * want,
+            | "umatic-dub-x264"
+            | "pal60-on-ntsc443-set-x264" => 2 * want,
             _ => want,
         };
         let rendered = format!("Rendered {units} frames to ");
@@ -331,7 +334,7 @@ fn every_example_renders() {
         assert!(ok(&["validate", s(&path)]).contains("valid"));
         count += 1;
     }
-    assert_eq!(count, 26);
+    assert_eq!(count, 27);
 }
 
 #[test]

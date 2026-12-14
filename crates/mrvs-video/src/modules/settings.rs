@@ -422,10 +422,37 @@ pub(crate) fn separation(params: &Params) -> Separation {
     }
 }
 
+/// The decoder's systems: `auto` follows the signal, another misreads it.
+const DECODER_SYSTEMS: &[EnumOption] = &[
+    opt("auto", "Auto (the signal's own)"),
+    SYSTEMS[1],
+    SYSTEMS[2],
+    SYSTEMS[3],
+    SYSTEMS[4],
+    SYSTEMS[5],
+    SYSTEMS[6],
+    SYSTEMS[7],
+    SYSTEMS[8],
+    SYSTEMS[9],
+    SYSTEMS[10],
+    SYSTEMS[11],
+];
+
 /// The composite/S-Video decoder's settings, in `group`. Read them with [`decoder_spec`].
 pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
     let d = DecoderSpec::default();
-    let mut params = separation_params(group).to_vec();
+    let mut params = vec![choice(
+        "decoder_system",
+        "System",
+        "The colour system the decoder is set to. Auto follows the signal; another system on \
+         the same line count misreads it, as a TV, VCR or capture card switched to the wrong \
+         standard did (NTSC on a PAL-M set: no colour; PAL-60 on an NTSC-4.43 set: \
+         line-alternating hue). Another line count is refused.",
+        group,
+        DECODER_SYSTEMS,
+        "auto",
+    )];
+    params.extend(separation_params(group));
     params.extend([
         choice(
             "pal_decoder",
@@ -478,6 +505,15 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
             (10.0, 10_000.0, Unit::Hz),
             d.burst_pll_hz,
         ),
+        advanced(float(
+            "burst_pull",
+            "Burst PLL pull range",
+            "How far (±) the burst-locked oscillator can be pulled from its crystal. A subcarrier \
+             further off (NTSC against PAL-M, 3.9 kHz) slips instead of locking.",
+            group,
+            (10.0, 10_000.0, Unit::Hz),
+            d.burst_pull_hz,
+        )),
         boolean(
             "acc",
             "ACC",
@@ -571,6 +607,17 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
             .typical(0.4, 0.6)
     });
     hint(p, &["demod_bandwidth"], |s| s.typical(0.5, 1.5));
+    hint(p, &["burst_pull"], |s| s.typical(200.0, 1000.0));
+    hint(p, &["decoder_system"], |s| {
+        s.looks_like(
+            "No colour, colour rolling through the picture, or hue that alternates from line to \
+             line, on a signal that is fine on another set.",
+        )
+        .cause(
+            "A set, VCR or capture card switched to the wrong colour standard: it looks for its \
+             own subcarrier, burst and V switch in a signal that has another's.",
+        )
+    });
     hint(p, &["killer", "killer_noise"], |s| s.special(0.0, "never"));
     hint(p, &["killer"], |s| s.typical(5.0, 30.0));
     hint(p, &["killer_noise"], |s| s.typical(5.0, 20.0));
@@ -619,6 +666,7 @@ pub(crate) fn decoder_params(group: &'static str) -> Vec<ParamSpec> {
 pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
     let e = |id| params.enum_id(id);
     DecoderSpec {
+        system: system_of(e("decoder_system")),
         separation: separation(params),
         pal: if e("pal_decoder") == "simple" {
             PalMode::Simple
@@ -634,6 +682,7 @@ pub(crate) fn decoder_spec(params: &Params) -> DecoderSpec {
         q_bandwidth_mhz: params.f64("demod_q_bandwidth"),
         setup: setup(e("decoder_setup")),
         burst_pll_hz: params.f64("burst_pll"),
+        burst_pull_hz: params.f64("burst_pull"),
         acc: params.bool("acc"),
         killer_percent: params.f64("killer"),
         killer_noise_db: params.f64("killer_noise"),
