@@ -164,7 +164,9 @@
         "sensitivity_dbuv": -20.0,
         "separation": "comb_2h",
         "sound_detector": "intercarrier",
+        "sound_dual_output": "a",
         "sound_rate": "48000",
+        "sound_stereo": "mono",
         "transform_threshold": 0.4,
         "v_integrator": 20.0
       }

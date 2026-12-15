@@ -1,7 +1,8 @@
 //! RF sound (#102): programme audio on the sound carrier through the modulator and back out of
 //! the receiver: level, response and distortion, SNR against signal strength (with the FM
 //! threshold), buzz from the picture (intercarrier against quasi-split, and off tune), system
-//! L's AM, A/V alignment, determinism and a ranged run joined part-way.
+//! L's AM, A/V alignment, determinism and a ranged run joined part-way; stereo and dual sound
+//! (BTSC, EIAJ, A2): separation, the decoder following the pilot, mono compatibility.
 
 use std::f64::consts::{SQRT_2, TAU};
 
@@ -21,8 +22,8 @@ use mrvs_video::generate::render_field;
 use mrvs_video::pattern::Pattern;
 use mrvs_video::rf::sound::peak_volts;
 use mrvs_video::rf::{
-    Modulator, ModulatorSpec, Receiver, ReceiverSpec, RfSystem, SoundDetector, SoundModulator,
-    SoundSpec,
+    DualOutput, Modulator, ModulatorSpec, Multiplex, Received, Receiver, ReceiverSpec, RfSystem,
+    SoundDetector, SoundModulator, SoundSpec, StereoDecoder,
 };
 
 const FA: f64 = 48_000.0;
@@ -90,6 +91,32 @@ fn audio(
         .collect()
 }
 
+/// Stereo blocks `first..first + count` of `left(t)` and `right(t)`.
+fn audio2(
+    system: ColorSystem,
+    first: u64,
+    count: u64,
+    left: impl Fn(f64) -> f64,
+    right: impl Fn(f64) -> f64,
+) -> Vec<AudioBlock<AnalogAudioFormat>> {
+    let format = AnalogAudioFormat::new(AudioClock::new(
+        48_000,
+        ChannelLayout::Stereo,
+        system.line_standard().field_rate(),
+    ));
+    (first..first + count)
+        .map(|k| {
+            let s0 = format.clock.first_sample(k);
+            let channel = |f: &dyn Fn(f64) -> f64| {
+                (0..format.clock.block_len(k))
+                    .map(|n| f((s0 + n as u64) as f64 / FA) as f32)
+                    .collect()
+            };
+            AudioBlock::from_channels(format, k, vec![channel(&left), channel(&right)]).unwrap()
+        })
+        .collect()
+}
+
 fn dbu(level: f64) -> f64 {
     SQRT_2 * DBU_VOLTS * libm::pow(10.0, level / 20.0)
 }
@@ -100,6 +127,10 @@ struct Run {
     detector: SoundDetector,
     fine_tuning_hz: f64,
     video_gain_db: f64,
+    multiplex: Multiplex,
+    dual: bool,
+    decoder: StereoDecoder,
+    dual_output: DualOutput,
 }
 
 impl Run {
@@ -110,6 +141,10 @@ impl Run {
             detector: SoundDetector::Intercarrier,
             fine_tuning_hz: 0.0,
             video_gain_db: 0.0,
+            multiplex: Multiplex::Mono,
+            dual: false,
+            decoder: StereoDecoder::None,
+            dual_output: DualOutput::A,
         }
     }
 
@@ -120,6 +155,8 @@ impl Run {
             sound: Some(SoundSpec {
                 detector: self.detector,
                 audio_rate: 48_000,
+                stereo: self.decoder,
+                dual: self.dual_output,
             }),
             noise_figure_db: std::env::var("NF")
                 .ok()
@@ -135,6 +172,16 @@ impl Run {
         fields: &[AnalogField],
         blocks: &[AudioBlock<AnalogAudioFormat>],
     ) -> (Vec<f32>, Vec<u64>, Receiver) {
+        let (channels, indices, r) = self.go_channels(fields, blocks);
+        (channels.into_iter().next().unwrap(), indices, r)
+    }
+
+    /// [`go`](Self::go) with every channel of the received sound.
+    fn go_channels(
+        &self,
+        fields: &[AnalogField],
+        blocks: &[AudioBlock<AnalogAudioFormat>],
+    ) -> (Vec<Vec<f32>>, Vec<u64>, Receiver) {
         let spec = ModulatorSpec {
             system: Some(self.system),
             strength_dbuv: self.strength,
@@ -142,7 +189,14 @@ impl Run {
             ..ModulatorSpec::default()
         };
         let m = Modulator::new(*fields[0].format(), &spec).unwrap();
-        let mut sound = SoundModulator::new(&m.format(), self.system, blocks[0].format()).unwrap();
+        let mut sound = SoundModulator::new(
+            &m.format(),
+            self.system,
+            blocks[0].format(),
+            self.multiplex,
+            self.dual,
+        )
+        .unwrap();
         for b in blocks {
             sound.push(b).unwrap();
         }
@@ -157,8 +211,10 @@ impl Run {
         }
         out.extend(r.finish_audio().unwrap());
         let indices = out.iter().map(AudioBlock::block_index).collect();
-        let samples = out.iter().flat_map(|b| b.channel(0).to_vec()).collect();
-        (samples, indices, r)
+        let channels = (0..out[0].channel_count())
+            .map(|c| out.iter().flat_map(|b| b.channel(c).to_vec()).collect())
+            .collect();
+        (channels, indices, r)
     }
 }
 
@@ -371,63 +427,195 @@ fn e(id: &str) -> ParamValue {
 }
 
 /// The modules: a test pattern's line-up tone through `signal.rf` comes out of `convert.a2a`'s
-/// audio output, and quantised out of `convert.adc`'s, at its level.
+/// audio output, and quantised out of `convert.adc`'s, at its level: mono, and stereo (BTSC,
+/// the receiver's decoder on auto) on both channels.
 #[test]
 fn received_by_the_modules() {
     let r: Registry = test_registry();
-    let source = r
-        .params_for(
-            "input.analog_test_pattern",
-            None,
-            &[
-                ("standard", e("525")),
-                ("system", e("ntsc_m")),
-                ("form", e("composite")),
-                ("pattern", e("smpte_bars")),
-                ("audio_channels", e("mono")),
-                ("duration_s", ParamValue::Float(10.0 / 59.94 - 0.001)),
-            ],
-        )
-        .unwrap();
-    for (receiver, port) in [
-        ("convert.a2a", SignalKind::AnalogAudio),
-        ("convert.adc", SignalKind::DigitalAudio),
+    for (channels, decoder) in [("mono", "mono"), ("stereo", "auto")] {
+        let source = r
+            .params_for(
+                "input.analog_test_pattern",
+                None,
+                &[
+                    ("standard", e("525")),
+                    ("system", e("ntsc_m")),
+                    ("form", e("composite")),
+                    ("pattern", e("smpte_bars")),
+                    ("audio_channels", e(channels)),
+                    ("duration_s", ParamValue::Float(10.0 / 59.94 - 0.001)),
+                ],
+            )
+            .unwrap();
+        for (receiver, port) in [
+            ("convert.a2a", SignalKind::AnalogAudio),
+            ("convert.adc", SignalKind::DigitalAudio),
+        ] {
+            let mut g = Graph::new();
+            let src = g.add_node("input.analog_test_pattern", "Source", source.clone());
+            let rf = g.add_node(
+                "signal.rf",
+                "RF",
+                r.params_for("signal.rf", None, &[]).unwrap(),
+            );
+            let rx = g.add_node(
+                receiver,
+                "Receiver",
+                r.params_for(receiver, None, &[("sound_stereo", e(decoder))])
+                    .unwrap(),
+            );
+            g.connect(src, 0, rf, 0).unwrap();
+            g.connect(src, 1, rf, 1).unwrap();
+            g.connect(rf, 0, rx, 0).unwrap();
+            let out = capture_port(&r, g, rx, 1, port, None);
+            let sides: Vec<Vec<f32>> = match port {
+                SignalKind::AnalogAudio => {
+                    let blocks = out.analog_audio();
+                    assert_eq!(blocks.len(), 10, "{receiver}");
+                    (0..blocks[0].channel_count())
+                        .map(|c| blocks.iter().flat_map(|b| b.channel(c).to_vec()).collect())
+                        .collect()
+                }
+                _ => {
+                    let blocks = out.digital_audio();
+                    assert_eq!(blocks.len(), 10, "{receiver}");
+                    // −18 dBFS is 0 dBu: back to volts.
+                    let k = (dbu(0.0) / libm::pow(10.0, -18.0 / 20.0)) as f32;
+                    (0..blocks[0].channel_count())
+                        .map(|c| {
+                            blocks
+                                .iter()
+                                .flat_map(|b| b.channel(c).iter().map(move |v| v * k))
+                                .collect()
+                        })
+                        .collect()
+                }
+            };
+            let want = if channels == "mono" { 1 } else { 2 };
+            assert_eq!(sides.len(), want, "{receiver} {channels}");
+            for samples in &sides {
+                let tail = &samples[samples.len() / 3..];
+                let level = db(tone_amplitude(tail, FA, 1000.0) / dbu(0.0));
+                assert!(level.abs() < 0.5, "{receiver} {channels}: {level} dB");
+            }
+        }
+    }
+}
+
+/// A 1 kHz tone on the left and 400 Hz on the right, through each multiplex and its decoder:
+/// the decoder finds the pilot, each tone comes back on its side at its level, and leaks into
+/// the other side well down.
+#[test]
+fn stereo_separation() {
+    for (system, multiplex) in [
+        (RfSystem::M, Multiplex::Btsc),
+        (RfSystem::M, Multiplex::Eiaj),
+        (RfSystem::G, Multiplex::A2),
     ] {
-        let mut g = Graph::new();
-        let src = g.add_node("input.analog_test_pattern", "Source", source.clone());
-        let rf = g.add_node(
-            "signal.rf",
-            "RF",
-            r.params_for("signal.rf", None, &[]).unwrap(),
+        let colour = colour_of(system);
+        let count = 40;
+        let fields = composite(colour, &grey(), 0, count);
+        let blocks = audio2(
+            colour,
+            0,
+            count,
+            |t| dbu(-6.0) * libm::sin(TAU * 1000.0 * t),
+            |t| dbu(-6.0) * libm::sin(TAU * 400.0 * t),
         );
-        let rx = g.add_node(
-            receiver,
-            "Receiver",
-            r.params_for(receiver, None, &[]).unwrap(),
-        );
-        g.connect(src, 0, rf, 0).unwrap();
-        g.connect(src, 1, rf, 1).unwrap();
-        g.connect(rf, 0, rx, 0).unwrap();
-        let out = capture_port(&r, g, rx, 1, port, None);
-        let samples: Vec<f32> = match port {
-            SignalKind::AnalogAudio => {
-                let blocks = out.analog_audio();
-                assert_eq!(blocks.len(), 10, "{receiver}");
-                blocks.iter().flat_map(|b| b.channel(0).to_vec()).collect()
-            }
-            _ => {
-                let blocks = out.digital_audio();
-                assert_eq!(blocks.len(), 10, "{receiver}");
-                // −18 dBFS is 0 dBu: back to volts.
-                let k = (dbu(0.0) / libm::pow(10.0, -18.0 / 20.0)) as f32;
-                blocks
-                    .iter()
-                    .flat_map(|b| b.channel(0).iter().map(move |v| v * k))
-                    .collect()
-            }
+        let run = Run {
+            multiplex,
+            decoder: StereoDecoder::Only(multiplex),
+            detector: SoundDetector::QuasiSplit,
+            ..Run::new(system)
         };
-        let tail = &samples[samples.len() / 3..];
-        let level = db(tone_amplitude(tail, FA, 1000.0) / dbu(0.0));
-        assert!(level.abs() < 0.5, "{receiver}: {level} dB");
+        let (out, _, r) = run.go_channels(&fields, &blocks);
+        assert_eq!(r.sound_received(), Some(Received::Stereo), "{multiplex:?}");
+        let n = out[0].len();
+        let (l, rr) = (&out[0][n / 2..], &out[1][n / 2..]);
+        let level = |x: &[f32], f| db(tone_amplitude(x, FA, f) / dbu(-6.0));
+        let (ll, lr) = (level(l, 1000.0), level(rr, 1000.0));
+        let (rl, rrr) = (level(l, 400.0), level(rr, 400.0));
+        eprintln!("{multiplex:?}: L {ll:.2} (into R {lr:.1}), R {rrr:.2} (into L {rl:.1}) dB");
+        assert!(
+            ll.abs() < 1.0 && rrr.abs() < 1.0,
+            "{multiplex:?}: {ll} {rrr} dB"
+        );
+        assert!(lr < -25.0 && rl < -25.0, "{multiplex:?}: {lr} {rl} dB");
+    }
+}
+
+/// Two languages on EIAJ and A2: the decoder sees the dual ident, and plays what it is set to.
+#[test]
+fn dual_sound() {
+    for (system, multiplex) in [(RfSystem::M, Multiplex::Eiaj), (RfSystem::G, Multiplex::A2)] {
+        let colour = colour_of(system);
+        let count = 36;
+        let fields = composite(colour, &grey(), 0, count);
+        let blocks = audio2(
+            colour,
+            0,
+            count,
+            |t| dbu(0.0) * libm::sin(TAU * 1000.0 * t),
+            |t| dbu(0.0) * libm::sin(TAU * 400.0 * t),
+        );
+        for (output, want) in [
+            (DualOutput::A, [1000.0, 1000.0]),
+            (DualOutput::B, [400.0, 400.0]),
+            (DualOutput::Both, [1000.0, 400.0]),
+        ] {
+            let run = Run {
+                multiplex,
+                dual: true,
+                // Auto is BTSC on M: a Japanese set's is EIAJ.
+                decoder: if system == RfSystem::M {
+                    StereoDecoder::Only(multiplex)
+                } else {
+                    StereoDecoder::Auto
+                },
+                dual_output: output,
+                detector: SoundDetector::QuasiSplit,
+                ..Run::new(system)
+            };
+            let (out, _, r) = run.go_channels(&fields, &blocks);
+            assert_eq!(r.sound_received(), Some(Received::Dual), "{multiplex:?}");
+            for (x, f) in out.iter().zip(want) {
+                let x = &x[x.len() / 2..];
+                let level = db(tone_amplitude(x, FA, f) / dbu(0.0));
+                assert!(
+                    level.abs() < 1.0,
+                    "{multiplex:?} {output:?} {f} Hz: {level} dB"
+                );
+            }
+        }
+    }
+}
+
+/// A mono set hears a stereo broadcast as (L + R) / 2; a stereo set hears a mono broadcast on
+/// both sides, its decoder staying in mono.
+#[test]
+fn mono_and_stereo_get_along() {
+    let colour = colour_of(RfSystem::M);
+    let count = 30;
+    let fields = composite(colour, &grey(), 0, count);
+    let left = |t: f64| dbu(0.0) * libm::sin(TAU * 1000.0 * t);
+    let stereo = audio2(colour, 0, count, left, |_| 0.0);
+    let run = Run {
+        multiplex: Multiplex::Btsc,
+        ..Run::new(RfSystem::M)
+    };
+    let (out, _, _) = run.go(&fields, &stereo);
+    let level = db(tone_amplitude(&out[out.len() / 2..], FA, 1000.0) / dbu(0.0));
+    assert!((level + 6.02).abs() < 0.5, "mono set: {level} dB");
+
+    let mono = audio(audio_format(colour), 0, count, left);
+    let run = Run {
+        decoder: StereoDecoder::Auto,
+        ..Run::new(RfSystem::M)
+    };
+    let (out, _, r) = run.go_channels(&fields, &mono);
+    assert_eq!(r.sound_received(), Some(Received::Mono));
+    for x in &out {
+        let level = db(tone_amplitude(&x[x.len() / 2..], FA, 1000.0) / dbu(0.0));
+        assert!(level.abs() < 0.5, "stereo set: {level} dB");
     }
 }

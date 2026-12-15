@@ -11,7 +11,7 @@ use mrvs_dsp::noise::gaussian_pair;
 use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 
-use super::sound::SoundModulator;
+use super::sound::{A2_LEVEL_DB, SoundModulator, a2_offset_hz};
 use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, system_for};
 
 /// What the modulator sends.
@@ -234,10 +234,30 @@ impl Modulator {
                 &s,
                 field,
                 &modulation,
-                &audio,
+                &audio.main,
                 programme.phase,
                 (&mut i, &mut q),
             );
+            if let Some(second) = &audio.second {
+                // A2's second carrier, above the first and weaker, with the programme alone.
+                let spl = field.samples_per_line() as f64;
+                let per_sample = s.per_sample
+                    + a2_offset_hz(&self.output)? / self.output.sample_rate.hz().to_f64();
+                let s2 = Sound {
+                    amplitude: s.amplitude * libm::pow(10.0, A2_LEVEL_DB / 20.0),
+                    per_sample,
+                    per_line: (per_sample * spl).fract(),
+                    ..s
+                };
+                programme.phase2 = add_programme(
+                    &s2,
+                    field,
+                    &vec![0.0; modulation.len()],
+                    second,
+                    programme.phase2,
+                    (&mut i, &mut q),
+                );
+            }
         } else if let Some(s) = self.sound {
             let spl = field.samples_per_line() as usize;
             let lines = field.line_count() as usize;

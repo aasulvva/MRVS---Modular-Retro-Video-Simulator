@@ -14,7 +14,10 @@ use crate::composite::{Axes, EncoderSpec, Errors, Secam};
 use crate::decode::{
     DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, SecamDecode, SecamIdent, Separation,
 };
-use crate::rf::{Detector, ReceiverSpec, RfSystem, SoundDetector, SoundSpec};
+use crate::rf::{
+    Detector, DualOutput, Multiplex, ReceiverSpec, RfSystem, SoundDetector, SoundSpec,
+    StereoDecoder,
+};
 
 pub fn spec(
     id: &'static str,
@@ -744,6 +747,20 @@ const SOUND_DETECTORS: &[EnumOption] = &[
     opt("quasi_split", "Quasi-split sound (later sets)"),
 ];
 
+const STEREO_DECODERS: &[EnumOption] = &[
+    opt("mono", "None (a mono set)"),
+    opt("auto", "Auto (the system's)"),
+    opt("btsc", "BTSC / MTS (M: the Americas)"),
+    opt("eiaj", "EIAJ FM-FM (M: Japan)"),
+    opt("a2", "A2 / Zweikanalton (B, G, D/K)"),
+];
+
+const DUAL_OUTPUTS: &[EnumOption] = &[
+    opt("a", "Sound I (the first language)"),
+    opt("b", "Sound II (the second language)"),
+    opt("both", "I left, II right"),
+];
+
 const SOUND_RATES: &[EnumOption] = &[
     opt("48000", "48 kHz"),
     opt("44100", "44.1 kHz"),
@@ -764,6 +781,25 @@ pub(crate) fn sound_params(group: &'static str) -> Vec<ParamSpec> {
             SOUND_DETECTORS,
             "intercarrier",
         ),
+        choice(
+            "sound_stereo",
+            "Stereo decoder",
+            "RF input: the set's stereo decoder (the audio output is stereo with one). Auto \
+             decodes the system's usual multiplex (BTSC on M, A2 on B, G and D/K); a set built \
+             for Japan decodes EIAJ. It switches to stereo (or dual sound) on the broadcast's \
+             pilot, and back to mono when the pilot is lost in noise.",
+            group,
+            STEREO_DECODERS,
+            "mono",
+        ),
+        choice(
+            "sound_dual_output",
+            "Dual sound",
+            "RF input, with a stereo decoder: what a dual-sound (two-language) broadcast plays.",
+            group,
+            DUAL_OUTPUTS,
+            "a",
+        ),
         advanced(choice(
             "sound_rate",
             "Sound rate",
@@ -773,6 +809,9 @@ pub(crate) fn sound_params(group: &'static str) -> Vec<ParamSpec> {
             "48000",
         )),
     ];
+    hint(&mut params, &["sound_dual_output"], |s| {
+        s.only_when(When::Not(&When::Is("sound_stereo", &["mono"])))
+    });
     hint(&mut params, &["sound_detector"], |s| {
         s.looks_like(
             "On the received sound (the audio output): intercarrier buzzes at the field rate \
@@ -798,6 +837,17 @@ pub(crate) fn sound_spec(params: &Params) -> SoundSpec {
             SoundDetector::Intercarrier
         },
         audio_rate: params.enum_id("sound_rate").parse().unwrap_or(48_000),
+        stereo: match params.enum_id("sound_stereo") {
+            "auto" => StereoDecoder::Auto,
+            id => Multiplex::from_id(id)
+                .filter(|m| *m != Multiplex::Mono)
+                .map_or(StereoDecoder::None, StereoDecoder::Only),
+        },
+        dual: match params.enum_id("sound_dual_output") {
+            "b" => DualOutput::B,
+            "both" => DualOutput::Both,
+            _ => DualOutput::A,
+        },
     }
 }
 
@@ -916,7 +966,7 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
 pub(crate) fn receiver_presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
-    let set = |sensitivity, nf, detector, overload, selectivity, sound| {
+    let set = |sensitivity, nf, detector, overload, selectivity, (sound, stereo)| {
         vec![
             ("sensitivity_dbuv", f(sensitivity)),
             ("noise_figure_db", f(nf)),
@@ -924,6 +974,7 @@ pub(crate) fn receiver_presets() -> Vec<Preset> {
             ("overload_dbuv", f(overload)),
             ("selectivity_db", f(selectivity)),
             ("sound_detector", e(sound)),
+            ("sound_stereo", e(stereo)),
         ]
     };
     vec![
@@ -933,21 +984,29 @@ pub(crate) fn receiver_presets() -> Vec<Preset> {
             description: "A small 1970s portable: a noisy tuner with little gain to spare and a \
                           diode detector. A weak station comes up dim and flat and loses its \
                           colour; a strong neighbour gets through.",
-            values: set(55.0, 10.0, "envelope", 85.0, 35.0, "intercarrier"),
+            values: set(55.0, 10.0, "envelope", 85.0, 35.0, ("intercarrier", "mono")),
         },
         Preset {
             id: "set_1980s",
             name: "Ordinary 1980s set",
             description: "An ordinary 1980s living-room set: a fringe station is snowy and a \
                           little dim, the colour going before the picture.",
-            values: set(45.0, 7.0, "envelope", 90.0, 45.0, "intercarrier"),
+            values: set(45.0, 7.0, "envelope", 90.0, 45.0, ("intercarrier", "mono")),
         },
         Preset {
             id: "good_1990s",
             name: "Good 1990s set",
-            description: "A good 1990s set with a synchronous detector: a weak station keeps its \
-                          contrast down to about 30 dBµV and only gets snowier.",
-            values: set(30.0, 5.0, "synchronous", 100.0, 60.0, "quasi_split"),
+            description: "A good 1990s set with a synchronous detector and stereo sound: a weak \
+                          station keeps its contrast down to about 30 dBµV and only gets \
+                          snowier.",
+            values: set(
+                30.0,
+                5.0,
+                "synchronous",
+                100.0,
+                60.0,
+                ("quasi_split", "auto"),
+            ),
         },
     ]
 }

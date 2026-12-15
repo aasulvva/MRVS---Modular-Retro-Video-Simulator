@@ -2785,7 +2785,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 |---|---|
 | 1970s portable (`portable_1970s`) | A small 1970s portable: a noisy tuner with little gain to spare and a diode detector. A weak station comes up dim and flat and loses its colour; a strong neighbour gets through. |
 | Ordinary 1980s set (`set_1980s`) | An ordinary 1980s living-room set: a fringe station is snowy and a little dim, the colour going before the picture. |
-| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
+| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector and stereo sound: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
 
 
 <a id="convert-a2a"></a>
@@ -2819,7 +2819,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 |---|---|
 | 1970s portable (`portable_1970s`) | A small 1970s portable: a noisy tuner with little gain to spare and a diode detector. A weak station comes up dim and flat and loses its colour; a strong neighbour gets through. |
 | Ordinary 1980s set (`set_1980s`) | An ordinary 1980s living-room set: a fringe station is snowy and a little dim, the colour going before the picture. |
-| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
+| Good 1990s set (`good_1990s`) | A good 1990s set with a synchronous detector and stereo sound: a weak station keeps its contrast down to about 30 dBµV and only gets snowier. |
 
 
 <a id="convert-standards_converter"></a>
