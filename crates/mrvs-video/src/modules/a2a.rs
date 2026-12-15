@@ -11,6 +11,9 @@
 //! - composite or S-Video → another colour system on the same lines: the decoder, then the
 //!   encoder (a transcoder).
 //!
+//! An RF input's sound comes out on the `audio` output (#102) when it is wired: the receiver's
+//! sound channel, a block per field, a field or two behind the video.
+//!
 //! It adds no errors: those belong to the signal modules. One field in gives one field out, with
 //! the same field index; the decoder and the separator hold a few back and send them at the end.
 
@@ -18,20 +21,24 @@ use std::sync::Arc;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::{
-    Category, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs, ParamSpec,
-    Params, PortSpec, Ports, Seeder, hint,
+    Category, Connections, Context, EnumOption, Module, ModuleDescriptor, ModuleError, Outputs,
+    ParamSpec, Params, PortSpec, Ports, Seeder, hint,
 };
-use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{
+    AnalogAudioFormat, AnalogField, AnalogFormat, AudioBlock, AudioClock, ChannelLayout, Signal,
+    SignalForm, SignalFormat, SignalKind,
+};
 
 use super::component::{LEVELS, levels_of, sync_of};
 use super::opt;
 use super::settings::{
     choice, decoder_params, decoder_spec, encoder_params, encoding, receiver_params, receiver_spec,
+    sound_params, sound_spec,
 };
 use crate::component::{ComponentLink, ComponentSpec};
 use crate::composite::{Encoder, EncoderSpec};
 use crate::decode::{Decoder, DecoderSpec, YcSplitter};
-use crate::rf::{Receiver, ReceiverSpec};
+use crate::rf::{Receiver, ReceiverSpec, SoundSpec};
 
 pub const TYPE_ID: &str = "convert.a2a";
 
@@ -71,6 +78,7 @@ fn params() -> Vec<ParamSpec> {
     params.extend(encoder);
     params.extend(decoder_params("Decoder"));
     params.extend(receiver_params("Receiver"));
+    params.extend(sound_params("Receiver"));
     params.push(choice(
         "levels",
         "Levels",
@@ -106,7 +114,7 @@ pub fn descriptor() -> ModuleDescriptor {
                       Y/C; composite or S-Video to component decodes (with the decoder's \
                       settings); between colour systems on the same lines it decodes and \
                       encodes again. RF is received first, as a TV's tuner did (with the \
-                      receiver's settings).",
+                      receiver's settings); its sound comes out on the audio output.",
         params: params(),
         presets: super::settings::receiver_presets(),
         macros: vec![super::settings::tuner_macro()],
@@ -151,7 +159,9 @@ pub(crate) fn settings(params: &Params) -> Result<Settings, ModuleError> {
 }
 
 fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
-    Ok(Box::new(A2a::new(settings(params)?)))
+    let mut a2a = A2a::new(settings(params)?);
+    a2a.sound = Some(sound_spec(params));
+    Ok(Box::new(a2a))
 }
 
 /// The stateful first step, if any: it may hold fields back.
@@ -206,6 +216,30 @@ impl Front {
             Front::Receive { then, .. } => then.finish(),
         }
     }
+
+    /// The receiver's sound format, when it has a sound output.
+    pub(crate) fn sound_format(&self) -> Option<AnalogAudioFormat> {
+        match self {
+            Front::Receive { receiver, .. } => receiver.sound_format(),
+            _ => None,
+        }
+    }
+
+    /// The received sound's blocks finished so far.
+    pub(crate) fn take_audio(&mut self) -> Vec<AudioBlock<AnalogAudioFormat>> {
+        match self {
+            Front::Receive { receiver, .. } => receiver.take_audio(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The input is over: the received sound's last blocks.
+    pub(crate) fn finish_audio(&mut self) -> Result<Vec<AudioBlock<AnalogAudioFormat>>, CoreError> {
+        match self {
+            Front::Receive { receiver, .. } => receiver.finish_audio(),
+            _ => Ok(Vec::new()),
+        }
+    }
 }
 
 /// The stateless last step.
@@ -244,6 +278,10 @@ impl Stage {
 /// The A2A converter; `convert.standards_converter` runs one for its transcodes.
 pub(crate) struct A2a {
     settings: Settings,
+    /// The received sound's settings (the module's own A2A; a transcoder's has none).
+    sound: Option<SoundSpec>,
+    /// Whether the audio output is wired.
+    audio_out: bool,
     front: Front,
     stage: Option<Stage>,
 }
@@ -252,8 +290,16 @@ impl A2a {
     pub(crate) fn new(settings: Settings) -> A2a {
         A2a {
             settings,
+            sound: None,
+            audio_out: false,
             front: Front::None,
             stage: None,
+        }
+    }
+
+    fn send_audio(&mut self, blocks: Vec<AudioBlock<AnalogAudioFormat>>, out: &mut Outputs) {
+        for block in blocks {
+            out.push(1, Signal::AnalogAudio(block));
         }
     }
 
@@ -344,19 +390,47 @@ impl Module for A2a {
     fn ports(&self) -> Ports {
         Ports {
             inputs: vec![PortSpec::new("in", SignalKind::AnalogVideo)],
-            outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
+            outputs: vec![
+                PortSpec::new("out", SignalKind::AnalogVideo),
+                PortSpec::new("audio", SignalKind::AnalogAudio),
+            ],
         }
+    }
+
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_out = connections.output(1);
     }
 
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let [SignalFormat::AnalogVideo(input)] = inputs else {
             return Err(ModuleError::InvalidInput("one [ANALOG-VIDEO] input".into()));
         };
+        if self.audio_out {
+            if input.form != SignalForm::Rf {
+                return Err(ModuleError::InvalidInput(format!(
+                    "the audio output carries the sound received from an RF input, and this \
+                     input is {:?}: leave the audio output unwired",
+                    input.form
+                )));
+            }
+            self.settings.receiver.sound = self.sound;
+        }
         let (front, stage) = self.route(*input)?;
         let out = stage.format();
+        // Unwired, a placeholder nothing is sent on.
+        let audio = front.sound_format().unwrap_or_else(|| {
+            AnalogAudioFormat::new(AudioClock::new(
+                48_000,
+                ChannelLayout::Mono,
+                input.line_standard.field_rate(),
+            ))
+        });
         self.front = front;
         self.stage = Some(stage);
-        Ok(vec![SignalFormat::AnalogVideo(out)])
+        Ok(vec![
+            SignalFormat::AnalogVideo(out),
+            SignalFormat::AnalogAudio(audio),
+        ])
     }
 
     fn process(
@@ -377,6 +451,8 @@ impl Module for A2a {
         for f in self.front.push(field.clone(), &ctx.seeder)? {
             self.emit(Arc::new(Signal::AnalogVideo(f)), out, ctx)?;
         }
+        let audio = self.front.take_audio();
+        self.send_audio(audio, out);
         Ok(())
     }
 
@@ -384,6 +460,8 @@ impl Module for A2a {
         for f in self.front.finish() {
             self.emit(Arc::new(Signal::AnalogVideo(f)), out, ctx)?;
         }
+        let audio = self.front.finish_audio()?;
+        self.send_audio(audio, out);
         Ok(())
     }
 }
@@ -505,6 +583,7 @@ mod tests {
             noise_figure_db: 9.0,
             overload_dbuv: 85.0,
             selectivity_db: 40.0,
+            sound: None,
         };
         assert_eq!(s.receiver, want);
         // Levels are YPbPr's; RGB ignores them.

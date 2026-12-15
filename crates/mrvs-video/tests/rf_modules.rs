@@ -364,8 +364,9 @@ fn interferer_input() {
     ];
     let p = r.params_for(RF, None, &channel_params).unwrap();
     let ports = r.instantiate(RF, &p).unwrap().ports();
-    assert_eq!(ports.inputs.len(), 2);
+    assert_eq!(ports.inputs.len(), 3);
     assert_eq!(ports.inputs[1].name, "interferer");
+    assert_eq!(ports.inputs[2].name, "audio");
     let mut g = Graph::new();
     let wanted = g.add_node(
         "input.analog_test_pattern",

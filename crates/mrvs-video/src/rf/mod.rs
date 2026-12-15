@@ -22,6 +22,7 @@
 mod channel;
 mod modulator;
 mod receiver;
+pub mod sound;
 mod system;
 
 pub use channel::{
@@ -29,6 +30,7 @@ pub use channel::{
 };
 pub use modulator::{Modulator, ModulatorSpec};
 pub use receiver::{Detector, Receiver, ReceiverSpec};
+pub use sound::{SoundDetector, SoundModulator, SoundReceiver, SoundSpec};
 pub use system::{RfParams, RfSystem};
 
 use mrvs_core::CoreError;

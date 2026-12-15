@@ -7,7 +7,8 @@
 //!
 //! The optional audio input (#201), cut a block per field as the video it goes with, is
 //! quantised as the Audio ADC does it, with the "Audio" settings, and goes out a block per field
-//! (the output joins them into frames).
+//! (the output joins them into frames). With an RF input and the audio input unwired, the audio
+//! output carries the received sound (#102), quantised the same way.
 
 use std::sync::Arc;
 
@@ -17,8 +18,8 @@ use mrvs_core::module::{
     ParamSpec, Params, PortSpec, Ports, Seeder, Unit, When, check_av_formats, hint,
 };
 use mrvs_core::signal::{
-    AnalogField, AnalogFormat, AudioClock, ChannelLayout, DigitalAudioFormat, Frame, FrameFormat,
-    Signal, SignalForm, SignalFormat, SignalKind, SyncType,
+    AnalogAudioFormat, AnalogField, AnalogFormat, AudioBlock, AudioClock, ChannelLayout,
+    DigitalAudioFormat, Frame, FrameFormat, Signal, SignalForm, SignalFormat, SignalKind, SyncType,
 };
 use mrvs_core::standards::{ColorSystem, LineStandard};
 
@@ -27,11 +28,12 @@ use super::audio_convert::{AudioAdcSpec, adc_audio_params, quantise};
 use super::opt;
 use super::settings::{
     advanced, boolean, choice, decoder_params, decoder_spec, float, receiver_params, receiver_spec,
+    sound_params, sound_spec,
 };
 use crate::adc::{Adc, AdcSpec, Clock, Rows525, Width};
 use crate::component::{ComponentLevels, ComponentLink, ComponentSpec};
 use crate::decode::{Decoder, DecoderSpec};
-use crate::rf::ReceiverSpec;
+use crate::rf::{ReceiverSpec, SoundSpec};
 
 pub const TYPE_ID: &str = "convert.adc";
 
@@ -145,6 +147,7 @@ fn params() -> Vec<ParamSpec> {
     ];
     params.extend(decoder_params("Decoder"));
     params.extend(receiver_params("Receiver"));
+    params.extend(sound_params("Receiver"));
     params.extend(adc_audio_params("Audio"));
     params
 }
@@ -204,6 +207,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         spec: adc_spec(params),
         decoder: decoder_spec(params),
         receiver: receiver_spec(params),
+        sound: sound_spec(params),
         audio: AudioAdcSpec::from_params(params),
         digitiser: None,
         audio_in: false,
@@ -300,6 +304,21 @@ impl Digitiser {
         Ok(frames)
     }
 
+    /// The received sound's format, when the receiver has a sound output.
+    pub(crate) fn sound_format(&self) -> Option<AnalogAudioFormat> {
+        self.front.sound_format()
+    }
+
+    /// The received sound's blocks finished so far.
+    pub(crate) fn take_audio(&mut self) -> Vec<AudioBlock<AnalogAudioFormat>> {
+        self.front.take_audio()
+    }
+
+    /// The input is over: the received sound's last blocks.
+    pub(crate) fn finish_audio(&mut self) -> Result<Vec<AudioBlock<AnalogAudioFormat>>, CoreError> {
+        self.front.finish_audio()
+    }
+
     fn sample(&mut self, field: &AnalogField, seeder: &Seeder) -> Result<Option<Frame>, CoreError> {
         match &self.link {
             Some(link) => self.adc.push(&link.process(field, seeder)?),
@@ -312,12 +331,38 @@ struct AdcModule {
     spec: AdcSpec,
     decoder: DecoderSpec,
     receiver: ReceiverSpec,
+    /// The received sound's settings, for an RF input with the audio input unwired.
+    sound: SoundSpec,
     audio: AudioAdcSpec,
     digitiser: Option<Digitiser>,
     audio_in: bool,
     audio_out: bool,
     /// The audio output's format, when the audio input is wired.
     audio_format: Option<DigitalAudioFormat>,
+}
+
+impl AdcModule {
+    /// Quantises an audio block (from the audio input or the receiver) and sends it.
+    fn send_audio(
+        &self,
+        block: &AudioBlock<AnalogAudioFormat>,
+        out: &mut Outputs,
+        ctx: &Context,
+    ) -> Result<(), ModuleError> {
+        let format = self.audio_format.ok_or_else(|| {
+            ModuleError::InvalidInput("audio with the audio input unwired".into())
+        })?;
+        let a = self.audio;
+        let block = quantise(
+            block,
+            format,
+            a.alignment,
+            a.dither,
+            &ctx.seeder.stream(AUDIO_STREAM),
+        )?;
+        out.push(1, Signal::DigitalAudio(block));
+        Ok(())
+    }
 }
 
 impl Module for AdcModule {
@@ -356,13 +401,22 @@ impl Module for AdcModule {
                 ));
             }
         };
-        if self.audio_out && audio.is_none() {
+        // Without an audio input, an RF input's sound is the audio.
+        let received = self.audio_out && audio.is_none();
+        if received && input.form != SignalForm::Rf {
             return Err(ModuleError::InvalidInput(
-                "the audio output is wired but the audio input isn't: wire the audio in too".into(),
+                "the audio output is wired but the audio input isn't: wire the audio in too (only \
+                 an RF input brings its own sound)"
+                    .into(),
             ));
         }
-        let d = Digitiser::new(*input, &self.spec, &self.decoder, &self.receiver)?;
+        let receiver = ReceiverSpec {
+            sound: received.then_some(self.sound),
+            ..self.receiver
+        };
+        let d = Digitiser::new(*input, &self.spec, &self.decoder, &receiver)?;
         let format = d.format();
+        let audio = audio.or(d.sound_format());
         self.digitiser = Some(d);
         // The same clock, a block per field; unwired, a placeholder nothing is sent on.
         self.audio_format = audio.map(|a| DigitalAudioFormat::new(a.clock, self.audio.bits));
@@ -390,22 +444,13 @@ impl Module for AdcModule {
         ctx: &Context,
     ) -> Result<(), ModuleError> {
         if port == 1 {
-            let (Signal::AnalogAudio(block), Some(format)) = (&*input, self.audio_format) else {
+            let Signal::AnalogAudio(block) = &*input else {
                 return Err(ModuleError::InvalidInput(format!(
                     "a {} unit on the audio input",
                     input.kind()
                 )));
             };
-            let a = self.audio;
-            let block = quantise(
-                block,
-                format,
-                a.alignment,
-                a.dither,
-                &ctx.seeder.stream(AUDIO_STREAM),
-            )?;
-            out.push(1, Signal::DigitalAudio(block));
-            return Ok(());
+            return self.send_audio(block, out, ctx);
         }
         let Signal::AnalogVideo(field) = &*input else {
             return Err(ModuleError::InvalidInput(
@@ -416,6 +461,9 @@ impl Module for AdcModule {
         for frame in d.push(field, &ctx.seeder)? {
             out.push(0, Signal::DigitalVideo(frame));
         }
+        for block in d.take_audio() {
+            self.send_audio(&block, out, ctx)?;
+        }
         Ok(())
     }
 
@@ -423,6 +471,9 @@ impl Module for AdcModule {
         let d = self.digitiser.as_mut().expect("configured");
         for frame in d.finish(&ctx.seeder)? {
             out.push(0, Signal::DigitalVideo(frame));
+        }
+        for block in d.finish_audio()? {
+            self.send_audio(&block, out, ctx)?;
         }
         Ok(())
     }

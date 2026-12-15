@@ -1,0 +1,433 @@
+//! RF sound (#102): programme audio on the sound carrier through the modulator and back out of
+//! the receiver: level, response and distortion, SNR against signal strength (with the FM
+//! threshold), buzz from the picture (intercarrier against quasi-split, and off tune), system
+//! L's AM, A/V alignment, determinism and a ranged run joined part-way.
+
+use std::f64::consts::{SQRT_2, TAU};
+
+use mrvs_core::graph::{Graph, NodeId};
+use mrvs_core::module::{ParamValue, Registry, Seeder};
+use mrvs_core::signal::audio::DBU_VOLTS;
+use mrvs_core::signal::{
+    AnalogAudioFormat, AnalogField, AnalogFormat, AudioBlock, AudioClock, ChannelLayout,
+    SignalForm, SignalKind,
+};
+use mrvs_core::standards::ColorSystem;
+use mrvs_measure::audio::{Detector as Meter, Weighting, level_dbfs, thd, tone_amplitude};
+use mrvs_measure::harness::capture_port;
+use mrvs_measure::test_registry;
+use mrvs_video::composite::{Encoder, EncoderSpec};
+use mrvs_video::generate::render_field;
+use mrvs_video::pattern::Pattern;
+use mrvs_video::rf::sound::peak_volts;
+use mrvs_video::rf::{
+    Modulator, ModulatorSpec, Receiver, ReceiverSpec, RfSystem, SoundDetector, SoundModulator,
+    SoundSpec,
+};
+
+const FA: f64 = 48_000.0;
+
+fn seeder() -> Seeder {
+    Seeder::new(7, NodeId(1))
+}
+
+fn colour_of(system: RfSystem) -> ColorSystem {
+    match system {
+        RfSystem::M => ColorSystem::NtscM,
+        RfSystem::N => ColorSystem::PalN,
+        RfSystem::DK | RfSystem::L => ColorSystem::Secam,
+        _ => ColorSystem::Pal,
+    }
+}
+
+/// `pattern` as composite fields `first..first + count` at 27 MHz.
+fn composite(system: ColorSystem, pattern: &Pattern, first: u64, count: u64) -> Vec<AnalogField> {
+    let component = AnalogFormat::component(system.line_standard(), SignalForm::YPbPr, 2);
+    let spec = EncoderSpec {
+        system: Some(system),
+        ..EncoderSpec::new(SignalForm::Composite)
+    };
+    let encoder = Encoder::new(component, &spec).unwrap();
+    (first..first + count)
+        .map(|i| {
+            let picture = render_field(pattern, &component, i).unwrap();
+            encoder.process(&picture, &seeder()).unwrap()
+        })
+        .collect()
+}
+
+fn grey() -> Pattern {
+    Pattern::Flat {
+        y: 0.5,
+        pb: 0.0,
+        pr: 0.0,
+    }
+}
+
+fn audio_format(system: ColorSystem) -> AnalogAudioFormat {
+    AnalogAudioFormat::new(AudioClock::new(
+        48_000,
+        ChannelLayout::Mono,
+        system.line_standard().field_rate(),
+    ))
+}
+
+/// Blocks `first..first + count` of `signal(t)` (volts at time t in seconds).
+fn audio(
+    format: AnalogAudioFormat,
+    first: u64,
+    count: u64,
+    signal: impl Fn(f64) -> f64,
+) -> Vec<AudioBlock<AnalogAudioFormat>> {
+    (first..first + count)
+        .map(|k| {
+            let s0 = format.clock.first_sample(k);
+            let samples = (0..format.clock.block_len(k))
+                .map(|n| signal((s0 + n as u64) as f64 / FA) as f32)
+                .collect();
+            AudioBlock::from_channels(format, k, vec![samples]).unwrap()
+        })
+        .collect()
+}
+
+fn dbu(level: f64) -> f64 {
+    SQRT_2 * DBU_VOLTS * libm::pow(10.0, level / 20.0)
+}
+
+struct Run {
+    system: RfSystem,
+    strength: f64,
+    detector: SoundDetector,
+    fine_tuning_hz: f64,
+    video_gain_db: f64,
+}
+
+impl Run {
+    fn new(system: RfSystem) -> Run {
+        Run {
+            system,
+            strength: 80.0,
+            detector: SoundDetector::Intercarrier,
+            fine_tuning_hz: 0.0,
+            video_gain_db: 0.0,
+        }
+    }
+
+    fn receiver_spec(&self) -> ReceiverSpec {
+        ReceiverSpec {
+            system: Some(self.system),
+            fine_tuning_hz: self.fine_tuning_hz,
+            sound: Some(SoundSpec {
+                detector: self.detector,
+                audio_rate: 48_000,
+            }),
+            noise_figure_db: std::env::var("NF")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(6.0),
+            ..ReceiverSpec::default()
+        }
+    }
+
+    /// The received sound of `fields` carrying `blocks`, as one stream, with the receiver.
+    fn go(
+        &self,
+        fields: &[AnalogField],
+        blocks: &[AudioBlock<AnalogAudioFormat>],
+    ) -> (Vec<f32>, Vec<u64>, Receiver) {
+        let spec = ModulatorSpec {
+            system: Some(self.system),
+            strength_dbuv: self.strength,
+            video_gain_db: self.video_gain_db,
+            ..ModulatorSpec::default()
+        };
+        let m = Modulator::new(*fields[0].format(), &spec).unwrap();
+        let mut sound = SoundModulator::new(&m.format(), self.system, blocks[0].format()).unwrap();
+        for b in blocks {
+            sound.push(b).unwrap();
+        }
+        sound.finish();
+        let mut r = Receiver::new(m.format(), &self.receiver_spec()).unwrap();
+        let mut out = Vec::new();
+        for f in fields {
+            assert!(sound.covers(f).unwrap());
+            let rf = m.process_with_sound(f, &seeder(), &mut sound).unwrap();
+            r.process(&rf, &seeder()).unwrap();
+            out.extend(r.take_audio());
+        }
+        out.extend(r.finish_audio().unwrap());
+        let indices = out.iter().map(AudioBlock::block_index).collect();
+        let samples = out.iter().flat_map(|b| b.channel(0).to_vec()).collect();
+        (samples, indices, r)
+    }
+}
+
+fn db(x: f64) -> f64 {
+    20.0 * libm::log10(x)
+}
+
+/// The r.m.s. level of `x` in dB below the permitted maximum's sine (the sound's SNR when `x`
+/// is what silence came back as).
+fn below_peak(x: &[f32]) -> f64 {
+    db(peak_volts()) - level_dbfs(x, FA, Weighting::Unweighted, Meter::Rms)
+}
+
+/// `count` fields of `pattern` carrying silence, received as `run` sets it; the level of what
+/// comes back, past the start, below the permitted maximum.
+fn residual(run: &Run, pattern: &Pattern, count: u64) -> f64 {
+    let colour = colour_of(run.system);
+    let fields = composite(colour, pattern, 0, count);
+    let blocks = audio(audio_format(colour), 0, count, |_| 0.0);
+    let (out, _, _) = run.go(&fields, &blocks);
+    below_peak(&out[out.len() / 3..])
+}
+
+/// A 1 kHz tone at line-up level comes back at its level with little distortion, a block per
+/// field, on FM (M, I) and AM (L) sound.
+#[test]
+fn line_up_tone_round_trip() {
+    for system in [RfSystem::M, RfSystem::I, RfSystem::L] {
+        let colour = colour_of(system);
+        let fields = composite(colour, &grey(), 0, 12);
+        let blocks = audio(audio_format(colour), 0, 12, |t| {
+            dbu(0.0) * libm::sin(TAU * 1000.0 * t)
+        });
+        let (out, indices, _) = Run::new(system).go(&fields, &blocks);
+        assert_eq!(indices, (0..12).collect::<Vec<_>>(), "{system:?}");
+        let tail = &out[out.len() / 3..];
+        let level = db(tone_amplitude(tail, FA, 1000.0) / dbu(0.0));
+        let thd = thd(tail, FA, 1000.0, 5);
+        assert!(level.abs() < 0.5, "{system:?}: {level} dB");
+        assert!(thd < 0.01, "{system:?}: THD {thd}");
+    }
+}
+
+/// Pre-emphasis on the way and de-emphasis back: flat from 50 Hz to 15 kHz.
+#[test]
+fn frequency_response() {
+    let freqs = [50.0, 100.0, 1000.0, 5000.0, 10_000.0, 15_000.0];
+    for system in [RfSystem::M, RfSystem::G] {
+        let colour = colour_of(system);
+        let fields = composite(colour, &grey(), 0, 14);
+        let blocks = audio(audio_format(colour), 0, 14, |t| {
+            freqs
+                .iter()
+                .map(|f| dbu(-26.0) * libm::sin(TAU * f * t))
+                .sum()
+        });
+        let (out, _, _) = Run::new(system).go(&fields, &blocks);
+        // 0.1 s: whole cycles of every tone.
+        let w = &out[4800..9600];
+        for f in freqs {
+            let gain = db(tone_amplitude(w, FA, f) / dbu(-26.0));
+            assert!(gain.abs() < 1.0, "{system:?} {f} Hz: {gain} dB");
+        }
+    }
+}
+
+/// Above the FM threshold the receiver's noise gives the SNR the formula predicts; below it,
+/// the SNR falls much faster. Intercarrier sound needs a stronger signal (its envelope
+/// detector needs the vision carrier above the noise) and is held down by buzz.
+#[test]
+fn snr_follows_signal_strength() {
+    for system in [RfSystem::M, RfSystem::I] {
+        for strength in [20.0, 30.0, 40.0, 50.0] {
+            let run = Run {
+                strength,
+                detector: SoundDetector::QuasiSplit,
+                ..Run::new(system)
+            };
+            let snr = residual(&run, &grey(), 10);
+            let field = &composite(colour_of(system), &grey(), 0, 1)[0];
+            let spec = ModulatorSpec {
+                system: Some(system),
+                ..ModulatorSpec::default()
+            };
+            let rf = Modulator::new(*field.format(), &spec).unwrap().format();
+            let expected = Receiver::new(rf, &run.receiver_spec())
+                .unwrap()
+                .expected_sound_snr_db(strength);
+            assert!(
+                (snr - expected).abs() < 2.0,
+                "{system:?} at {strength} dBµV: {snr} dB, expected {expected}"
+            );
+        }
+        let weak = Run {
+            strength: 10.0,
+            detector: SoundDetector::QuasiSplit,
+            ..Run::new(system)
+        };
+        let (snr, expected) = (residual(&weak, &grey(), 10), 35.0);
+        assert!(snr < expected - 6.0, "{system:?} below threshold: {snr} dB");
+        let intercarrier = Run {
+            strength: 15.0,
+            ..Run::new(system)
+        };
+        assert!(residual(&intercarrier, &grey(), 10) < 20.0, "{system:?}");
+    }
+}
+
+/// Buzz: silence in, a picture with a bright bar, received intercarrier. It rises off tune and
+/// with over-modulation; quasi-split sound has far less.
+#[test]
+fn buzz_from_the_picture() {
+    let system = RfSystem::M;
+    let bar = Pattern::PulseBar;
+    let tuned = residual(&Run::new(system), &bar, 8);
+    let off = residual(
+        &Run {
+            fine_tuning_hz: 300.0e3,
+            ..Run::new(system)
+        },
+        &bar,
+        8,
+    );
+    let over = residual(
+        &Run {
+            video_gain_db: 2.0,
+            ..Run::new(system)
+        },
+        &bar,
+        8,
+    );
+    let qss = residual(
+        &Run {
+            detector: SoundDetector::QuasiSplit,
+            ..Run::new(system)
+        },
+        &bar,
+        8,
+    );
+    assert!((45.0..70.0).contains(&tuned), "on tune: {tuned} dB");
+    assert!(off < tuned - 2.0, "off tune: {off} dB against {tuned}");
+    assert!(
+        over < tuned - 20.0,
+        "over-modulated: {over} dB against {tuned}"
+    );
+    assert!(qss > tuned + 20.0, "quasi-split: {qss} dB against {tuned}");
+}
+
+/// A tone that starts with field 6 starts with audio block 6.
+#[test]
+fn audio_lines_up_with_the_fields() {
+    let system = RfSystem::I;
+    let colour = colour_of(system);
+    let format = audio_format(colour);
+    let start = format.clock.first_sample(6) as f64 / FA;
+    let fields = composite(colour, &grey(), 0, 10);
+    let blocks = audio(format, 0, 10, |t| {
+        if t >= start {
+            dbu(0.0) * libm::sin(TAU * 1000.0 * (t - start))
+        } else {
+            0.0
+        }
+    });
+    let (out, _, _) = Run::new(system).go(&fields, &blocks);
+    let onset = out
+        .iter()
+        .position(|v| f64::from(v.abs()) > 0.1 * dbu(0.0))
+        .unwrap() as i64;
+    let first = format.clock.first_sample(6) as i64;
+    // A tenth of the peak comes 16 µs into the sine, plus the filters' rise.
+    assert!(
+        (onset - first).abs() <= 24,
+        "onset {onset}, block 6 at {first}"
+    );
+}
+
+/// The same seed gives the same sound; a run joined part-way gives the full run's blocks once
+/// its filters have filled. (Its FM phase starts afresh, so the noise and buzz, which add to
+/// the carrier at another angle, come out differently; on a strong signal received
+/// quasi-split there is next to none.)
+#[test]
+fn deterministic_and_joined_part_way() {
+    let system = RfSystem::G;
+    let colour = colour_of(system);
+    let format = audio_format(colour);
+    let tone = |t: f64| dbu(0.0) * libm::sin(TAU * 440.0 * t);
+    let run = Run {
+        detector: SoundDetector::QuasiSplit,
+        ..Run::new(system)
+    };
+    let fields = composite(colour, &Pattern::EbuBars, 0, 10);
+    let blocks = audio(format, 0, 10, tone);
+    let (full, _, _) = run.go(&fields, &blocks);
+    let (again, _, _) = run.go(&fields, &blocks);
+    assert_eq!(full, again);
+    let (joined, indices, _) = run.go(&fields[4..], &blocks[4..]);
+    assert_eq!(indices, (4..10).collect::<Vec<_>>());
+    let from = (format.clock.first_sample(6) - format.clock.first_sample(4)) as usize;
+    let at = format.clock.first_sample(6) as usize;
+    let worst = joined[from..]
+        .iter()
+        .zip(&full[at..])
+        .map(|(a, b)| f64::from((a - b).abs()))
+        .fold(0.0, f64::max);
+    assert!(worst < 1e-4 * dbu(0.0), "{worst} V");
+}
+
+fn e(id: &str) -> ParamValue {
+    ParamValue::Enum(id.into())
+}
+
+/// The modules: a test pattern's line-up tone through `signal.rf` comes out of `convert.a2a`'s
+/// audio output, and quantised out of `convert.adc`'s, at its level.
+#[test]
+fn received_by_the_modules() {
+    let r: Registry = test_registry();
+    let source = r
+        .params_for(
+            "input.analog_test_pattern",
+            None,
+            &[
+                ("standard", e("525")),
+                ("system", e("ntsc_m")),
+                ("form", e("composite")),
+                ("pattern", e("smpte_bars")),
+                ("audio_channels", e("mono")),
+                ("duration_s", ParamValue::Float(10.0 / 59.94 - 0.001)),
+            ],
+        )
+        .unwrap();
+    for (receiver, port) in [
+        ("convert.a2a", SignalKind::AnalogAudio),
+        ("convert.adc", SignalKind::DigitalAudio),
+    ] {
+        let mut g = Graph::new();
+        let src = g.add_node("input.analog_test_pattern", "Source", source.clone());
+        let rf = g.add_node(
+            "signal.rf",
+            "RF",
+            r.params_for("signal.rf", None, &[]).unwrap(),
+        );
+        let rx = g.add_node(
+            receiver,
+            "Receiver",
+            r.params_for(receiver, None, &[]).unwrap(),
+        );
+        g.connect(src, 0, rf, 0).unwrap();
+        g.connect(src, 1, rf, 1).unwrap();
+        g.connect(rf, 0, rx, 0).unwrap();
+        let out = capture_port(&r, g, rx, 1, port, None);
+        let samples: Vec<f32> = match port {
+            SignalKind::AnalogAudio => {
+                let blocks = out.analog_audio();
+                assert_eq!(blocks.len(), 10, "{receiver}");
+                blocks.iter().flat_map(|b| b.channel(0).to_vec()).collect()
+            }
+            _ => {
+                let blocks = out.digital_audio();
+                assert_eq!(blocks.len(), 10, "{receiver}");
+                // −18 dBFS is 0 dBu: back to volts.
+                let k = (dbu(0.0) / libm::pow(10.0, -18.0 / 20.0)) as f32;
+                blocks
+                    .iter()
+                    .flat_map(|b| b.channel(0).iter().map(move |v| v * k))
+                    .collect()
+            }
+        };
+        let tail = &samples[samples.len() / 3..];
+        let level = db(tone_amplitude(tail, FA, 1000.0) / dbu(0.0));
+        assert!(level.abs() < 0.5, "{receiver}: {level} dB");
+    }
+}

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use mrvs_core::CoreError;
 use mrvs_core::module::Seeder;
-use mrvs_core::signal::{AnalogField, AnalogFormat, SignalForm};
+use mrvs_core::signal::{AnalogAudioFormat, AnalogField, AnalogFormat, AudioBlock, SignalForm};
 use mrvs_dsp::cfir::{ComplexFir, ComplexFirScratch};
 use mrvs_dsp::noise::white_gaussian;
 use mrvs_dsp::pll::TrackingLoop;
@@ -12,7 +12,8 @@ use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 use rayon::prelude::*;
 
-use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, system_for};
+use super::sound::{SoundReceiver, SoundSpec};
+use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, sound, system_for};
 
 /// How the vision carrier is detected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,6 +46,8 @@ pub struct ReceiverSpec {
     /// How far the IF holds down everything outside its passband (adjacent channels, what
     /// the sound trap misses), in dB.
     pub selectivity_db: f64,
+    /// The sound output, when it is wanted.
+    pub sound: Option<SoundSpec>,
 }
 
 impl Default for ReceiverSpec {
@@ -58,6 +61,7 @@ impl Default for ReceiverSpec {
             noise_figure_db: 6.0,
             overload_dbuv: 95.0,
             selectivity_db: 50.0,
+            sound: None,
         }
     }
 }
@@ -103,6 +107,7 @@ pub struct Receiver {
     phase: TrackingLoop,
     /// The AGC's sync-tip level, once it has seen a line.
     level: Option<f64>,
+    sound: Option<SoundReceiver>,
 }
 
 impl Receiver {
@@ -126,6 +131,12 @@ impl Receiver {
         let at = |us: f64| libm::round(us * fs / 1.0e6) as usize;
         let line_s = spl as f64 / fs;
         let n0 = KT0 * libm::pow(10.0, spec.noise_figure_db / 10.0) * OHMS;
+        let sound = spec
+            .sound
+            .map(|s| {
+                SoundReceiver::new(&input, system, spec.fine_tuning_hz, spec.selectivity_db, &s)
+            })
+            .transpose()?;
         Ok(Receiver {
             input,
             output: AnalogFormat {
@@ -142,7 +153,41 @@ impl Receiver {
             agc_alpha: 1.0 - libm::exp(-line_s / (spec.agc_ms.max(1e-3) * 1.0e-3)),
             phase: TrackingLoop::with_time_constant(PHASE_LINES).wrapping(),
             level: None,
+            sound,
         })
+    }
+
+    /// The sound output's format, when the spec asks for one.
+    pub fn sound_format(&self) -> Option<AnalogAudioFormat> {
+        self.sound.as_ref().map(SoundReceiver::format)
+    }
+
+    /// The sound blocks finished so far (a block per field, a field or two behind).
+    pub fn take_audio(&mut self) -> Vec<AudioBlock<AnalogAudioFormat>> {
+        self.sound
+            .as_mut()
+            .map(SoundReceiver::take)
+            .unwrap_or_default()
+    }
+
+    /// The input is over: the sound blocks still held back.
+    pub fn finish_audio(&mut self) -> Result<Vec<AudioBlock<AnalogAudioFormat>>, CoreError> {
+        let Some(s) = &mut self.sound else {
+            return Ok(Vec::new());
+        };
+        s.finish()?;
+        Ok(s.take())
+    }
+
+    /// The sound's SNR in dB (the permitted maximum's sine over the noise, through the audio
+    /// low-pass and de-emphasis, unweighted) that receiver noise alone gives at
+    /// `strength_dbuv` with the system's sound carrier level. Valid above the FM threshold.
+    /// The IF's sound shelf scales the carrier and the noise alike, so it drops out.
+    pub fn expected_sound_snr_db(&self, strength_dbuv: f64) -> f64 {
+        let rf = self.system.params();
+        let carrier = dbuv_to_volts(strength_dbuv) * libm::pow(10.0, -rf.sound_ratio_db / 20.0);
+        let n0 = KT0 * libm::pow(10.0, self.spec.noise_figure_db / 10.0) * OHMS;
+        sound::expected_snr_db(self.system, carrier, n0)
     }
 
     pub fn format(&self) -> AnalogFormat {
@@ -230,6 +275,9 @@ impl Receiver {
                 *y *= g;
             }
         });
+        if let Some(s) = &mut self.sound {
+            s.push(&i, &q, index)?;
+        }
         let (mut yi, mut yq) = (vec![0.0f32; i.len()], vec![0.0f32; i.len()]);
         self.filter.apply(
             (&i, &q),
@@ -311,11 +359,20 @@ fn rapp(v: f64, a: f64) -> f64 {
 /// where the neighbours are) it never goes below the selectivity's floor; inside it the sound
 /// trap keeps its depth, as the set's later traps did.
 pub(crate) fn if_shape(system: RfSystem, f: f64, selectivity_db: f64) -> f64 {
+    if_shape_with(system, f, selectivity_db, true)
+}
+
+/// [`if_shape`], with or without the sound trap (an intercarrier set's common IF has none).
+pub(crate) fn if_shape_with(system: RfSystem, f: f64, selectivity_db: f64, trap: bool) -> f64 {
     let rf = system.params();
     let slope = ((f + NYQUIST_HZ) / (2.0 * NYQUIST_HZ)).clamp(0.0, 1.0);
     let upper = cosine_edge((rf.video_hz - IF_EDGE_BELOW_HZ - f) / IF_EDGE_HZ);
     let x = (f - rf.sound_hz) / TRAP_SIGMA_HZ;
-    let trap = 1.0 - TRAP_DEPTH * libm::exp(-0.5 * x * x);
+    let trap = if trap {
+        1.0 - TRAP_DEPTH * libm::exp(-0.5 * x * x)
+    } else {
+        1.0
+    };
     let shape = slope * upper * trap;
     if f <= -NYQUIST_HZ || f >= rf.sound_hz + SELECTIVITY_ABOVE_SOUND_HZ {
         shape.max(libm::pow(10.0, -selectivity_db / 20.0))
