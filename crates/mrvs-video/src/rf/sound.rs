@@ -50,7 +50,7 @@ pub const PEAK_DBU: f64 = 9.0;
 /// System L's AM depth at the permitted maximum level.
 pub const AM_DEPTH: f64 = 0.8;
 /// The programme's band: the transmitter's and receiver's low-pass pass this and stop
-/// [`AUDIO_STOP_HZ`].
+/// 18 kHz.
 pub const AUDIO_PASS_HZ: f64 = 15.0e3;
 const AUDIO_STOP_HZ: f64 = 18.0e3;
 /// The soft limiter: linear to the peak deviation, flattening out this far above it.
