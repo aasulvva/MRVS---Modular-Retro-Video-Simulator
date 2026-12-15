@@ -14,13 +14,13 @@ use mrvs_core::module::{
     ModuleError, Outputs, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When,
     check_av_formats, hint, levels, row,
 };
-use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
+use mrvs_core::signal::{ChannelLayout, Signal, SignalForm, SignalFormat, SignalKind};
 
 use super::opt;
 use super::settings::{advanced, boolean, choice, float, integer, rf_system, rf_system_param};
 use crate::rf::{
     Channel, ChannelSpec, Echo, ImpulseSource, Impulses, Interference, InterfererKind, MAX_ECHOES,
-    Modulator, ModulatorSpec, SoundModulator,
+    Modulator, ModulatorSpec, Multiplex, RfSystem, SoundModulator,
 };
 
 pub const TYPE_ID: &str = "signal.rf";
@@ -108,6 +108,25 @@ fn params() -> Vec<ParamSpec> {
             (-20.0, 10.0, Unit::Db),
             d.sound_level_db,
         )),
+        choice(
+            "sound_stereo",
+            "Stereo sound",
+            "With audio wired in: how two channels go on the sound carrier. Auto sends stereo \
+             audio as the system's usual multiplex (BTSC on M, A2 on B, G and D/K, mono on N, I \
+             and L) and mono audio as mono. EIAJ is Japan's FM-FM stereo on M.",
+            TX,
+            STEREO_MODES,
+            "auto",
+        ),
+        boolean(
+            "sound_dual",
+            "Dual sound",
+            "With audio wired in: the two channels are two languages (the left the first, the \
+             right the second), as EIAJ and A2 carry them, not left and right. Auto picks EIAJ \
+             on M for it.",
+            TX,
+            false,
+        ),
         advanced(float(
             "video_gain_db",
             "Video gain",
@@ -557,6 +576,14 @@ pub fn descriptor() -> ModuleDescriptor {
     }
 }
 
+const STEREO_MODES: &[EnumOption] = &[
+    opt("auto", "Auto (the system's, for stereo audio)"),
+    opt("mono", "Mono"),
+    opt("btsc", "BTSC / MTS (M: the Americas)"),
+    opt("eiaj", "EIAJ FM-FM (M: Japan)"),
+    opt("a2", "A2 / Zweikanalton (B, G, D/K)"),
+];
+
 /// What `params` describe.
 fn settings(params: &Params) -> (ModulatorSpec, ChannelSpec) {
     let system = rf_system(params);
@@ -615,6 +642,8 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
     Ok(Box::new(RfModule {
         spec,
         channel_spec: channel,
+        stereo: Multiplex::from_id(params.enum_id("sound_stereo")),
+        dual: params.bool("sound_dual"),
         modulator: None,
         channel: None,
         wanted: VecDeque::new(),
@@ -631,6 +660,9 @@ const CHANNEL_STREAM: u32 = 0x4348;
 struct RfModule {
     spec: ModulatorSpec,
     channel_spec: ChannelSpec,
+    /// The sound's multiplex (`None`: auto), and whether its two channels are two languages.
+    stereo: Option<Multiplex>,
+    dual: bool,
     /// `None` on an RF input.
     modulator: Option<Modulator>,
     /// `None` when it leaves the signal as it is.
@@ -791,7 +823,21 @@ impl Module for RfModule {
         let out = self.modulator.as_ref().map_or(input, Modulator::format);
         self.sound = match (&self.modulator, audio) {
             (Some(m), Some(a)) if self.spec.sound_carrier => {
-                Some(SoundModulator::new(&out, m.system(), &a)?)
+                let multiplex = match self.stereo {
+                    Some(x) => x,
+                    None if self.dual && m.system() == RfSystem::M => Multiplex::Eiaj,
+                    None if self.dual || a.clock.layout == ChannelLayout::Stereo => {
+                        Multiplex::usual(m.system())
+                    }
+                    None => Multiplex::Mono,
+                };
+                Some(SoundModulator::new(
+                    &out,
+                    m.system(),
+                    &a,
+                    multiplex,
+                    self.dual,
+                )?)
             }
             _ => None,
         };
@@ -856,9 +902,17 @@ impl Module for RfModule {
 fn hints(p: &mut [ParamSpec]) {
     hint(p, &["rf_system"], |s| s.key());
     hint(p, &["strength_dbuv"], |s| s.typical(30.0, 80.0));
-    hint(p, &["sound_level_db", "sound_noise", "sound_buzz"], |s| {
-        s.only_when(When::Is("sound_carrier", &["true"]))
-    });
+    hint(
+        p,
+        &[
+            "sound_level_db",
+            "sound_noise",
+            "sound_buzz",
+            "sound_stereo",
+            "sound_dual",
+        ],
+        |s| s.only_when(When::Is("sound_carrier", &["true"])),
+    );
     let echo = |n: f64| move |s: ParamSpec| s.only_when(When::Above("ghosts", n));
     hint(
         p,

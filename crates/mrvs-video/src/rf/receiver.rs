@@ -12,7 +12,7 @@ use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 use rayon::prelude::*;
 
-use super::sound::{SoundReceiver, SoundSpec};
+use super::sound::{Received, SoundReceiver, SoundSpec};
 use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, sound, system_for};
 
 /// How the vision carrier is detected.
@@ -160,6 +160,11 @@ impl Receiver {
     /// The sound output's format, when the spec asks for one.
     pub fn sound_format(&self) -> Option<AnalogAudioFormat> {
         self.sound.as_ref().map(SoundReceiver::format)
+    }
+
+    /// What the sound's stereo multiplex is signalling, with a sound output.
+    pub fn sound_received(&self) -> Option<Received> {
+        self.sound.as_ref().map(SoundReceiver::received)
     }
 
     /// The sound blocks finished so far (a block per field, a field or two behind).

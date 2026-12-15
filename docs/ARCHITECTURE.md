@@ -618,6 +618,17 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
     and N₀ the noise figure's density; the IF's shelf scales both, so it drops out. `tests/rf_sound.rs` holds it
     to ±2 dB from 20 to 50 dBµV (quasi-split; intercarrier is buzz-limited), with the level, response, THD, buzz,
     L's AM, A/V alignment and a ranged run.
+  - Stereo (`Multiplex`: BTSC, EIAJ, A2). The modulator runs one leg per channel (M, and S, R or the second
+    language), each with its own low-pass, emphasis or dbx-TV (`Shaping`, the compander seeing levels with 1 at the
+    permitted maximum) and converter; `take` builds the field's modulation at the field's rate, pilots and
+    subcarriers from `Oscillator`s at multiples of fH (exact on lines, so ranged runs line up). EIAJ's subcarrier
+    deviation and A2's second carrier's FM phase carry across fields. `Programme::second` is A2's second carrier,
+    added by `Modulator` 15.5 fH up and 7 dB down. The receiver's decoder works on the discriminator's output
+    decimated again (≈ 3× to ≈ 167 kHz, passing 62 kHz); each leg then has its own converter, low-pass and
+    de-emphasis or dbx decoder, with the extra delays added to the lead. A pending field carries what the
+    multiplex signalled when it came in (`Received`), and the block is matrixed with that. The mono decoder keeps
+    the part-1 chain bit for bit. `tests/rf_sound.rs` checks separation (25 dB at least), dual sound and both kinds
+    of compatibility.
 
 ### TBC (`mrvs_video::tbc`)
 `utility.tbc` is its module. Fields go in in order (the reference loop and the frame store are state); one field in

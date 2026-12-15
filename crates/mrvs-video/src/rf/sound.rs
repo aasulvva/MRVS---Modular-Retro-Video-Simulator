@@ -30,6 +30,7 @@ use mrvs_core::signal::{
 };
 use mrvs_dsp::cfir::{ComplexFir, ComplexFirScratch};
 use mrvs_dsp::clip::soft_clip;
+use mrvs_dsp::compander::{Compander, CompanderState};
 use mrvs_dsp::emphasis::LinearEmphasis;
 use mrvs_dsp::eq::{FM_50_US, FM_75_US, fm_de, fm_pre};
 use mrvs_dsp::fir::{Fir, FirStream};
@@ -76,6 +77,214 @@ const ATTEN_DB: f64 = 60.0;
 /// channel, the vision carrier and the picture 20 dB and more above the sound included.
 const CHANNEL_ATTEN_DB: f64 = 100.0;
 
+// The stereo and dual-sound multiplexes, as fractions of the main channel's peak deviation.
+/// BTSC: the pilot at the line rate (5 kHz of 25) and the L−R subcarrier at 2 fH, DSB-SC,
+/// dbx-TV companded (50 kHz peak).
+const BTSC_PILOT: f64 = 0.2;
+const BTSC_DIFFERENCE: f64 = 2.0;
+/// EIAJ: the FM subcarrier at 2 fH (20 kHz of 25), itself deviated 10 kHz; the control carrier
+/// at 3.5 fH (2 kHz), AM'd 60% by its ident tone.
+const EIAJ_SUB: f64 = 0.8;
+const EIAJ_SUB_DEVIATION_HZ: f64 = 10.0e3;
+const EIAJ_CONTROL: f64 = 0.08;
+const EIAJ_CONTROL_DEPTH: f64 = 0.6;
+const EIAJ_STEREO_HZ: f64 = 982.5;
+const EIAJ_DUAL_HZ: f64 = 922.5;
+/// A2 (Zweikanalton): the second carrier 15.5 fH (242.1875 kHz) above the first and 7 dB under
+/// it; its pilot at 3.5 fH (2.5 kHz of 50), AM'd 50% by fH/133 (117.5 Hz, stereo) or fH/57
+/// (274.1 Hz, dual).
+const A2_OFFSET_LINES: f64 = 15.5;
+pub(crate) const A2_LEVEL_DB: f64 = -7.0;
+const A2_PILOT: f64 = 0.05;
+const A2_PILOT_DEPTH: f64 = 0.5;
+const A2_STEREO_DIV: f64 = 133.0;
+const A2_DUAL_DIV: f64 = 57.0;
+/// The receiver's multiplex rate: about this, an integer fraction of the channel's.
+const MUX_RATE_HZ: f64 = 160.0e3;
+/// What the multiplex decimator passes (the pilots at 3.5 fH included).
+const MUX_PASS_HZ: f64 = 62.0e3;
+/// A2's sound channels: narrower, to keep the other carrier out.
+const A2_CHANNEL_PASS_HZ: f64 = 80.0e3;
+const A2_CHANNEL_STOP_HZ: f64 = 160.0e3;
+/// EIAJ's subchannel filter around 2 fH.
+const EIAJ_SUB_PASS_HZ: f64 = 12.0e3;
+const EIAJ_SUB_STOP_HZ: f64 = 20.0e3;
+/// The ident detectors: the pilot's envelope low-pass, and the averaging of its tones.
+const IDENT_LOWPASS_HZ: f64 = 2.0e3;
+const IDENT_S: f64 = 0.1;
+/// BTSC's pilot averaging, and the levels (of the nominal) it switches to stereo and back at.
+const PILOT_S: f64 = 0.02;
+const PILOT_ON: f64 = 0.65;
+const PILOT_OFF: f64 = 0.35;
+/// An ident tone this deep (of the pilot) means its mode.
+const IDENT_DEPTH: f64 = 0.2;
+
+/// What the sound carrier carries: mono, or a stereo / dual-sound multiplex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Multiplex {
+    Mono,
+    /// BTSC / MTS (system M, the Americas): L+R, a pilot at fH and dbx-TV L−R at 2 fH.
+    Btsc,
+    /// EIAJ FM-FM (system M, Japan): an FM subcarrier at 2 fH with L−R or the second language.
+    Eiaj,
+    /// A2 / Zweikanalton (B, G, D/K): a second FM carrier with R or the second language.
+    A2,
+}
+
+impl Multiplex {
+    pub const ALL: [Multiplex; 4] = [
+        Multiplex::Mono,
+        Multiplex::Btsc,
+        Multiplex::Eiaj,
+        Multiplex::A2,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Multiplex::Mono => "mono",
+            Multiplex::Btsc => "btsc",
+            Multiplex::Eiaj => "eiaj",
+            Multiplex::A2 => "a2",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Multiplex> {
+        Multiplex::ALL.into_iter().find(|m| m.id() == id)
+    }
+
+    /// The system's usual stereo sound: BTSC on M, A2 on B, G and D/K, none on N, I and L
+    /// (I and L had NICAM).
+    pub fn usual(system: RfSystem) -> Multiplex {
+        match system {
+            RfSystem::M => Multiplex::Btsc,
+            RfSystem::B | RfSystem::G | RfSystem::DK => Multiplex::A2,
+            _ => Multiplex::Mono,
+        }
+    }
+
+    /// Whether it can carry two languages (BTSC's second language is SAP, not simulated).
+    pub fn has_dual(self) -> bool {
+        matches!(self, Multiplex::Eiaj | Multiplex::A2)
+    }
+
+    /// Checks that `system` can carry it.
+    pub fn check(self, system: RfSystem) -> Result<(), CoreError> {
+        let ok = match self {
+            Multiplex::Mono => true,
+            Multiplex::Btsc | Multiplex::Eiaj => system == RfSystem::M,
+            Multiplex::A2 => matches!(system, RfSystem::B | RfSystem::G | RfSystem::DK),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(CoreError::Incompatible(format!(
+                "{} sound isn't carried on system {} ({})",
+                self.id().to_uppercase(),
+                system.id().to_uppercase(),
+                match self {
+                    Multiplex::A2 => "A2 is for B, G and D/K",
+                    _ => "BTSC and EIAJ are system M's",
+                }
+            )))
+        }
+    }
+}
+
+/// What a multiplex is signalling (its pilot or ident).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Received {
+    #[default]
+    Mono,
+    Stereo,
+    Dual,
+}
+
+/// Which programme a receiver plays from a dual-sound broadcast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DualOutput {
+    /// The first (main) language on both channels.
+    #[default]
+    A,
+    /// The second language on both channels.
+    B,
+    /// The first on the left, the second on the right.
+    Both,
+}
+
+/// The receiver's stereo decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoDecoder {
+    /// None: a mono set, mono output.
+    #[default]
+    None,
+    /// The system's usual multiplex ([`Multiplex::usual`]).
+    Auto,
+    Only(Multiplex),
+}
+
+/// Pre-emphasis, de-emphasis or a compander on one channel of the sound.
+#[derive(Debug, Clone)]
+enum Shaping {
+    Flat,
+    Emphasis(LinearEmphasis, CascadeState),
+    /// dbx-TV, its levels `scale` times the signal's (1.0 at the permitted maximum).
+    Dbx {
+        compander: Box<Compander>,
+        state: CompanderState,
+        decode: bool,
+        scale: f32,
+    },
+}
+
+impl Shaping {
+    /// The system's FM emphasis at `fs` (pre or de), or none.
+    fn emphasis(system: RfSystem, fs: f64, pre: bool) -> Shaping {
+        match emphasis_s(system) {
+            Some(tau) => {
+                let e = if pre { fm_pre(fs, tau) } else { fm_de(fs, tau) };
+                let state = e.cascade().state();
+                Shaping::Emphasis(e, state)
+            }
+            None => Shaping::Flat,
+        }
+    }
+
+    fn dbx(fs: f64, decode: bool, scale: f64) -> Shaping {
+        let compander = Compander::btsc(fs);
+        let state = compander.state();
+        Shaping::Dbx {
+            compander: Box::new(compander),
+            state,
+            decode,
+            scale: scale as f32,
+        }
+    }
+
+    fn run(&mut self, x: &mut [f32]) {
+        match self {
+            Shaping::Flat => {}
+            Shaping::Emphasis(e, state) => {
+                let input = x.to_vec();
+                e.process(state, &input, x);
+            }
+            Shaping::Dbx {
+                compander,
+                state,
+                decode,
+                scale,
+            } => {
+                let input: Vec<f32> = x.iter().map(|v| v * *scale).collect();
+                if *decode {
+                    compander.decode(state, &input, x);
+                } else {
+                    compander.encode(state, &input, x);
+                }
+                x.iter_mut().for_each(|v| *v /= *scale);
+            }
+        }
+    }
+}
+
 /// The peak voltage of the permitted maximum level.
 pub fn peak_volts() -> f64 {
     SQRT_2 * DBU_VOLTS * libm::pow(10.0, PEAK_DBU / 20.0)
@@ -108,6 +317,10 @@ pub struct SoundSpec {
     pub detector: SoundDetector,
     /// The output's sample rate, in Hz.
     pub audio_rate: u32,
+    /// The stereo decoder (with one, the output is stereo).
+    pub stereo: StereoDecoder,
+    /// What a dual-sound broadcast plays.
+    pub dual: DualOutput,
 }
 
 impl Default for SoundSpec {
@@ -115,6 +328,8 @@ impl Default for SoundSpec {
         SoundSpec {
             detector: SoundDetector::Intercarrier,
             audio_rate: 48_000,
+            stereo: StereoDecoder::None,
+            dual: DualOutput::A,
         }
     }
 }
@@ -171,6 +386,24 @@ impl Oscillator {
 
 // --- The modulator's side -------------------------------------------------------------------
 
+/// One channel of the programme on its way to the carrier: low-passed, emphasised (or
+/// companded), limited and resampled to the field's rate.
+#[derive(Debug, Clone)]
+struct TxLeg {
+    lowpass: FirStream,
+    shaping: Shaping,
+    converter: Option<RateConverter>,
+    out: VecDeque<f32>,
+}
+
+/// A field's worth of carrier modulation from [`SoundModulator::take`]: the (first) carrier's,
+/// and A2's second carrier's, per sample as fractions of the peak deviation (or AM depth).
+#[derive(Debug, Clone)]
+pub(crate) struct Programme {
+    pub main: Vec<f32>,
+    pub second: Option<Vec<f32>>,
+}
+
 /// `[ANALOG-AUDIO]` to the sound carrier's modulation, block by block in order (see the
 /// module docs). A field's modulation is ready once the audio a little past its end has come
 /// (the next block), or after [`finish`](Self::finish).
@@ -178,32 +411,44 @@ impl Oscillator {
 pub struct SoundModulator {
     rf: AnalogFormat,
     clock: AudioClock,
+    multiplex: Multiplex,
+    dual: bool,
     /// The fraction of the peak deviation (or of full AM depth) per normalised unit.
     depth: f32,
-    lowpass: FirStream,
     /// The low-pass's delay, in audio samples.
     delay: u64,
-    pre: Option<(LinearEmphasis, CascadeState)>,
-    converter: Option<RateConverter>,
-    /// Low-passed samples still to drop before the converter (the stream's start).
+    legs: Vec<TxLeg>,
+    /// Low-passed samples still to drop before the converters (the stream's start).
     skip: u64,
-    /// The modulation at the field's rate, from absolute sample `start`.
-    out: VecDeque<f32>,
+    /// The legs' output at the field's rate starts at absolute sample `start`.
     start: u64,
     finished: bool,
-    /// The FM phase (turns) carried from field to field.
+    /// The FM phases (turns) carried from field to field: the carrier's, A2's second carrier's
+    /// and EIAJ's subcarrier's deviation.
     pub(crate) phase: f64,
-    scratch: Vec<f32>,
+    pub(crate) phase2: f64,
+    sub_phase: f64,
 }
 
 impl SoundModulator {
-    /// For the modulator's output `rf` (an RF format of `system`) and the audio `audio`.
+    /// For the modulator's output `rf` (an RF format of `system`) and the audio `audio`, sent
+    /// as `multiplex` (the two channels as two languages if `dual`).
     pub fn new(
         rf: &AnalogFormat,
         system: RfSystem,
         audio: &AnalogAudioFormat,
+        multiplex: Multiplex,
+        dual: bool,
     ) -> Result<SoundModulator, CoreError> {
         audio.clock.validate()?;
+        multiplex.check(system)?;
+        if dual && !multiplex.has_dual() {
+            return Err(CoreError::Incompatible(format!(
+                "{} sound carries no second language (BTSC's is SAP, not simulated): choose \
+                 EIAJ or A2, or clear dual sound",
+                multiplex.id().to_uppercase()
+            )));
+        }
         let fa = f64::from(audio.clock.sample_rate);
         let lowpass = audio_lowpass(fa);
         let depth = if system.params().sound_deviation_hz > 0.0 {
@@ -211,24 +456,32 @@ impl SoundModulator {
         } else {
             AM_DEPTH as f32
         };
+        let leg = |shaping| TxLeg {
+            lowpass: FirStream::new(&lowpass),
+            shaping,
+            converter: None,
+            out: VecDeque::new(),
+        };
+        let mut legs = vec![leg(Shaping::emphasis(system, fa, true))];
+        match multiplex {
+            Multiplex::Mono => {}
+            Multiplex::Btsc => legs.push(leg(Shaping::dbx(fa, false, 1.0 / peak_volts()))),
+            Multiplex::Eiaj | Multiplex::A2 => legs.push(leg(Shaping::emphasis(system, fa, true))),
+        }
         Ok(SoundModulator {
             rf: *rf,
             clock: audio.clock,
+            multiplex,
+            dual,
             depth,
-            lowpass: FirStream::new(&lowpass),
             delay: lowpass.delay() as u64,
-            pre: emphasis_s(system).map(|tau| {
-                let pre = fm_pre(fa, tau);
-                let state = pre.cascade().state();
-                (pre, state)
-            }),
-            converter: None,
+            legs,
             skip: 0,
-            out: VecDeque::new(),
             start: 0,
             finished: false,
             phase: 0.0,
-            scratch: Vec::new(),
+            phase2: 0.0,
+            sub_phase: 0.0,
         })
     }
 
@@ -241,46 +494,65 @@ impl SoundModulator {
                 block.clock().sample_rate
             )));
         }
-        if self.converter.is_none() {
+        if self.legs[0].converter.is_none() {
             self.start_at(block.block_index(), block.first_sample())?;
         }
         let n = block.len();
-        let channels = block.channel_count().max(1);
-        let mono: Vec<f32> = (0..n)
-            .map(|i| {
-                (0..block.channel_count())
-                    .map(|c| block.channel(c)[i])
-                    .sum::<f32>()
-                    / channels as f32
-            })
-            .collect();
-        let mut x = vec![0.0f32; n];
-        self.lowpass.process(&mono, &mut x);
-        if let Some((pre, state)) = &mut self.pre {
-            let input = x.clone();
-            pre.process(state, &input, &mut x);
-        }
+        let inputs: Vec<Vec<f32>> = if self.multiplex == Multiplex::Mono {
+            let channels = block.channel_count().max(1);
+            vec![
+                (0..n)
+                    .map(|i| {
+                        (0..block.channel_count())
+                            .map(|c| block.channel(c)[i])
+                            .sum::<f32>()
+                            / channels as f32
+                    })
+                    .collect(),
+            ]
+        } else {
+            let l = block.channel(0);
+            let r = block.channel(block.channel_count().min(2) - 1);
+            let mean = || l.iter().zip(r).map(|(l, r)| (l + r) / 2.0).collect();
+            match (self.multiplex, self.dual) {
+                (_, true) => vec![l.to_vec(), r.to_vec()],
+                (Multiplex::A2, false) => vec![mean(), r.to_vec()],
+                _ => vec![
+                    mean(),
+                    l.iter().zip(r).map(|(l, r)| (l - r) / 2.0).collect(),
+                ],
+            }
+        };
         let scale = (1.0 / peak_volts()) as f32;
         let limit = 1.0 + LIMIT_HEADROOM;
-        for v in &mut x {
-            *v = soft_clip(*v * scale, -limit, limit, LIMIT_HEADROOM) * self.depth;
-        }
-        let skip = (self.skip as usize).min(x.len());
+        let skip = (self.skip as usize).min(n);
         self.skip -= skip as u64;
-        self.convert(&x[skip..]);
+        for (leg, input) in self.legs.iter_mut().zip(inputs) {
+            let mut x = vec![0.0f32; n];
+            leg.lowpass.process(&input, &mut x);
+            leg.shaping.run(&mut x);
+            for v in &mut x {
+                *v = soft_clip(*v * scale, -limit, limit, LIMIT_HEADROOM) * self.depth;
+            }
+            if let Some(c) = &mut leg.converter {
+                let mut up = Vec::new();
+                c.process(&x[skip..], &mut up);
+                leg.out.extend(&up);
+            }
+        }
         Ok(())
     }
 
     /// The audio is over: what follows it is silence.
     pub fn finish(&mut self) {
-        if !self.finished
-            && let Some(c) = &mut self.converter
-        {
-            let mut tail = std::mem::take(&mut self.scratch);
-            tail.clear();
-            c.finish(&mut tail);
-            self.out.extend(&tail);
-            self.scratch = tail;
+        if !self.finished {
+            for leg in &mut self.legs {
+                if let Some(c) = &mut leg.converter {
+                    let mut tail = Vec::new();
+                    c.finish(&mut tail);
+                    leg.out.extend(&tail);
+                }
+            }
         }
         self.finished = true;
     }
@@ -292,28 +564,121 @@ impl SoundModulator {
         }
         let begin = field_start(&self.rf, field.field_index())?;
         let len = (field.samples_per_line() * field.line_count()) as u64;
-        Ok(self.converter.is_some() && self.start + self.out.len() as u64 >= begin + len)
+        Ok(self.legs[0].converter.is_some()
+            && self.start + self.legs[0].out.len() as u64 >= begin + len)
     }
 
-    /// Field `field`'s modulation, sample by sample, as a fraction of the peak deviation (or
-    /// of full AM depth); silence where there is no audio.
-    pub(crate) fn take(&mut self, field: &AnalogField) -> Result<Vec<f32>, CoreError> {
+    /// Field `field`'s modulation (silence where there is no audio), with the multiplex's
+    /// pilots and subcarriers.
+    pub(crate) fn take(&mut self, field: &AnalogField) -> Result<Programme, CoreError> {
         let begin = field_start(&self.rf, field.field_index())?;
         let len = (field.samples_per_line() * field.line_count()) as usize;
         if begin > self.start {
-            let drop = ((begin - self.start) as usize).min(self.out.len());
-            self.out.drain(..drop);
+            let drop = ((begin - self.start) as usize).min(self.legs[0].out.len());
+            for leg in &mut self.legs {
+                leg.out.drain(..drop);
+            }
             self.start += drop as u64;
         }
-        let mut m = vec![0.0f32; len];
         // Audio that starts after the field begins (or none at all) leaves silence before it.
         let lead = (self.start.saturating_sub(begin) as usize).min(len);
-        let have = (len - lead).min(self.out.len());
-        for (o, v) in m[lead..lead + have].iter_mut().zip(self.out.drain(..have)) {
-            *o = v;
+        let have = (len - lead).min(self.legs[0].out.len());
+        let mut legs = Vec::with_capacity(self.legs.len());
+        for leg in &mut self.legs {
+            let mut m = vec![0.0f32; len];
+            for (o, v) in m[lead..lead + have].iter_mut().zip(leg.out.drain(..have)) {
+                *o = v;
+            }
+            legs.push(m);
         }
         self.start += have as u64;
-        Ok(m)
+        let mut legs = legs.into_iter();
+        let main = legs.next().unwrap_or_default();
+        Ok(match self.multiplex {
+            Multiplex::Mono => Programme { main, second: None },
+            Multiplex::Btsc => {
+                let s = legs.next().unwrap_or_default();
+                let pilot = line_oscillator(&self.rf, 1.0)?;
+                let main = main
+                    .iter()
+                    .zip(&s)
+                    .enumerate()
+                    .map(|(n, (m, s))| {
+                        let t = pilot.turns(begin + n as u64);
+                        let (_, c1) = sin_cos_turns(t.fract() as f32);
+                        let (_, c2) = sin_cos_turns((2.0 * t).fract() as f32);
+                        m + BTSC_PILOT as f32 * c1 + (BTSC_DIFFERENCE as f32 * s) * c2
+                    })
+                    .collect();
+                Programme { main, second: None }
+            }
+            Multiplex::Eiaj => {
+                let s = legs.next().unwrap_or_default();
+                let sub = line_oscillator(&self.rf, 2.0)?;
+                let control = line_oscillator(&self.rf, 3.5)?;
+                let ident = Oscillator::new(
+                    if self.dual {
+                        EIAJ_DUAL_HZ
+                    } else {
+                        EIAJ_STEREO_HZ
+                    },
+                    self.fs(),
+                    self.spl(),
+                );
+                let k = EIAJ_SUB_DEVIATION_HZ / self.fs();
+                let mut phase = self.sub_phase;
+                let main = main
+                    .iter()
+                    .zip(&s)
+                    .enumerate()
+                    .map(|(n, (m, s))| {
+                        let a = begin + n as u64;
+                        let (_, cs) = sin_cos_turns((sub.turns(a) + phase).fract() as f32);
+                        phase = (phase + k * f64::from(*s)).fract();
+                        let (_, ci) = sin_cos_turns(ident.turns(a).fract() as f32);
+                        let (_, cc) = sin_cos_turns(control.turns(a).fract() as f32);
+                        let pilot = EIAJ_CONTROL as f32 * (1.0 + EIAJ_CONTROL_DEPTH as f32 * ci);
+                        m + EIAJ_SUB as f32 * cs + pilot * cc
+                    })
+                    .collect();
+                self.sub_phase = phase;
+                Programme { main, second: None }
+            }
+            Multiplex::A2 => {
+                let x = legs.next().unwrap_or_default();
+                let pilot = line_oscillator(&self.rf, 3.5)?;
+                let ident = line_oscillator(
+                    &self.rf,
+                    1.0 / if self.dual {
+                        A2_DUAL_DIV
+                    } else {
+                        A2_STEREO_DIV
+                    },
+                )?;
+                let second = x
+                    .iter()
+                    .enumerate()
+                    .map(|(n, x)| {
+                        let a = begin + n as u64;
+                        let (_, ci) = sin_cos_turns(ident.turns(a).fract() as f32);
+                        let (_, cp) = sin_cos_turns(pilot.turns(a).fract() as f32);
+                        x + A2_PILOT as f32 * (1.0 + A2_PILOT_DEPTH as f32 * ci) * cp
+                    })
+                    .collect();
+                Programme {
+                    main,
+                    second: Some(second),
+                }
+            }
+        })
+    }
+
+    fn fs(&self) -> f64 {
+        self.rf.sample_rate.hz().to_f64()
+    }
+
+    fn spl(&self) -> u64 {
+        u64::from(self.rf.samples_per_line().unwrap_or(1))
     }
 
     fn start_at(&mut self, block: u64, first_sample: u64) -> Result<(), CoreError> {
@@ -327,27 +692,30 @@ impl SoundModulator {
             (0, self.delay - first_sample)
         };
         let start = field_start(&self.rf, block)?;
-        self.converter = Some(RateConverter::starting_at(
-            fa * den,
-            num,
-            first_input,
-            start,
-        ));
+        for leg in &mut self.legs {
+            leg.converter = Some(RateConverter::starting_at(
+                fa * den,
+                num,
+                first_input,
+                start,
+            ));
+        }
         self.skip = skip;
         self.start = start;
         Ok(())
     }
+}
 
-    fn convert(&mut self, x: &[f32]) {
-        let Some(c) = &mut self.converter else {
-            return;
-        };
-        let mut up = std::mem::take(&mut self.scratch);
-        up.clear();
-        c.process(x, &mut up);
-        self.out.extend(&up);
-        self.scratch = up;
-    }
+/// The line rate's multiple `lines` as an exact per-sample oscillator for `format`.
+fn line_oscillator(format: &AnalogFormat, lines: f64) -> Result<Oscillator, CoreError> {
+    let fs = format.sample_rate.hz().to_f64();
+    let spl = u64::from(format.samples_per_line()?);
+    Ok(Oscillator::new(lines * fs / spl as f64, fs, spl))
+}
+
+/// A2's second carrier's offset above the first, in Hz, for `format`.
+pub(crate) fn a2_offset_hz(format: &AnalogFormat) -> Result<f64, CoreError> {
+    Ok(A2_OFFSET_LINES * format.sample_rate.hz().to_f64() / f64::from(format.samples_per_line()?))
 }
 
 // --- The receiver's side --------------------------------------------------------------------
@@ -359,6 +727,8 @@ struct Decimator {
     taps: Vec<f32>,
     factor: u64,
     osc: Option<Oscillator>,
+    /// Field samples per input sample (for the oscillator).
+    stride: u64,
     /// The last `taps − 1` mixed samples.
     hist_i: Vec<f32>,
     hist_q: Vec<f32>,
@@ -371,12 +741,19 @@ impl Decimator {
             taps,
             factor,
             osc,
+            stride: 1,
             hist_i: vec![0.0; h],
             hist_q: vec![0.0; h],
         }
     }
 
-    /// The filter's delay, in samples at the field's rate.
+    /// The same with its input `stride` field samples apart.
+    fn strided(mut self, stride: u64) -> Self {
+        self.stride = stride;
+        self
+    }
+
+    /// The filter's delay, in its input's samples.
     fn delay(&self) -> f64 {
         (self.taps.len() - 1) as f64 / 2.0
     }
@@ -393,7 +770,7 @@ impl Decimator {
             let y = q.get(n).copied().unwrap_or(0.0);
             match &self.osc {
                 Some(osc) => {
-                    let turns = osc.turns(a0 + n as u64);
+                    let turns = osc.turns((a0 + n as u64) * self.stride);
                     let (s, c) = sin_cos_turns(-(turns.fract() as f32));
                     bi.push(x * c - y * s);
                     bq.push(x * s + y * c);
@@ -469,33 +846,204 @@ enum Front {
     },
 }
 
+/// One channel of the received programme: resampled to the audio rate, low-passed and
+/// de-emphasised (or expanded).
+#[derive(Debug, Clone)]
+struct RxLeg {
+    converter: Option<RateConverter>,
+    lowpass: FirStream,
+    /// The low-pass's outputs still to drop (its delay, at the stream's start).
+    drop: u64,
+    shaping: Shaping,
+    /// Finished audio from the receiver's `start`.
+    out: Vec<f32>,
+}
+
+impl RxLeg {
+    fn new(fa: f64, shaping: Shaping) -> RxLeg {
+        let lowpass = audio_lowpass(fa);
+        RxLeg {
+            converter: None,
+            drop: lowpass.delay() as u64,
+            lowpass: FirStream::new(&lowpass),
+            shaping,
+            out: Vec::new(),
+        }
+    }
+
+    fn back(&mut self, x: &[f32]) {
+        let mut resampled = Vec::new();
+        if let Some(c) = &mut self.converter {
+            c.process(x, &mut resampled);
+        }
+        let mut y = vec![0.0f32; resampled.len()];
+        self.lowpass.process(&resampled, &mut y);
+        self.shaping.run(&mut y);
+        let drop = (self.drop as usize).min(y.len());
+        self.drop -= drop as u64;
+        let volts = peak_volts() as f32;
+        self.out.extend(y[drop..].iter().map(|v| v * volts));
+    }
+}
+
+/// An ident detector: a pilot's envelope, and how deep each of two tones (stereo's, dual's)
+/// modulates it.
+#[derive(Debug, Clone)]
+struct Ident {
+    pilot: Oscillator,
+    tones: [Oscillator; 2],
+    nominal: f64,
+    alpha: f64,
+    lowpass: [(f64, f64); 2],
+    beta: f64,
+    mean: f64,
+    corr: [(f64, f64); 2],
+}
+
+impl Ident {
+    fn new(rate: f64, pilot: Oscillator, tones: [Oscillator; 2], nominal: f64) -> Ident {
+        Ident {
+            pilot,
+            tones,
+            nominal,
+            alpha: 1.0 - libm::exp(-TAU * IDENT_LOWPASS_HZ / rate),
+            lowpass: [(0.0, 0.0); 2],
+            beta: 1.0 - libm::exp(-1.0 / (IDENT_S * rate)),
+            mean: 0.0,
+            corr: [(0.0, 0.0); 2],
+        }
+    }
+
+    /// Takes the multiplex `c` from sample `j0`, `stride` field samples apart.
+    fn feed(&mut self, c: &[f32], j0: u64, stride: u64) {
+        for (n, v) in c.iter().enumerate() {
+            let a = (j0 + n as u64) * stride;
+            let (s, co) = sin_cos_turns(self.pilot.turns(a).fract() as f32);
+            let v = f64::from(*v);
+            let (mut re, mut im) = (v * f64::from(co), -v * f64::from(s));
+            for p in &mut self.lowpass {
+                p.0 += self.alpha * (re - p.0);
+                p.1 += self.alpha * (im - p.1);
+                (re, im) = *p;
+            }
+            let envelope = 2.0 * re.hypot(im);
+            self.mean += self.beta * (envelope - self.mean);
+            for (tone, corr) in self.tones.iter().zip(&mut self.corr) {
+                let (s, co) = sin_cos_turns(tone.turns(a).fract() as f32);
+                corr.0 += self.beta * (envelope * f64::from(co) - corr.0);
+                corr.1 += self.beta * (-envelope * f64::from(s) - corr.1);
+            }
+        }
+    }
+
+    fn received(&self) -> Received {
+        if self.mean < 0.5 * self.nominal {
+            return Received::Mono;
+        }
+        let depth = |c: &(f64, f64)| 2.0 * c.0.hypot(c.1) / self.mean;
+        let (stereo, dual) = (depth(&self.corr[0]), depth(&self.corr[1]));
+        if stereo >= IDENT_DEPTH && stereo >= dual {
+            Received::Stereo
+        } else if dual >= IDENT_DEPTH {
+            Received::Dual
+        } else {
+            Received::Mono
+        }
+    }
+}
+
+/// The stereo decoder, on the discriminator's output decimated to the multiplex rate.
+#[derive(Debug, Clone)]
+enum Mux {
+    Mono,
+    Btsc {
+        comp: Decimator,
+        pilot: Oscillator,
+        /// The pilot's phasor (half its amplitude), averaged.
+        iq: (f64, f64),
+        alpha: f64,
+        stereo: bool,
+    },
+    Eiaj {
+        comp: Decimator,
+        ident: Ident,
+        /// The subcarrier mixed down and filtered, its discriminator, and the main channel
+        /// held back to match.
+        sub: Decimator,
+        prev: (f32, f32),
+        k: f32,
+        delay: VecDeque<f32>,
+    },
+    A2 {
+        comp: Decimator,
+        comp2: Decimator,
+        ident: Ident,
+    },
+}
+
+impl Mux {
+    fn received(&self) -> Received {
+        match self {
+            Mux::Mono => Received::Mono,
+            Mux::Btsc { stereo, .. } => {
+                if *stereo {
+                    Received::Stereo
+                } else {
+                    Received::Mono
+                }
+            }
+            Mux::Eiaj { ident, .. } | Mux::A2 { ident, .. } => ident.received(),
+        }
+    }
+}
+
+/// The two channels from the main channel `m` and the second `x` of `multiplex`, as received.
+fn matrix(multiplex: Multiplex, received: Received, dual: DualOutput, m: f32, x: f32) -> [f32; 2] {
+    match received {
+        Received::Stereo if multiplex == Multiplex::A2 => [2.0 * m - x, x],
+        Received::Stereo => [m + x, m - x],
+        Received::Dual => match dual {
+            DualOutput::A => [m, m],
+            DualOutput::B => [x, x],
+            DualOutput::Both => [m, x],
+        },
+        Received::Mono => [m, m],
+    }
+}
+
 /// The receiver's sound channel, field by field in order (see the module docs).
 #[derive(Debug, Clone)]
 pub struct SoundReceiver {
     input: AnalogFormat,
+    system: RfSystem,
+    fine_tuning_hz: f64,
+    selectivity_db: f64,
+    spec: SoundSpec,
     format: AnalogAudioFormat,
     front: Front,
     channel: Decimator,
-    /// The decimated rate, and the delay ahead of the converter in its samples.
+    /// A2's second carrier's channel.
+    channel2: Option<Decimator>,
+    /// The decimated rate.
     fd: f64,
+    /// Field samples per sample into the legs' converters, and the delay ahead of them in
+    /// those samples.
+    stride: u64,
     lead: u64,
     deviation_hz: f64,
     prev: (f32, f32),
-    /// Channel samples still to mute while the filters fill (after a start), and how many
-    /// that is.
+    prev2: (f32, f32),
+    /// Channel samples still to mute while the filters fill (after a start).
     warm: u64,
-    warm_len: u64,
-    converter: Option<RateConverter>,
     skip: u64,
-    lowpass: FirStream,
-    /// The low-pass's outputs still to drop (its delay, at the stream's start).
-    drop: u64,
-    de: Option<(LinearEmphasis, CascadeState)>,
-    /// Finished audio from absolute sample `start`.
-    out: Vec<f32>,
+    multiplex: Multiplex,
+    mux: Mux,
+    legs: Vec<RxLeg>,
+    /// The legs' finished audio starts at absolute sample `start`.
     start: u64,
-    /// The fields received whose blocks haven't gone out yet.
-    pending: VecDeque<u64>,
+    /// The fields received whose blocks haven't gone out yet, with what the multiplex
+    /// signalled.
+    pending: VecDeque<(u64, Received)>,
     last: Option<u64>,
     ready: Vec<AudioBlock<AnalogAudioFormat>>,
 }
@@ -510,19 +1058,37 @@ impl SoundReceiver {
         selectivity_db: f64,
         spec: &SoundSpec,
     ) -> Result<SoundReceiver, CoreError> {
+        let decoder = match spec.stereo {
+            StereoDecoder::None => None,
+            StereoDecoder::Auto => Some(Multiplex::usual(system)),
+            StereoDecoder::Only(m) => {
+                m.check(system)?;
+                Some(m)
+            }
+        };
         let clock = AudioClock::new(
             spec.audio_rate,
-            ChannelLayout::Mono,
+            if decoder.is_some() {
+                ChannelLayout::Stereo
+            } else {
+                ChannelLayout::Mono
+            },
             input.line_standard.field_rate(),
         );
         clock.validate()?;
+        let multiplex = decoder.unwrap_or(Multiplex::Mono);
         let rf = system.params();
         let fs = input.sample_rate.hz().to_f64();
         let spl = u64::from(input.samples_per_line()?);
         let factor = libm::round(fs / SUB_RATE_HZ).max(1.0) as u64;
         let fd = fs / factor as f64;
-        let len = kaiser_len(CHANNEL_ATTEN_DB, CHANNEL_STOP_HZ - CHANNEL_PASS_HZ, fs);
-        let cutoff = (CHANNEL_PASS_HZ + CHANNEL_STOP_HZ) / 2.0;
+        let (pass, stop) = if multiplex == Multiplex::A2 {
+            (A2_CHANNEL_PASS_HZ, A2_CHANNEL_STOP_HZ)
+        } else {
+            (CHANNEL_PASS_HZ, CHANNEL_STOP_HZ)
+        };
+        let len = kaiser_len(CHANNEL_ATTEN_DB, stop - pass, fs);
+        let cutoff = (pass + stop) / 2.0;
         let am = rf.sound_deviation_hz <= 0.0;
         // The intercarrier (and quasi-split's product) lies at the carriers' spacing whatever
         // the tuning; L's own channel is tuned with the set.
@@ -569,42 +1135,122 @@ impl SoundReceiver {
                 ),
             }
         };
-        let channel = Decimator::new(
-            lowpass_taps(fs, cutoff, len),
-            factor,
-            Some(Oscillator::new(mix_hz, fs, spl)),
-        );
+        let taps = lowpass_taps(fs, cutoff, len);
+        let channel2 = (multiplex == Multiplex::A2)
+            .then(|| -> Result<Decimator, CoreError> {
+                Ok(Decimator::new(
+                    taps.clone(),
+                    factor,
+                    Some(Oscillator::new(mix_hz + a2_offset_hz(input)?, fs, spl)),
+                ))
+            })
+            .transpose()?;
+        let channel = Decimator::new(taps, factor, Some(Oscillator::new(mix_hz, fs, spl)));
         // The discriminator's half sample (none for AM).
         let discriminator = if am { 0.0 } else { 0.5 / fd };
-        let delay_s = (front_delay + channel.delay()) / fs + discriminator;
+        let mut delay_s = (front_delay + channel.delay()) / fs + discriminator;
         let fa = f64::from(spec.audio_rate);
-        let lowpass = audio_lowpass(fa);
+        let emphasis = || RxLeg::new(fa, Shaping::emphasis(system, fa, false));
+        let (mux, stride, legs) = if multiplex == Multiplex::Mono {
+            (Mux::Mono, factor, vec![emphasis()])
+        } else {
+            let factor2 = libm::round(fd / MUX_RATE_HZ).max(1.0) as u64;
+            let fd2 = fd / factor2 as f64;
+            let width = (fd2 - 2.0 * MUX_PASS_HZ).max(10.0e3);
+            let comp = Decimator::new(
+                lowpass_taps(fd, fd2 / 2.0, kaiser_len(CHANNEL_ATTEN_DB, width, fd)),
+                factor2,
+                None,
+            );
+            delay_s += comp.delay() / fd;
+            let stride = factor * factor2;
+            let pilot = line_oscillator(input, 3.5)?;
+            let tone = |hz: f64| Oscillator::new(hz, fs, spl);
+            let (mux, second) = match multiplex {
+                Multiplex::Btsc => (
+                    Mux::Btsc {
+                        comp,
+                        pilot: line_oscillator(input, 1.0)?,
+                        iq: (0.0, 0.0),
+                        alpha: 1.0 - libm::exp(-1.0 / (PILOT_S * fd2)),
+                        stereo: false,
+                    },
+                    RxLeg::new(fa, Shaping::dbx(fa, true, 1.0)),
+                ),
+                Multiplex::Eiaj => {
+                    let sub_len =
+                        kaiser_len(CHANNEL_ATTEN_DB, EIAJ_SUB_STOP_HZ - EIAJ_SUB_PASS_HZ, fd2) | 1;
+                    let sub = Decimator::new(
+                        lowpass_taps(fd2, (EIAJ_SUB_PASS_HZ + EIAJ_SUB_STOP_HZ) / 2.0, sub_len),
+                        1,
+                        Some(line_oscillator(input, 2.0)?),
+                    )
+                    .strided(stride);
+                    let hold = (sub_len - 1) / 2;
+                    delay_s += hold as f64 / fd2;
+                    (
+                        Mux::Eiaj {
+                            comp,
+                            ident: Ident::new(
+                                fd2,
+                                pilot,
+                                [tone(EIAJ_STEREO_HZ), tone(EIAJ_DUAL_HZ)],
+                                EIAJ_CONTROL,
+                            ),
+                            sub,
+                            prev: (0.0, 0.0),
+                            k: (fd2 / TAU / EIAJ_SUB_DEVIATION_HZ) as f32,
+                            delay: std::iter::repeat_n(0.0, hold).collect(),
+                        },
+                        emphasis(),
+                    )
+                }
+                _ => (
+                    Mux::A2 {
+                        comp2: comp.clone(),
+                        comp,
+                        ident: Ident::new(
+                            fd2,
+                            pilot,
+                            [
+                                line_oscillator(input, 1.0 / A2_STEREO_DIV)?,
+                                line_oscillator(input, 1.0 / A2_DUAL_DIV)?,
+                            ],
+                            A2_PILOT,
+                        ),
+                    },
+                    emphasis(),
+                ),
+            };
+            (mux, stride, vec![emphasis(), second])
+        };
         let fill = match &front {
             Front::Intercarrier { filter, .. } => filter.len(),
             _ => 0,
         } + channel.taps.len();
         let warm_len = (fill as u64).div_ceil(factor) + 1;
+        let rate_in = fs / stride as f64;
         Ok(SoundReceiver {
             input: *input,
+            system,
+            fine_tuning_hz,
+            selectivity_db,
+            spec: *spec,
             format: AnalogAudioFormat::new(clock),
             front,
             channel,
+            channel2,
             fd,
-            lead: libm::round(delay_s * fd) as u64,
+            stride,
+            lead: libm::round(delay_s * rate_in) as u64,
             deviation_hz: rf.sound_deviation_hz,
             prev: (0.0, 0.0),
+            prev2: (0.0, 0.0),
             warm: warm_len,
-            warm_len,
-            converter: None,
             skip: 0,
-            drop: lowpass.delay() as u64,
-            lowpass: FirStream::new(&lowpass),
-            de: emphasis_s(system).map(|tau| {
-                let de = fm_de(fa, tau);
-                let state = de.cascade().state();
-                (de, state)
-            }),
-            out: Vec::new(),
+            multiplex,
+            mux,
+            legs,
             start: 0,
             pending: VecDeque::new(),
             last: None,
@@ -621,21 +1267,32 @@ impl SoundReceiver {
         self.fd
     }
 
+    /// What the multiplex signals, as last decided (once a field).
+    pub fn received(&self) -> Received {
+        self.mux.received()
+    }
+
     /// Takes field `index`'s received envelope (I and Q, volts, after the receiver's noise and
     /// overload). A field that doesn't follow the last starts the chain again.
     pub fn push(&mut self, i: &[f32], q: &[f32], index: u64) -> Result<(), CoreError> {
         if self.last.is_some_and(|l| index != l + 1) {
-            let mut fresh = self.restarted();
+            let mut fresh = SoundReceiver::new(
+                &self.input,
+                self.system,
+                self.fine_tuning_hz,
+                self.selectivity_db,
+                &self.spec,
+            )?;
             fresh.ready = std::mem::take(&mut self.ready);
             *self = fresh;
         }
-        if self.converter.is_none() {
+        if self.legs[0].converter.is_none() {
             self.start_at(index)?;
         }
         self.last = Some(index);
-        self.pending.push_back(index);
         let a0 = field_start(&self.input, index)?;
         self.run(i, q, a0);
+        self.pending.push_back((index, self.mux.received()));
         self.emit(false)
     }
 
@@ -651,7 +1308,8 @@ impl SoundReceiver {
                 break;
             }
             let len = field_start(&self.input, next + 1)? - field_start(&self.input, next)?;
-            self.back(&vec![0.0; len.div_ceil(self.channel.factor) as usize]);
+            let zeros = vec![0.0; len.div_ceil(self.stride) as usize];
+            self.back(&vec![zeros; self.legs.len()]);
         }
         self.emit(true)
     }
@@ -661,59 +1319,26 @@ impl SoundReceiver {
         std::mem::take(&mut self.ready)
     }
 
-    fn restarted(&self) -> SoundReceiver {
-        let mut s = self.clone();
-        let h = s.channel.taps.len() - 1;
-        s.channel.hist_i = vec![0.0; h];
-        s.channel.hist_q = vec![0.0; h];
-        s.front = match &self.front {
-            Front::Intercarrier { filter, .. } => Front::Intercarrier {
-                filter: filter.clone(),
-                hist_i: vec![0.0; filter.len() - 1],
-                hist_q: vec![0.0; filter.len() - 1],
-            },
-            Front::QuasiSplit { reference } => Front::QuasiSplit {
-                reference: Decimator::new(reference.taps.clone(), reference.factor, None),
-            },
-            Front::Am { alpha, .. } => Front::Am {
-                level: None,
-                alpha: *alpha,
-            },
-        };
-        s.prev = (0.0, 0.0);
-        s.warm = s.warm_len;
-        s.converter = None;
-        s.skip = 0;
-        s.lowpass = FirStream::new(&audio_lowpass(f64::from(self.format.clock.sample_rate)));
-        s.drop = audio_lowpass(f64::from(self.format.clock.sample_rate)).delay() as u64;
-        if let Some((de, state)) = &mut s.de {
-            *state = de.cascade().state();
-        }
-        s.out.clear();
-        s.pending.clear();
-        s.last = None;
-        s
-    }
-
     fn start_at(&mut self, index: u64) -> Result<(), CoreError> {
         let (num, den) = rate_parts(&self.input);
-        let factor = self.channel.factor;
         let clock = self.format.clock;
-        // The decimated stream's first sample and the time it stands for: `lead` samples
+        // The converters' first input sample and the time it stands for: `lead` samples
         // earlier.
-        let first = field_start(&self.input, index)?.div_ceil(factor);
+        let first = field_start(&self.input, index)?.div_ceil(self.stride);
         let (first_input, skip) = if first >= self.lead {
             (first - self.lead, 0)
         } else {
             (0, self.lead - first)
         };
         let start = clock.first_sample(index);
-        self.converter = Some(RateConverter::starting_at(
-            num,
-            u64::from(clock.sample_rate) * den * factor,
-            first_input,
-            start,
-        ));
+        for leg in &mut self.legs {
+            leg.converter = Some(RateConverter::starting_at(
+                num,
+                u64::from(clock.sample_rate) * den * self.stride,
+                first_input,
+                start,
+            ));
+        }
         self.skip = skip;
         self.start = start;
         Ok(())
@@ -722,6 +1347,7 @@ impl SoundReceiver {
     /// Runs `len` samples from absolute sample `a0` through the chain.
     fn run(&mut self, i: &[f32], q: &[f32], a0: u64) {
         let mut z = Vec::with_capacity(i.len() / self.channel.factor as usize + 1);
+        let mut z2 = Vec::new();
         match &mut self.front {
             Front::Intercarrier {
                 filter,
@@ -747,120 +1373,214 @@ impl SoundReceiver {
                 hist_i.copy_from_slice(&bi[bi.len() - h..]);
                 hist_q.copy_from_slice(&bq[bq.len() - h..]);
                 self.channel.process(&envelope, &[], a0, &mut z);
+                if let Some(c) = &mut self.channel2 {
+                    c.process(&envelope, &[], a0, &mut z2);
+                }
             }
             Front::QuasiSplit { reference } => {
                 self.channel.process(i, q, a0, &mut z);
+                if let Some(c) = &mut self.channel2 {
+                    c.process(i, q, a0, &mut z2);
+                }
                 let mut r = Vec::with_capacity(z.len());
                 reference.process(i, q, a0, &mut r);
-                for ((zi, zq), (ri, rq)) in z.iter_mut().zip(&r) {
+                for (n, (ri, rq)) in r.iter().enumerate() {
                     let m = ri.hypot(*rq);
                     if m > 0.0 {
                         let (ci, cq) = (ri / m, -rq / m);
-                        (*zi, *zq) = (*zi * ci - *zq * cq, *zi * cq + *zq * ci);
+                        for z in [&mut z, &mut z2] {
+                            if let Some((zi, zq)) = z.get_mut(n) {
+                                (*zi, *zq) = (*zi * ci - *zq * cq, *zi * cq + *zq * ci);
+                            }
+                        }
                     }
                 }
             }
             Front::Am { .. } => self.channel.process(i, q, a0, &mut z),
         }
-        let mut x = self.detect(&z);
+        let k = (self.fd / TAU / self.deviation_hz) as f32;
+        let mut x = match &mut self.front {
+            Front::Am { level, alpha } => detect_am(z.as_slice(), level, *alpha),
+            _ => discriminate(&z, &mut self.prev, k),
+        };
+        let mut x2 = discriminate(&z2, &mut self.prev2, k);
         let warm = (self.warm as usize).min(x.len());
         x[..warm].fill(0.0);
+        let warm2 = warm.min(x2.len());
+        x2[..warm2].fill(0.0);
         self.warm -= warm as u64;
-        self.back(&x);
+        // The multiplex's input starts at this channel sample, and its output at that sample.
+        let m0 = a0.div_ceil(self.channel.factor);
+        let decimate = |comp: &mut Decimator, x: &[f32]| -> (Vec<f32>, u64) {
+            let mut c = Vec::new();
+            comp.process(x, &[], m0, &mut c);
+            (
+                c.into_iter().map(|v| v.0).collect(),
+                m0.div_ceil(comp.factor),
+            )
+        };
+        let stride = self.stride;
+        let legs = match &mut self.mux {
+            Mux::Mono => vec![x],
+            Mux::Btsc {
+                comp,
+                pilot,
+                iq,
+                alpha,
+                stereo,
+            } => {
+                let (c, j0) = decimate(comp, &x);
+                let mut m = Vec::with_capacity(c.len());
+                let mut s = Vec::with_capacity(c.len());
+                for (n, v) in c.iter().enumerate() {
+                    let t = pilot.turns((j0 + n as u64) * stride);
+                    let (sn, cs) = sin_cos_turns(t.fract() as f32);
+                    let v = f64::from(*v);
+                    iq.0 += *alpha * (v * f64::from(cs) - iq.0);
+                    iq.1 += *alpha * (-v * f64::from(sn) - iq.1);
+                    // Take the pilot out, and the difference off twice its phase.
+                    let amplitude = 2.0 * iq.0.hypot(iq.1);
+                    let phase = (t + libm::atan2(iq.1, iq.0) / TAU).rem_euclid(1.0);
+                    let (_, c1) = sin_cos_turns(phase as f32);
+                    let (_, c2) = sin_cos_turns((2.0 * phase).fract() as f32);
+                    let clean = (v - amplitude * f64::from(c1)) as f32;
+                    m.push(clean);
+                    s.push(clean * c2 * (2.0 / BTSC_DIFFERENCE) as f32);
+                }
+                let level = 2.0 * iq.0.hypot(iq.1) / BTSC_PILOT;
+                if level > PILOT_ON {
+                    *stereo = true;
+                } else if level < PILOT_OFF {
+                    *stereo = false;
+                }
+                vec![m, s]
+            }
+            Mux::Eiaj {
+                comp,
+                ident,
+                sub,
+                prev,
+                k,
+                delay,
+            } => {
+                let (c, j0) = decimate(comp, &x);
+                ident.feed(&c, j0, stride);
+                let mut w = Vec::with_capacity(c.len());
+                sub.process(&c, &[], j0, &mut w);
+                let s = discriminate(&w, prev, *k);
+                let m = c
+                    .iter()
+                    .map(|v| {
+                        delay.push_back(*v);
+                        delay.pop_front().unwrap_or(0.0)
+                    })
+                    .collect();
+                vec![m, s]
+            }
+            Mux::A2 { comp, comp2, ident } => {
+                let (c, j0) = decimate(comp, &x);
+                let (c2, _) = decimate(comp2, &x2);
+                ident.feed(&c2, j0, stride);
+                vec![c, c2]
+            }
+        };
+        self.back(&legs);
     }
 
-    /// The programme at the channel's rate on to the audio: resampled, low-passed and
-    /// de-emphasised.
-    fn back(&mut self, x: &[f32]) {
-        let skip = (self.skip as usize).min(x.len());
+    /// The legs' programme (at the converters' input rate) on to the audio.
+    fn back(&mut self, xs: &[Vec<f32>]) {
+        let skip = (self.skip as usize).min(xs[0].len());
         self.skip -= skip as u64;
-        let mut resampled = Vec::new();
-        if let Some(c) = &mut self.converter {
-            c.process(&x[skip..], &mut resampled);
-        }
-        let mut y = vec![0.0f32; resampled.len()];
-        self.lowpass.process(&resampled, &mut y);
-        if let Some((de, state)) = &mut self.de {
-            let input = y.clone();
-            de.process(state, &input, &mut y);
-        }
-        let drop = (self.drop as usize).min(y.len());
-        self.drop -= drop as u64;
-        let volts = peak_volts() as f32;
-        self.out.extend(y[drop..].iter().map(|v| v * volts));
-    }
-
-    /// The channel's samples to the programme, normalised (1 at the permitted maximum).
-    fn detect(&mut self, z: &[(f32, f32)]) -> Vec<f32> {
-        match &mut self.front {
-            Front::Am { level, alpha } => {
-                let e: Vec<f64> = z.iter().map(|(x, y)| f64::from(x.hypot(*y))).collect();
-                // The carrier level starts from the first field's mean, past the filters'
-                // start-up.
-                let settled = &e[e.len() / 2..];
-                let l =
-                    level.get_or_insert(settled.iter().sum::<f64>() / settled.len().max(1) as f64);
-                e.iter()
-                    .map(|&e| {
-                        *l += *alpha * (e - *l);
-                        if *l > 0.0 {
-                            ((e / *l - 1.0) / AM_DEPTH) as f32
-                        } else {
-                            0.0
-                        }
-                    })
-                    .collect()
-            }
-            _ => {
-                let k = (self.fd / TAU / self.deviation_hz) as f32;
-                z.iter()
-                    .map(|&(x, y)| {
-                        let (px, py) = self.prev;
-                        self.prev = (x, y);
-                        // x[n]·x*[n−1]: the limiter's gain doesn't change its angle.
-                        let (re, im) = (x * px + y * py, y * px - x * py);
-                        if re == 0.0 && im == 0.0 {
-                            0.0
-                        } else {
-                            atan2(im, re) * k
-                        }
-                    })
-                    .collect()
-            }
+        for (leg, x) in self.legs.iter_mut().zip(xs) {
+            leg.back(&x[skip..]);
         }
     }
 
     fn ready_through(&self, index: u64) -> bool {
         let end = self.format.clock.first_sample(index + 1);
-        self.start + self.out.len() as u64 >= end
+        self.start + self.legs[0].out.len() as u64 >= end
     }
 
     /// Cuts the finished blocks (all of them, padding with silence, at the end).
     fn emit(&mut self, end: bool) -> Result<(), CoreError> {
         let clock = self.format.clock;
-        while let Some(&k) = self.pending.front() {
+        while let Some(&(k, received)) = self.pending.front() {
             if !end && !self.ready_through(k) {
                 break;
             }
             self.pending.pop_front();
             let first = clock.first_sample(k);
             if first > self.start {
-                let drop = ((first - self.start) as usize).min(self.out.len());
-                self.out.drain(..drop);
+                let drop = ((first - self.start) as usize).min(self.legs[0].out.len());
+                for leg in &mut self.legs {
+                    leg.out.drain(..drop);
+                }
                 self.start += drop as u64;
             }
             let len = clock.block_len(k);
-            let mut samples = vec![0.0f32; len];
             let lead = (self.start.saturating_sub(first) as usize).min(len);
-            let have = (len - lead).min(self.out.len());
-            samples[lead..lead + have].copy_from_slice(&self.out[..have]);
-            self.out.drain(..have);
+            let have = (len - lead).min(self.legs[0].out.len());
+            let mut legs = self.legs.iter_mut().map(|leg| {
+                let mut samples = vec![0.0f32; len];
+                samples[lead..lead + have].copy_from_slice(&leg.out[..have]);
+                leg.out.drain(..have);
+                samples
+            });
+            let m = legs.next().unwrap_or_default();
+            let x = legs.next();
+            drop(legs);
             self.start += have as u64;
+            let channels = if clock.layout == ChannelLayout::Mono {
+                vec![m]
+            } else {
+                let x = x.as_ref().unwrap_or(&m);
+                let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+                for n in 0..len {
+                    [l[n], r[n]] = matrix(self.multiplex, received, self.spec.dual, m[n], x[n]);
+                }
+                vec![l, r]
+            };
             self.ready
-                .push(AudioBlock::from_channels(self.format, k, vec![samples])?);
+                .push(AudioBlock::from_channels(self.format, k, channels)?);
         }
         Ok(())
     }
+}
+
+/// System L's AM sound: the envelope against the carrier's level, normalised (1 at the
+/// permitted maximum).
+fn detect_am(z: &[(f32, f32)], level: &mut Option<f64>, alpha: f64) -> Vec<f32> {
+    let e: Vec<f64> = z.iter().map(|(x, y)| f64::from(x.hypot(*y))).collect();
+    // The carrier level starts from the first field's mean, past the filters' start-up.
+    let settled = &e[e.len() / 2..];
+    let l = level.get_or_insert(settled.iter().sum::<f64>() / settled.len().max(1) as f64);
+    e.iter()
+        .map(|&e| {
+            *l += alpha * (e - *l);
+            if *l > 0.0 {
+                ((e / *l - 1.0) / AM_DEPTH) as f32
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// A phase-difference discriminator: the angle of x[n]·x*[n−1] times `k` (whatever the
+/// limiter's gain, the angle is the same).
+fn discriminate(z: &[(f32, f32)], prev: &mut (f32, f32), k: f32) -> Vec<f32> {
+    z.iter()
+        .map(|&(x, y)| {
+            let (px, py) = *prev;
+            *prev = (x, y);
+            let (re, im) = (x * px + y * py, y * px - x * py);
+            if re == 0.0 && im == 0.0 {
+                0.0
+            } else {
+                atan2(im, re) * k
+            }
+        })
+        .collect()
 }
 
 /// The sound's SNR in dB that receiver noise alone gives with the sound carrier `carrier_v`
@@ -962,6 +1682,7 @@ mod tests {
                 &SoundSpec {
                     detector: det,
                     audio_rate: 48_000,
+                    ..SoundSpec::default()
                 },
             )
             .unwrap();

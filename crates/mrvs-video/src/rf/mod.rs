@@ -30,7 +30,10 @@ pub use channel::{
 };
 pub use modulator::{Modulator, ModulatorSpec};
 pub use receiver::{Detector, Receiver, ReceiverSpec};
-pub use sound::{SoundDetector, SoundModulator, SoundReceiver, SoundSpec};
+pub use sound::{
+    DualOutput, Multiplex, Received, SoundDetector, SoundModulator, SoundReceiver, SoundSpec,
+    StereoDecoder,
+};
 pub use system::{RfParams, RfSystem};
 
 use mrvs_core::CoreError;
