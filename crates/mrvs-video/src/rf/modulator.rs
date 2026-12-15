@@ -11,6 +11,7 @@ use mrvs_dsp::noise::gaussian_pair;
 use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 
+use super::sound::SoundModulator;
 use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, system_for};
 
 /// What the modulator sends.
@@ -168,6 +169,26 @@ impl Modulator {
 
     /// Modulates one field. `seeder` serves the sound carrier's noise modulation.
     pub fn process(&self, field: &AnalogField, seeder: &Seeder) -> Result<AnalogField, CoreError> {
+        self.modulate(field, seeder, None)
+    }
+
+    /// Modulates one field with programme sound from `sound` (fields in order, once
+    /// [`SoundModulator::covers`] it). The FM phase runs on from the field before.
+    pub fn process_with_sound(
+        &self,
+        field: &AnalogField,
+        seeder: &Seeder,
+        sound: &mut SoundModulator,
+    ) -> Result<AnalogField, CoreError> {
+        self.modulate(field, seeder, Some(sound))
+    }
+
+    fn modulate(
+        &self,
+        field: &AnalogField,
+        seeder: &Seeder,
+        programme: Option<&mut SoundModulator>,
+    ) -> Result<AnalogField, CoreError> {
         if *field.format() != self.input {
             return Err(CoreError::Incompatible(format!(
                 "the modulator was set up for {:?}, not {:?}",
@@ -206,7 +227,18 @@ impl Modulator {
             (&mut i, &mut q),
             &mut ComplexFirScratch::default(),
         );
-        if let Some(s) = self.sound {
+        if let (Some(s), Some(programme)) = (self.sound, programme) {
+            let modulation = self.sound_modulation(&s, &composite, field, seeder);
+            let audio = programme.take(field)?;
+            programme.phase = add_programme(
+                &s,
+                field,
+                &modulation,
+                &audio,
+                programme.phase,
+                (&mut i, &mut q),
+            );
+        } else if let Some(s) = self.sound {
             let spl = field.samples_per_line() as usize;
             let lines = field.line_count() as usize;
             let modulation = self.sound_modulation(&s, &composite, field, seeder);
@@ -277,6 +309,47 @@ impl Modulator {
             })
             .collect()
     }
+}
+
+/// Adds the sound carrier with programme modulation `audio` (per sample) on top of the
+/// per-line `modulation`, the FM phase starting at `phase` (turns); returns the phase at the
+/// field's end.
+fn add_programme(
+    s: &Sound,
+    field: &AnalogField,
+    modulation: &[f64],
+    audio: &[f32],
+    mut phase: f64,
+    (i, q): (&mut [f32], &mut [f32]),
+) -> f64 {
+    let spl = field.samples_per_line() as usize;
+    let lines = field.line_count() as usize;
+    let a = s.amplitude;
+    for n in 0..lines {
+        let (m0, m1) = (modulation[n], modulation[(n + 1).min(lines - 1)]);
+        let slope = (m1 - m0) / spl as f64;
+        let start = (field.absolute_line(n as u32) as f64 * s.per_line).fract();
+        let range = n * spl..(n + 1) * spl;
+        for (k, ((x, y), p)) in i[range.clone()]
+            .iter_mut()
+            .zip(&mut q[range.clone()])
+            .zip(&audio[range])
+            .enumerate()
+        {
+            let m = m0 + slope * k as f64 + f64::from(*p);
+            let (turns, amplitude) = if s.deviation > 0.0 {
+                let t = start + k as f64 * s.per_sample + phase;
+                phase = (phase + s.deviation * m).fract();
+                (t, a)
+            } else {
+                (start + k as f64 * s.per_sample, a * (1.0 + m).max(0.0))
+            };
+            let (sin, cos) = sin_cos_turns(turns.fract() as f32);
+            *x += amplitude as f32 * cos;
+            *y += amplitude as f32 * sin;
+        }
+    }
+    phase
 }
 
 /// Where the chroma band is centred: the subcarrier, or SECAM's D'B rest frequency (`None` for

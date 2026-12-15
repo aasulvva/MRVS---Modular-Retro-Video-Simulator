@@ -162,6 +162,8 @@
         "selectivity_db": 50.0,
         "sensitivity_dbuv": -20.0,
         "separation": "comb_2h",
+        "sound_detector": "intercarrier",
+        "sound_rate": "48000",
         "transform_threshold": 0.4,
         "v_integrator": 20.0
       }

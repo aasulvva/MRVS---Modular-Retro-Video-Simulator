@@ -2,13 +2,17 @@
 //! onto a vision carrier ([`Modulator`]) at a signal strength; then the channel ([`Channel`])
 //! adds ghosts, another station (on a second input), impulse noise and a level change. An RF
 //! input gets the channel only. The receiver is in `convert.a2a` and `convert.adc`.
+//!
+//! Audio wired to the optional `audio` input (#102) is the programme on the sound carrier
+//! ([`SoundModulator`]); each field waits for the audio a little past its end.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use mrvs_core::module::{
-    Category, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError, Outputs,
-    ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, hint, levels, row,
+    AvPair, Category, Connections, Context, EnumOption, Macro, Module, ModuleDescriptor,
+    ModuleError, Outputs, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When,
+    check_av_formats, hint, levels, row,
 };
 use mrvs_core::signal::{Signal, SignalForm, SignalFormat, SignalKind};
 
@@ -16,7 +20,7 @@ use super::opt;
 use super::settings::{advanced, boolean, choice, float, integer, rf_system, rf_system_param};
 use crate::rf::{
     Channel, ChannelSpec, Echo, ImpulseSource, Impulses, Interference, InterfererKind, MAX_ECHOES,
-    Modulator, ModulatorSpec,
+    Modulator, ModulatorSpec, SoundModulator,
 };
 
 pub const TYPE_ID: &str = "signal.rf";
@@ -134,8 +138,9 @@ fn params() -> Vec<ParamSpec> {
             "sound_noise",
             "Sound modulation",
             "Programme-like modulation of the sound carrier (FM, or AM on L), as r.m.s. \
-             deviation against a third of the peak. It shows only where the sound carrier \
-             reaches the picture (tuned high, an envelope detector).",
+             deviation against a third of the peak, on top of any audio wired in. It shows in \
+             the picture only where the sound carrier reaches it (tuned high, an envelope \
+             detector).",
             MODULATOR,
             (0.0, 100.0, Unit::Percent),
             d.sound_noise * 100.0,
@@ -539,7 +544,8 @@ pub fn descriptor() -> ModuleDescriptor {
                       modulator's chroma delay, over-modulation and buzz), at a signal \
                       strength in dBµV. On the way: ghosts, another station on the same or a \
                       neighbouring channel (a second input), impulse noise and a level change. \
-                      An RF input gets those only. A2A and the ADC receive it.",
+                      An RF input gets those only. Audio wired in goes on the sound carrier. \
+                      A2A and the ADC receive it (and its sound).",
         params: {
             let mut p = params();
             hints(&mut p);
@@ -613,6 +619,9 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         channel: None,
         wanted: VecDeque::new(),
         interferers: VecDeque::new(),
+        audio_in: false,
+        av: AvPair::new(),
+        sound: None,
     }))
 }
 
@@ -626,14 +635,30 @@ struct RfModule {
     modulator: Option<Modulator>,
     /// `None` when it leaves the signal as it is.
     channel: Option<Channel>,
-    /// Fields waiting for their partner on the other input (with interference).
+    /// Fields waiting for their partner on the other input (with interference), or for their
+    /// sound.
     wanted: VecDeque<Arc<Signal>>,
     interferers: VecDeque<Arc<Signal>>,
+    /// Whether the audio input is wired.
+    audio_in: bool,
+    /// Fields and their audio blocks, paired (with programme sound).
+    av: AvPair,
+    /// The programme sound, when the audio input is wired and there is a sound carrier.
+    sound: Option<SoundModulator>,
 }
 
 impl RfModule {
+    /// The audio input's port: after the interferer's, when there is one.
+    fn audio_port(&self) -> usize {
+        if self.channel_spec.interference.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+
     fn emit(
-        &self,
+        &mut self,
         wanted: Arc<Signal>,
         interferer: Option<&Signal>,
         out: &mut Outputs,
@@ -648,9 +673,10 @@ impl RfModule {
                 "expected an [ANALOG-VIDEO] field".into(),
             ));
         };
-        let modulated = match &self.modulator {
-            Some(m) => Some(m.process(field, &ctx.seeder)?),
-            None => None,
+        let modulated = match (&self.modulator, &mut self.sound) {
+            (Some(m), Some(sound)) => Some(m.process_with_sound(field, &ctx.seeder, sound)?),
+            (Some(m), None) => Some(m.process(field, &ctx.seeder)?),
+            (None, _) => None,
         };
         let other = match interferer {
             Some(Signal::AnalogVideo(f)) => Some(f),
@@ -672,6 +698,30 @@ impl RfModule {
         out.push(0, Signal::AnalogVideo(result));
         Ok(())
     }
+
+    /// Sends the fields that have what they wait for; at the `end`, all of them (without an
+    /// interferer when none is left, with silence after the audio).
+    fn pump(&mut self, out: &mut Outputs, ctx: &Context, end: bool) -> Result<(), ModuleError> {
+        let with_interferer = self.channel_spec.interference.is_some();
+        while let Some(wanted) = self.wanted.front() {
+            if with_interferer && self.interferers.is_empty() && !end {
+                break;
+            }
+            if let (Some(sound), Signal::AnalogVideo(field)) = (&self.sound, &**wanted)
+                && !sound.covers(field)?
+            {
+                break;
+            }
+            let wanted = self.wanted.pop_front().expect("not empty");
+            let other = if with_interferer {
+                self.interferers.pop_front()
+            } else {
+                None
+            };
+            self.emit(wanted, other.as_deref(), out, ctx)?;
+        }
+        Ok(())
+    }
 }
 
 impl Module for RfModule {
@@ -680,41 +730,73 @@ impl Module for RfModule {
         if self.channel_spec.interference.is_some() {
             inputs.push(PortSpec::new("interferer", SignalKind::AnalogVideo));
         }
+        // Appended, so the other ports keep their indices in saved graphs.
+        inputs.push(PortSpec::optional("audio", SignalKind::AnalogAudio));
         Ports {
             inputs,
             outputs: vec![PortSpec::new("out", SignalKind::AnalogVideo)],
         }
     }
 
+    fn connect(&mut self, connections: &Connections) {
+        self.audio_in = connections.input(self.audio_port());
+    }
+
     fn configure(&mut self, inputs: &[SignalFormat]) -> Result<Vec<SignalFormat>, ModuleError> {
         let with_interferer = self.channel_spec.interference.is_some();
-        let input = match (inputs, with_interferer) {
-            ([SignalFormat::AnalogVideo(input)], false)
-            | (
-                [
-                    SignalFormat::AnalogVideo(input),
-                    SignalFormat::AnalogVideo(_),
-                ],
-                true,
-            ) => *input,
+        let videos = 1 + usize::from(with_interferer);
+        let count_ok = inputs.len() == videos + usize::from(self.audio_in);
+        let input = match &inputs[..inputs.len().min(videos)] {
+            [SignalFormat::AnalogVideo(input)] if count_ok && !with_interferer => *input,
+            [
+                SignalFormat::AnalogVideo(input),
+                SignalFormat::AnalogVideo(_),
+            ] if count_ok && with_interferer => *input,
             _ => {
                 return Err(ModuleError::InvalidInput(if with_interferer {
                     "two [ANALOG-VIDEO] inputs: the signal (composite, S-Video or RF) and the \
-                     interferer (RF)"
+                     interferer (RF); and [ANALOG-AUDIO] on the audio input if wired"
                         .into()
                 } else {
-                    "one [ANALOG-VIDEO] input (composite, S-Video or RF)".into()
+                    "one [ANALOG-VIDEO] input (composite, S-Video or RF), and [ANALOG-AUDIO] on \
+                     the audio input if wired"
+                        .into()
                 }));
             }
         };
+        let audio = match (self.audio_in, inputs.last()) {
+            (true, Some(audio @ SignalFormat::AnalogAudio(a))) => {
+                check_av_formats(&inputs[0], audio)?;
+                Some(*a)
+            }
+            (true, _) => {
+                return Err(ModuleError::InvalidInput(
+                    "[ANALOG-AUDIO] on the audio input".into(),
+                ));
+            }
+            (false, _) => None,
+        };
         self.modulator = if input.form == SignalForm::Rf {
+            if audio.is_some() {
+                return Err(ModuleError::InvalidInput(
+                    "the audio goes on the sound carrier the modulator adds: an RF input \
+                     already carries its sound, so leave the audio input unwired"
+                        .into(),
+                ));
+            }
             None
         } else {
             Some(Modulator::new(input, &self.spec)?)
         };
         let out = self.modulator.as_ref().map_or(input, Modulator::format);
+        self.sound = match (&self.modulator, audio) {
+            (Some(m), Some(a)) if self.spec.sound_carrier => {
+                Some(SoundModulator::new(&out, m.system(), &a)?)
+            }
+            _ => None,
+        };
         let channel = Channel::new(out, &self.channel_spec)?;
-        if let [_, SignalFormat::AnalogVideo(other)] = inputs {
+        if with_interferer && let SignalFormat::AnalogVideo(other) = &inputs[1] {
             channel.check_interferer(other)?;
         }
         self.channel = (!channel.is_neutral()).then_some(channel);
@@ -728,29 +810,43 @@ impl Module for RfModule {
         out: &mut Outputs,
         ctx: &Context,
     ) -> Result<(), ModuleError> {
-        if self.channel_spec.interference.is_none() {
-            return self.emit(input, None, out, ctx);
-        }
-        // Wanted and interferer fields pair up in order.
+        let audio_port = self.audio_port();
         match port {
+            0 if self.sound.is_some() => self.av.push_video(input)?,
             0 => self.wanted.push_back(input),
+            // With no sound carrier the audio has nowhere to go.
+            p if p == audio_port => {
+                if self.sound.is_some() {
+                    self.av.push_audio(input)?;
+                }
+            }
             _ => self.interferers.push_back(input),
         }
-        while !self.wanted.is_empty() && !self.interferers.is_empty() {
-            let wanted = self.wanted.pop_front().expect("not empty");
-            let other = self.interferers.pop_front().expect("not empty");
-            self.emit(wanted, Some(&other), out, ctx)?;
+        if let Some(sound) = &mut self.sound {
+            while let Some((video, audio)) = self.av.next_pair()? {
+                let Signal::AnalogAudio(block) = &*audio else {
+                    return Err(ModuleError::InvalidInput(format!(
+                        "a {} unit on the audio input",
+                        audio.kind()
+                    )));
+                };
+                sound.push(block)?;
+                self.wanted.push_back(video);
+            }
         }
-        Ok(())
+        self.pump(out, ctx, false)
     }
 
-    /// Fields left without an interferer go out without one; spare interferer fields are
-    /// dropped.
+    /// Fields left without an interferer go out without one, and those past the audio with
+    /// silence; spare interferer fields and audio blocks are dropped.
     fn finish(&mut self, out: &mut Outputs, ctx: &Context) -> Result<(), ModuleError> {
-        self.interferers.clear();
-        while let Some(wanted) = self.wanted.pop_front() {
-            self.emit(wanted, None, out, ctx)?;
+        if let Some(sound) = &mut self.sound {
+            sound.finish();
+            let (video, _) = self.av.take_leftovers();
+            self.wanted.extend(video);
         }
+        self.pump(out, ctx, true)?;
+        self.interferers.clear();
         Ok(())
     }
 }
@@ -1095,7 +1191,14 @@ mod tests {
         assert_eq!(spec, ModulatorSpec::default());
         assert_eq!(channel, ChannelSpec::default());
         let m = r.instantiate(TYPE_ID, &p).unwrap();
-        assert_eq!(m.ports().inputs.len(), 1);
+        // The optional audio input after the signal's.
+        let names: Vec<_> = m
+            .ports()
+            .inputs
+            .iter()
+            .map(|p| (p.name, p.optional))
+            .collect();
+        assert_eq!(names, [("in", false), ("audio", true)]);
         let f = ParamValue::Float;
         let e = |s: &str| ParamValue::Enum(s.into());
         let p = r
@@ -1172,7 +1275,9 @@ mod tests {
         );
         // The interferer input appears with interference.
         let m = r.instantiate(TYPE_ID, &p).unwrap();
-        assert_eq!(m.ports().inputs.len(), 2);
+        // The interferer keeps port 1; the audio comes after it.
+        let names: Vec<_> = m.ports().inputs.iter().map(|p| p.name).collect();
+        assert_eq!(names, ["in", "interferer", "audio"]);
         // The presets apply.
         for preset in ["transmitter", "vcr", "console"] {
             assert!(r.params_for(TYPE_ID, Some(preset), &[]).is_ok(), "{preset}");

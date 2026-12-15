@@ -14,7 +14,7 @@ use crate::composite::{Axes, EncoderSpec, Errors, Secam};
 use crate::decode::{
     DEFAULT_TRANSFORM_THRESHOLD, DecoderSpec, PalMode, SecamDecode, SecamIdent, Separation,
 };
-use crate::rf::{Detector, ReceiverSpec, RfSystem};
+use crate::rf::{Detector, ReceiverSpec, RfSystem, SoundDetector, SoundSpec};
 
 pub fn spec(
     id: &'static str,
@@ -739,6 +739,68 @@ const DETECTORS: &[EnumOption] = &[
     opt("envelope", "Envelope (diode)"),
 ];
 
+const SOUND_DETECTORS: &[EnumOption] = &[
+    opt("intercarrier", "Intercarrier (most sets)"),
+    opt("quasi_split", "Quasi-split sound (later sets)"),
+];
+
+const SOUND_RATES: &[EnumOption] = &[
+    opt("48000", "48 kHz"),
+    opt("44100", "44.1 kHz"),
+    opt("32000", "32 kHz"),
+];
+
+/// The receiver's sound settings, on the modules with a received-sound output.
+pub(crate) fn sound_params(group: &'static str) -> Vec<ParamSpec> {
+    let mut params = vec![
+        choice(
+            "sound_detector",
+            "Sound detector",
+            "RF input: how the FM sound is taken off. Intercarrier, from the beat of the vision \
+             and sound carriers, buzzes with bright pictures and captions, worse off tune; \
+             quasi-split, against the vision carrier filtered and limited, hardly at all. \
+             System L's AM sound always has its own channel.",
+            group,
+            SOUND_DETECTORS,
+            "intercarrier",
+        ),
+        advanced(choice(
+            "sound_rate",
+            "Sound rate",
+            "RF input: the received sound's sample rate.",
+            group,
+            SOUND_RATES,
+            "48000",
+        )),
+    ];
+    hint(&mut params, &["sound_detector"], |s| {
+        s.looks_like(
+            "On the received sound (the audio output): intercarrier buzzes at the field rate \
+             with bright pictures and captions, more off tune, and harshly when white \
+             over-modulates; quasi-split stays quiet. On a weak signal intercarrier sound breaks \
+             up into hiss and clicks first.",
+        )
+        .cause(
+            "How the set took the sound off: most sets used the vision carrier's beat with the \
+             sound carrier (intercarrier), which carries the picture's modulation into the \
+             sound; later and better sets used a separate quasi-split sound IF.",
+        )
+    });
+    params
+}
+
+/// What [`sound_params`] describe.
+pub(crate) fn sound_spec(params: &Params) -> SoundSpec {
+    SoundSpec {
+        detector: if params.enum_id("sound_detector") == "quasi_split" {
+            SoundDetector::QuasiSplit
+        } else {
+            SoundDetector::Intercarrier
+        },
+        audio_rate: params.enum_id("sound_rate").parse().unwrap_or(48_000),
+    }
+}
+
 /// The receiver's settings, for an RF input.
 pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
     let d = ReceiverSpec::default();
@@ -854,13 +916,14 @@ pub(crate) fn receiver_params(group: &'static str) -> Vec<ParamSpec> {
 pub(crate) fn receiver_presets() -> Vec<Preset> {
     let f = ParamValue::Float;
     let e = |id: &str| ParamValue::Enum(id.into());
-    let set = |sensitivity, nf, detector, overload, selectivity| {
+    let set = |sensitivity, nf, detector, overload, selectivity, sound| {
         vec![
             ("sensitivity_dbuv", f(sensitivity)),
             ("noise_figure_db", f(nf)),
             ("detector", e(detector)),
             ("overload_dbuv", f(overload)),
             ("selectivity_db", f(selectivity)),
+            ("sound_detector", e(sound)),
         ]
     };
     vec![
@@ -870,21 +933,21 @@ pub(crate) fn receiver_presets() -> Vec<Preset> {
             description: "A small 1970s portable: a noisy tuner with little gain to spare and a \
                           diode detector. A weak station comes up dim and flat and loses its \
                           colour; a strong neighbour gets through.",
-            values: set(55.0, 10.0, "envelope", 85.0, 35.0),
+            values: set(55.0, 10.0, "envelope", 85.0, 35.0, "intercarrier"),
         },
         Preset {
             id: "set_1980s",
             name: "Ordinary 1980s set",
             description: "An ordinary 1980s living-room set: a fringe station is snowy and a \
                           little dim, the colour going before the picture.",
-            values: set(45.0, 7.0, "envelope", 90.0, 45.0),
+            values: set(45.0, 7.0, "envelope", 90.0, 45.0, "intercarrier"),
         },
         Preset {
             id: "good_1990s",
             name: "Good 1990s set",
             description: "A good 1990s set with a synchronous detector: a weak station keeps its \
                           contrast down to about 30 dBµV and only gets snowier.",
-            values: set(30.0, 5.0, "synchronous", 100.0, 60.0),
+            values: set(30.0, 5.0, "synchronous", 100.0, 60.0, "quasi_split"),
         },
     ]
 }
@@ -955,5 +1018,6 @@ pub(crate) fn receiver_spec(params: &Params) -> ReceiverSpec {
         noise_figure_db: params.f64("noise_figure_db"),
         overload_dbuv: params.f64("overload_dbuv"),
         selectivity_db: params.f64("selectivity_db"),
+        sound: None,
     }
 }

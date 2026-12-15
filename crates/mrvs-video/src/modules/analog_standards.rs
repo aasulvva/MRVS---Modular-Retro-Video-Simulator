@@ -689,9 +689,10 @@ impl ConverterModule {
                 },
                 ..s.a2a
             });
+            // The transcoder's video only: it has no RF input, so no sound.
             let out = a2a.configure(inputs)?;
             self.path = Some(Path::Transcode(Box::new(a2a)));
-            return Ok(out);
+            return Ok(out.into_iter().take(1).collect());
         }
         let c = Conversion::new(input, target, s)?;
         let out = c.stage.format();

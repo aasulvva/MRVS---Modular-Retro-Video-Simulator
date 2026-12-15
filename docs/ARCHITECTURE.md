@@ -589,7 +589,35 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
   carrier above half the sample rate; more than four echoes; an interferer that isn't RF with the wanted signal's
   lines and sample rate. Checksum tests in `mrvs-video/tests/rf.rs` and `rf_channel.rs` lock the output.
 - **`signal.rf`** has an `interferer` input only with interference on (ports come from the instance). Wanted and
-  interferer fields pair up in order; wanted fields left over at the end go out without one.
+  interferer fields pair up in order; wanted fields left over at the end go out without one. The optional `audio`
+  input comes last, so the other ports keep their indices.
+- **Sound** (`rf::sound`, #102). The programme travels inside the RF field: no wire runs from the modulator to the
+  receiver, so the channel's ghosts, stations and impulses and the receiver's noise and overload reach it.
+  - `SoundModulator` (in order, a block at a time): mono, a 15 kHz low-pass (`FirStream`), FM pre-emphasis at the
+    audio rate (`eq::fm_pre`; none on L), normalised to 1 at the permitted maximum (+9 dBu peak) through a soft
+    limiter to 1.1, then `RateConverter::starting_at` to the field's rate on absolute positions: audio sample n is
+    at n / fa, field sample a at a / fs, so ranged runs and the 262/263-line fields line up without block
+    arithmetic. The low-pass's delay is made up by telling the converter its input starts that many samples
+    earlier. A field is ready once the converter has passed its end (the next block's audio, or `finish`).
+    `Modulator::process_with_sound` adds it per sample to the carrier's line-interpolated noise and buzz; the FM
+    phase carries across fields (the no-audio path still restarts it each field, bit for bit as before).
+  - `SoundReceiver` (inside `Receiver`, when `ReceiverSpec::sound` asks for it) takes the I/Q after the noise and
+    overload. Intercarrier: a second IF (`ComplexFir`, the vision IF without its trap and with the sound on a
+    −20 dB shelf, streamed over a field's worth of history so field edges don't click), its envelope, then the
+    channel. Quasi-split: the channel, times the conjugate of the vision carrier decimated through a ±50 kHz
+    low-pass and limited. L: the channel tuned with the set, then the envelope over a 0.2 s carrier level. The
+    channel (`Decimator`) mixes by an oscillator kept on lines (as the modulator places its carrier), filters
+    (100 dB Kaiser: everything past it folds into the sound, the vision carrier 20 dB above it included) and keeps
+    the outputs at absolute multiples of D = round(fs / 500 kHz). The discriminator is arg(x[n]·x*[n−1]). Then
+    `RateConverter` to the audio rate, the 15 kHz low-pass and `eq::fm_de`. Delays: the filters' and the
+    discriminator's half sample, ahead of the converter, rounded to channel samples and given to the converter as
+    a later start; the low-pass's dropped from the output. The discriminator is muted while the filters first
+    fill, and at the end silence goes in after it (zeros into the RF filters would ring into clicks). Blocks go
+    out a block per field once their audio is complete. A field that doesn't follow the last restarts the chain.
+  - `Receiver::expected_sound_snr_db`: 3·Δf²·C / (2·N₀·∫₀ᴮ f²|D(f)|² df), C the sound carrier's power at the input
+    and N₀ the noise figure's density; the IF's shelf scales both, so it drops out. `tests/rf_sound.rs` holds it
+    to ±2 dB from 20 to 50 dBµV (quasi-split; intercarrier is buzz-limited), with the level, response, THD, buzz,
+    L's AM, A/V alignment and a ranged run.
 
 ### TBC (`mrvs_video::tbc`)
 `utility.tbc` is its module. Fields go in in order (the reference loop and the frame store are state); one field in

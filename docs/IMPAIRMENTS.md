@@ -1763,7 +1763,7 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## RF (`signal.rf`)
 
-RF: modulates a composite or S-Video signal onto a vision carrier, as a transmitter or a VCR's or console's RF modulator did (vestigial sideband, negative or positive modulation, the sound carrier; a cheap modulator's chroma delay, over-modulation and buzz), at a signal strength in dBµV. On the way: ghosts, another station on the same or a neighbouring channel (a second input), impulse noise and a level change. An RF input gets those only. A2A and the ADC receive it.
+RF: modulates a composite or S-Video signal onto a vision carrier, as a transmitter or a VCR's or console's RF modulator did (vestigial sideband, negative or positive modulation, the sound carrier; a cheap modulator's chroma delay, over-modulation and buzz), at a signal strength in dBµV. On the way: ghosts, another station on the same or a neighbouring channel (a second input), impulse noise and a level change. An RF input gets those only. Audio wired in goes on the sound carrier. A2A and the ADC receive it (and its sound).
 
 ### Signal strength (`strength_dbuv`)
 
@@ -1848,7 +1848,7 @@ The modulator's gain on the chroma band.
 
 ### Sound modulation (`sound_noise`)
 
-Programme-like modulation of the sound carrier (FM, or AM on L), as r.m.s. deviation against a third of the peak. It shows only where the sound carrier reaches the picture (tuned high, an envelope detector).
+Programme-like modulation of the sound carrier (FM, or AM on L), as r.m.s. deviation against a third of the peak, on top of any audio wired in. It shows in the picture only where the sound carrier reaches it (tuned high, an envelope detector).
 
 **Looks like:** Nothing on a well-tuned set; tuned high, or on an envelope detector, a fine pattern over the picture that moves with the sound.
 
@@ -2752,6 +2752,16 @@ RF input: the weakest signal the AGC can still bring up to full level. Below it 
 ![Sensitivity at 55 dBµV](impairments/convert-adc-sensitivity_dbuv.jpg)
 *Sensitivity at 55 dBµV.*
 
+### Sound detector (`sound_detector`)
+
+RF input: how the FM sound is taken off. Intercarrier, from the beat of the vision and sound carriers, buzzes with bright pictures and captions, worse off tune; quasi-split, against the vision carrier filtered and limited, hardly at all. System L's AM sound always has its own channel.
+
+**Looks like:** On the received sound (the audio output): intercarrier buzzes at the field rate with bright pictures and captions, more off tune, and harshly when white over-modulates; quasi-split stays quiet. On a weak signal intercarrier sound breaks up into hiss and clicks first.
+
+**Cause:** How the set took the sound off: most sets used the vision carrier's beat with the sound carrier (intercarrier), which carries the picture's modulation into the sound; later and better sets used a separate quasi-split sound IF.
+
+*default intercarrier · options: Intercarrier (most sets); Quasi-split sound (later sets)*
+
 ### Simple mode
 
 Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NODE.SCALE=LEVEL` on the command line.
@@ -2782,9 +2792,9 @@ Each scale sets a group of the settings above, from 0 (pristine) to 7; `--set NO
 
 ## A2A (`convert.a2a`)
 
-Analog to analog: converts any signal form to any other, as a box would. Component to composite or S-Video encodes; composite to S-Video separates Y/C; composite or S-Video to component decodes (with the decoder's settings); between colour systems on the same lines it decodes and encodes again. RF is received first, as a TV's tuner did (with the receiver's settings).
+Analog to analog: converts any signal form to any other, as a box would. Component to composite or S-Video encodes; composite to S-Video separates Y/C; composite or S-Video to component decodes (with the decoder's settings); between colour systems on the same lines it decodes and encodes again. RF is received first, as a TV's tuner did (with the receiver's settings); its sound comes out on the audio output.
 
-System, Colour killer, Colour killer noise, Noise figure, Sensitivity: as on [ADC](#convert-adc).
+System, Colour killer, Colour killer noise, Noise figure, Sensitivity, Sound detector: as on [ADC](#convert-adc).
 
 ### Simple mode
 

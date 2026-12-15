@@ -189,7 +189,14 @@ Analog Video Source, a player's line output (below)
     is deep in it. The snow comes from the receiver's noise figure.
   - **Sound carrier:** on or off, with a level against the system's. Its modulation shows only where it reaches the
     picture (tuned high, an envelope detector): programme-like noise (FM, or AM on L) and **buzz**, the picture
-    leaking into a cheap modulator's sound (each line's level deviates the carrier). The sound itself is #102's.
+    leaking into a cheap modulator's sound (each line's level deviates the carrier).
+  - **Programme sound** (#102): `[ANALOG-AUDIO]` wired to the optional `audio` input (after `interferer`, so
+    saved graphs keep their port numbers) goes on the sound carrier: mono (the channels' mean), a 15 kHz low-pass,
+    pre-emphasis (75 µs on M and N, 50 µs on the others), scaled so the permitted maximum level (+9 dBu, a
+    low-frequency sine) reaches the system's peak deviation (±25 kHz on M, ±50 kHz on the others) with a soft
+    limiter just above it; on L, AM to 80% depth with no emphasis. The FM phase runs on across fields. Each field
+    waits for the audio a little past its end (the next block). The audio's blocks must come at the field rate.
+    Unwired, the output is as before. An RF input refuses audio (it already carries its sound).
   - **Modulator quality:** video gain (above 0 dB the whites over-modulate and run out of carrier: crushed whites),
     chroma delay (±300 ns) and chroma level. **Presets:** broadcast transmitter, VCR RF out, console or computer RF
     modulator (approximate values); rabbit ears in town (46 dBµV, two ghosts), fringe area (33 dBµV), busy road
@@ -203,7 +210,9 @@ Analog Video Source, a player's line output (below)
     run late, so an unsynchronised station's sync and blanking cross the picture.
   - **Impulse noise:** a rate and level, from ignition (random clicks) or an appliance (bands near the mains peaks).
   - **Level change** (gain or loss), last: a splitter, a cable, an amplifier.
-- Component inputs are refused (encode them first). RF goes on to a **receiver** in A2A or the ADC (below).
+- Component inputs are refused (encode them first). RF goes on to a **receiver** in A2A or the ADC (below), whose
+  sound comes out of their audio outputs. The sound travels inside the RF, so ghosts, other stations, impulses
+  and the receiver's noise reach it as they reach the picture.
 - The pattern source makes RF directly, as composite through `signal.rf`'s defaults.
 
 **Composite and S-Video** (`[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`)
@@ -271,7 +280,18 @@ Analog Video Source, a player's line output (below)
   - composite or S-Video → component: the decoder, with the decoder settings below (shared with the ADC), then the chosen levels and sync;
   - composite or S-Video → another colour system on the same lines (for example NTSC-M → PAL-M): decoded and encoded again, a transcoder. Another line count needs the Analog Standards Converter (below).
   - SECAM works both ways, so PAL ↔ SECAM transcodes too. The decoder and the 3D separators hold a few fields back and send them at the end.
-  - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms), the sensitivity (−20 dBµV: the weakest signal the AGC can still bring up to full level; below it the AGC runs out of gain and sync, picture and burst fall dB for dB, following the AGC's time constant, while the SNR stays the noise figure's, so the picture goes dim and flat and the colour killer's level test fires as well as its noise test; the default leaves practically every signal its level), the noise figure (6 dB), the tuner's overload point (95 dBµV: near it the sync tips compress, the picture loses contrast and a strong signal cross-modulates) and the IF's selectivity (50 dB: how far it holds down the neighbouring channels). **Receiver presets** (A2A and the ADC; approximate, the tuning left alone): 1970s portable (sensitivity 55 dBµV, noise figure 10 dB, envelope detector, overload 85 dBµV, selectivity 35 dB), ordinary 1980s set (45, 7, envelope, 90, 45) and good 1990s set (30, 5, synchronous, 100, 60).
+  - RF → anything: the receiver first, as a TV's tuner and IF did, then as from composite. A2A doesn't make RF (that's `signal.rf`). **Receiver settings** (shared with the ADC): the RF system its IF is built for (auto; another one than the transmitter's leaves its sound carrier outside the trap), fine tuning (±2 MHz: tuned low the carrier climbs the Nyquist slope and colour fades, tuned high the sound carrier comes in as a fine pattern), the detector (synchronous, or envelope, with quadrature distortion on edges and the 920 kHz sound–chroma beat when tuned high), the AGC time constant (20 ms), the sensitivity (−20 dBµV: the weakest signal the AGC can still bring up to full level; below it the AGC runs out of gain and sync, picture and burst fall dB for dB, following the AGC's time constant, while the SNR stays the noise figure's, so the picture goes dim and flat and the colour killer's level test fires as well as its noise test; the default leaves practically every signal its level), the noise figure (6 dB), the tuner's overload point (95 dBµV: near it the sync tips compress, the picture loses contrast and a strong signal cross-modulates) and the IF's selectivity (50 dB: how far it holds down the neighbouring channels). **Receiver presets** (A2A and the ADC; approximate, the tuning left alone): 1970s portable (sensitivity 55 dBµV, noise figure 10 dB, envelope detector, overload 85 dBµV, selectivity 35 dB), ordinary 1980s set (45, 7, envelope, 90, 45) and good 1990s set (30, 5, synchronous, 100, 60, quasi-split sound). **Received sound** (#102, A2A's `audio` output;
+the ADC's when its audio input is unwired; a block per field, a field or two behind the video): the **sound
+detector** is intercarrier (default: the beat of the vision and sound carriers in the envelope of an IF with no
+sound trap and the sound on a shelf 20 dB down, so the vision carrier's amplitude and phase modulation reach the
+sound as buzz: louder with bright captions, off tune, and very loud when white over-modulates) or quasi-split
+(against the vision carrier filtered to ±50 kHz and limited: buzz 30 dB and more lower). System L's AM sound has
+its own channel, tuned with the set, and an envelope detector. Then a channel filter (±130 kHz, 100 dB down from
+200 kHz) at about 500 kHz, a limiter and a phase-difference discriminator (its threshold and clicks come of
+themselves, at about 15 dBµV quasi-split and 25 dBµV intercarrier, where the vision carrier sinks into the noise),
+the audio rate (**sound rate**: 48, 44.1 or 32 kHz), a 15 kHz low-pass and de-emphasis. Above threshold the SNR
+(the permitted maximum's sine against the noise, unweighted) is 3·Δf²·C / (2·N₀·∫f²·|D(f)|² df) over the audio
+band, D the de-emphasis: 85 dB at 60 dBµV on M with a 6 dB noise figure, a dB per dB below.
 - **Analog Standards Converter** (`convert.standards_converter`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): converts between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's converter did. It is built from the other converters and #18's methods rather than duplicating them.
   - **Target system:** any colour system, or auto, which picks the other line standard (PAL from 525 lines, NTSC-M from 625; B/W 525 ↔ B/W 625).
   - **Colour transcoding** (the target is on the input's lines: PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): decoded and encoded again, as A2A does, with no temporal change. Every field keeps its index, timing and dropouts. The losses are the decode's and the re-encode's: the chroma bandwidth, cross-colour baked in by the first decode, and SECAM's line-sequential colour. PAL → SECAM → PAL loses about 7 dB of chroma at 0.75 MHz.
