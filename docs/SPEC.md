@@ -198,15 +198,25 @@ Analog Video Source, a player's line output (below)
     waits for the audio a little past its end (the next block). The audio's blocks must come at the field rate.
     Unwired, the output is as before. An RF input refuses audio (it already carries its sound).
   - **Stereo sound** (#102): *auto* (default) sends stereo audio as the system's usual multiplex and mono audio as
-    mono (above); or *mono*, *BTSC*, *EIAJ* or *A2*. **BTSC** (M): (L+R)/2 as mono, a pilot at fH (5 kHz) and
+    mono (above); or *mono*, *BTSC*, *EIAJ*, *A2* or *NICAM*. **BTSC** (M): (L+R)/2 as mono, a pilot at fH (5 kHz) and
     (L−R)/2 dbx-TV companded, DSB-SC at 2 fH (50 kHz peak). **EIAJ** (M, Japan's FM-FM): (L+R)/2 as mono, an FM
     subcarrier at 2 fH (20 kHz, itself ±10 kHz) carrying (L−R)/2 with 75 µs, and a control carrier at 3.5 fH
     (2 kHz) AM'd 60% at 982.5 Hz (stereo) or 922.5 Hz (dual). **A2** (B, G, D/K): (L+R)/2 on the first carrier and
     R on a second 15.5 fH (242.2 kHz) above it and 7 dB under it, with its own FM, 50 µs and a 3.5 fH pilot (2.5 kHz)
     AM'd 50% at fH/133 (117.5 Hz, stereo) or fH/57 (274.1 Hz, dual). Subcarriers and pilots are locked to the
     lines. **Dual sound** sends the left channel as the first language and the right as the second (EIAJ: the
-    first as mono, the second on the subcarrier; A2: one on each carrier); auto picks EIAJ for it on M. BTSC's
-    second language (SAP) and NICAM (#102 part 3) are not in yet; other systems' multiplexes are refused.
+    first as mono, the second on the subcarrier; A2: one on each carrier; NICAM: the first as the FM carrier's
+    mono, both on NICAM); auto picks EIAJ for it on M. **NICAM 728** (auto on I and L; also B, G and D/K): the FM
+    (or L's AM) carrier keeps (L+R)/2 (or the first language), and a carrier of its own, 6.552 MHz above vision on
+    I and 5.85 MHz on the others and 20 dB under peak vision, carries both channels digitally: 32 kHz, 15 kHz
+    band-limited, J.17 pre-emphasis, 14 bits companded to 10 in blocks of 32 (`dsp::nicam`), in 728-bit frames a
+    millisecond (the alignment word, control bits for stereo or dual mono, 64 samples each with a parity bit over
+    its 6 MSBs that also carries its block's scale factor by majority, interleaved 44 × 16 and scrambled by
+    x⁹ + x⁴ + 1), DQPSK at 364 kbaud shaped root-raised-cosine (100% roll-off on I, 40% on the others). Dual mono
+    alternates frames, each language's 64 samples a pair of frames. It needs a
+    sample rate above about 14 MHz on I (12.2 MHz on the others); below it auto sends mono (and a receiver's auto
+    decoder decodes none). BTSC's second language (SAP) is not in;
+    other systems' multiplexes are refused.
   - **Modulator quality:** video gain (above 0 dB the whites over-modulate and run out of carrier: crushed whites),
     chroma delay (±300 ns) and chroma level. **Presets:** broadcast transmitter, VCR RF out, console or computer RF
     modulator (approximate values); rabbit ears in town (46 dBµV, two ghosts), fringe area (33 dBµV), busy road
@@ -303,14 +313,22 @@ the audio rate (**sound rate**: 48, 44.1 or 32 kHz), a 15 kHz low-pass and de-em
 (the permitted maximum's sine against the noise, unweighted) is 3·Δf²·C / (2·N₀·∫f²·|D(f)|² df) over the audio
 band, D the de-emphasis: 85 dB at 60 dBµV on M with a 6 dB noise figure, a dB per dB below. The **stereo
 decoder** is none (default: a mono set, mono output; a stereo broadcast plays as (L+R)/2, with a faint pilot on
-BTSC), *auto* (the system's: BTSC on M, A2 on B, G and D/K, mono on the others) or BTSC, EIAJ or A2; with one the
-output is stereo. It switches on what the broadcast signals, re-decided each field: BTSC's pilot (averaged over
+BTSC), *auto* (the system's: BTSC on M, A2 on B, G and D/K, NICAM on I and L, mono on N) or BTSC, EIAJ, A2 or
+NICAM; with one the output is stereo. It switches on what the broadcast signals, re-decided each field: BTSC's pilot (averaged over
 20 ms; stereo above 65% of its level, mono below 35%), EIAJ's and A2's ident tones on their pilots (averaged over
 0.1 s; a tone 20% deep picks stereo or dual). In mono the channels are both the mono sound. BTSC's pilot is
 cancelled before the difference is taken off at twice its phase, then dbx-TV expanded; EIAJ's subcarrier is
 filtered (±12 kHz) and FM-detected, the mono held back to match; A2's carriers each have a ±80 kHz channel.
 Separation is about 40 dB (EIAJ), 45 dB (BTSC) and 55 dB (A2). **Dual sound** output: I (the first language) on
-both channels, II, or I left and II right. The 1990s preset has the auto decoder.
+both channels, II, or I left and II right. The 1990s preset has the auto decoder. **NICAM** is taken off the
+intercarrier's envelope (its shelf widened over the NICAM carrier) or, quasi-split and on L, the received signal,
+through the matched root-raised-cosine filter read at the transmitter's symbol instants (ideal clock recovery)
+and differentially detected (no carrier recovery needed). A sample whose parity fails is concealed (the mean of
+its neighbours, or the last); errors in the 4 unprotected LSBs, and double errors, pass as clicks. The set plays
+NICAM once it has seen two good alignment words and 32 frames (it loses the lock after 4 bad ones), takes the mode once 4 frames agree on it, and falls
+back to the FM (AM) carrier's mono while more than 1% of the last 32 frames' samples fail their parity, coming
+back below 0.2%. On I with a 6 dB noise figure it is error-free down to about 33 dBµV quasi-split (34 intercarrier),
+clicks below that and falls back at about 28.5 (31.5): some 14 dB above the FM threshold.
 - **Analog Standards Converter** (`convert.standards_converter`, `[ANALOG-VIDEO]` → `[ANALOG-VIDEO]`): converts between NTSC, PAL and SECAM, as a broadcaster's or dubbing house's converter did. It is built from the other converters and #18's methods rather than duplicating them.
   - **Target system:** any colour system, or auto, which picks the other line standard (PAL from 525 lines, NTSC-M from 625; B/W 525 ↔ B/W 625).
   - **Colour transcoding** (the target is on the input's lines: PAL ↔ SECAM, NTSC-M ↔ PAL-M, PAL ↔ PAL-N): decoded and encoded again, as A2A does, with no temporal change. Every field keeps its index, timing and dropouts. The losses are the decode's and the re-encode's: the chroma bandwidth, cross-colour baked in by the first decode, and SECAM's line-sequential colour. PAL → SECAM → PAL loses about 7 dB of chroma at 0.75 MHz.

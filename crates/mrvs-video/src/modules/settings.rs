@@ -753,6 +753,7 @@ const STEREO_DECODERS: &[EnumOption] = &[
     opt("btsc", "BTSC / MTS (M: the Americas)"),
     opt("eiaj", "EIAJ FM-FM (M: Japan)"),
     opt("a2", "A2 / Zweikanalton (B, G, D/K)"),
+    opt("nicam", "NICAM 728 (I, L; B, G, D/K)"),
 ];
 
 const DUAL_OUTPUTS: &[EnumOption] = &[
@@ -785,9 +786,10 @@ pub(crate) fn sound_params(group: &'static str) -> Vec<ParamSpec> {
             "sound_stereo",
             "Stereo decoder",
             "RF input: the set's stereo decoder (the audio output is stereo with one). Auto \
-             decodes the system's usual multiplex (BTSC on M, A2 on B, G and D/K); a set built \
-             for Japan decodes EIAJ. It switches to stereo (or dual sound) on the broadcast's \
-             pilot, and back to mono when the pilot is lost in noise.",
+             decodes the system's usual multiplex (BTSC on M, A2 on B, G and D/K, NICAM on I \
+             and L); a set built for Japan decodes EIAJ. It switches to stereo (or dual sound) \
+             on the broadcast's pilot, and back to mono when the pilot is lost in noise. NICAM \
+             clicks on a weak signal, then falls back to the FM (or AM) carrier's mono.",
             group,
             STEREO_DECODERS,
             "mono",

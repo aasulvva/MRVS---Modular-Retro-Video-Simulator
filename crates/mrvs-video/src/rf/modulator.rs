@@ -11,6 +11,7 @@ use mrvs_dsp::noise::gaussian_pair;
 use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 
+use super::nicam;
 use super::sound::{A2_LEVEL_DB, SoundModulator, a2_offset_hz};
 use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, system_for};
 
@@ -257,6 +258,19 @@ impl Modulator {
                     programme.phase2,
                     (&mut i, &mut q),
                 );
+            }
+            if let Some((ni, nq)) = &audio.nicam {
+                // NICAM's carrier, at its level against peak vision (moved with the sound's).
+                let rf = self.system.params();
+                let a = (s.amplitude
+                    * libm::pow(10.0, (rf.sound_ratio_db + nicam::LEVEL_DB) / 20.0))
+                    as f32;
+                for (o, v) in i.iter_mut().zip(ni) {
+                    *o += a * v;
+                }
+                for (o, v) in q.iter_mut().zip(nq) {
+                    *o += a * v;
+                }
             }
         } else if let Some(s) = self.sound {
             let spl = field.samples_per_line() as usize;

@@ -629,6 +629,24 @@ A composite signal on a vision carrier, as a transmitter or an RF modulator sent
     multiplex signalled when it came in (`Received`), and the block is matrixed with that. The mono decoder keeps
     the part-1 chain bit for bit. `tests/rf_sound.rs` checks separation (25 dB at least), dual sound and both kinds
     of compatibility.
+  - NICAM (`rf/nicam.rs`, `Multiplex::Nicam`). The FM (AM) carrier runs the mono chain on (L+R)/2 or the first
+    language; `NicamTx` low-passes both channels (15 → 16 kHz), converts them to 32 kHz (the low-pass's delay made
+    up, its tail flushed at the end) and builds a frame per millisecond of stream time (frame f holds 32 kHz
+    samples 32f..32f+32 and goes out in symbols 364f..364f+364, so nothing needs undoing at the far end), its
+    symbols queued with the DQPSK phase running on. `take` sums the queued symbols' root-raised-cosine pulses
+    (tabulated at 16 steps a field sample, ±5 symbols) over the field and puts them on the carrier with an
+    exact-on-lines `Oscillator`; `Programme::nicam` carries the I and Q, which `Modulator` adds 20 dB under peak
+    vision. Symbol n sits at field sample n·fs/364 000 in exact integers (`SymbolClock`), so ranged runs line up.
+    `NicamRx` buffers the mixed-down carrier, takes each symbol's matched-filter output once its window is in
+    (the intercarrier envelope's filter delay, `lag`, added), detects it against the last, collects whole frames
+    from the first symbol that has one before it, descrambles, deinterleaves, takes the scale factors by majority,
+    conceals parity failures and expands and de-emphasises. Its 32 kHz output goes to two more `RxLeg`s (a
+    converter to the audio rate, the 15 kHz low-pass, no shaping), aligned to the same audio sample index as the
+    FM leg. Each pending field carries `received()`: NICAM's mode while it plays, mono (the FM leg) when it has
+    fallen back. `finish` pushes the intercarrier filter's tail and pads the buffer with silence for the last
+    symbols. `tests/rf_sound.rs` checks levels, separation (better than 100 dB), THD, dual sound, the click rate
+    rising near threshold, the fallback, a set with no NICAM carrier and a ranged run; `rf::nicam`'s unit tests
+    check the pulses, the scrambler, the interleaver, frame coding with a concealed error and the bare modem.
 
 ### TBC (`mrvs_video::tbc`)
 `utility.tbc` is its module. Fields go in in order (the reference loop and the frame store are state); one field in

@@ -21,6 +21,7 @@
 
 mod channel;
 mod modulator;
+mod nicam;
 mod receiver;
 pub mod sound;
 mod system;
@@ -29,6 +30,7 @@ pub use channel::{
     Channel, ChannelSpec, Echo, ImpulseSource, Impulses, Interference, InterfererKind, MAX_ECHOES,
 };
 pub use modulator::{Modulator, ModulatorSpec};
+pub use nicam::NicamStatus;
 pub use receiver::{Detector, Receiver, ReceiverSpec};
 pub use sound::{
     DualOutput, Multiplex, Received, SoundDetector, SoundModulator, SoundReceiver, SoundSpec,
