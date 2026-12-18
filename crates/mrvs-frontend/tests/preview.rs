@@ -436,3 +436,111 @@ fn an_audio_port_is_previewed_block_by_block() {
     }
     assert!(preview.cached().iter().any(|run| run.contains(&20)));
 }
+
+/// A test pattern that promises a frame more than it has, as a file's container duration can
+/// (a webm whose audio runs past its last frame).
+struct Overpromising(Box<dyn mrvs_core::module::Module>);
+
+static PATTERN: std::sync::OnceLock<mrvs_core::module::ModuleDescriptor> =
+    std::sync::OnceLock::new();
+
+fn overpromising(
+    params: &mrvs_core::module::Params,
+) -> Result<Box<dyn mrvs_core::module::Module>, mrvs_core::module::ModuleError> {
+    let inner = (PATTERN.get().expect("registered").factory)(params)?;
+    Ok(Box::new(Overpromising(inner)))
+}
+
+impl mrvs_core::module::Module for Overpromising {
+    fn ports(&self) -> mrvs_core::module::Ports {
+        self.0.ports()
+    }
+    fn setup(&mut self, setup: &mrvs_core::module::Setup) {
+        self.0.setup(setup);
+    }
+    fn connect(&mut self, connections: &mrvs_core::module::Connections) {
+        self.0.connect(connections);
+    }
+    fn configure(
+        &mut self,
+        inputs: &[SignalFormat],
+    ) -> Result<Vec<SignalFormat>, mrvs_core::module::ModuleError> {
+        self.0.configure(inputs)
+    }
+    fn generate(
+        &mut self,
+        out: &mut mrvs_core::module::Outputs,
+        ctx: &mrvs_core::module::Context,
+    ) -> Result<mrvs_core::module::Flow, mrvs_core::module::ModuleError> {
+        self.0.generate(out, ctx)
+    }
+    fn finish(
+        &mut self,
+        out: &mut mrvs_core::module::Outputs,
+        ctx: &mrvs_core::module::Context,
+    ) -> Result<(), mrvs_core::module::ModuleError> {
+        self.0.finish(out, ctx)
+    }
+    fn expected_units(&self) -> Option<u64> {
+        Some(self.0.expected_units()? + 1)
+    }
+}
+
+/// The last frame the source promises isn't there: the preview settles on the last one that
+/// is, for a picture and for an audio port, instead of running again and again for it (#246).
+#[test]
+fn a_source_that_ends_early_ends_the_timeline() {
+    let mut r = registry();
+    let pattern = r.get("input.test_pattern").unwrap().clone();
+    let _ = PATTERN.set(pattern.clone());
+    r.register(mrvs_core::module::ModuleDescriptor {
+        type_id: "test.overpromising_pattern",
+        factory: overpromising,
+        ..pattern
+    })
+    .unwrap();
+    let r = Arc::new(r);
+    let mut g = Graph::new();
+    let source = add(
+        &mut g,
+        &r,
+        "test.overpromising_pattern",
+        &[("duration_s", ParamValue::Float(1.0))],
+    );
+    for port in [0, 1] {
+        let target = Target { node: source, port };
+        let audio = Target::audio_for(&g, &r, source);
+        let mut preview = Preview::new(Arc::clone(&r), Arc::new(|| {}));
+        // The first frame, for the length the source promises.
+        let started = Instant::now();
+        while !preview.has(0) {
+            preview.update(&g, Some(target), &audio, Quality::Full, 0);
+            assert!(preview.error().is_none(), "{:?}", preview.error());
+            assert!(started.elapsed() < Duration::from_secs(60), "no frame 0");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let promised = preview.info().and_then(|i| i.frames).unwrap();
+        // Then its last frame, as the GUI asks: the position kept inside the frames it knows.
+        let mut position = promised - 1;
+        let started = Instant::now();
+        loop {
+            preview.update(&g, Some(target), &audio, Quality::Full, position);
+            assert!(preview.error().is_none(), "{:?}", preview.error());
+            if let Some(frames) = preview.info().and_then(|i| i.frames) {
+                position = position.min(frames - 1);
+            }
+            if preview.has(position) && !preview.busy() {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "port {port}: frame {position} of {promised} never came"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let frames = preview.info().and_then(|i| i.frames).unwrap();
+        assert!(frames < promised, "port {port}: {frames} of {promised}");
+        assert_eq!(position, frames - 1, "port {port}");
+        assert_eq!(preview.audio_target(), port == 1);
+    }
+}

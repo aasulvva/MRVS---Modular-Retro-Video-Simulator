@@ -17,6 +17,10 @@
 //!   quality. Any other edit, a node moved or a change downstream, keeps it. A change clears it
 //!   and, after [`DEBOUNCE`] without another, starts a new run; a run that is no longer wanted
 //!   is cancelled and left to stop on its own.
+//! - **Where it ends:** a source's length is an estimate, and can promise a frame or two it
+//!   doesn't have. A run that reaches the end of the source marks it, and the frame count stops
+//!   there; a run that starts too near the end to deliver anything is tried again from further
+//!   back, so the preview settles on the last frame there is.
 //!
 //! Frames are counted from the start of the source at the target's frame rate (an audio
 //! target's block rate). Nothing here knows about egui: pictures are 8-bit RGBA, for the GUI to
@@ -48,6 +52,13 @@ pub const DEBOUNCE: Duration = Duration::from_millis(100);
 pub const PREROLL_FRAMES: u64 = 1;
 /// Frames run past the one wanted.
 pub const LOOKAHEAD_FRAMES: u64 = 4;
+
+/// How far from the end of what a source promises a start it refuses counts as past its end
+/// rather than a fault: a source's length is an estimate, off by a frame or two.
+const END_SLACK_FRAMES: u64 = 4;
+
+/// How much further back a run may start (the preview's `reach`) before it gives up on a frame.
+const MAX_REACH_FRAMES: u64 = 16;
 /// What the cache may hold before it drops the frames furthest from the one wanted.
 pub const CACHE_BYTES: usize = 512 << 20;
 
@@ -584,6 +595,8 @@ struct JobState {
     reached: Option<Duration>,
     error: Option<String>,
     finished: bool,
+    /// The run reached the end of the source (it wasn't stopped).
+    ended: bool,
 }
 
 /// A run in the background. Dropping it cancels it without waiting.
@@ -592,6 +605,8 @@ struct Job {
     /// The run stops once it has delivered this frame.
     goal: Arc<AtomicU64>,
     first: u64,
+    /// The frame it was started for.
+    wanted: u64,
     state: Arc<Mutex<JobState>>,
     stats: Arc<RunStats>,
 }
@@ -621,6 +636,14 @@ pub struct Preview {
     cache: Arc<Mutex<Cache>>,
     job: Option<Job>,
     info: Option<Info>,
+    /// Where a run found the source to end: past its last frame. A source's length is an
+    /// estimate (the container's duration), and it can promise a frame or two more than it
+    /// has; without this, the preview would ask for one of them for ever.
+    end: Option<u64>,
+    /// How much further back than [`PREROLL_FRAMES`] runs start: a run that starts very near
+    /// the end can find nothing to deliver (the source starts at its next frame), so after
+    /// one reaches the end without the frame wanted, the next starts earlier.
+    reach: u64,
     error: Option<String>,
     costs: Vec<NodeCost>,
     updated_in: Option<Duration>,
@@ -638,6 +661,8 @@ impl Preview {
             cache: Arc::default(),
             job: None,
             info: None,
+            end: None,
+            reach: 0,
             error: None,
             costs: Vec::new(),
             updated_in: None,
@@ -667,6 +692,8 @@ impl Preview {
             lock(&self.cache).clear();
             self.changed_at = Instant::now();
             self.error = None;
+            self.end = None;
+            self.reach = 0;
             if target_changed {
                 self.info = None;
                 self.costs.clear();
@@ -674,7 +701,10 @@ impl Preview {
             }
         }
         let target = self.key.as_ref()?.target;
-        self.poll();
+        let ended = self.poll();
+        if let (Some(end), Some(info)) = (self.end, self.info.as_mut()) {
+            info.frames = Some(info.frames.map_or(end, |f| f.min(end)));
+        }
         if self.error.is_some() {
             return None;
         }
@@ -687,9 +717,19 @@ impl Preview {
             cache.focus = wanted;
             cache.has(wanted)
         };
+        if cached {
+            self.reach = 0;
+        } else if ended {
+            // The source ended without the frame wanted: start further back.
+            if self.reach >= MAX_REACH_FRAMES {
+                self.error = Some(format!("the source ends before frame {wanted}"));
+                return None;
+            }
+            self.reach = (self.reach * 2).max(END_SLACK_FRAMES);
+        }
         if let Some(job) = &self.job {
             let next = lock(&job.state).next;
-            if cached || (job.first..=next + LOOKAHEAD_FRAMES).contains(&wanted) {
+            if cached || (job.first..=next.max(job.wanted) + LOOKAHEAD_FRAMES).contains(&wanted) {
                 job.goal
                     .fetch_max(wanted + LOOKAHEAD_FRAMES, Ordering::SeqCst);
                 return None;
@@ -829,11 +869,12 @@ impl Preview {
         self.job.is_some()
     }
 
-    fn poll(&mut self) {
+    /// Takes in what the run has found. Whether it has just reached the end of the source.
+    fn poll(&mut self) -> bool {
         let Some(job) = &self.job else {
-            return;
+            return false;
         };
-        let finished = {
+        let (finished, ended) = {
             let state = lock(&job.state);
             if let Some(info) = &state.info {
                 self.info = Some(info.clone());
@@ -844,7 +885,11 @@ impl Preview {
             if let Some(error) = &state.error {
                 self.error = Some(error.clone());
             }
-            state.finished
+            // Only a run that delivered something knows where the source ends.
+            if state.ended && state.next > job.first {
+                self.end = Some(self.end.map_or(state.next, |e| e.min(state.next)));
+            }
+            (state.finished, state.ended)
         };
         self.costs = job
             .stats
@@ -855,14 +900,16 @@ impl Preview {
         if finished {
             self.job = None;
         }
+        finished && ended
     }
 
     fn start(&mut self, target: Target, quality: Quality, wanted: u64) {
-        let first = wanted.saturating_sub(PREROLL_FRAMES);
+        let first = wanted.saturating_sub(PREROLL_FRAMES + self.reach);
         let job = Job {
             cancel: CancelToken::new(),
             goal: Arc::new(AtomicU64::new(wanted + LOOKAHEAD_FRAMES)),
             first,
+            wanted,
             state: Arc::new(Mutex::new(JobState {
                 next: first,
                 ..JobState::default()
@@ -922,7 +969,9 @@ impl Run {
         let result = self.run();
         let mut state = lock(&self.state);
         match result {
-            Ok(()) | Err(RunFailed::Run(RunError::Cancelled)) => {}
+            Ok(()) => state.ended = !self.cancel.is_cancelled(),
+            Err(RunFailed::PastEnd) => state.ended = true,
+            Err(RunFailed::Run(RunError::Cancelled)) => {}
             Err(RunFailed::Run(e)) => state.error = Some(e.to_string()),
             Err(RunFailed::Other(e)) => state.error = Some(e),
         }
@@ -1022,11 +1071,13 @@ impl Run {
 
         // The run starts at a time, so it needs the frame rate: an earlier run's, or a build
         // without a range to find it; if the graph has changed it, it builds again.
-        let mut rate = match &self.known {
-            Some(info) => info.frame_rate,
+        // And how many frames the source promises, to tell its end from a fault.
+        let (mut rate, promised) = match &self.known {
+            Some(info) => (info.frame_rate, info.frames),
             None => {
-                let (_, formats) = build(None, Arc::new(|_, _| {}), &mut taps, &mut slots)?;
-                Info::of(formats[0].clone(), None).frame_rate
+                let (pipeline, formats) = build(None, Arc::new(|_, _| {}), &mut taps, &mut slots)?;
+                let info = Info::of(formats[0].clone(), pipeline.source_seconds());
+                (info.frame_rate, info.frames)
             }
         };
         let started = Instant::now();
@@ -1044,7 +1095,15 @@ impl Run {
                 count,
                 started,
             });
-            let (pipeline, formats) = build(range, tap, &mut taps, &mut slots)?;
+            let (pipeline, formats) = match build(range, tap, &mut taps, &mut slots) {
+                // The source checks the start against its own estimate of its length, which
+                // can end a frame before the one the preview was given: a start that near the
+                // end and refused is past it.
+                Err(_) if promised.is_some_and(|f| self.first + END_SLACK_FRAMES >= f) => {
+                    return Err(RunFailed::PastEnd);
+                }
+                built => built?,
+            };
             let seconds = pipeline
                 .source_seconds()
                 .map(|s| s + range.map_or(0.0, |r| r.start));
@@ -1158,6 +1217,8 @@ impl Run {
 enum RunFailed {
     Run(RunError),
     Other(String),
+    /// The run would start after the source's last frame.
+    PastEnd,
 }
 
 #[cfg(test)]
