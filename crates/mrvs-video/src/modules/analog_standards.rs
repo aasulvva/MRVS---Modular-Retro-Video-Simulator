@@ -10,14 +10,15 @@
 //!   [`StandardsConverter`] (drop/repeat, field blend or motion-compensated; for the optical
 //!   method field blend, then [`Optical`]: a camera filming a monitor), then the
 //!   [`AnalogRenderer`] and the encoder (or [`ComponentLink`])
-//!   on the target's lines. The output's field indices count from 0 at the target rate, and its
-//!   sync is new: the input's timing errors and dropouts are not carried over.
+//!   on the target's lines. The output's field indices count from 0 at the target rate (in a
+//!   ranged run from the range's first frame at that rate, as the DAC's do), and its sync is
+//!   new: the input's timing errors and dropouts are not carried over.
 //!
 //! Like A2A, it adds no errors of its own beyond the decode, the store and the re-encode.
 //!
 //! The optional audio input (#199) goes out with the video: on the same lines untouched, across
-//! line counts re-cut at the same speed into a block per output field ([`Recut`]), numbered from
-//! 0 as the fields are, and padded with silence to the last field. Every method takes each output
+//! line counts re-cut at the same speed into a block per output field ([`Recut`]), numbered as
+//! the fields are, and padded with silence to the last field. Every method takes each output
 //! field from the source at that field's time, so the audio needs no delay.
 
 use std::sync::Arc;
@@ -25,8 +26,8 @@ use std::sync::Arc;
 use mrvs_core::CoreError;
 use mrvs_core::module::{
     Category, Connections, Context, EnumOption, Macro, Module, ModuleDescriptor, ModuleError,
-    Outputs, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Unit, When, check_av_formats,
-    hint, levels, row,
+    Outputs, ParamSpec, ParamValue, Params, PortSpec, Ports, Preset, Setup, TimeRange, Unit, When,
+    check_av_formats, hint, levels, row,
 };
 use mrvs_core::signal::{
     AnalogAudioFormat, AnalogField, AnalogFormat, AudioClock, ChannelLayout, Recut, Signal,
@@ -412,6 +413,7 @@ fn factory(params: &Params) -> Result<Box<dyn Module>, ModuleError> {
         audio_in: false,
         audio_out: false,
         recut: None,
+        range: None,
     }))
 }
 
@@ -439,12 +441,19 @@ struct Conversion {
     optical: Option<Optical>,
     renderer: AnalogRenderer,
     stage: Stage,
+    /// The index of the first field out.
+    first_field: u64,
     /// Fields sent so far.
     fields_out: u64,
 }
 
 impl Conversion {
-    fn new(input: AnalogFormat, target: ColorSystem, s: &Settings) -> Result<Self, CoreError> {
+    fn new(
+        input: AnalogFormat,
+        target: ColorSystem,
+        s: &Settings,
+        range: Option<TimeRange>,
+    ) -> Result<Self, CoreError> {
         let standard = target.line_standard();
         let source = input.line_standard;
         if !matches!(source, LineStandard::Sd525 | LineStandard::Sd625) {
@@ -484,7 +493,13 @@ impl Conversion {
         if target.is_monochrome() {
             render.monochrome = Some(Monochrome::Luma);
         }
-        let renderer = AnalogRenderer::new(converter.output(), &render)?;
+        let mut renderer = AnalogRenderer::new(converter.output(), &render)?;
+        if let Some(range) = range {
+            // The source's first frame inside the range, at the output's rate.
+            let rate = converter.output().frame_rate;
+            renderer.start_at(range.first_unit(rate) as f64 / rate.to_f64());
+        }
+        let first_field = renderer.first_field();
         let rendered = renderer.format();
         let stage = if a.form.is_encoded() {
             let spec = EncoderSpec {
@@ -501,6 +516,7 @@ impl Conversion {
             optical,
             renderer,
             stage,
+            first_field,
             fields_out: 0,
         })
     }
@@ -562,6 +578,8 @@ struct ConverterModule {
     audio_out: bool,
     /// Across line counts, the audio re-cut to the output's fields.
     recut: Option<Recut<AnalogAudioFormat>>,
+    /// A ranged run's range (`mrvs render --range`, a preview from a later frame).
+    range: Option<TimeRange>,
 }
 
 impl ConverterModule {
@@ -597,6 +615,10 @@ impl Module for ConverterModule {
                 PortSpec::new("audio", SignalKind::AnalogAudio),
             ],
         }
+    }
+
+    fn setup(&mut self, setup: &Setup) {
+        self.range = setup.range;
     }
 
     fn connect(&mut self, connections: &Connections) {
@@ -636,7 +658,7 @@ impl Module for ConverterModule {
         };
         let format = AnalogAudioFormat::new(clock).with_alignment(audio.and_then(|a| a.alignment));
         self.recut = match (&self.path, audio) {
-            (Some(Path::Convert(_)), Some(_)) => Some(Recut::new(format, 0)),
+            (Some(Path::Convert(c)), Some(_)) => Some(Recut::new(format, c.first_field)),
             _ => None,
         };
         outputs.push(SignalFormat::AnalogAudio(format));
@@ -662,7 +684,7 @@ impl Module for ConverterModule {
             Path::Convert(c) => {
                 c.finish(out, ctx)?;
                 if let Some(recut) = &mut self.recut {
-                    for b in recut.finish_to(c.fields_out)? {
+                    for b in recut.finish_to(c.first_field + c.fields_out)? {
                         out.push(1, Signal::AnalogAudio(b));
                     }
                 }
@@ -694,7 +716,7 @@ impl ConverterModule {
             self.path = Some(Path::Transcode(Box::new(a2a)));
             return Ok(out.into_iter().take(1).collect());
         }
-        let c = Conversion::new(input, target, s)?;
+        let c = Conversion::new(input, target, s, self.range)?;
         let out = c.stage.format();
         self.path = Some(Path::Convert(Box::new(c)));
         Ok(vec![SignalFormat::AnalogVideo(out)])
