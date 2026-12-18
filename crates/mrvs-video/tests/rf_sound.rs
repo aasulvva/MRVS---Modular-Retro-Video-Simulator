@@ -2,7 +2,8 @@
 //! the receiver: level, response and distortion, SNR against signal strength (with the FM
 //! threshold), buzz from the picture (intercarrier against quasi-split, and off tune), system
 //! L's AM, A/V alignment, determinism and a ranged run joined part-way; stereo and dual sound
-//! (BTSC, EIAJ, A2): separation, the decoder following the pilot, mono compatibility.
+//! (BTSC, EIAJ, A2): separation, the decoder following the pilot, mono compatibility; NICAM:
+//! separation, dual sound, clicks near threshold, fallback to FM and a ranged run.
 
 use std::f64::consts::{SQRT_2, TAU};
 
@@ -547,7 +548,11 @@ fn stereo_separation() {
 /// Two languages on EIAJ and A2: the decoder sees the dual ident, and plays what it is set to.
 #[test]
 fn dual_sound() {
-    for (system, multiplex) in [(RfSystem::M, Multiplex::Eiaj), (RfSystem::G, Multiplex::A2)] {
+    for (system, multiplex) in [
+        (RfSystem::M, Multiplex::Eiaj),
+        (RfSystem::G, Multiplex::A2),
+        (RfSystem::I, Multiplex::Nicam),
+    ] {
         let colour = colour_of(system);
         let count = 36;
         let fields = composite(colour, &grey(), 0, count);
@@ -617,5 +622,166 @@ fn mono_and_stereo_get_along() {
     for x in &out {
         let level = db(tone_amplitude(&x[x.len() / 2..], FA, 1000.0) / dbu(0.0));
         assert!(level.abs() < 0.5, "stereo set: {level} dB");
+    }
+}
+
+/// NICAM stereo on I, G and L: each side back at its level, well separated, the decoder playing
+/// NICAM with no errors on a good signal, through either detector.
+#[test]
+fn nicam_stereo() {
+    for (system, detector) in [
+        (RfSystem::I, SoundDetector::QuasiSplit),
+        (RfSystem::G, SoundDetector::QuasiSplit),
+        (RfSystem::I, SoundDetector::Intercarrier),
+        (RfSystem::L, SoundDetector::Intercarrier),
+    ] {
+        let colour = colour_of(system);
+        let count = 16;
+        let fields = composite(colour, &grey(), 0, count);
+        let blocks = audio2(
+            colour,
+            0,
+            count,
+            |t| dbu(0.0) * libm::sin(TAU * 1000.0 * t),
+            |t| dbu(0.0) * libm::sin(TAU * 400.0 * t),
+        );
+        let run = Run {
+            multiplex: Multiplex::Nicam,
+            decoder: StereoDecoder::Only(Multiplex::Nicam),
+            detector,
+            ..Run::new(system)
+        };
+        let (out, indices, r) = run.go_channels(&fields, &blocks);
+        assert_eq!(indices, (0..count).collect::<Vec<_>>());
+        let status = r.sound_nicam_status().unwrap();
+        eprintln!("{system:?} {detector:?}: {status:?}");
+        assert_eq!(r.sound_received(), Some(Received::Stereo), "{system:?}");
+        assert_eq!(
+            (status.faw_errors, status.parity_errors),
+            (0, 0),
+            "{system:?}"
+        );
+        let n = out[0].len();
+        let (l, rr) = (&out[0][n / 2..], &out[1][n / 2..]);
+        let level = |x: &[f32], f| db(tone_amplitude(x, FA, f) / dbu(0.0));
+        let (ll, lr) = (level(l, 1000.0), level(rr, 1000.0));
+        let (rl, rrr) = (level(l, 400.0), level(rr, 400.0));
+        let distortion = thd(l, FA, 1000.0, 5);
+        eprintln!("L {ll:.2} (into R {lr:.1}), R {rrr:.2} (into L {rl:.1}) dB, THD {distortion}");
+        assert!(
+            ll.abs() < 0.2 && rrr.abs() < 0.2,
+            "{system:?}: {ll} {rrr} dB"
+        );
+        assert!(lr < -80.0 && rl < -80.0, "{system:?}: {lr} {rl} dB");
+        assert!(distortion < 0.002, "{system:?}: THD {distortion}");
+    }
+}
+
+/// Near NICAM's threshold (about 30 dBµV quasi-split on I with a 6 dB noise figure) bit errors
+/// get through: parity errors are concealed, but the unprotected LSBs click, more as the signal
+/// weakens. A little further down the set falls back to the FM carrier's mono. A NICAM set with
+/// no NICAM carrier plays the FM sound.
+#[test]
+fn nicam_clicks_then_fallback() {
+    let system = RfSystem::I;
+    let colour = colour_of(system);
+    let count = 20;
+    let fields = composite(colour, &grey(), 0, count);
+    let blocks = audio2(
+        colour,
+        0,
+        count,
+        |t| dbu(0.0) * libm::sin(TAU * 1000.0 * t),
+        |_| 0.0,
+    );
+    let level = |x: &[f32]| db(tone_amplitude(x, FA, 1000.0) / dbu(0.0));
+    let mut last_clicks = None;
+    for (strength, playing) in [(40.0, true), (30.0, true), (29.0, true), (26.0, false)] {
+        let run = Run {
+            multiplex: Multiplex::Nicam,
+            decoder: StereoDecoder::Only(Multiplex::Nicam),
+            detector: SoundDetector::QuasiSplit,
+            strength,
+            ..Run::new(system)
+        };
+        let (out, _, r) = run.go_channels(&fields, &blocks);
+        let status = r.sound_nicam_status().unwrap();
+        // The right side is silent: what comes out on it is clicks (or, fallen back, the mono).
+        let right = &out[1][out[1].len() / 4..];
+        let clicks = right
+            .iter()
+            .filter(|v| f64::from(v.abs()) > 1e-3 * dbu(0.0))
+            .count();
+        let rate = status.parity_errors as f64 / (status.frames * 64) as f64;
+        eprintln!("{strength} dBµV: parity errors {rate:.1e}, {clicks} clicks, {status:?}");
+        assert_eq!(status.playing, playing, "{strength} dBµV");
+        if playing {
+            assert_eq!(r.sound_received(), Some(Received::Stereo));
+            if strength >= 40.0 {
+                assert_eq!((status.parity_errors, clicks), (0, 0));
+            } else {
+                assert!(status.parity_errors > 0 && clicks > 0, "{strength} dBµV");
+                assert!(last_clicks.is_some_and(|c| clicks > c), "{strength} dBµV");
+            }
+            last_clicks = Some(clicks);
+        } else {
+            assert_eq!(r.sound_received(), Some(Received::Mono));
+            assert!(rate > 0.01, "{rate}");
+            let l = level(right);
+            assert!((l + 6.02).abs() < 0.5, "fallen back: {l} dB");
+        }
+    }
+    // No NICAM carrier: the FM sound on both sides.
+    let mono = audio(audio_format(colour), 0, count, |t| {
+        dbu(0.0) * libm::sin(TAU * 1000.0 * t)
+    });
+    let run = Run {
+        decoder: StereoDecoder::Auto,
+        detector: SoundDetector::QuasiSplit,
+        ..Run::new(system)
+    };
+    let (out, _, r) = run.go_channels(&fields, &mono);
+    assert_eq!(r.sound_received(), Some(Received::Mono));
+    assert!(!r.sound_nicam_status().unwrap().playing);
+    for x in &out {
+        let l = level(&x[x.len() / 2..]);
+        assert!(l.abs() < 0.5, "no NICAM: {l} dB");
+    }
+}
+
+/// A ranged run joined part-way decodes NICAM as the full run does, once the decoder has
+/// locked (the J.17 filters' start-up long gone).
+#[test]
+fn nicam_joined_part_way() {
+    let system = RfSystem::I;
+    let colour = colour_of(system);
+    let fields = composite(colour, &Pattern::EbuBars, 0, 12);
+    let blocks = audio2(
+        colour,
+        0,
+        12,
+        |t| dbu(0.0) * libm::sin(TAU * 440.0 * t),
+        |t| dbu(-6.0) * libm::sin(TAU * 1000.0 * t),
+    );
+    let run = Run {
+        multiplex: Multiplex::Nicam,
+        decoder: StereoDecoder::Auto,
+        detector: SoundDetector::QuasiSplit,
+        ..Run::new(system)
+    };
+    let (full, _, _) = run.go_channels(&fields, &blocks);
+    let (joined, indices, r) = run.go_channels(&fields[4..], &blocks[4..]);
+    assert_eq!(indices, (4..12).collect::<Vec<_>>());
+    assert_eq!(r.sound_received(), Some(Received::Stereo));
+    let clock = blocks[0].format().clock;
+    let from = (clock.first_sample(7) - clock.first_sample(4)) as usize;
+    let at = clock.first_sample(7) as usize;
+    for (j, f) in joined.iter().zip(&full) {
+        let worst = j[from..]
+            .iter()
+            .zip(&f[at..])
+            .map(|(a, b)| f64::from((a - b).abs()))
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-4 * dbu(0.0), "{worst} V");
     }
 }

@@ -41,6 +41,7 @@ use mrvs_dsp::resample::RateConverter;
 use mrvs_dsp::response::Complex;
 use mrvs_dsp::window::{kaiser, kaiser_beta, kaiser_len};
 
+use super::nicam::{self, NicamRx, NicamStatus, NicamTx};
 use super::receiver::if_shape_with;
 use super::{RfSystem, filter_len};
 
@@ -129,14 +130,18 @@ pub enum Multiplex {
     Eiaj,
     /// A2 / Zweikanalton (B, G, D/K): a second FM carrier with R or the second language.
     A2,
+    /// NICAM 728 (I and L, and B, G and D/K in some countries): digital stereo or two
+    /// languages on a carrier of its own, the FM (or AM) carrier keeping the mono.
+    Nicam,
 }
 
 impl Multiplex {
-    pub const ALL: [Multiplex; 4] = [
+    pub const ALL: [Multiplex; 5] = [
         Multiplex::Mono,
         Multiplex::Btsc,
         Multiplex::Eiaj,
         Multiplex::A2,
+        Multiplex::Nicam,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -145,6 +150,7 @@ impl Multiplex {
             Multiplex::Btsc => "btsc",
             Multiplex::Eiaj => "eiaj",
             Multiplex::A2 => "a2",
+            Multiplex::Nicam => "nicam",
         }
     }
 
@@ -152,19 +158,34 @@ impl Multiplex {
         Multiplex::ALL.into_iter().find(|m| m.id() == id)
     }
 
-    /// The system's usual stereo sound: BTSC on M, A2 on B, G and D/K, none on N, I and L
-    /// (I and L had NICAM).
+    /// The system's usual stereo sound: BTSC on M, A2 on B, G and D/K, NICAM on I and L, none
+    /// on N.
     pub fn usual(system: RfSystem) -> Multiplex {
         match system {
             RfSystem::M => Multiplex::Btsc,
             RfSystem::B | RfSystem::G | RfSystem::DK => Multiplex::A2,
-            _ => Multiplex::Mono,
+            RfSystem::I | RfSystem::L => Multiplex::Nicam,
+            RfSystem::N => Multiplex::Mono,
+        }
+    }
+
+    /// The system's usual stereo sound where `format`'s sample rate can carry it (NICAM needs
+    /// about 14 MHz on I, 12.2 MHz on the others), mono where it can't.
+    pub fn usual_for(system: RfSystem, format: &AnalogFormat) -> Multiplex {
+        match Multiplex::usual(system) {
+            Multiplex::Nicam
+                if nicam::top_hz(system)
+                    .is_none_or(|top| top >= format.sample_rate.hz().to_f64() / 2.0) =>
+            {
+                Multiplex::Mono
+            }
+            m => m,
         }
     }
 
     /// Whether it can carry two languages (BTSC's second language is SAP, not simulated).
     pub fn has_dual(self) -> bool {
-        matches!(self, Multiplex::Eiaj | Multiplex::A2)
+        matches!(self, Multiplex::Eiaj | Multiplex::A2 | Multiplex::Nicam)
     }
 
     /// Checks that `system` can carry it.
@@ -173,6 +194,7 @@ impl Multiplex {
             Multiplex::Mono => true,
             Multiplex::Btsc | Multiplex::Eiaj => system == RfSystem::M,
             Multiplex::A2 => matches!(system, RfSystem::B | RfSystem::G | RfSystem::DK),
+            Multiplex::Nicam => nicam::carrier_hz(system).is_some(),
         };
         if ok {
             Ok(())
@@ -183,6 +205,7 @@ impl Multiplex {
                 system.id().to_uppercase(),
                 match self {
                     Multiplex::A2 => "A2 is for B, G and D/K",
+                    Multiplex::Nicam => "NICAM is for B, G, I, D/K and L",
                     _ => "BTSC and EIAJ are system M's",
                 }
             )))
@@ -217,7 +240,8 @@ pub enum StereoDecoder {
     /// None: a mono set, mono output.
     #[default]
     None,
-    /// The system's usual multiplex ([`Multiplex::usual`]).
+    /// The system's usual multiplex where the sample rate carries it
+    /// ([`Multiplex::usual_for`]).
     Auto,
     Only(Multiplex),
 }
@@ -363,14 +387,14 @@ fn audio_lowpass(fs: f64) -> Fir {
 /// Turns of a carrier at `per_sample` cycles per sample at absolute sample `a`, computed by
 /// lines (as the modulator places its carrier) so it stays exact far into a stream.
 #[derive(Debug, Clone, Copy)]
-struct Oscillator {
+pub(crate) struct Oscillator {
     per_sample: f64,
     per_line: f64,
     spl: u64,
 }
 
 impl Oscillator {
-    fn new(hz: f64, fs: f64, spl: u64) -> Self {
+    pub(crate) fn new(hz: f64, fs: f64, spl: u64) -> Self {
         let per_sample = hz / fs;
         Oscillator {
             per_sample,
@@ -379,7 +403,7 @@ impl Oscillator {
         }
     }
 
-    fn turns(&self, a: u64) -> f64 {
+    pub(crate) fn turns(&self, a: u64) -> f64 {
         ((a / self.spl) as f64 * self.per_line).fract() + (a % self.spl) as f64 * self.per_sample
     }
 }
@@ -397,11 +421,13 @@ struct TxLeg {
 }
 
 /// A field's worth of carrier modulation from [`SoundModulator::take`]: the (first) carrier's,
-/// and A2's second carrier's, per sample as fractions of the peak deviation (or AM depth).
+/// and A2's second carrier's, per sample as fractions of the peak deviation (or AM depth); and
+/// NICAM's carrier, I and Q at unit power.
 #[derive(Debug, Clone)]
 pub(crate) struct Programme {
     pub main: Vec<f32>,
     pub second: Option<Vec<f32>>,
+    pub nicam: Option<(Vec<f32>, Vec<f32>)>,
 }
 
 /// `[ANALOG-AUDIO]` to the sound carrier's modulation, block by block in order (see the
@@ -428,6 +454,7 @@ pub struct SoundModulator {
     pub(crate) phase: f64,
     pub(crate) phase2: f64,
     sub_phase: f64,
+    nicam: Option<NicamTx>,
 }
 
 impl SoundModulator {
@@ -464,7 +491,7 @@ impl SoundModulator {
         };
         let mut legs = vec![leg(Shaping::emphasis(system, fa, true))];
         match multiplex {
-            Multiplex::Mono => {}
+            Multiplex::Mono | Multiplex::Nicam => {}
             Multiplex::Btsc => legs.push(leg(Shaping::dbx(fa, false, 1.0 / peak_volts()))),
             Multiplex::Eiaj | Multiplex::A2 => legs.push(leg(Shaping::emphasis(system, fa, true))),
         }
@@ -482,6 +509,9 @@ impl SoundModulator {
             phase: 0.0,
             phase2: 0.0,
             sub_phase: 0.0,
+            nicam: (multiplex == Multiplex::Nicam)
+                .then(|| NicamTx::new(rf, system, audio, dual))
+                .transpose()?,
         })
     }
 
@@ -497,6 +527,10 @@ impl SoundModulator {
         if self.legs[0].converter.is_none() {
             self.start_at(block.block_index(), block.first_sample())?;
         }
+        if let Some(nicam) = &mut self.nicam {
+            nicam.push(block);
+        }
+        // NICAM's FM carrier takes the first leg: the mean, or the first language.
         let n = block.len();
         let inputs: Vec<Vec<f32>> = if self.multiplex == Multiplex::Mono {
             let channels = block.channel_count().max(1);
@@ -545,6 +579,9 @@ impl SoundModulator {
 
     /// The audio is over: what follows it is silence.
     pub fn finish(&mut self) {
+        if let Some(nicam) = &mut self.nicam {
+            nicam.finish();
+        }
         if !self.finished {
             for leg in &mut self.legs {
                 if let Some(c) = &mut leg.converter {
@@ -565,7 +602,8 @@ impl SoundModulator {
         let begin = field_start(&self.rf, field.field_index())?;
         let len = (field.samples_per_line() * field.line_count()) as u64;
         Ok(self.legs[0].converter.is_some()
-            && self.start + self.legs[0].out.len() as u64 >= begin + len)
+            && self.start + self.legs[0].out.len() as u64 >= begin + len
+            && self.nicam.as_ref().map_or(Ok(true), |n| n.covers(field))?)
     }
 
     /// Field `field`'s modulation (silence where there is no audio), with the multiplex's
@@ -595,7 +633,19 @@ impl SoundModulator {
         let mut legs = legs.into_iter();
         let main = legs.next().unwrap_or_default();
         Ok(match self.multiplex {
-            Multiplex::Mono => Programme { main, second: None },
+            Multiplex::Mono => Programme {
+                main,
+                second: None,
+                nicam: None,
+            },
+            Multiplex::Nicam => Programme {
+                main,
+                second: None,
+                nicam: match &mut self.nicam {
+                    Some(n) => Some(n.take(field)?),
+                    None => None,
+                },
+            },
             Multiplex::Btsc => {
                 let s = legs.next().unwrap_or_default();
                 let pilot = line_oscillator(&self.rf, 1.0)?;
@@ -610,7 +660,11 @@ impl SoundModulator {
                         m + BTSC_PILOT as f32 * c1 + (BTSC_DIFFERENCE as f32 * s) * c2
                     })
                     .collect();
-                Programme { main, second: None }
+                Programme {
+                    main,
+                    second: None,
+                    nicam: None,
+                }
             }
             Multiplex::Eiaj => {
                 let s = legs.next().unwrap_or_default();
@@ -642,7 +696,11 @@ impl SoundModulator {
                     })
                     .collect();
                 self.sub_phase = phase;
-                Programme { main, second: None }
+                Programme {
+                    main,
+                    second: None,
+                    nicam: None,
+                }
             }
             Multiplex::A2 => {
                 let x = legs.next().unwrap_or_default();
@@ -668,6 +726,7 @@ impl SoundModulator {
                 Programme {
                     main,
                     second: Some(second),
+                    nicam: None,
                 }
             }
         })
@@ -820,12 +879,18 @@ fn lowpass_taps(fs: f64, cutoff_hz: f64, len: usize) -> Vec<f32> {
 }
 
 /// The intercarrier IF: the vision IF's Nyquist slope and upper edge without the sound trap,
-/// and the sound carrier on a shelf [`SHELF_DB`] down, all moved by the fine tuning.
-fn intercarrier_if(system: RfSystem, f: f64, selectivity_db: f64) -> f64 {
-    let x = (f - system.params().sound_hz).abs();
-    let shelf = libm::pow(10.0, SHELF_DB / 20.0)
-        * cosine_edge((SHELF_HALF_HZ + SHELF_EDGE_HZ / 2.0 - x) / SHELF_EDGE_HZ);
-    if_shape_with(system, f, selectivity_db, false).max(shelf)
+/// and the sound carrier on a shelf [`SHELF_DB`] down (reaching over NICAM's carrier, for a
+/// NICAM set), all moved by the fine tuning.
+fn intercarrier_if(system: RfSystem, f: f64, selectivity_db: f64, nicam: bool) -> f64 {
+    let shelf = |centre: f64, half: f64| {
+        libm::pow(10.0, SHELF_DB / 20.0)
+            * cosine_edge((half + SHELF_EDGE_HZ / 2.0 - (f - centre).abs()) / SHELF_EDGE_HZ)
+    };
+    let mut s = shelf(system.params().sound_hz, SHELF_HALF_HZ);
+    if nicam && let (Some(c), Some(top)) = (nicam::carrier_hz(system), nicam::top_hz(system)) {
+        s = s.max(shelf(c, top - c + SHELF_EDGE_HZ / 2.0));
+    }
+    if_shape_with(system, f, selectivity_db, false).max(s)
 }
 
 /// How the sound comes off the envelope.
@@ -1038,7 +1103,9 @@ pub struct SoundReceiver {
     skip: u64,
     multiplex: Multiplex,
     mux: Mux,
+    /// The legs: the FM (or AM) carrier's one or two, then NICAM's two.
     legs: Vec<RxLeg>,
+    nicam: Option<Box<NicamRx>>,
     /// The legs' finished audio starts at absolute sample `start`.
     start: u64,
     /// The fields received whose blocks haven't gone out yet, with what the multiplex
@@ -1060,7 +1127,7 @@ impl SoundReceiver {
     ) -> Result<SoundReceiver, CoreError> {
         let decoder = match spec.stereo {
             StereoDecoder::None => None,
-            StereoDecoder::Auto => Some(Multiplex::usual(system)),
+            StereoDecoder::Auto => Some(Multiplex::usual_for(system, input)),
             StereoDecoder::Only(m) => {
                 m.check(system)?;
                 Some(m)
@@ -1106,7 +1173,12 @@ impl SoundReceiver {
                 SoundDetector::Intercarrier => {
                     let filter = ComplexFir::from_response(fs, filter_len(fs), ATTEN_DB, |f| {
                         Complex::new(
-                            intercarrier_if(system, f - fine_tuning_hz, selectivity_db),
+                            intercarrier_if(
+                                system,
+                                f - fine_tuning_hz,
+                                selectivity_db,
+                                multiplex == Multiplex::Nicam,
+                            ),
                             0.0,
                         )
                     });
@@ -1151,7 +1223,7 @@ impl SoundReceiver {
         let mut delay_s = (front_delay + channel.delay()) / fs + discriminator;
         let fa = f64::from(spec.audio_rate);
         let emphasis = || RxLeg::new(fa, Shaping::emphasis(system, fa, false));
-        let (mux, stride, legs) = if multiplex == Multiplex::Mono {
+        let (mux, stride, mut legs) = if matches!(multiplex, Multiplex::Mono | Multiplex::Nicam) {
             (Mux::Mono, factor, vec![emphasis()])
         } else {
             let factor2 = libm::round(fd / MUX_RATE_HZ).max(1.0) as u64;
@@ -1224,6 +1296,13 @@ impl SoundReceiver {
             };
             (mux, stride, vec![emphasis(), second])
         };
+        let nicam = if multiplex == Multiplex::Nicam {
+            legs.push(RxLeg::new(fa, Shaping::Flat));
+            legs.push(RxLeg::new(fa, Shaping::Flat));
+            Some(Box::new(NicamRx::new(input, system, front_delay)?))
+        } else {
+            None
+        };
         let fill = match &front {
             Front::Intercarrier { filter, .. } => filter.len(),
             _ => 0,
@@ -1251,6 +1330,7 @@ impl SoundReceiver {
             multiplex,
             mux,
             legs,
+            nicam,
             start: 0,
             pending: VecDeque::new(),
             last: None,
@@ -1267,9 +1347,18 @@ impl SoundReceiver {
         self.fd
     }
 
-    /// What the multiplex signals, as last decided (once a field).
+    /// What the multiplex signals, as last decided (once a field); with NICAM, what the decoder
+    /// plays (mono when it has fallen back to the FM carrier).
     pub fn received(&self) -> Received {
-        self.mux.received()
+        match &self.nicam {
+            Some(n) => n.received(),
+            None => self.mux.received(),
+        }
+    }
+
+    /// The NICAM decoder's counts, with one.
+    pub fn nicam_status(&self) -> Option<NicamStatus> {
+        self.nicam.as_ref().map(|n| n.status())
     }
 
     /// Takes field `index`'s received envelope (I and Q, volts, after the receiver's noise and
@@ -1292,7 +1381,7 @@ impl SoundReceiver {
         self.last = Some(index);
         let a0 = field_start(&self.input, index)?;
         self.run(i, q, a0);
-        self.pending.push_back((index, self.mux.received()));
+        self.pending.push_back((index, self.received()));
         self.emit(false)
     }
 
@@ -1301,6 +1390,44 @@ impl SoundReceiver {
         let Some(last) = self.last else {
             return Ok(());
         };
+        if let Some(n) = &mut self.nicam {
+            // The intercarrier's envelope it holds back: the IF filter's tail, into silence.
+            let mut pcm = [Vec::new(), Vec::new()];
+            if let Front::Intercarrier {
+                filter,
+                hist_i,
+                hist_q,
+            } = &self.front
+            {
+                let (h, d) = (hist_i.len(), filter.delay());
+                let bi: Vec<f32> = hist_i
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat_n(0.0, h))
+                    .collect();
+                let bq: Vec<f32> = hist_q
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat_n(0.0, h))
+                    .collect();
+                let (mut yi, mut yq) = (vec![0.0f32; bi.len()], vec![0.0f32; bi.len()]);
+                filter.apply(
+                    (&bi, &bq),
+                    (&mut yi, &mut yq),
+                    &mut ComplexFirScratch::default(),
+                );
+                let tail: Vec<f32> = yi[h - d..h]
+                    .iter()
+                    .zip(&yq[h - d..h])
+                    .map(|(x, y)| x.hypot(*y))
+                    .collect();
+                pcm = n.push(&tail, &[], field_start(&self.input, last + 1)?);
+            }
+            let [a, b] = n.finish();
+            pcm[0].extend(a);
+            pcm[1].extend(b);
+            self.back_nicam(&pcm);
+        }
         // Silence after the end (an unmodulated carrier, not none, whose filters' ringing would
         // click) pushes the last field's sound through.
         for next in (last + 1..).take(4) {
@@ -1339,15 +1466,37 @@ impl SoundReceiver {
                 start,
             ));
         }
+        if let Some(n) = &mut self.nicam {
+            let first32 = n.start(field_start(&self.input, index)?);
+            let k = self.legs.len() - 2;
+            for leg in &mut self.legs[k..] {
+                leg.converter = Some(RateConverter::starting_at(
+                    u64::from(nicam::SAMPLE_RATE),
+                    u64::from(clock.sample_rate),
+                    first32,
+                    start,
+                ));
+            }
+        }
         self.skip = skip;
         self.start = start;
         Ok(())
+    }
+
+    /// NICAM's decoded A and B on to their legs.
+    fn back_nicam(&mut self, pcm: &[Vec<f32>; 2]) {
+        let k = self.legs.len() - 2;
+        for (leg, x) in self.legs[k..].iter_mut().zip(pcm) {
+            leg.back(x);
+        }
     }
 
     /// Runs `len` samples from absolute sample `a0` through the chain.
     fn run(&mut self, i: &[f32], q: &[f32], a0: u64) {
         let mut z = Vec::with_capacity(i.len() / self.channel.factor as usize + 1);
         let mut z2 = Vec::new();
+        // The intercarrier's envelope, kept for NICAM.
+        let mut beat = None;
         match &mut self.front {
             Front::Intercarrier {
                 filter,
@@ -1375,6 +1524,9 @@ impl SoundReceiver {
                 self.channel.process(&envelope, &[], a0, &mut z);
                 if let Some(c) = &mut self.channel2 {
                     c.process(&envelope, &[], a0, &mut z2);
+                }
+                if self.nicam.is_some() {
+                    beat = Some(envelope);
                 }
             }
             Front::QuasiSplit { reference } => {
@@ -1485,6 +1637,14 @@ impl SoundReceiver {
             }
         };
         self.back(&legs);
+        // NICAM off the intercarrier's envelope, or (quasi-split and L) the received I and Q.
+        if let Some(n) = &mut self.nicam {
+            let pcm = match &beat {
+                Some(e) => n.push(e, &[], a0),
+                None => n.push(i, q, a0),
+            };
+            self.back_nicam(&pcm);
+        }
     }
 
     /// The legs' programme (at the converters' input rate) on to the audio.
@@ -1498,7 +1658,8 @@ impl SoundReceiver {
 
     fn ready_through(&self, index: u64) -> bool {
         let end = self.format.clock.first_sample(index + 1);
-        self.start + self.legs[0].out.len() as u64 >= end
+        let have = self.legs.iter().map(|l| l.out.len()).min().unwrap_or(0);
+        self.start + have as u64 >= end
     }
 
     /// Cuts the finished blocks (all of them, padding with silence, at the end).
@@ -1513,26 +1674,39 @@ impl SoundReceiver {
             if first > self.start {
                 let drop = ((first - self.start) as usize).min(self.legs[0].out.len());
                 for leg in &mut self.legs {
-                    leg.out.drain(..drop);
+                    let d = drop.min(leg.out.len());
+                    leg.out.drain(..d);
                 }
                 self.start += drop as u64;
             }
             let len = clock.block_len(k);
             let lead = (self.start.saturating_sub(first) as usize).min(len);
             let have = (len - lead).min(self.legs[0].out.len());
-            let mut legs = self.legs.iter_mut().map(|leg| {
-                let mut samples = vec![0.0f32; len];
-                samples[lead..lead + have].copy_from_slice(&leg.out[..have]);
-                leg.out.drain(..have);
-                samples
-            });
-            let m = legs.next().unwrap_or_default();
-            let x = legs.next();
-            drop(legs);
+            let mut legs: Vec<Vec<f32>> = self
+                .legs
+                .iter_mut()
+                .map(|leg| {
+                    let mut samples = vec![0.0f32; len];
+                    let h = have.min(leg.out.len());
+                    samples[lead..lead + h].copy_from_slice(&leg.out[..h]);
+                    leg.out.drain(..h);
+                    samples
+                })
+                .collect();
             self.start += have as u64;
             let channels = if clock.layout == ChannelLayout::Mono {
-                vec![m]
+                vec![legs.remove(0)]
+            } else if self.nicam.is_some() {
+                let [m, a, b] = [0, 1, 2].map(|c| legs[c].clone());
+                match (received, self.spec.dual) {
+                    (Received::Stereo, _) | (Received::Dual, DualOutput::Both) => vec![a, b],
+                    (Received::Dual, DualOutput::A) => vec![a.clone(), a],
+                    (Received::Dual, DualOutput::B) => vec![b.clone(), b],
+                    (Received::Mono, _) => vec![m.clone(), m],
+                }
             } else {
+                let m = legs.remove(0);
+                let x = legs.into_iter().next();
                 let x = x.as_ref().unwrap_or(&m);
                 let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
                 for n in 0..len {
@@ -1648,6 +1822,23 @@ mod tests {
             let direct = (a as f64 * 5.5e6 / 17_734_475.0).fract();
             let d = (osc.turns(a).fract() - direct).abs();
             assert!(d.min(1.0 - d) < 1e-6, "{a}: {d}");
+        }
+    }
+
+    #[test]
+    fn nicam_needs_the_rate() {
+        use mrvs_core::signal::SignalForm;
+        use mrvs_core::standards::LineStandard;
+        for m in [1, 2] {
+            let f = AnalogFormat::component(LineStandard::Sd625, SignalForm::YPbPr, m);
+            let fits = f.sample_rate.hz().to_f64() > 14.0e6;
+            let want = if fits {
+                Multiplex::Nicam
+            } else {
+                Multiplex::Mono
+            };
+            assert_eq!(Multiplex::usual_for(RfSystem::I, &f), want, "{m}");
+            assert_eq!(Multiplex::usual_for(RfSystem::G, &f), Multiplex::A2);
         }
     }
 

@@ -12,6 +12,7 @@ use mrvs_dsp::pulse::cosine_edge;
 use mrvs_dsp::response::Complex;
 use rayon::prelude::*;
 
+use super::nicam::NicamStatus;
 use super::sound::{Received, SoundReceiver, SoundSpec};
 use super::{LevelMap, RfSystem, dbuv_to_volts, filter_len, sound, system_for};
 
@@ -165,6 +166,11 @@ impl Receiver {
     /// What the sound's stereo multiplex is signalling, with a sound output.
     pub fn sound_received(&self) -> Option<Received> {
         self.sound.as_ref().map(SoundReceiver::received)
+    }
+
+    /// The NICAM decoder's counts, with a NICAM sound output.
+    pub fn sound_nicam_status(&self) -> Option<NicamStatus> {
+        self.sound.as_ref().and_then(SoundReceiver::nicam_status)
     }
 
     /// The sound blocks finished so far (a block per field, a field or two behind).

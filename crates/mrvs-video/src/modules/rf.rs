@@ -112,8 +112,10 @@ fn params() -> Vec<ParamSpec> {
             "sound_stereo",
             "Stereo sound",
             "With audio wired in: how two channels go on the sound carrier. Auto sends stereo \
-             audio as the system's usual multiplex (BTSC on M, A2 on B, G and D/K, mono on N, I \
-             and L) and mono audio as mono. EIAJ is Japan's FM-FM stereo on M.",
+             audio as the system's usual multiplex (BTSC on M, A2 on B, G and D/K, NICAM on I \
+             and L, mono on N) and mono audio as mono. EIAJ is Japan's FM-FM stereo on M; \
+             NICAM 728 (digital, on a carrier of its own, the FM or AM carrier keeping the mono) \
+             also went out on B, G and D/K in some countries.",
             TX,
             STEREO_MODES,
             "auto",
@@ -122,8 +124,8 @@ fn params() -> Vec<ParamSpec> {
             "sound_dual",
             "Dual sound",
             "With audio wired in: the two channels are two languages (the left the first, the \
-             right the second), as EIAJ and A2 carry them, not left and right. Auto picks EIAJ \
-             on M for it.",
+             right the second), as EIAJ, A2 and NICAM carry them, not left and right. Auto picks \
+             EIAJ on M for it.",
             TX,
             false,
         ),
@@ -582,6 +584,7 @@ const STEREO_MODES: &[EnumOption] = &[
     opt("btsc", "BTSC / MTS (M: the Americas)"),
     opt("eiaj", "EIAJ FM-FM (M: Japan)"),
     opt("a2", "A2 / Zweikanalton (B, G, D/K)"),
+    opt("nicam", "NICAM 728 (I, L; B, G, D/K)"),
 ];
 
 /// What `params` describe.
@@ -827,7 +830,7 @@ impl Module for RfModule {
                     Some(x) => x,
                     None if self.dual && m.system() == RfSystem::M => Multiplex::Eiaj,
                     None if self.dual || a.clock.layout == ChannelLayout::Stereo => {
-                        Multiplex::usual(m.system())
+                        Multiplex::usual_for(m.system(), &out)
                     }
                     None => Multiplex::Mono,
                 };
