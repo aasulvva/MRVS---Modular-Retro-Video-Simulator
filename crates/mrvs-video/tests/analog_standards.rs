@@ -2,11 +2,12 @@
 //! blend's double image on motion against motion compensation, and colour transcodes that keep
 //! every field (PAL → SECAM → PAL loses chroma, not timing).
 
+use mrvs_core::Rational;
 use mrvs_core::graph::Graph;
-use mrvs_core::module::{ParamValue, Registry};
+use mrvs_core::module::{ParamValue, Registry, TimeRange};
 use mrvs_core::signal::{AnalogField, AnalogFormat, Signal, SignalForm, SignalFormat, SignalKind};
 use mrvs_core::standards::{ColorSystem, HdRate, HdScan, LineStandard};
-use mrvs_measure::harness::{Source, capture, capture_graph};
+use mrvs_measure::harness::{Source, capture, capture_graph, capture_port};
 use mrvs_measure::measure::{Vector, bar_vectors, multiburst_response};
 use mrvs_measure::{Line, test_registry};
 use mrvs_video::generate::analog_geometry;
@@ -561,3 +562,53 @@ fn optical_checksum() {
 }
 
 const OPTICAL_CHECKSUM: u64 = 0x33ed_efba_83c6_25e4;
+
+/// A ranged run across line counts: the fields and the audio blocks count from the
+/// range's first frame at the output rate, as the DAC's do, so a ranged preview files the audio
+/// of a deck after the converter under the frames it goes with.
+#[test]
+fn a_ranged_conversion_counts_from_the_range() {
+    let r = test_registry();
+    let range = TimeRange {
+        start: 0.2,
+        end: None,
+    };
+    let capture = |port| {
+        let mut g = Graph::new();
+        let params = [
+            ("standard", e("525")),
+            ("form", e("composite")),
+            ("system", e("ntsc_m")),
+            duration(0.4),
+        ];
+        let pattern = g.add_node(
+            PATTERN,
+            "Pattern",
+            r.params_for(PATTERN, None, &params).unwrap(),
+        );
+        let p = r.params_for(CONVERTER, None, &[]).unwrap();
+        let converter = g.add_node(CONVERTER, "Converter", p);
+        g.connect(pattern, 0, converter, 0).unwrap();
+        g.connect(pattern, 1, converter, 1).unwrap();
+        let kind = [SignalKind::AnalogVideo, SignalKind::AnalogAudio][port];
+        capture_port(&r, g, converter, port, kind, Some(range)).units
+    };
+    let fields = capture(0);
+    let blocks = capture(1);
+    // 0.2 s is frame 5 at 25 Hz: field 10.
+    let first = range.first_unit(Rational::integer(25)) * 2;
+    assert_eq!(first, 10);
+    let index = |u: &Signal| match u {
+        Signal::AnalogVideo(f) => f.field_index(),
+        Signal::AnalogAudio(b) => b.block_index(),
+        _ => panic!("a field or a block"),
+    };
+    let fields: Vec<u64> = fields.iter().map(|u| index(u)).collect();
+    let blocks: Vec<u64> = blocks.iter().map(|u| index(u)).collect();
+    assert_eq!(fields.first(), Some(&first));
+    assert_eq!(
+        fields,
+        (first..first + fields.len() as u64).collect::<Vec<_>>()
+    );
+    assert_eq!(blocks, fields);
+}
