@@ -461,9 +461,13 @@ const AUDIO_TRACKS: &[EnumOption] = &[
     opt("stereo", "Stereo (two tracks, Dolby B)"),
 ];
 
-/// How many of the tape's dropouts reach the linear audio track at its edge, before the edge
-/// damage: its wavelengths are hundreds of times the video's, so most specks pass unheard.
+/// How many of the tape's dropouts reach the linear audio track at its edge: its wavelengths are
+/// hundreds of times the video's, so most specks pass unheard.
 const AUDIO_DROPOUT_SHARE: f64 = 0.05;
+/// The tape speed the dropout rate stands for on the linear track, m/s (NTSC VHS SP). The
+/// track's flaws are lengths of tape, so they pass a slower tape less often; the video's
+/// writing speed is the drum's, so its rate stays per second.
+const AUDIO_DROPOUT_REF_M_S: f64 = 0.033_35;
 
 /// The module's defaults for the tape's condition: a used tape on a decent deck. S-VHS, Hi8 and
 /// ED Beta decks were the better-built ones, and their sharper verticals show jitter more: their
@@ -581,7 +585,8 @@ pub(crate) fn params(family: Family) -> Vec<ParamSpec> {
             "edge_damage",
             "Edge damage",
             "Extra dropouts at the tape's edges (the top and bottom of the picture), as a \
-             multiple of the dropout rate.",
+             multiple of the dropout rate; on the linear audio track, a slow, uneven loss of \
+             treble.",
             TAPE,
             (0.0, 20.0, Unit::Multiplier),
             t.edge_damage,
@@ -1460,10 +1465,9 @@ pub fn spec(family: Family, params: &Params) -> Spec {
         let condition = AudioCondition {
             flutter: params.f64("audio_flutter") / 100.0,
             azimuth_arcmin: params.f64("audio_azimuth"),
-            edge_dropouts_per_s: params.f64("dropouts")
-                * dropout_scale
-                * AUDIO_DROPOUT_SHARE
-                * (0.5 + params.f64("edge_damage")),
+            edge_flaws_per_m: params.f64("dropouts") * dropout_scale * AUDIO_DROPOUT_SHARE
+                / AUDIO_DROPOUT_REF_M_S,
+            edge_damage: params.f64("edge_damage"),
             nr: !matches!(params.get("audio_nr"), Some(ParamValue::Bool(false))),
             record_level_db,
             alc,
@@ -2452,7 +2456,8 @@ mod tests {
                         AudioCondition {
                             flutter: 0.003,
                             azimuth_arcmin: 0.0,
-                            edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                            edge_flaws_per_m: 2.0 * AUDIO_DROPOUT_SHARE / AUDIO_DROPOUT_REF_M_S,
+                            edge_damage: 0.0,
                             nr: true,
                             record_level_db: 0.0,
                             alc: Some(AlcSettings::TYPICAL),
@@ -2542,7 +2547,8 @@ mod tests {
                         AudioCondition {
                             flutter: 0.005,
                             azimuth_arcmin: 4.0,
-                            edge_dropouts_per_s: 2.0 * AUDIO_DROPOUT_SHARE * 0.5,
+                            edge_flaws_per_m: 2.0 * AUDIO_DROPOUT_SHARE / AUDIO_DROPOUT_REF_M_S,
+                            edge_damage: 0.0,
                             nr: false,
                             record_level_db: 3.0,
                             alc: None,

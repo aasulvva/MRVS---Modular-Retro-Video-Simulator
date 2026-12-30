@@ -5,8 +5,10 @@
 //! one for all tracks so a stereo image holds) → noise reduction's encoder → record equalisation → saturation (the
 //! maximum output level at 3% third harmonic) → the head's losses (gap, spacing and azimuth, as
 //! wavelengths: the speed sets the top end) and the neighbouring track's crosstalk → wow and
-//! flutter → edge dropouts and hiss → playback equalisation and the electronics' band → the
-//! control track's buzz → noise reduction's decoder.
+//! flutter → hiss → the tape's flaws and edge damage, read through the head's lift off the
+//! tape (a spacing loss, so the treble goes and the bass stays; see [`dropout`](self::dropout))
+//! → playback equalisation and the electronics' band → the control track's buzz → noise
+//! reduction's decoder.
 //!
 //! **Coupling to the video.** The wow and flutter read the same [`Transport`] shape and phases
 //! as the video's time-base error for the same generation, so the two fluctuate together. Their
@@ -18,6 +20,7 @@
 //! repeatable. A block that doesn't follow the last one restarts the chain. The output is late by [`LinearAudio::latency`] samples.
 
 mod channel;
+mod dropout;
 pub mod params;
 
 use mrvs_core::module::Seeder;
@@ -29,17 +32,18 @@ use mrvs_dsp::detector::DetectorState;
 use mrvs_dsp::dolby::DOLBY_LEVEL;
 use mrvs_dsp::eq::TapeEq;
 use mrvs_dsp::iir::{Biquad, Cascade};
-use mrvs_dsp::noise::{Dropouts, Hum};
+use mrvs_dsp::noise::Hum;
 use mrvs_dsp::response::FrequencyResponse;
-use mrvs_dsp::tape::Saturation;
+use mrvs_dsp::tape::{Saturation, SpacingLoss};
 use mrvs_dsp::transport::{Transport, WowFlutter};
 
 use self::channel::{Channel, Nr, Shared, in_place};
+use self::dropout::{EdgeLift, LiftState};
 pub use self::params::{AudioHead, Layout, LinearTrack, NoiseReduction, SnrRef};
 use crate::track::generation_tag;
 use crate::track::impair::transport;
 
-/// Seeder streams ("LH", "LD"): the hiss and the dropouts.
+/// Seeder streams ("LH", "LD"): the hiss and the tape's flaws.
 const HISS_STREAM: u32 = 0x4C48;
 const DROPOUT_STREAM: u32 = 0x4C44;
 
@@ -49,10 +53,8 @@ const LOSS_TAPS: usize = 255;
 const LOSS_FLOOR_DB: f64 = -80.0;
 /// The control track's buzz: harmonics of the frame rate, falling as 1/k.
 const BUZZ_HARMONICS: u32 = 40;
-/// An edge dropout's mean hold, its ramps and its depth, dB.
-const DROPOUT_MEAN_S: f64 = 0.012;
-const DROPOUT_RAMP_S: f64 = 0.002;
-const DROPOUT_DB: (f64, f64) = (4.0, 24.0);
+/// The spacing loss's filters' length, taps (long enough for a deep lift's bass at EP).
+const SPACING_TAPS: usize = 127;
 /// The measurement band the hiss is set over, Hz (AES17's).
 const NOISE_BAND_HZ: (f64, f64) = (22.0, 22_000.0);
 /// The automatic level control's gain range, dB. A consumer deck's ALC is a fixed-gain amp
@@ -95,8 +97,11 @@ pub struct AudioCondition {
     pub flutter: f64,
     /// The playback head's azimuth error against the recording, arc minutes.
     pub azimuth_arcmin: f64,
-    /// Dropouts at the tape's edge per second.
-    pub edge_dropouts_per_s: f64,
+    /// Flaws at the tape's edge per metre of tape: each lifts it off the audio head for a
+    /// moment (see the [`dropout`](self::dropout) module).
+    pub edge_flaws_per_m: f64,
+    /// Edge damage (the tape module's multiple): a slow, uneven lift off the head.
+    pub edge_damage: f64,
     /// Whether the track's noise reduction is used (both ways).
     pub nr: bool,
     /// The manual record level, dB (a trim ahead of the record chain; ignored with ALC on).
@@ -110,7 +115,8 @@ impl Default for AudioCondition {
         AudioCondition {
             flutter: 0.0,
             azimuth_arcmin: 0.0,
-            edge_dropouts_per_s: 0.0,
+            edge_flaws_per_m: 0.0,
+            edge_damage: 0.0,
             nr: true,
             record_level_db: 0.0,
             alc: None,
@@ -161,7 +167,9 @@ pub struct LinearAudio {
     nr: Option<Nr>,
     saturation: Saturation,
     crosstalk: f32,
-    dropouts: Dropouts,
+    lift: EdgeLift,
+    lift_state: Option<LiftState>,
+    lift_um: Vec<f32>,
     buzz: Hum,
     seeder: Seeder,
     tag: u32,
@@ -273,6 +281,22 @@ impl LinearAudio {
             from_db(condition.record_level_db) as f32
         };
 
+        let lift = EdgeLift::new(
+            fs,
+            track.tape_mm_s,
+            condition.edge_flaws_per_m,
+            condition.edge_damage,
+        );
+        let spacing = lift.active().then(|| {
+            SpacingLoss::new(
+                fs,
+                v,
+                track.band_hz.1.min(0.45 * fs),
+                lift.max_um(),
+                SPACING_TAPS,
+            )
+        });
+
         let transport = transport(seeder, tag).with_weighted_flutter(condition.flutter);
         let wow_latency = WowFlutter::new(fs, transport.clone()).latency();
         LinearAudio {
@@ -286,16 +310,14 @@ impl LinearAudio {
                 hiss_sigma,
                 hiss_spectrum,
                 transport,
+                spacing,
             },
             nr,
             saturation: Saturation::new(mol_peak),
             crosstalk: from_db(track.crosstalk_db) as f32,
-            dropouts: Dropouts {
-                rate_hz: condition.edge_dropouts_per_s,
-                mean_len_s: DROPOUT_MEAN_S,
-                depth_db: DROPOUT_DB,
-                ramp_s: DROPOUT_RAMP_S,
-            },
+            lift,
+            lift_state: None,
+            lift_um: Vec::new(),
             buzz,
             seeder: *seeder,
             tag,
@@ -322,7 +344,9 @@ impl LinearAudio {
 
     /// How late the output is, samples.
     pub fn latency(&self) -> usize {
-        self.shared.loss.delay() + self.wow_latency
+        self.shared.loss.delay()
+            + self.wow_latency
+            + self.shared.spacing.as_ref().map_or(0, SpacingLoss::delay)
     }
 
     /// Records and plays back block `block_index`, starting at sample `first_sample`: one buffer
@@ -339,6 +363,7 @@ impl LinearAudio {
                 .map(|_| Channel::new(&self.shared, self.nr.as_ref(), first_sample))
                 .collect();
             self.alc_state = rest(self.alc.as_ref());
+            self.lift_state = None;
         }
         self.next = Some(first_sample + len as u64);
         let fs = self.shared.fs;
@@ -384,26 +409,32 @@ impl LinearAudio {
                 *y = xb + self.crosstalk * xa;
             }
         }
-        // Play back.
-        for (c, (buf, ch)) in tracks.iter_mut().zip(&mut self.channels).enumerate() {
-            in_place(buf, tmp, |i, o| ch.wow.process(i, o));
+        // The head's lift off the tape, the same for every track (a flaw spans them all).
+        if self.shared.spacing.is_some() {
             let mut rng = self
                 .seeder
                 .stream(DROPOUT_STREAM | self.tag)
-                .rng(block_index, c as u32);
-            if self.dropouts.rate_hz > 0.0 {
-                let state = ch
-                    .dropouts
-                    .get_or_insert_with(|| self.dropouts.start(&mut rng, fs));
-                self.env.resize(len, 1.0);
-                self.dropouts.envelope(&mut rng, fs, state, &mut self.env);
-                buf.iter_mut().zip(&self.env).for_each(|(v, g)| *v *= g);
-            }
+                .rng(block_index, 0);
+            let state = self
+                .lift_state
+                .get_or_insert_with(|| self.lift.start(&mut rng));
+            self.lift_um.resize(len, 0.0);
+            self.env.resize(len, 1.0);
+            self.lift
+                .fill(&mut rng, state, &mut self.lift_um, &mut self.env);
+        }
+        // Play back: the head reads the tape's hiss through the same lift as the signal.
+        for (c, (buf, ch)) in tracks.iter_mut().zip(&mut self.channels).enumerate() {
+            in_place(buf, tmp, |i, o| ch.wow.process(i, o));
             let mut rng = self
                 .seeder
                 .stream(HISS_STREAM | self.tag)
                 .rng(block_index, c as u32);
             ch.hiss.add(&mut rng, buf);
+            if let (Some(spacing), Some(st)) = (&self.shared.spacing, &mut ch.spacing) {
+                in_place(buf, tmp, |i, o| spacing.process(st, i, &self.lift_um, o));
+                buf.iter_mut().zip(&self.env).for_each(|(v, g)| *v *= g);
+            }
             in_place(buf, tmp, |i, o| {
                 self.shared.playback.process(&mut ch.playback, i, o);
             });

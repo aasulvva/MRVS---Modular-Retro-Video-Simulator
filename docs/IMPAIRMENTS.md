@@ -86,7 +86,7 @@ The median dropout's length (they vary about tenfold either way).
 
 ### Edge damage (`edge_damage`)
 
-Extra dropouts at the tape's edges (the top and bottom of the picture), as a multiple of the dropout rate.
+Extra dropouts at the tape's edges (the top and bottom of the picture), as a multiple of the dropout rate; on the linear audio track, a slow, uneven loss of treble.
 
 **Looks like:** Dropouts crowding into the top and bottom few lines of the picture, mostly in the overscan a TV hides.
 

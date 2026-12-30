@@ -409,7 +409,7 @@ Each camera module simulates a typical camera or camcorder of its period and tie
   stationary audio head's track and played back: record and playback equalisation (cassette Type I's 3180/120 µs on
   VHS and Betamax, NAB's 3180/90 µs on U-matic), saturation (3% third harmonic at the maximum output level), the
   head's gap, spacing and azimuth losses as wavelengths (so LP and EP lose their top end from the speed alone), the
-  neighbouring track's crosstalk, wow and flutter, edge dropouts, hiss scaled by track width and speed, the control
+  neighbouring track's crosstalk, wow and flutter, hiss scaled by track width and speed, edge dropouts, the control
   track's buzz, and Dolby B on the stereo track. Ahead of it all (#203) is the record level: on the consumer decks
   (VHS, S-VHS, Betamax, ED Beta) an automatic level control by default, a peak-reading gain (10 ms attack, 2 s
   release) holding the peaks 4 dB under the maximum output level, within −30 to +26 dB of gain, one gain for both
@@ -424,7 +424,13 @@ Each camera module simulates a typical camera or camcorder of its period and tie
   with Dolby B; U-matic's two tracks are fixed), *audio noise reduction*, *audio flutter* (weighted peak %; the
   transport scale sets it too), *audio ALC*, *record level* (dB, ALC off) and, advanced, the audio head's *azimuth*
   error (arc minutes) and the ALC's *attack* (ms), *release* (s) and *target* (dB re the maximum output level). The tape's dropouts
-  and edge damage set the edge dropouts. Typical figures: VHS SP mono about 60 Hz–10 kHz and 43 dB (NTSC), LP and
+  and edge damage set the edge dropouts (#245). A dropout on the linear track is the tape lifting off the head: a
+  spacing loss (54.6·d/λ dB, the lift drawn per flaw, 0.3–3 µm) that takes the treble and leaves the bass, read on
+  the hiss as well as the signal; one flaw in ten also loses oxide, 4–20 dB at every frequency. Flaws are lengths of
+  tape (a 2 ms ramp each way and a 12 ms mean hold at NTSC VHS SP), so a slower speed meets fewer a second, each
+  longer: a third as many at EP, three times as long. The dropout rate's linear-track share is 5%, at NTSC VHS SP's
+  speed. Edge damage is a slow, uneven lift (0.04 µm a unit on average, wandering over a few tens of mm of tape)
+  with a little level loss, not more dropouts. Typical figures: VHS SP mono about 60 Hz–10 kHz and 43 dB (NTSC), LP and
   EP about 7 and 6 kHz; Betamax about 10 kHz at Beta I; U-matic 50 Hz–15 kHz and 46 dB. They are spec-sheet
   figures of the period's decks, recalled rather than checked against the IEC documents.
 - **Hi-Fi / AFM audio** (#100; VHS and S-VHS Hi-Fi, Beta Hi-Fi, Video8 and Hi8 AFM): the sound frequency-modulated

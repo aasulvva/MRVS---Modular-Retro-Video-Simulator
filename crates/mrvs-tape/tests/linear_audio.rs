@@ -237,7 +237,8 @@ fn same_seed_same_output() {
     let condition = AudioCondition {
         flutter: 0.003,
         azimuth_arcmin: 3.0,
-        edge_dropouts_per_s: 4.0,
+        edge_flaws_per_m: 120.0,
+        edge_damage: 2.0,
         nr: true,
         record_level_db: 0.0,
         alc: Some(AlcSettings::TYPICAL),
@@ -445,4 +446,144 @@ fn dubbing_silence_with_the_alc_keeps_the_hiss_down() {
         (start - start_off).abs() < 1.0,
         "{start:.1} vs {start_off:.1}"
     );
+}
+
+/// The linear track's flaws a metre for the tape module's `dropouts` (a standard tape): its
+/// share of them, at the rate NTSC VHS SP passes them.
+fn flaws_per_m(dropouts: f64) -> f64 {
+    dropouts * 0.05 / 0.033_35
+}
+
+/// Per block of [`BLOCK`] samples: how far the 300 Hz and 4.5 kHz tones of `worn` fall under
+/// `clean`'s, dB (whole cycles of both in a block).
+fn block_dips(clean: &[f32], worn: &[f32]) -> Vec<(f64, f64)> {
+    (BLOCK..clean.len() - BLOCK)
+        .step_by(BLOCK)
+        .map(|a| {
+            let dip = |f| level_at(clean, f, a, a + BLOCK) - level_at(worn, f, a, a + BLOCK);
+            (dip(300.0), dip(4500.0))
+        })
+        .collect()
+}
+
+/// A bass and a treble tone, `seconds` long, at −10 dBu.
+fn bass_and_treble(seconds: f64) -> Vec<f32> {
+    tone(300.0, -10.0, seconds)
+        .iter()
+        .zip(tone(4500.0, -10.0, seconds))
+        .map(|(a, b)| a + b)
+        .collect()
+}
+
+/// A dropout on a linear track is the tape lifting off the head: the treble goes, the bass
+/// stays (#245).
+#[test]
+fn dropouts_take_the_treble_not_the_bass() {
+    let track = LinearTrack::vhs(525, &vhs_speed(525, "ep"), Layout::Mono);
+    let clean = AudioCondition {
+        nr: false,
+        ..AudioCondition::default()
+    };
+    let worn = AudioCondition {
+        edge_flaws_per_m: 600.0,
+        ..clean.clone()
+    };
+    let x = vec![bass_and_treble(8.0)];
+    let dips = block_dips(&run(&track, &clean, &x)[0], &run(&track, &worn, &x)[0]);
+    let treble = dips.iter().filter(|d| d.1 > 3.0).count();
+    let bass = dips.iter().filter(|d| d.0 > 3.0).count();
+    let worst = dips
+        .iter()
+        .fold((0.0f64, 0.0f64), |w, d| (w.0.max(d.0), w.1.max(d.1)));
+    println!(
+        "{} blocks: treble down 3 dB in {treble}, bass in {bass}; worst {:.1} / {:.1} dB",
+        dips.len(),
+        worst.1,
+        worst.0
+    );
+    assert!(treble * 5 > dips.len(), "{treble}");
+    assert!(bass * 10 < treble, "{bass} {treble}");
+    // Up to the spacing loss at 4.5 kHz of a 3 µm lift at EP (66 dB), into the hiss.
+    assert!(worst.1 > 20.0 && worst.1 < 70.0, "{}", worst.1);
+}
+
+/// Edge damage is a slow, uneven treble loss, not more short dropouts.
+#[test]
+fn edge_damage_wanders_the_treble() {
+    let track = LinearTrack::vhs(525, &vhs_speed(525, "ep"), Layout::Mono);
+    let clean = AudioCondition {
+        nr: false,
+        ..AudioCondition::default()
+    };
+    let worn = AudioCondition {
+        edge_damage: 8.0,
+        ..clean.clone()
+    };
+    let x = vec![bass_and_treble(20.0)];
+    let dips = block_dips(&run(&track, &clean, &x)[0], &run(&track, &worn, &x)[0]);
+    let (lo, hi) = dips.iter().fold((f64::MAX, f64::MIN), |(lo, hi), d| {
+        (lo.min(d.1), hi.max(d.1))
+    });
+    let bass = dips.iter().fold(0.0f64, |w, d| w.max(d.0.abs()));
+    // Neighbouring blocks (33 ms) hardly differ: the lift lasts seconds.
+    let step = dips
+        .windows(2)
+        .fold(0.0f64, |w, p| w.max((p[1].1 - p[0].1).abs()));
+    println!("treble down {lo:.1}–{hi:.1} dB, block to block ≤ {step:.2} dB; bass ≤ {bass:.2} dB");
+    assert!(hi - lo > 3.0, "{lo} {hi}");
+    assert!(step < 0.25 * (hi - lo), "{step}");
+    assert!(bass < 3.0, "{bass}");
+}
+
+/// The tape module's simple-mode tape steps (`dropouts`, `edge_damage`) at SP, LP and EP: the
+/// worn steps lose treble, and the bass never gates (#245).
+#[test]
+fn tape_steps_never_gate_the_bass() {
+    const STEPS: [(&str, f64, f64); 8] = [
+        ("Pristine", 0.0, 0.0),
+        ("Fresh", 0.5, 0.0),
+        ("Used", 2.0, 0.0),
+        ("Well used", 5.0, 1.0),
+        ("Worn", 10.0, 2.0),
+        ("Shedding", 25.0, 4.0),
+        ("Badly shedding", 50.0, 8.0),
+        ("Ruined", 150.0, 15.0),
+    ];
+    let x = vec![bass_and_treble(10.0)];
+    for speed in ["sp", "lp", "ep"] {
+        let track = LinearTrack::vhs(525, &vhs_speed(525, speed), Layout::Mono);
+        let clean = AudioCondition {
+            nr: false,
+            ..AudioCondition::default()
+        };
+        let reference = run(&track, &clean, &x);
+        for (name, dropouts, edge_damage) in STEPS {
+            let worn = AudioCondition {
+                edge_flaws_per_m: flaws_per_m(dropouts),
+                edge_damage,
+                ..clean.clone()
+            };
+            let dips = block_dips(&reference[0], &run(&track, &worn, &x)[0]);
+            let n = dips.len() as f64;
+            let share = |p: &dyn Fn(&(f64, f64)) -> bool| {
+                100.0 * dips.iter().filter(|d| p(d)).count() as f64 / n
+            };
+            let mut treble: Vec<f64> = dips.iter().map(|d| d.1).collect();
+            treble.sort_by(f64::total_cmp);
+            let gated = share(&|d| d.0 > 12.0);
+            println!(
+                "{speed} {name:>14}: treble −3 dB in {:5.1}% (median {:5.1}, worst {:5.1} dB); \
+                 bass −3 dB in {:4.1}%, −12 dB in {gated:3.1}% (worst {:5.1} dB)",
+                share(&|d| d.1 > 3.0),
+                treble[treble.len() / 2],
+                treble[treble.len() - 1],
+                share(&|d| d.0 > 3.0),
+                dips.iter().fold(0.0f64, |w, d| w.max(d.0)),
+            );
+            assert!(gated < 1.0, "{speed} {name}: {gated}%");
+            if name == "Ruined" {
+                assert!(share(&|d| d.1 > 3.0) > 20.0, "{speed} {name}");
+            }
+        }
+    }
 }
