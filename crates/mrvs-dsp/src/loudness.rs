@@ -199,7 +199,7 @@ impl Loudness {
                 .iter()
                 .filter(|&&z| z > gate)
                 .fold((0.0, 0usize), |(s, n), z| (s + z, n + 1));
-            (n > 0).then(|| sum / n as f64)
+            (n > 0).then_some(sum / n as f64)
         };
         let first = gated_mean(absolute)?;
         let relative = first * libm::pow(10.0, RELATIVE_GATE_LU / 10.0);
