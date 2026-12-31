@@ -158,7 +158,7 @@ impl RunStats {
 pub fn bottleneck(costs: &[NodeCost]) -> Option<(&NodeCost, f64)> {
     let total: Duration = costs.iter().map(|c| c.busy).sum();
     let top = costs.iter().max_by_key(|c| c.busy)?;
-    (total > Duration::ZERO).then(|| (top, top.busy.as_secs_f64() / total.as_secs_f64()))
+    (total > Duration::ZERO).then_some((top, top.busy.as_secs_f64() / total.as_secs_f64()))
 }
 
 /// Errors from running a pipeline.

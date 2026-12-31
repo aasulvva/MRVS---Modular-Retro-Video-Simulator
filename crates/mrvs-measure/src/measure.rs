@@ -274,7 +274,7 @@ pub fn minus_3db(response: &[(f64, f64)]) -> Option<f64> {
     let target = response.first()?.1 - 3.0;
     response.windows(2).find_map(|w| {
         let ((f0, d0), (f1, d1)) = (w[0], w[1]);
-        (d0 >= target && d1 < target).then(|| f0 + (f1 - f0) * (d0 - target) / (d0 - d1))
+        (d0 >= target && d1 < target).then_some(f0 + (f1 - f0) * (d0 - target) / (d0 - d1))
     })
 }
 
