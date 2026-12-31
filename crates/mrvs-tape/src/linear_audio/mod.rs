@@ -6,7 +6,7 @@
 //! maximum output level at 3% third harmonic) → the head's losses (gap, spacing and azimuth, as
 //! wavelengths: the speed sets the top end) and the neighbouring track's crosstalk → wow and
 //! flutter → hiss → the tape's flaws and edge damage, read through the head's lift off the
-//! tape (a spacing loss, so the treble goes and the bass stays; see [`dropout`](self::dropout))
+//! tape (a spacing loss, so the treble goes and the bass stays; see the `dropout` module)
 //! → playback equalisation and the electronics' band → the control track's buzz → noise
 //! reduction's decoder.
 //!
@@ -98,7 +98,7 @@ pub struct AudioCondition {
     /// The playback head's azimuth error against the recording, arc minutes.
     pub azimuth_arcmin: f64,
     /// Flaws at the tape's edge per metre of tape: each lifts it off the audio head for a
-    /// moment (see the [`dropout`](self::dropout) module).
+    /// moment (see the `dropout` module).
     pub edge_flaws_per_m: f64,
     /// Edge damage (the tape module's multiple): a slow, uneven lift off the head.
     pub edge_damage: f64,

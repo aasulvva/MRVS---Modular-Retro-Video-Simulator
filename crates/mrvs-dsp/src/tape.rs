@@ -137,7 +137,7 @@ const SPACING_STEP_DB: f64 = 3.0;
 
 /// A spacing loss that changes from sample to sample: the head lifted `d` µm off the tape
 /// loses `exp(−2π·d/λ)`, 54.6·d/λ dB, so the treble goes and the bass stays. A bank of
-/// linear-phase filters at evenly spaced lifts (neighbours [`SPACING_STEP_DB`] apart at the top
+/// linear-phase filters at evenly spaced lifts (neighbours 3 dB apart at the top
 /// frequency), crossfaded per sample; all share one delay, so the crossfade only moves the
 /// magnitude. With no lift the input is only delayed.
 #[derive(Debug, Clone)]
