@@ -1,5 +1,5 @@
-//! What magnetic tape does to audio's level: saturation toward its maximum output level, and
-//! the self-erasure of strong high frequencies. Hiss, hum and dropouts are in
+//! What magnetic tape does to audio's level: saturation toward its maximum output level, the
+//! self-erasure of strong high frequencies, and the spacing loss of a head lifted off the tape. Hiss, hum and dropouts are in
 //! [`noise`](crate::noise); wow and flutter in [`transport`](crate::transport).
 
 use std::f64::consts::PI;
@@ -132,6 +132,108 @@ impl HfSelfErasure {
     }
 }
 
+/// The step between a [`SpacingLoss`]'s filters, as the loss at its top frequency, dB.
+const SPACING_STEP_DB: f64 = 3.0;
+
+/// A spacing loss that changes from sample to sample: the head lifted `d` µm off the tape
+/// loses `exp(−2π·d/λ)`, 54.6·d/λ dB, so the treble goes and the bass stays. A bank of
+/// linear-phase filters at evenly spaced lifts (neighbours 3 dB apart at the top
+/// frequency), crossfaded per sample; all share one delay, so the crossfade only moves the
+/// magnitude. With no lift the input is only delayed.
+#[derive(Debug, Clone)]
+pub struct SpacingLoss {
+    /// Each lift's taps (`k · step_um`), reversed; the first (no lift) unused.
+    bank: Vec<Vec<f32>>,
+    step_um: f64,
+    delay: usize,
+}
+
+/// A [`SpacingLoss`]'s history.
+#[derive(Debug, Clone)]
+pub struct SpacingLossState {
+    buf: Vec<f32>,
+}
+
+impl SpacingLoss {
+    /// Lifts up to `max_um` on tape moving at `tape_um_s`, with filters of `taps` taps (odd)
+    /// stepped by their loss at `top_hz`.
+    pub fn new(fs: f64, tape_um_s: f64, top_hz: f64, max_um: f64, taps: usize) -> Self {
+        let loss_db_per_um =
+            20.0 * libm::log10(core::f64::consts::E) * 2.0 * PI * top_hz / tape_um_s;
+        let step_um = SPACING_STEP_DB / loss_db_per_um;
+        let count = (max_um / step_um).ceil().max(1.0) as usize + 1;
+        let bank = (0..count)
+            .map(|k| {
+                let d = k as f64 * step_um;
+                let fir = crate::Fir::from_response(fs, taps, 60.0, |f| {
+                    libm::exp(-2.0 * PI * d * f / tape_um_s)
+                });
+                fir.taps().iter().rev().copied().collect()
+            })
+            .collect();
+        SpacingLoss {
+            bank,
+            step_um,
+            delay: (taps - 1) / 2,
+        }
+    }
+
+    /// The output's delay, samples.
+    pub fn delay(&self) -> usize {
+        self.delay
+    }
+
+    /// The highest lift the bank reaches, µm (more is held there).
+    pub fn max_um(&self) -> f64 {
+        (self.bank.len() - 1) as f64 * self.step_um
+    }
+
+    /// No history.
+    pub fn state(&self) -> SpacingLossState {
+        SpacingLossState {
+            buf: vec![0.0; 2 * self.delay],
+        }
+    }
+
+    /// Filters `input` with the head lifted `lift_um` (one per sample) into `output`.
+    pub fn process(
+        &self,
+        state: &mut SpacingLossState,
+        input: &[f32],
+        lift_um: &[f32],
+        output: &mut [f32],
+    ) {
+        assert_eq!(input.len(), output.len(), "input and output lengths differ");
+        assert_eq!(input.len(), lift_um.len(), "a lift for each sample");
+        let len = 2 * self.delay + 1;
+        let last = self.bank.len() - 1;
+        state.buf.extend_from_slice(input);
+        for (n, (o, &d)) in output.iter_mut().zip(lift_um).enumerate() {
+            let window = &state.buf[n..n + len];
+            let at = |k: usize| {
+                if k == 0 {
+                    window[self.delay]
+                } else {
+                    crate::fir::dot(&self.bank[k], window)
+                }
+            };
+            let x = f64::from(d.max(0.0)) / self.step_um;
+            let k = (x as usize).min(last);
+            let frac = if k == last {
+                0.0
+            } else {
+                (x - k as f64) as f32
+            };
+            *o = if frac == 0.0 {
+                at(k)
+            } else {
+                (1.0 - frac) * at(k) + frac * at(k + 1)
+            };
+        }
+        state.buf.drain(..input.len());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +284,47 @@ mod tests {
         assert!(run(10_000.0, 1.0) < -3.0, "{}", run(10_000.0, 1.0));
         assert!(run(100.0, 1.0).abs() < 0.1, "{}", run(100.0, 1.0));
         assert!(run(10_000.0, 1.0) > -6.0);
+    }
+
+    /// VHS EP's speed, µm/s.
+    const EP_UM_S: f64 = 11_120.0;
+
+    fn spacing_run(s: &SpacingLoss, x: &[f32], lift: f32, chunk: usize) -> Vec<f32> {
+        let mut st = s.state();
+        let mut y = vec![0.0; x.len()];
+        let lifts = vec![lift; chunk];
+        for (xi, yi) in x.chunks(chunk).zip(y.chunks_mut(chunk)) {
+            s.process(&mut st, xi, &lifts[..xi.len()], yi);
+        }
+        y
+    }
+
+    #[test]
+    fn a_steady_lift_follows_the_spacing_loss() {
+        let s = SpacingLoss::new(FS, EP_UM_S, 12_000.0, 3.0, 127);
+        for lift in [0.25, 0.6, 1.0, 1.9] {
+            for f in [200.0, 1000.0, 3000.0, 6000.0] {
+                let want = -54.575 * lift * f / EP_UM_S;
+                if want < -40.0 {
+                    continue;
+                }
+                let y = spacing_run(&s, &tone(f, 1.0, 0.2), lift as f32, 960);
+                let got = db(amplitude(&y, f));
+                assert!(
+                    (got - want).abs() < 1.0,
+                    "{lift} µm at {f} Hz: {got:.2} vs {want:.2}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_lift_is_a_pure_delay() {
+        let s = SpacingLoss::new(FS, EP_UM_S, 12_000.0, 3.0, 127);
+        let x = tone(1234.0, 0.7, 0.05);
+        let y = spacing_run(&s, &x, 0.0, 333);
+        let d = s.delay();
+        assert_eq!(&y[d..], &x[..x.len() - d]);
+        assert!(y[..d].iter().all(|v| *v == 0.0));
     }
 }

@@ -806,7 +806,7 @@ impl Pipeline {
             .map(|n| {
                 let units = n.module.expected_units()?;
                 let rate = n.output_formats.first()?.unit_rate().to_f64();
-                (rate > 0.0).then(|| units as f64 / rate)
+                (rate > 0.0).then_some(units as f64 / rate)
             })
             .try_fold(0.0_f64, |longest, s| Some(longest.max(s?)))
     }

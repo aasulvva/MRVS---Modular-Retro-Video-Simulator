@@ -3,7 +3,8 @@
 use mrvs_dsp::compander::{Compander, CompanderState};
 use mrvs_dsp::eq::TapeEq;
 use mrvs_dsp::iir::{Cascade, CascadeState};
-use mrvs_dsp::noise::{DropoutState, Hiss};
+use mrvs_dsp::noise::Hiss;
+use mrvs_dsp::tape::{SpacingLoss, SpacingLossState};
 use mrvs_dsp::transport::{Transport, WowFlutter};
 use mrvs_dsp::{Fir, FirStream};
 
@@ -20,6 +21,8 @@ pub(super) struct Shared {
     pub hiss_sigma: f32,
     pub hiss_spectrum: Vec<(f64, f64)>,
     pub transport: Transport,
+    /// The head's lift off the tape, if the tape has flaws or edge damage.
+    pub spacing: Option<SpacingLoss>,
 }
 
 /// The noise reduction's compander and the scale from volts to its units.
@@ -36,7 +39,7 @@ pub(super) struct Channel {
     pub loss: FirStream,
     pub wow: WowFlutter,
     pub hiss: Hiss,
-    pub dropouts: Option<DropoutState>,
+    pub spacing: Option<SpacingLossState>,
     pub playback: CascadeState,
     pub band: CascadeState,
 }
@@ -51,7 +54,7 @@ impl Channel {
             loss: FirStream::new(&shared.loss),
             wow: WowFlutter::new(shared.fs, shared.transport.clone()).starting_at(first),
             hiss: Hiss::new(shared.fs, shared.hiss_sigma, &shared.hiss_spectrum),
-            dropouts: None,
+            spacing: shared.spacing.as_ref().map(SpacingLoss::state),
             playback: shared.playback.cascade().state(),
             band: shared.band.state(),
         }

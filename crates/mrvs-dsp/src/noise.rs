@@ -15,7 +15,7 @@ pub fn uniform<R: Rng + ?Sized>(rng: &mut R) -> f32 {
 
 /// A uniform sample in (0, 1], in `f64`.
 #[inline]
-fn uniform_open<R: Rng + ?Sized>(rng: &mut R) -> f64 {
+pub fn uniform_open<R: Rng + ?Sized>(rng: &mut R) -> f64 {
     ((rng.next_u64() >> 11) + 1) as f64 * (1.0 / 9_007_199_254_740_992.0)
 }
 

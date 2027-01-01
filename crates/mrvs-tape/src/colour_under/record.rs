@@ -76,7 +76,7 @@ impl Qam {
                 count += 1;
             }
         }
-        (count > 0).then(|| sum / count as f64)
+        (count > 0).then_some(sum / count as f64)
     }
 
     /// What the record path turns each line's chroma back by, in turns: the line's own
